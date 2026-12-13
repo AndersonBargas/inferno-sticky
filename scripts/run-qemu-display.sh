@@ -19,12 +19,16 @@
 #                2x) before the screendump.  Sent through the monitor as
 #                mouse_move/mouse_button, the same path as the window mouse;
 #                the GT911 device turns it into a touch report.
-#   CLICKAT=N    seconds until the tap (default 22: Mesa has drawn and the
-#                GT911 has been probed)
+#   CLICKS="x,y;x,y;..."  with SHOT: a sequence of taps, TAPGAP seconds apart,
+#                followed by one screendump (the stability script uses it for
+#                the palm + cards 01..08 run).  CLICK is ignored when set.
+#   TAPGAP=S     seconds between the taps of CLICKS (default 3)
+#   CLICKAT=N    seconds until the first tap (default 22: Mesa has drawn and
+#                the GT911 has been probed)
 #   CLICKHOLD=S  time the button is held (default 0.3 s; Mesa treats a press
 #                >= 700 ms as a long-press, which does not open a card)
-#   POSTCLICK=N  seconds between the tap and the screendump (default 15: Mesa
-#                composition + panel refresh)
+#   POSTCLICK=N  seconds between the last tap and the screendump (default 15:
+#                Mesa composition + panel refresh)
 #   LOGF=file    UART log in headless mode (default /tmp/qemu-display-uart.log)
 #
 # In the window: the kernel draws on the 800x480 panel (4 tones) and the host
@@ -49,6 +53,8 @@ PSRAM=${PSRAM:-8}
 HEADLESS=${HEADLESS:-0}
 SHOTAT=${SHOTAT:-15}
 CLICK=${CLICK:-}
+CLICKS=${CLICKS:-}
+TAPGAP=${TAPGAP:-3}
 CLICKAT=${CLICKAT:-22}
 CLICKHOLD=${CLICKHOLD:-0.3}
 POSTCLICK=${POSTCLICK:-15}
@@ -83,25 +89,46 @@ fi
 rm -f "$LOGF"
 echo "$0: headless, UART em $LOGF" >&2
 if [ -n "${SHOT:-}" ]; then
-	PPM=$(mktemp /tmp/qemu-shot-XXXXXX.ppm)
+	# BSD mktemp only substitutes a template that ENDS in X's (a .ppm
+	# suffix made it create the literal /tmp/qemu-shot-XXXXXX.ppm and the
+	# next run failed with "File exists"); create the file, then add the
+	# extension QEMU uses to pick the format.
+	PPM=$(mktemp /tmp/qemu-shot-XXXXXX).ppm
 	trap 'rm -f "$PPM"' EXIT
-	if [ -n "$CLICK" ]; then
+	if [ -n "$CLICK$CLICKS" ]; then
 		# Mesa coordinates (400x240) -> panel pixel (800x480).
 		# The device pointer starts at the panel centre (400,240);
 		# mouse_move is relative, so the delta comes from here.  The short
 		# hold is what separates a tap from a long-press in Mesa.
-		XL=${CLICK%,*}
-		YL=${CLICK#*,}
-		DX=$((XL * 2 - 400))
-		DY=$((YL * 2 - 240))
-		echo "$0: tap sintetico em ($XL,$YL) da Mesa -> painel ($((XL * 2)),$((YL * 2)))" >&2
+		if [ -n "$CLICKS" ]; then
+			TAPS=$(echo "$CLICKS" | tr ';' '\n')
+		else
+			TAPS=$CLICK
+		fi
 		{
 			sleep "$CLICKAT"
-			echo "mouse_move $DX $DY"
-			sleep 0.5
-			echo "mouse_button 1"
-			sleep "$CLICKHOLD"
-			echo "mouse_button 0"
+			cx=400
+			cy=240
+			oldifs=$IFS
+			IFS='
+'
+			for pt in $TAPS; do
+				[ -n "$pt" ] || continue
+				x=${pt%,*}
+				y=${pt#*,}
+				px=$((x * 2))
+				py=$((y * 2))
+				echo "$0: tap sintetico em ($x,$y) da Mesa -> painel ($px,$py)" >&2
+				echo "mouse_move $((px - cx)) $((py - cy))"
+				cx=$px
+				cy=$py
+				sleep 0.5
+				echo "mouse_button 1"
+				sleep "$CLICKHOLD"
+				echo "mouse_button 0"
+				sleep "$TAPGAP"
+			done
+			IFS=$oldifs
 			sleep "$POSTCLICK"
 			echo "screendump $PPM"
 			sleep 2
