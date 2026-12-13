@@ -1,15 +1,22 @@
 #!/bin/sh
-# Constroi o QEMU da Espressif com o painel SSD1677 emulado (Sticky).
+# Constroi o QEMU da Espressif com o painel SSD1677 e o touch GT911 (Sticky).
 #
-#   ./qemu/build.sh                 # clona, aplica o patch e compila -> qemu/build/
+#   ./qemu/build.sh                 # clona, aplica os patches e compila -> qemu/build/
 #   ./qemu/build.sh /tmp/qemu-work  # arvore de trabalho em outro lugar
 #
-# O patch em qemu/patches/ adiciona:
+# Os patches em qemu/patches/ (nesta ordem) adicionam:
+#   0001-esp32s3-ssd1677-panel.patch
 #   - hw/display/ssd1677.c   painel e-paper 800x480 4 tons + bloco GPSPI2
 #   - hw/gpio/esp32_gpio.c   GPIO_OUT/W1TS/W1TC/GPIO_IN de verdade (o modelo
 #                            original era um stub que ignorava tudo)
 #   - hw/xtensa/esp32s3.c    instancia o painel em 0x60024000 e desliga o
 #                            esp_rgb (duas consoles graficas nao convivem)
+#   0002-esp32s3-gt911-touch.patch
+#   - hw/input/gt911.c       escravo I2C no nivel do GPIO (SCL=GPIO2,
+#                            SDA=GPIO3) + mapa do GT911 + input do QEMU
+#   - hw/gpio/esp32_gpio.c   enable/pull-up e wired-AND no GPIO_IN, com o
+#                            line handler que o escravo observa
+#   - hw/xtensa/esp32s3.c    instancia o gt911
 #
 # Requisitos (macOS/Homebrew): glib, pixman, sdl2, libgcrypt, ninja, meson.
 #   brew install glib pixman sdl2 libgcrypt ninja meson pkg-config
@@ -47,12 +54,17 @@ if [ "$HAVE" != "$COMMIT" ]; then
 fi
 echo "build.sh: QEMU $TAG ($HAVE)"
 
-if git -C "$SRC" apply --reverse --check "$ROOT/qemu/patches/"*.patch 2>/dev/null; then
-	echo "build.sh: patch ja' aplicado"
-else
-	git -C "$SRC" apply "$ROOT/qemu/patches/"*.patch
-	echo "build.sh: patch aplicado"
+# A arvore de trabalho e' descartavel: volta ao pin e aplica os patches do
+# zero.  Testar "ja' aplicado" com dois patches sobrepostos nao funciona (o
+# reverse-check do 0001 falha depois que o 0002 mexeu nos mesmos arquivos),
+# e um reset tambem conserta uma aplicacao parcial de uma rodada anterior.
+if [ -n "$(git -C "$SRC" status --porcelain)" ]; then
+	echo "build.sh: restaurando $SRC no pin $COMMIT"
+	git -C "$SRC" reset --hard "$COMMIT" >/dev/null
+	git -C "$SRC" clean -fd >/dev/null
 fi
+git -C "$SRC" apply "$ROOT/qemu/patches/"*.patch
+echo "build.sh: patches aplicados"
 
 # ninja/meson: usa o PATH, ou o ninja do PlatformIO se existir.
 NINJA=${NINJA:-$(command -v ninja || true)}
