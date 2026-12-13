@@ -1,48 +1,48 @@
 /*
- * PSRAM octal (8 MB) do ESP32-S3: inicializacao e mapeamento no cache.
+ * Octal PSRAM (8 MB) of the ESP32-S3: initialisation and cache mapping.
  *
- * O bootloader da IDF NAO inicializa a PSRAM (a IDF faz isso no app,
- * esp_psram_impl_enable()).  Este arquivo porta o minimo necessario:
+ * The IDF bootloader does NOT initialise PSRAM (IDF does it in the app,
+ * esp_psram_impl_enable()).  This file ports the minimum needed:
  *
- *   1. pinos: o bootloader so' configura os pinos do flash (CS0, CLK,
- *      D0-D3).  CS1 (GPIO26) e D4-D7 (GPIO33-36) ficam por nossa conta;
- *      usamos a propria funcao da ROM (esp_rom_opiflash_pin_config), que
- *      programa os 11 pinos do barramento OPI a partir do efuse -- e' o
- *      que a IDF faz em esp_mspi_pin_init();
- *   2. CS1/timing de CS, ECC desligado;
- *   3. **fase lenta**: baixar o SPI1 (comandos) para 20 MHz antes de
- *      falar com a PSRAM.  E' o que a IDF faz em
- *      mspi_timing_enter_low_speed_early() e a diferenca que faltava no
- *      silicio: o barramento do bootloader esta' a 80 MHz com o
- *      din_mode/din_num zerado (flash em SLOW READ), e o primeiro
- *      comando OPI a 80 MHz amostra os dados da PSRAM fora da janela
- *      valida -- os tres registradores liam o MESMO lixo (0x2b);
- *   4. registradores de modo da PSRAM (MR0/MR8) via comandos OPI na
- *      SPI1, com esp_rom_opiflash_exec_cmd();
- *   5. fases do cache (SPI0) para leitura/escrita na PSRAM, a 40 MHz;
- *   6. MMU do cache: 128 paginas de 64 KB em 0x3C800000-0x3D000000
- *      (fora da pagina de DROM do app em 0x3C400000);
- *   7. teste de escrita/leitura *pelo cache*, que e' o caminho real.
+ *   1. pins: the bootloader only configures the flash pins (CS0, CLK,
+ *      D0-D3).  CS1 (GPIO26) and D4-D7 (GPIO33-36) are up to us; we use
+ *      the ROM's own function (esp_rom_opiflash_pin_config), which
+ *      programs the 11 pins of the OPI bus from efuse -- it is what IDF
+ *      does in esp_mspi_pin_init();
+ *   2. CS1/CS timing, ECC off;
+ *   3. **slow phase**: lower SPI1 (commands) to 20 MHz before talking to
+ *      PSRAM.  It is what IDF does in mspi_timing_enter_low_speed_early()
+ *      and the difference that was missing on silicon: the bootloader bus
+ *      is at 80 MHz with din_mode/din_num zeroed (flash in SLOW READ), and
+ *      the first OPI command at 80 MHz samples the PSRAM data outside the
+ *      valid window -- the three registers read the SAME garbage (0x2b);
+ *   4. PSRAM mode registers (MR0/MR8) via OPI commands on SPI1, with
+ *      esp_rom_opiflash_exec_cmd();
+ *   5. cache phases (SPI0) for reading/writing PSRAM, at 40 MHz;
+ *   6. cache MMU: 128 64-KB pages at 0x3C800000-0x3D000000 (outside the
+ *      app's DROM page at 0x3C400000);
+ *   7. write/read test *through the cache*, which is the real path.
  *
- * ABI: o kernel inteiro e' call0, mas as funcoes da ROM sao windowed
- * (entry/retw, argumentos em a2..a7 do quadro do chamado = a10..a15 do
- * chamador, e a1 = a9 do chamador).  Por isso a chamada passa por
- * psram_romcall (ver l.s), que monta a janela e usa callx8.  Foi assim
- * que o init do cache em _startup funcionou (docs/port-plan.md §46/§49).
+ * ABI: the whole kernel is call0, but the ROM functions are windowed
+ * (entry/retw, arguments in a2..a7 of the callee's frame = a10..a15 of
+ * the caller, and a1 = a9 of the caller).  That is why the call goes
+ * through psram_romcall (see l.s), which builds the window and uses
+ * callx8.  That is how the cache init in _startup worked
+ * (docs/port-plan.md §46/§49).
  *
- * Clock: a PSRAM tem divisor proprio (SPI_MEM_SRAM_CLK_REG) para o
- * caminho do cache, mas os comandos de registrador vao pela SPI1 e usam
- * o divisor de *flash* do SPI1 (SPI_MEM_CLOCK_REG(1)) -- e' o que a IDF
- * faz em mspi_timing_psram_init().  O flash do cache (SPI0) continua a
- * 80 MHz: so' o divisor do SPI1 muda, e ele e' restaurado no fim.
+ * Clock: PSRAM has its own divider (SPI_MEM_SRAM_CLK_REG) for the cache
+ * path, but the register commands go through SPI1 and use SPI1's *flash*
+ * divider (SPI_MEM_CLOCK_REG(1)) -- it is what IDF does in
+ * mspi_timing_psram_init().  The cache flash (SPI0) stays at 80 MHz: only
+ * the SPI1 divider changes, and it is restored at the end.
  *
- * Se qualquer etapa falhar, psramok fica 0 e o kernel segue na DRAM
- * (main.c/conf.c/screen.c consultam psramok).
+ * If any step fails, psramok stays 0 and the kernel continues on DRAM
+ * (main.c/conf.c/screen.c check psramok).
  *
- * Diagnostico: antes de cada etapa o estado dos registradores-chave vai
- * pelo UART (pstr/phex, porque print() ainda nao existe aqui).  As linhas
- * "psram: ..." saem antes do console do Inferno e sao a evidencia que
- * importa no silicio -- ver docs/port-plan.md §51.
+ * Diagnostics: before each step the state of the key registers goes over
+ * the UART (pstr/phex, because print() does not exist here yet).  The
+ * "psram: ..." lines come out before the Inferno console and are the
+ * evidence that matters on silicon -- see docs/port-plan.md §51.
  */
 
 #include "u.h"
@@ -54,12 +54,12 @@
 enum {
 	SPI0BASE	= 0x60003000,	/* MSPI: cache (flash+psram) */
 	SPI1BASE	= 0x60002000,	/* MSPI: comandos (user) */
-	MMUBASE		= 0x600C5000,	/* tabela MMU do cache */
-	EXTMEMBASE	= 0x600C4000,	/* EXTMEM (ctrl dos caches) */
+	MMUBASE		= 0x600C5000,	/* cache MMU table */
+	EXTMEMBASE	= 0x600C4000,	/* EXTMEM (cache control) */
 	SYSCONBASE	= 0x60026000,
 	IOMUXBASE	= 0x60009000,
 
-	/* offset dos registradores SPI_MEM (SPI0 e SPI1 tem o mesmo mapa) */
+	/* offset of the SPI_MEM registers (SPI0 and SPI1 have the same map) */
 	R_CMD		= 0x00,
 	R_ADDR		= 0x04,
 	R_CTRL		= 0x08,
@@ -76,9 +76,9 @@ enum {
 	R_SRAMDRDCMD	= 0x48,
 	R_SRAMDWRCMD	= 0x4C,
 	R_SRAMCLK	= 0x50,
-	R_DINMODE	= 0xAC,		/* SPI_MEM_DIN_MODE: timing do flash */
+	R_DINMODE	= 0xAC,		/* SPI_MEM_DIN_MODE: flash timing */
 	R_DINNUM	= 0xB0,		/* SPI_MEM_DIN_NUM */
-	R_SMEMDINMODE	= 0xC0,		/* SPI_MEM_SPI_SMEM_DIN_MODE: da PSRAM */
+	R_SMEMDINMODE	= 0xC0,		/* SPI_MEM_SPI_SMEM_DIN_MODE: PSRAM's */
 	R_SMEMDINNUM	= 0xC4,		/* SPI_MEM_SPI_SMEM_DIN_NUM */
 	R_SMEMAC	= 0xDC,
 	R_DDR		= 0xE0,
@@ -92,24 +92,24 @@ enum {
 	/* EXTMEM */
 	R_DCACHECTRL1	= 0x04,		/* DCACHE_CTRL1: SHUT_COREx_BUS */
 
-	/* IO_MUX: registrador do pad n = base + 4 + 4*n (igual a ROM) */
+	/* IO_MUX: pad n register = base + 4 + 4*n (same as ROM) */
 	IOMUXREG	= 4,
 };
 
 /* bits (soc/esp32s3/register/soc/spi_mem_reg.h, syscon_reg.h) */
 enum {
-	/* SPI_MEM_CLOCK: divisor do clock do flash */
+	/* SPI_MEM_CLOCK: flash clock divider */
 	CLK_EQU_SYSCLK		= 1<<31,
 	CLKCNT_N_S		= 16,
 	CLKCNT_H_S		= 8,
 	CLKCNT_L_S		= 0,
-	/* SPI_MEM_SRAM_CLK: divisor do clock da PSRAM */
+	/* SPI_MEM_SRAM_CLK: PSRAM clock divider */
 	SCLK_EQU_SYSCLK		= 1<<31,
 	SCLKCNT_N_S		= 16,
 	SCLKCNT_H_S		= 8,
 	SCLKCNT_L_S		= 0,
 
-	/* SPI_MEM_SPI_SMEM_AC: CS hold/setup da PSRAM */
+	/* SPI_MEM_SPI_SMEM_AC: PSRAM CS hold/setup */
 	SMEM_CS_HOLD		= 1<<1,
 	SMEM_CS_SETUP		= 1<<0,
 	SMEM_CS_HOLD_TIME_S	= 7,
@@ -119,7 +119,7 @@ enum {
 	SMEM_CS_HOLD_TIME_V	= 0x1f,
 	SMEM_CS_SETUP_TIME_V	= 0x1f,
 
-	/* SPI_MEM_DATE: drive do pino de clock */
+	/* SPI_MEM_DATE: clock pin drive */
 	SPICLK_PAD_DRV_CTL_EN	= 1<<4,
 
 	/* SPI_MEM_SPI_SMEM_DDR (SPI1): dummy variavel */
@@ -128,7 +128,7 @@ enum {
 	SMEM_DDR_WDAT_SWP	= 1<<3,
 	SMEM_DDR_RDAT_SWP	= 1<<2,
 
-	/* SPI_MEM_CACHE_SCTRL (SPI0, caminho do cache para a PSRAM) */
+	/* SPI_MEM_CACHE_SCTRL (SPI0, cache path to PSRAM) */
 	CACHE_SRAM_USR_WCMD	= 1<<20,
 	CACHE_SRAM_USR_WR_CMD_BITLEN_S = 28,
 	CACHE_SRAM_USR_WR_CMD_BITLEN_V = 0xf,
@@ -157,7 +157,7 @@ enum {
 	SRAM_SDOUT_OCT		= 1<<19,
 	SRAM_SDIN_OCT		= 1<<18,
 
-	/* SPI_MEM_DDR (SPI1): dummy variavel do flash */
+	/* SPI_MEM_DDR (SPI1): flash variable dummy */
 	FMEM_VAR_DUMMY		= 1<<1,
 
 	/* EXTMEM_DCACHE_CTRL1 */
@@ -169,7 +169,7 @@ enum {
 	MMU_INVALID		= 1<<14,
 	MMU_VADDRMASK		= 0x1ffffff,
 
-	/* comando OPI da PSRAM (esp_psram_impl_octal.c) */
+	/* PSRAM OPI command (esp_psram_impl_octal.c) */
 	OPI_SYNC_READ		= 0x0000,
 	OPI_SYNC_WRITE		= 0x8080,
 	OPI_REG_READ		= 0x4040,
@@ -196,14 +196,14 @@ enum {
 	MR8_BURST_1024		= 3<<0,
 
 	/* frequencias */
-	PSRAM_MHZ		= 40,	/* clock do cache (IDF: sem tuning ate' 40) */
-	PSRAM_INIT_MHZ		= 20,	/* fase de comandos (mspi low speed early) */
+	PSRAM_MHZ		= 40,	/* cache clock (IDF: no tuning up to 40) */
+	PSRAM_INIT_MHZ		= 20,	/* command phase (mspi low speed early) */
 	CORECLK_80		= 0,
 	CORECLK_120		= 1,
 	CORECLK_160		= 2,
 	CORECLK_240		= 3,
 
-	/* enderecos das funcoes da ROM (esp32s3.rom.ld) */
+	/* ROM function addresses (esp32s3.rom.ld) */
 	ROM_OPIFLASH_PIN_CONFIG	= 0x40000894,
 	ROM_OPIFLASH_EXEC_CMD	= 0x400008b8,
 	ROM_SPI_SET_DTR_SWAP	= 0x4000093c,
@@ -212,7 +212,7 @@ enum {
 	ROM_CACHE_INVALDC	= 0x4004e514,	/* Cache_Invalidate_DCache_Items */
 };
 
-/* estado publico (main.c imprime e consulta) */
+/* public state (main.c prints and checks it) */
 int	psramok;
 ulong	psramsize;
 char	*psramstatus = "nao inicializada";
@@ -225,8 +225,8 @@ int	psramnbad;
 extern ulong psram_romcall(void *fn, ulong *args, ulong *save);
 
 /*
- * Buffer de argumentos das chamadas a ROM.  A PSRAM e' inicializada uma
- * vez, antes de existir processo, entao nao ha reentrancia.
+ * Argument buffer for the ROM calls.  PSRAM is initialised once, before
+ * any process exists, so there is no reentrancy.
  */
 static ulong	romargs[13];
 static ulong	romsave[4];
@@ -266,7 +266,7 @@ setfield(int spi, int off, int shift, ulong mask, ulong v)
 	put(spi, off, r);
 }
 
-/* ---- console cru: o print() ainda nao existe quando isto roda ---- */
+/* ---- raw console: print() does not exist yet when this runs ---- */
 static void
 pstr(char *s)
 {
@@ -313,7 +313,7 @@ pdump(char *tag, Rv *r, int n)
 	pstr("\n");
 }
 
-/* estado do MSPI que o bootloader deixou / que fomos programando */
+/* state of the MSPI the bootloader left / that we programmed */
 static void
 dumpspi0(char *tag)
 {
@@ -380,10 +380,10 @@ dumpsiomux(char *tag)
 }
 
 /*
- * Chama uma funcao da ROM (windowed ABI) com ate' 13 argumentos.
- * psram_romcall monta o quadro: 6 args em a10..a15 e os demais em
- * [a1+0..24] (a "pilha de saida" do chamador) -- ver l.s.  Devolve o a2
- * do chamado (o nosso a10 depois do retw).
+ * Call a ROM function (windowed ABI) with up to 13 arguments.
+ * psram_romcall builds the frame: 6 args in a10..a15 and the rest in
+ * [a1+0..24] (the caller's "output stack") -- see l.s.  Returns the
+ * callee's a2 (our a10 after retw).
  */
 static ulong
 romcall(ulong fn)
@@ -410,12 +410,12 @@ opiflashcmd(ulong cmd, int cmdlen, ulong addr, int addrlen, int dummy,
 	romargs[8] = mosilen;
 	romargs[9] = (ulong)miso;
 	romargs[10] = misolen;
-	romargs[11] = 1<<1;		/* cs_mask: CS1 (a PSRAM) */
+	romargs[11] = 1<<1;		/* cs_mask: CS1 (the PSRAM) */
 	romargs[12] = 0;
 	romcall(ROM_OPIFLASH_EXEC_CMD);
 }
 
-/* Le `nbits` bits (via SPI1) do registrador `addr` da PSRAM. */
+/* Read `nbits` bits (via SPI1) from PSRAM register `addr`. */
 static void
 psramregread(ulong addr, int nbits, uchar *buf)
 {
@@ -431,7 +431,7 @@ psramregwrite(ulong addr, int nbits, uchar *buf)
 		0, buf, nbits, nil, 0);
 }
 
-/* clock do MSPI (compartilhado por flash e PSRAM) em MHz */
+/* MSPI clock (shared by flash and PSRAM) in MHz */
 static int
 coreclkmhz(void)
 {
@@ -443,7 +443,7 @@ coreclkmhz(void)
 	}
 }
 
-/* MHz de um clock com divisor no formato CLKCNT/SCLKCNT */
+/* MHz of a clock with a divider in CLKCNT/SCLKCNT format */
 static int
 divmhz(int core, ulong r, ulong equ)
 {
@@ -457,7 +457,7 @@ divmhz(int core, ulong r, ulong equ)
 	return core / n;
 }
 
-/* Programa um divisor (CLOCK ou SRAM_CLK) a partir de MHz. */
+/* Program a divider (CLOCK or SRAM_CLK) from MHz. */
 static void
 setdivclk(int spi, int off, ulong equ, int mhz)
 {
@@ -479,7 +479,7 @@ setdivclk(int spi, int off, ulong equ, int mhz)
 	put(spi, off, v);
 }
 
-/* clock da PSRAM no caminho do cache (SPI0, registrador proprio) */
+/* PSRAM clock on the cache path (SPI0, its own register) */
 static void
 setpsramclk(int mhz)
 {
@@ -487,9 +487,9 @@ setpsramclk(int mhz)
 }
 
 /*
- * Clock do flash do SPI1 (o que os comandos de registrador da PSRAM
- * usam -- ver mspi_timing_psram_init na IDF).  O SPI0/flash do cache
- * tem registrador proprio e nao e' tocado.
+ * SPI1 flash clock (what the PSRAM register commands use -- see
+ * mspi_timing_psram_init in IDF).  The cache/flash SPI0 has its own
+ * register and is not touched.
  */
 static void
 setspi1clk(int mhz)
@@ -498,10 +498,10 @@ setspi1clk(int mhz)
 }
 
 /*
- * (1) pinos do barramento OPI.  O bootloader nao conhece a PSRAM, entao
- * CS1 e D4-D7 nao foram configurados.  esp_rom_opiflash_pin_config()
- * programa os 11 pinos do barramento OPI (CLK, CS0, D0-D3, HD, WP, D4-D7,
- * DQS) a partir do efuse -- e' o que a IDF faz em esp_mspi_pin_init().
+ * (1) OPI bus pins.  The bootloader does not know about PSRAM, so CS1
+ * and D4-D7 were not configured.  esp_rom_opiflash_pin_config() programs
+ * the 11 OPI bus pins (CLK, CS0, D0-D3, HD, WP, D4-D7, DQS) from efuse --
+ * it is what IDF does in esp_mspi_pin_init().
  */
 static void
 initpins(void)
@@ -511,8 +511,8 @@ initpins(void)
 	romargs[0] = 0;
 	romcall(ROM_OPIFLASH_PIN_CONFIG);
 
-	/* CS1 (GPIO26): funcao SPICS1 + drive 3 (a ROM nao mexe no CS1;
-	 * s_init_psram_pins da IDF faz exatamente isto) */
+	/* CS1 (GPIO26): SPICS1 function + drive 3 (the ROM does not touch
+	 * CS1; IDF's s_init_psram_pins does exactly this) */
 	{
 		volatile ulong *r = (volatile ulong*)(IOMUXBASE + IOMUXREG +
 					4*PSRAM_CS1_IO);
@@ -525,8 +525,8 @@ initpins(void)
 		*r = v;
 	}
 
-	/* D4..D7 = GPIO33..36 -> funcao SPIIO4..7 (a tabela default da ROM
-	 * tambem usa 4; reescrever e' inofensivo e cobre o caso efuse) */
+	/* D4..D7 = GPIO33..36 -> SPIIO4..7 function (the ROM's default table
+	 * also uses 4; rewriting is harmless and covers the efuse case) */
 	for(pin = 33; pin <= 36; pin++){
 		volatile ulong *r = (volatile ulong*)(IOMUXBASE + IOMUXREG +
 						4*pin);
@@ -537,12 +537,12 @@ initpins(void)
 		*r = v;
 	}
 
-	/* drive do pino de clock vindo do MSPI (nao do IO_MUX) */
+	/* clock pin drive coming from the MSPI (not from IO_MUX) */
 	setb(0, R_DATE, SPICLK_PAD_DRV_CTL_EN);
 	setfield(0, R_DATE, 0, 3, 3);		/* SPI_SMEM_SPICLK_FUN_DRV */
 }
 
-/* (2) CS1: hold/setup do CS, ECC desligado. */
+/* (2) CS1: CS hold/setup, ECC off. */
 static void
 initcs(void)
 {
@@ -558,7 +558,7 @@ initcs(void)
 	    (2UL << SMEM_CS_HOLD_DELAY_S);
 	put(0, R_SMEMAC, r);
 
-	/* ECC da PSRAM desligado (bit 8 de SYSCON_SRAM_ACE0_ATTR) */
+	/* PSRAM ECC off (bit 8 of SYSCON_SRAM_ACE0_ATTR) */
 	*(volatile ulong*)(SYSCONBASE + R_ACE0ATTR) &= ~(1UL<<8);
 }
 
@@ -572,15 +572,15 @@ vendorok(int mr1)
 }
 
 /*
- * (3) fase lenta + primeiro contato: le' MR0/MR1 e MR2/MR3 no clock `mhz`
- * do SPI1 (e no divisor da PSRAM, caso o hardware use o SRAM_CLK no CS1).
- * Duas leituras de MR0 seguidas: se diferirem, o barramento esta'
- * instavel e nao e' so' questao de latencia.
+ * (3) slow phase + first contact: read MR0/MR1 and MR2/MR3 at the SPI1
+ * clock `mhz` (and at the PSRAM divider, in case the hardware uses
+ * SRAM_CLK on CS1).  Two MR0 reads in a row: if they differ, the bus is
+ * unstable and it is not just a latency issue.
  *
- * Criterio de "o chip respondeu": vendor id 0x0d (AP) ou 0x1a (UnilC),
- * como na IDF; se o vendor for outro mas MR1 e MR2 tiverem cara de
- * registrador (nem 0x00 nem 0xff, densidade != 0), seguimos assim mesmo
- * -- a IDF so' avisa nesse caso, e o teste do cache e' quem decide.
+ * Criterion for "the chip answered": vendor id 0x0d (AP) or 0x1a (UnilC),
+ * as in IDF; if the vendor is different but MR1 and MR2 look like
+ * registers (neither 0x00 nor 0xff, density != 0), we go ahead anyway --
+ * IDF only warns in that case, and the cache test is the judge.
  */
 static int
 psramprobe(int mhz, char *tag)
@@ -624,24 +624,24 @@ psramprobe(int mhz, char *tag)
 	return ok;
 }
 
-/* (4) registradores de modo: MR0 (latencia fixa/10 ciclos/drive 0) e MR8. */
+/* (4) mode registers: MR0 (fixed latency/10 cycles/drive 0) and MR8. */
 static int
 initmodereg(void)
 {
 	uchar mr[2], mr8;
 	int mr0read;
 
-	/* MR0: mesma mascara da IDF (lt=1, read_latency=2, drive=0) */
+	/* MR0: same mask as IDF (lt=1, read_latency=2, drive=0) */
 	psramregread(0, 16, mr);
 	mr[0] = (mr[0] & ~(0x03 | (0x07<<2) | (1<<5))) |
 		MR0_DRIVE_STR | MR0_READ_LATENCY_2 | MR0_LT_FIXED;
 	psramregwrite(0, 16, mr);
 
-	/* MR8: burst de 1024 B.  A IDF (sem ECC) nao escreve este registrador;
-	 * escrevemos apenas quando o valor lido nao e' sao -- o chip NAO perde
-	 * os mode registers num reset do SoC, entao uma PSRAM que ficou
-	 * energizada com MR8 estragado por um build anterior (o nosso gravava
-	 * MR8 a partir de leitura invalida) continuaria errada. */
+	/* MR8: 1024 B burst.  IDF (without ECC) does not write this register;
+	 * we write it only when the value read is not sane -- the chip does
+	 * NOT lose the mode registers on a SoC reset, so a PSRAM that stayed
+	 * powered with MR8 damaged by an earlier build (ours wrote MR8 from
+	 * an invalid read) would remain wrong. */
 	psramregread(8, 8, &mr8);
 	if((mr8 & ~0x0f) != 0 || (mr8 & 0x03) == 0){
 		mr8 = MR8_BURST_1024 | (1<<2);	/* bl=3, bt=1 (1K hybrid wrap) */
@@ -650,7 +650,7 @@ initmodereg(void)
 	}
 	psrammr8 = mr8;
 
-	/* le' de volta para conferir/registrar */
+	/* read back to check/record */
 	psramregread(0, 16, mr);
 	psrammr0 = mr[0];
 	psrammr1 = mr[1];
@@ -665,7 +665,7 @@ initmodereg(void)
 	pstr(mr0read == (MR0_DRIVE_STR | MR0_READ_LATENCY_2 | MR0_LT_FIXED) ?
 		" ok\n" : " (escrita nao pegou)\n");
 
-	/* vendor id 0xd (AP) ou 0x1a (UnilC) = chip respondeu */
+	/* vendor id 0xd (AP) or 0x1a (UnilC) = chip answered */
 	if(!vendorok(psrammr1))
 		return -1;
 	if((psrammr2 & 0x07) == 0)
@@ -674,10 +674,10 @@ initmodereg(void)
 }
 
 /*
- * (5) caminho de dados: escrita/leitura sincrona de 32 bits no inicio da
- * PSRAM (s_check_psram_connected da IDF).  Informativo: o teste do cache
- * e' o juiz, mas no silicio esta linha diz se o chip responde antes de
- * mapear o cache (e o QEMU da Espressif tambem modela este caminho).
+ * (5) data path: synchronous 32-bit write/read at the start of PSRAM
+ * (IDF's s_check_psram_connected).  Informative: the cache test is the
+ * judge, but on silicon this line says whether the chip answers before
+ * mapping the cache (and Espressif's QEMU models this path too).
  */
 static void
 synccheck(void)
@@ -699,9 +699,9 @@ synccheck(void)
 }
 
 /*
- * (6) fases do cache (SPI0) para acessar a PSRAM.  Equivale a
- * s_config_psram_spi_phases() da IDF: comando/endereco/dummy de leitura
- * e escrita em modo octal DDR.
+ * (6) cache phases (SPI0) to access PSRAM.  Equivalent to IDF's
+ * s_config_psram_spi_phases(): command/address/dummy for read and write
+ * in octal DDR mode.
  */
 static void
 initcachephases(void)
@@ -722,12 +722,12 @@ initcachephases(void)
 	setfield(0, R_SRAMDRDCMD, CACHE_SRAM_USR_RD_CMD_VALUE_S,
 		CACHE_SRAM_USR_RD_CMD_VALUE_V, OPI_SYNC_READ);
 
-	/* endereco de 32 bits */
+	/* 32-bit address */
 	setfield(0, R_CACHESCTRL, SRAM_ADDR_BITLEN_S, SRAM_ADDR_BITLEN_V,
 		OCT_ADDR_BITLEN - 1);
 	setb(0, R_CACHESCTRL, CACHE_USR_SCMD_4BYTE);
 
-	/* dummy de leitura/escrita + dummy variavel */
+	/* read/write dummy + variable dummy */
 	setb(0, R_CACHESCTRL, USR_RD_SRAM_DUMMY | USR_WR_SRAM_DUMMY);
 	setfield(0, R_CACHESCTRL, SRAM_RDUMMY_CYCLELEN_S,
 		SRAM_RDUMMY_CYCLELEN_V, OCT_RD_DUMMY - 1);
@@ -735,11 +735,11 @@ initcachephases(void)
 	setfield(0, R_CACHESCTRL, SRAM_WDUMMY_CYCLELEN_S,
 		SRAM_WDUMMY_CYCLELEN_V, OCT_WR_DUMMY - 1);
 
-	/* DDR sem troca de bytes */
+	/* DDR without byte swap */
 	clrb(0, R_SMEMDDR, SMEM_DDR_WDAT_SWP | SMEM_DDR_RDAT_SWP);
 	setb(0, R_SMEMDDR, SMEM_DDR_EN);
 
-	/* todas as fases em octal */
+	/* all phases in octal */
 	r = get(0, R_SRAMCMD);
 	r |= SRAM_SDUMMY_OUT | SRAM_SCMD_OCT | SRAM_SADDR_OCT |
 	     SRAM_SDOUT_OCT | SRAM_SDIN_OCT;
@@ -747,7 +747,7 @@ initcachephases(void)
 	setb(0, R_CACHESCTRL, SRAM_OCT);
 }
 
-/* (7) mapeia a janela toda (128 paginas de 64 KB) na MMU do cache. */
+/* (7) map the whole window (128 64-KB pages) in the cache MMU. */
 static void
 mmumap(void)
 {
@@ -777,10 +777,10 @@ mmuunmap(void)
 }
 
 /*
- * Invalida o D-cache numa faixa (linhas de 32 B).  A ROM conta ITENS de
- * 32 bytes, nao bytes.  Usado (a) entre duas tentativas do teste da
- * PSRAM e (b) pela janela do root FS (flash.c), para nao deixar linha
- * valida de outro mapeamento no vaddr recem-mapeado.
+ * Invalidate the D-cache over a range (32 B lines).  The ROM counts
+ * 32-byte ITEMS, not bytes.  Used (a) between two PSRAM test attempts and
+ * (b) by the root FS window (flash.c), so that no valid line from another
+ * mapping remains at the newly mapped vaddr.
  */
 void
 cacheinvalidate(ulong addr, ulong nbytes)
@@ -798,9 +798,9 @@ cacheinval(void)
 }
 
 /*
- * (8) teste real: escreve e le' de volta cada pagina pelo cache.  Usa
- * 4 KB por pagina (mais que os 32 KB do D-cache no total, entao boa parte
- * das leituras vem mesmo da PSRAM).
+ * (8) real test: write and read back each page through the cache.  Uses
+ * 4 KB per page (more than the 32 KB D-cache in total, so most reads
+ * really come from PSRAM).
  */
 static int
 psramtest(void)
@@ -838,11 +838,11 @@ psramtest(void)
 }
 
 /*
- * Ordem do init (a IDF faz o mesmo em esp_psram_impl_enable):
+ * Init order (IDF does the same in esp_psram_impl_enable):
  *
- *   a pinos   b CS/ECC   c dummy variavel + dtr swap
- *   d fase lenta (20 MHz) e MR0/MR8   f caminho de dados
- *   g fases do cache     h MMU + teste
+ *   a pins   b CS/ECC   c variable dummy + dtr swap
+ *   d slow phase (20 MHz) e MR0/MR8   f data path
+ *   g cache phases     h MMU + test
  */
 int
 psraminit(void)
@@ -866,7 +866,7 @@ psraminit(void)
 	s0sclk = get(0, R_SRAMCLK);
 	s1clk = get(1, R_CLOCK);
 
-	/* 0. o que o bootloader deixou (diagnostico) */
+	/* 0. what the bootloader left (diagnostics) */
 	pstr("\n");
 	dumpspi0("boot0");
 	dumpspi1("boot1");
@@ -888,7 +888,7 @@ psraminit(void)
 	uartputc('b');
 	initcs();
 
-	/* 3. dummy variavel + dtr swap (mesma ordem da IDF) */
+	/* 3. variable dummy + dtr swap (same order as IDF) */
 	uartputc('c');
 	setb(0, R_SMEMDDR, SMEM_VAR_DUMMY);
 	setb(1, R_DDR, FMEM_VAR_DUMMY);
@@ -897,9 +897,9 @@ psraminit(void)
 	romargs[2] = 0;
 	romcall(ROM_SPI_SET_DTR_SWAP);
 
-	/* 4. primeiro contato na fase lenta: e' aqui que o silicio falhava
-	 * a 80 MHz (leitura dos MRs fora da janela valida).  Tentamos 20
-	 * (o valor da IDF), depois 10/5 (caso o atraso seja grande) e 40. */
+	/* 4. first contact in the slow phase: this is where silicon failed
+	 * at 80 MHz (MR reads outside the valid window).  We try 20 (the
+	 * IDF value), then 10/5 (in case the delay is large) and 40. */
 	uartputc('d');
 	ok = 0;
 	clk = 0;
@@ -923,7 +923,7 @@ psraminit(void)
 		return -1;
 	}
 
-	/* 5. registradores de modo no clock que respondeu */
+	/* 5. mode registers at the clock that answered */
 	uartputc('e');
 	if(initmodereg() != 0){
 		psramdetail = "MR0/MR8 nao aceitos";
@@ -932,29 +932,30 @@ psraminit(void)
 		return -1;
 	}
 
-	/* 6. caminho de dados (informativo; o teste do cache e' o juiz) */
+	/* 6. data path (informative; the cache test is the judge) */
 	uartputc('f');
 	synccheck();
 
-	/* 7. comandos prontos: o divisor do flash do SPI1 volta ao que o
-	 * bootloader deixou (nao usamos mais a SPI1 para a PSRAM). */
+	/* 7. commands done: the SPI1 flash divider goes back to what the
+	 * bootloader left (we no longer use SPI1 for PSRAM). */
 	put(1, R_CLOCK, s1clk);
 	psramclkinit = clk;
 	dumpspi0("cfg0");
 	dumpspi1("cfg1");
 
-	/* 8. fases do cache */
+	/* 8. cache phases */
 	uartputc('g');
 	initcachephases();
 	*(volatile ulong*)(EXTMEMBASE + R_DCACHECTRL1) &=
 		~(DCACHE_SHUT_CORE0_BUS | DCACHE_SHUT_CORE1_BUS);
 
-	/* 9. MMU + teste pelo cache.  Tenta 40 MHz (o valor da IDF) e, se
-	 * o teste falhar, repete no clock em que os comandos funcionaram
-	 * -- invalidando o D-cache antes, senao as linhas sujas da primeira
-	 * tentativa fariam o segundo teste passar sem tocar na PSRAM. */
+	/* 9. MMU + test through the cache.  Try 40 MHz (the IDF value) and,
+	 * if the test fails, repeat at the clock where the commands worked
+	 * -- invalidating the D-cache first, otherwise the dirty lines from
+	 * the first attempt would make the second test pass without touching
+	 * PSRAM. */
 	uartputc('h');
-	cacheinval();		/* teste de fumaca da chamada ROM + cache limpo */
+	cacheinval();		/* ROM call smoke test + clean cache */
 	cacheclk = PSRAM_MHZ;
 	for(;;){
 		setpsramclk(cacheclk);
