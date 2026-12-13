@@ -249,3 +249,47 @@ MESATEST=8  ficha 06: abre, toca a linha 0 (som liga/desliga)
   residual (o `ref1` desta imagem no QEMU saiu ~2,4 s).
 - Código morto do `diff` no `mesa.b` (~2 KB no `.dis`).
 - Console adiado (`klogconsole(0)`) — ligar quando o boot estabilizar.
+
+---
+
+# Consolidação 2026-12-13 — as quatro frentes no repo público
+
+O repositório público estava **incompleto**: o README já descrevia trabalho
+que só existia em cópias isoladas.  Esta sessão trouxe três das quatro
+frentes; a quarta (rede emulada) ficou de fora de propósito.
+
+## O que entrou
+
+| frente | origem | commit | validação |
+|---|---|---|---|
+| `/data` configurável (attrdb em `/data/lib/ndb/local`, `config chave=valor` no ctl) e `DATARO=1` | `~/repos/esp32-data` | `fs: import the /data attrdb config layer and DATARO` | QEMU: defaults 6 nós/363 B; `config som=ligado` lê de volta `ligado`; 2º boot `replay: 7 registros ... append em 0x0+1176` |
+| benchmark do Dis (`appl/bench/bench.b`, `scripts/bench.sh`), instrumentação `DISPROF`/`DISPAIR` (desligada por default) e `docs/{dis-performance,gc-options,infernode-notes}.md` | `~/repos/esp32-vm` | `dis: add the Dis benchmark and DISPROF instrumentation` | QEMU: 12 testes, 5,8-6,1 M instr/s, top-16 e modos de endereçamento |
+| WiFi Fase B/C: PHY/clock, `ppTask`, kproc dos `ets_timer`, bloqueio de semáforos/filas/event groups, autoteste de janela, scan | `~/repos/esp32-wifi` | `wifi: import Phase B/C from esp32-wifi (ppTask, blocking, scan)` | QEMU (`WIFI=3 WIFIPHY=0`): `blocktest ok (wb 0->8->4, tick 4->4)`, ppTask em `_queue_recv`, 27 slots, timer rodando |
+
+O `docs/port-plan.md` ganhou §86-§89 com os rounds importados (Fase B,
+Fase C, o traço do `start` e o `kprocpri`); as referências `§NN` no código
+foram renumeradas para apontar para lá.  O `docs/README.md` e o
+`README.md` foram atualizados (WiFi, flags e novos documentos).
+
+## O que ficou de fora
+
+**Rede emulada no QEMU (9P sobre `open_eth`, `QEMUNET=1`)** — `~/repos/esp32-net`,
+round 78.  É uma frente grande e de QEMU-only: driver `openeth.c`, `#l`/`#I`/`#M`,
+a pilha `os/ip` inteira compilada no kernel, `devmnt`/`dial`/`netaux`/`nocache`,
+`appl/net/netmount.b`, servidor 9P no host e `docs/net-qemu.md`.  A cópia é
+anterior aos rounds 79-85 e mexe em `main.c`, `conf.c`, `fns.h`, `stubs.c`,
+`devcons.c` e `Makefile` — justamente os arquivos mais alterados depois.  O
+merge exigiria reaplicar cada hunk `#ifdef QEMUNET` sobre o master atual e
+revalidar o build de hardware; ficou para uma sessão própria, com o roteiro
+do `MERGE.md` da cópia (que continua sendo a referência).
+
+## Estado dos artefatos ao fim
+
+- imagem de uso (`INITMOD=/dis/mesa.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1`):
+  `kernel.bin` 765.344 B, `rootfs.img` 603.152 B (175 qids), `ckimage.py` OK;
+- screenshot do toque na ficha 01: `docs/img/qemu-toque-ficha01.png`,
+  sha256 `5b1a4a2c5ba209ba9df084acd14ef2614c025b05d9b3323c47a5301c93ceaf38`
+  (reproduzido **idêntico** no QEMU nesta árvore);
+- `make image` sem `WIFI`: 502.144 B, sobe o shell no QEMU;
+- `WIFI=3 WIFIPHY=0`: 800.368 B, Fase C validada; `WIFI=1` continua sem
+  puxar o `libphy` e sem `esp_wifi_init_internal` (pull mínimo).

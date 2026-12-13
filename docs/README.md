@@ -16,11 +16,14 @@ are translated; see the "Language" column below.
 
 | Document | Covers | Language |
 |---|---|---|
-| [`port-plan.md`](port-plan.md) | The main engineering log: the original port plan, then every bring-up round (§10–§85) — kernel, ABI, PSRAM, e-ink, touch, WiFi shim, Mesa integration, filesystems, measurements and dead ends. The `§NN` references used across the source and other docs point here. | English summary; body pt-BR |
+| [`port-plan.md`](port-plan.md) | The main engineering log: the original port plan, then every bring-up round (§10–§89) — kernel, ABI, PSRAM, e-ink, touch, WiFi shim, Mesa integration, filesystems, measurements and dead ends. The `§NN` references used across the source and other docs point here. | English summary; body pt-BR |
 | [`qemu-display.md`](qemu-display.md) | The QEMU SSD1677 panel and GT911 touch emulation: how to build and run it, what the device models do, measured results, and their limits. Same `kernel.bin` as the hardware. | English summary; body pt-BR |
 | [`design-language.md`](design-language.md) | Mesa's visual language: the card model, four tones and the pixel-level "paper rule", grid, typography, components, navigation, identity, and the firmware contract. Supersedes `ux-design.md` where they differ. | English summary; body pt-BR |
 | [`ux-design.md`](ux-design.md) | The interaction and UX specification: e-ink latency budget, state model, layout, touch targets, three physical buttons, `wm` chrome, toolbar and anchor applications. Historical — written before Mesa. | English summary; body pt-BR |
 | [`wifi-recon.md`](wifi-recon.md) | Feasibility study of running the Espressif WiFi/BLE blobs inside the kernel: inventories, the 120-slot OS vtable, memory and interrupt cost, alternatives, and the walking skeleton. | English summary; body pt-BR |
+| [`dis-performance.md`](dis-performance.md) | Dis interpreter cost model and QEMU measurements: the `vmachine()`/`xec()` loop, decode table, GC gate, allocation and syscall costs, the `bench.dis` micro-benchmark and the `DISPROF` instrumentation; what to optimize and what not to. | English summary; body pt-BR |
+| [`gc-options.md`](gc-options.md) | How the Dis collector works today (refcount plus an incremental cycle collector) and the five options for this port, with measured costs and a recommended order. | English summary; body pt-BR |
+| [`infernode-notes.md`](infernode-notes.md) | Survey of the InferNode fork (JIT, GC fixes, allocator, diagnostics, boundary costs) and which lessons transfer to the ESP32-S3 port. | English summary; body pt-BR |
 | [`roadmap.md`](roadmap.md) | Phases from the first boot to networking, memory and display; open items and the project's working principles. | English |
 | [`limbo-host.md`](limbo-host.md) | Building the Limbo compiler on the host (macOS arm64), generating headers, and cross-compiling `libinterp` for the ESP32-S3. | English |
 | [`UPSTREAM.md`](UPSTREAM.md) | The exact Inferno 4e base commit this tree is derived from. | n/a |
@@ -43,7 +46,8 @@ are translated; see the "Language" column below.
   `limbo-host.md` if you need to rebuild Limbo.
 - **Understanding the UI:** `design-language.md` → `ux-design.md` for the
   interaction rationale → `port-plan.md` §56/§61/§83 for the measurements.
-- **Understanding the kernel:** `port-plan.md` §10–§85 in order; the section
+- **Understanding Dis performance / GC:** `dis-performance.md` → `gc-options.md` → `infernode-notes.md` for the outside comparison; the `DISPROF` knobs are in the Makefile and `scripts/bench.sh` runs the benchmark.
+- **Understanding the kernel:** `port-plan.md` §10–§89 in order; the section
   numbers are cited directly from the source comments.
 - **Working on the emulator:** `qemu-display.md` → `qemu/README.md` → the
   patches under `qemu/patches/`.

@@ -60,7 +60,7 @@ It is not finished — the list below is deliberately blunt.
 
 | Area | State |
 |---|---|
-| WiFi | the RTOS shim (120-slot OS vtable, blob link, PHY calibration, `ppTask`, blocking slots) is in progress; the radio does not associate — it stalls at the MAC handshake. No scan, no connect. |
+| WiFi | the RTOS shim is complete enough to run the blob: 120-slot OS vtable, minimum blob link, PHY/clock path, a real `ppTask`/ets-timer kproc and genuinely blocking slots (`WIFI=3`). The radio still does not associate: on silicon `start` reaches the PHY and stops after `_event_post`/`chm_init`, so there is no scan and no connect. |
 | BLE | not started (same blob family, no controller integration yet) |
 | SD card | not driven (the e-ink panel shares the SPI bus with the SD slot) |
 | Rotation / scale | fixed 800×480; DPI scale and runtime rotation are not implemented |
@@ -139,7 +139,9 @@ make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1
 |---|---|
 | `INITMOD=/dis/mesa.dis` | first Dis module to run (default `/dis/sh.dis`) |
 | `EPDPARTIAL=1` | enable partial mono refreshes (one refresh per tap) |
-| `WIFI=1` / `WIFI=2` | link the WiFi shim and run its boot test / also call `esp_wifi_init_internal` |
+| `WIFI=1` / `WIFI=2` / `WIFI=3` | link the WiFi shim and run its boot test / also call `esp_wifi_init_internal` / also run the Phase C `ppTask`, blocking self-test and scan (with `WIFIPHY=1` on silicon) |
+| `WIFIPHY=0/1/2` | no PHY (QEMU) / real `register_chipv7_phy` (silicon) / fake `g_phyFuns` (QEMU) |
+| `DISPROF=1` | Dis interpreter profiling: instruction rate and opcode mix (`DISPAIR` adds pairs) |
 | `BEAT=1` | kernel heartbeat and stall warnings on the console |
 | `LATEINIT=1` | initialise touch and sensors after the first frame, off the pixel-critical path |
 | `CPUMHZ=160` | CPU clock override (the default profile is already 160 MHz) |
@@ -206,6 +208,9 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 | [`docs/design-language.md`](docs/design-language.md) | Mesa's visual language: four tones, cards, typography, navigation |
 | [`docs/ux-design.md`](docs/ux-design.md) | UX decisions, e-ink latency budget, layout, interaction model |
 | [`docs/wifi-recon.md`](docs/wifi-recon.md) | feasibility study of running the Espressif WiFi/BLE blobs inside the kernel |
+| [`docs/dis-performance.md`](docs/dis-performance.md) | Dis interpreter cost model, `bench.dis` and the `DISPROF` measurements |
+| [`docs/gc-options.md`](docs/gc-options.md) | how the Dis collector works here and which GC options are worth it |
+| [`docs/infernode-notes.md`](docs/infernode-notes.md) | what the InferNode fork did (JIT, GC, allocator) and what transfers |
 | [`docs/roadmap.md`](docs/roadmap.md) | phases, open items and the principles behind them |
 | [`docs/limbo-host.md`](docs/limbo-host.md) | building Limbo on the host and compiling Dis for the target |
 | [`docs/UPSTREAM.md`](docs/UPSTREAM.md) | the exact Inferno 4e base commit |

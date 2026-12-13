@@ -6,7 +6,7 @@
 >
 > **What it is.** The design plan and running engineering log of porting Inferno
 > 4e to the ESP32-S3 / Seeed reTerminal Sticky. It starts with the port plan
-> (§1–§9) and then records each bring-up round (§10–§85): what was tried, what
+> (§1–§9) and then records each bring-up round (§10–§89): what was tried, what
 > the hardware measured, which hypotheses failed, and the fix that stayed. The
 > "Status" line immediately below was written at the very beginning of the port
 > and is kept for history — it no longer describes the project.
