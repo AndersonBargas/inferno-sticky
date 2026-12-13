@@ -239,7 +239,9 @@ solta o pad, `i2cpinconf(0,0)` liga a saída).
 
 A emulação é **no nível do GPIO**: o device observa as transições que o guest
 impõe a SCL/SDA, reconstrói START/STOP, endereço, registrador e dados, e
-responde como escravo em `0x5D`. **Nenhuma linha do firmware mudou.**
+responde como escravo em `0x5D`. **Nenhuma linha do firmware mudou** — o
+comentário do `touch.c` que ainda diz "o QEMU nao emula o GT911" ficou
+desatualizado e foi deixado como está, porque a regra é não tocar no kernel.
 
 ```
 i2c.c (bit-bang)                            gt911.c (escravo)
@@ -327,6 +329,9 @@ cair entre a leitura e o clear, a Mesa ficava presa no down e o watchdog do
   `run-qemu-display.sh` no modo `CLICK=x,y` (coordenadas da Mesa 400x240;
   o device converte para o painel).
 
+Para depurar o barramento, `-global driver=gt911,property=debug,value=true`
+imprime cada START/STOP/registrador e cada report no stderr.
+
 O tap do roteiro é curto (0,3 s) de propósito: a Mesa trata pressão
 >= 700 ms (`TapMs`) como long-press, que não abre ficha. Não é limite do
 device.
@@ -351,7 +356,10 @@ epd: r#3 ... nchg=17427 [0 0 400 240] ... wave=310519us total=459905us
 - o `epd` fez um parcial de 17427 pixels: é a ficha na imagem de prova;
 - `dedo=350 ms` é a duração do tap como a Mesa a viu (0,3 s + folga do poll);
 - três execuções seguidas do roteiro abriram a ficha (o release não se perdeu
-  depois do ajuste da §7.4).
+  depois do ajuste da §7.4);
+- **sem clique** o `screendump` em 15 s sai idêntico byte a byte à imagem da
+  rodada anterior (sha256 `f59873ec…`, o mesmo de
+  `docs/img/qemu-mesa-800x480.png`): o vídeo não mudou com o patch 2.
 
 ![Ficha 01 aberta por um clique no QEMU](img/qemu-toque-ficha01.png)
 
