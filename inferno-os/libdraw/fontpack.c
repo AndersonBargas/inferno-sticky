@@ -3,33 +3,32 @@
 #include "draw.h"
 
 /*
- * Fontpack -- uma familia de fontes do Inferno (o texto do .font + todas
- * as subfontes que ele referencia) num arquivo so'.
- * Ver docs/port-plan.md, round 79 (§78).
+ * Fontpack -- one Inferno font family (the .font text plus every subfont
+ * it references) in a single file.
+ * See docs/port-plan.md, round 79 (§78).
  *
- * O `.font' do Inferno e' um indice de subfontes.  Abrir uma familia pelo
- * caminho normal custa 1 abertura para o texto, 1 abertura por FAIXA
- * (o `emoji.NN' aparece 59 vezes, uma por faixa de runes) so' para o
- * `subfontname()' conferir que o arquivo existe, e mais 1 abertura +
- * leitura por subfonte distinta -- 73 aberturas para a familia `text.NN'.
- * No silicio cada abertura e' uma caminhada de path no devroot com
- * release/acquire do Dis (~10 ms): ~1,3 s por fonte, 11,6 s para as 5.
+ * Inferno's `.font' is an index of subfonts.  Opening a family the normal
+ * way costs 1 open for the text, 1 open per RANGE (the `emoji.NN' appears
+ * 59 times, one per rune range) just for `subfontname()' to check that the
+ * file exists, and 1 more open + read per distinct subfont -- 73 opens for
+ * the `text.NN' family.  On silicon each open is a path walk in devroot
+ * with a Dis release/acquire (~10 ms): ~1.3 s per font, 11.6 s for the 5.
  *
- * Aqui o `openfont()' ja' leu o arquivo inteiro (malloc + libreadn); se a
- * magia for "MFP1", openfontpack() monta as Images a partir da RAM pelo
- * MESMO caminho de decodificacao do creadimage() (o formato "compressed"
- * do Inferno) e deixa cada Subfont instalada no cache com o nome
- * "<pack>#<subfonte>".  O buildfont() continua sendo o parser do texto, e
- * cada Cachefont recebe o `subfontname' pronto: o `cf2subfont()' acha a
- * subfonte no cache sem abrir nada.
+ * Here `openfont()' has already read the whole file (malloc +
+ * libreadn); if the magic is "MFP1", openfontpack() builds the Images
+ * from RAM through the SAME decoding path as creadimage() (Inferno's
+ * "compressed" format) and leaves each Subfont installed in the cache
+ * under the name "<pack>#<subfont>".  buildfont() is still the text
+ * parser, and each Cachefont gets its `subfontname' ready: `cf2subfont()'
+ * finds the subfont in the cache without opening anything.
  *
- * O blob de cada subfonte e' o arquivo original BYTE A BYTE (cabecalho
- * "compressed\n", blocos da imagem e a tabela Fontchar): nenhum byte de
- * imagem e' re-codificado, entao o que chega na tela e' identico ao
- * caminho antigo.  Se um blob nao decodificar, aquele Cachefont fica sem
- * `subfontname' e cai no caminho normal (o arquivo solto continua no FS,
- * no mesmo diretorio do pack) -- o pack degrada para lento, nao para
- * errado.
+ * Each subfont's blob is the original file BYTE FOR BYTE ("compressed\n"
+ * header, image blocks and the Fontchar table): no image byte is
+ * re-encoded, so what reaches the screen is identical to the old path.
+ * If a blob does not decode, that Cachefont is left without a
+ * `subfontname' and falls back to the normal path (the loose file is
+ * still in the FS, in the same directory as the pack) -- the pack degrades
+ * to slow, not to wrong.
  */
 
 #define MFP_MAGIC	"MFP1"
@@ -48,11 +47,11 @@ isfontpack(uchar *buf, long n)
 }
 
 /*
- * Pre-carga (ver main.c): o kernel le' os packs do root FS para a RAM
- * ANTES do Dis subir, com kopen/kread (chamada direta, sem
- * release/acquire).  Na Mesa o openfont acha o buffer pelo nome e nao
- * faz NENHUMA chamada lib* -- que no silicio custa ~325 ms cada.
- * Sao ~126 KB no total (8 MB de PSRAM), lidos uma vez no boot.
+ * Preload (see main.c): the kernel reads the packs from the root FS into
+ * RAM BEFORE Dis starts, with kopen/kread (direct call, no
+ * release/acquire).  In Mesa openfont finds the buffer by name and makes
+ * NO lib* call -- which costs ~325 ms each on silicon.  That is ~126 KB in
+ * total (8 MB of PSRAM), read once at boot.
  */
 typedef struct Packed Packed;
 struct Packed
@@ -121,7 +120,7 @@ fontpackdata(char *name, long *len)
 	return nil;
 }
 
-/* le n bytes do cursor *pp (sem passar de e); 0 se nao couber */
+/* read n bytes from cursor *pp (never past e); 0 if it does not fit */
 static int
 mfpread(uchar **pp, uchar *e, void *dst, int n)
 {
@@ -135,12 +134,12 @@ mfpread(uchar **pp, uchar *e, void *dst, int n)
 }
 
 /*
- * Copia fiel do creadimage() (libdraw/creadimage.c) com o `libreadn(fd)'
- * trocado por um cursor na RAM.  O `font' do creadimage e' 1 (o caminho
- * das subfontes o passa em dolock|2), entao o _twiddlecompressed() das
- * imagens antigas nao entra -- igual ao caminho do readsubfonti().
- * O cursor *pp avanca ate' o fim da imagem (onde comeca a tabela
- * Fontchar).
+ * Faithful copy of creadimage() (libdraw/creadimage.c) with
+ * `libreadn(fd)' replaced by a cursor in RAM.  creadimage's `font' is 1
+ * (the subfont path passes dolock|2), so the _twiddlecompressed() of old
+ * images does not apply -- same as the readsubfonti() path.
+ * The cursor *pp advances to the end of the image (where the Fontchar
+ * table starts).
  */
 static Image*
 memcreadimage(Display *d, uchar **pp, uchar *e)
@@ -241,9 +240,9 @@ memcreadimage(Display *d, uchar **pp, uchar *e)
 }
 
 /*
- * Porta do readsubfonti() + creadimage() a partir da RAM: devolve a
- * Subfont ja' instalada no cache do display com o nome `name' (o
- * allocsubfont() faz o installsubfont()).
+ * Port of readsubfonti() + creadimage() from RAM: returns the Subfont
+ * already installed in the display cache under `name' (allocsubfont()
+ * does the installsubfont()).
  */
 static Subfont*
 memreadsubfont(Display *d, char *name, uchar *p, uchar *e)
@@ -296,9 +295,9 @@ memreadsubfont(Display *d, char *name, uchar *p, uchar *e)
 }
 
 /*
- * Monta o Font a partir do pack (o buffer `buf' com `n' bytes ja' na RAM;
- * o chamador libera).  Devolve nil se o cabecalho/o texto nao servirem --
- * aí' o openfont() nao tem o que fazer com o arquivo.
+ * Build the Font from the pack (buffer `buf' with `n' bytes already in
+ * RAM; the caller frees it).  Returns nil if the header/text do not fit --
+ * then openfont() has nothing to do with the file.
  */
 Font*
 openfontpack(Display *d, uchar *buf, long n, char *name)
@@ -341,8 +340,8 @@ openfontpack(Display *d, uchar *buf, long n, char *name)
 	ok = malloc(nsub);
 	offs = malloc(nsub*sizeof offs[0]);
 	lens = malloc(nsub*sizeof lens[0]);
-	/* o cleanup (Out) percorre names[0..nsub): zera antes de qualquer
-	 * goto, senao um malloc que falhou deixaria lixo para o free */
+	/* the cleanup (Out) walks names[0..nsub): clear it before any
+	 * goto, otherwise a failed malloc leaves garbage for free */
 	if(names != nil)
 		memset(names, 0, nsub*sizeof names[0]);
 	if(ok != nil)
@@ -350,7 +349,7 @@ openfontpack(Display *d, uchar *buf, long n, char *name)
 	if(names == nil || ok == nil || offs == nil || lens == nil)
 		goto Bad;
 
-	/* indice: nome / offset / tamanho de cada subfonte */
+	/* index: name / offset / size of each subfont */
 	p = buf + indexoff;
 	e = buf + n;
 	for(i = 0; i < nsub; i++){
@@ -376,10 +375,10 @@ openfontpack(Display *d, uchar *buf, long n, char *name)
 	}
 
 	/*
-	 * Decodifica cada subfonte UMA vez.  O nome do cache carrega o
-	 * caminho do pack: duas familias com uma subfonte em comum (o
-	 * emoji.13 do text.13 e do mono.13) ganham duas copias, ~2 KB --
-	 * e' o preco de manter o pack autossuficiente.
+	 * Decode each subfont ONCE.  The cache name carries the pack path:
+	 * two families sharing a subfont (emoji.13 in text.13 and mono.13)
+	 * get two copies, ~2 KB -- the price of keeping the pack
+	 * self-contained.
 	 */
 	for(i = 0; i < nsub; i++){
 		sname = smprint("%s#%s", name, names[i]);
@@ -399,10 +398,10 @@ openfontpack(Display *d, uchar *buf, long n, char *name)
 	}
 
 	/*
-	 * O buildfont escreve NULs no buffer (termina os nomes).  O pack
-	 * pre-carregado nao pode ser alterado -- o mesmo buffer serve os 5
-	 * openfont e um 2o open do mesmo pack -- entao o texto vai para uma
-	 * copia de 1,8 KB.
+	 * buildfont writes NULs into the buffer (it terminates the names).
+	 * The preloaded pack must not be modified -- the same buffer serves
+	 * all 5 openfont calls and a 2nd open of the same pack -- so the
+	 * text goes into a 1.8 KB copy.
 	 */
 	txt = malloc(textlen);
 	if(txt == nil)
@@ -413,10 +412,11 @@ openfontpack(Display *d, uchar *buf, long n, char *name)
 	if(fnt == nil)
 		goto Bad;
 	/*
-	 * O subfontname de cada Cachefont passa a ser o nome do cache:
-	 * cf2subfont() -> lookupsubfont() acha a Subfont e nao abre nada.
-	 * Sem o `ok' (blob ilegivel) fica nil e o caminho antigo vale --
-	 * as subfontes soltas continuam no FS, no diretorio do pack.
+	 * Each Cachefont's subfontname becomes the cache name:
+	 * cf2subfont() -> lookupsubfont() finds the Subfont and opens
+	 * nothing.  Without `ok' (unreadable blob) it stays nil and the old
+	 * path applies -- the loose subfonts remain in the FS, in the pack's
+	 * directory.
 	 */
 	for(i = 0; i < fnt->nsub; i++){
 		cf = fnt->sub[i];
