@@ -1,12 +1,12 @@
 /*
- * Layout do quadro salvo pelo vetor de nivel 1 / excecao (trap.S).
+ * Frame layout saved by the level-1 interrupt / exception vector (trap.S).
  *
- * O mesmo layout e' o Ureg do port (Inferno/xtensa/include/ureg.h):
- * a0..a15 do contexto interrompido, PS, PC, SAR, os registradores dos lacos
- * de hardware e, no caminho de excecao, EXCCAUSE/EXCVADDR.
+ * The same layout is the port's Ureg (Inferno/xtensa/include/ureg.h):
+ * a0..a15 of the interrupted context, PS, PC, SAR, the registers of the
+ * hardware loops and, on the exception path, EXCCAUSE/EXCVADDR.
  *
- * Incluido pelo trap.S (preprocessado) e pelo C; so' tem #define para poder
- * ser usado nos dois.
+ * Included by trap.S (preprocessed) and by C; it only has #defines so it
+ * can be used by both.
  */
 #define	U_A0		0
 #define	U_A1		4
@@ -32,4 +32,4 @@
 #define	U_LEND		84
 #define	U_CAUSE		88
 #define	U_VADDR		92
-#define	U_FRAME		96		/* multiplo de 16, ver trap.S */
+#define	U_FRAME		96		/* multiple of 16, see trap.S */

@@ -1,23 +1,24 @@
 /*
- * Temperatura/umidade do reTerminal Sticky: Sensirion SHT40 no barramento
- * dos sensores (SCL=GPIO0/SDA=GPIO1), endereco 0x44.
+ * Temperature/humidity on the Seeed reTerminal Sticky: Sensirion SHT40 on
+ * the sensor bus (SCL=GPIO0/SDA=GPIO1), address 0x44.
  *
- * Protocolo do SHT4x (datasheet Sensirion, "SHT4x datasheet" §4):
- *   - a medida dispara com um byte de comando (sem registrador):
- *       0xFD medida de alta precisao (T e RH), 0x94 soft reset;
- *   - o chip segura o barramento (clock stretching) ou, mais simpleS,
- *     espera-se 8,3 ms (maximo) e leem-se 6 bytes:
+ * SHT4x protocol (Sensirion datasheet, "SHT4x datasheet" §4):
+ *   - a measurement starts with a command byte (no register):
+ *       0xFD high-precision measurement (T and RH), 0x94 soft reset;
+ *   - the chip stretches the clock or, more simply, we wait 8.3 ms
+ *     (worst case) and read 6 bytes:
  *       T_msb T_lsb T_crc H_msb H_lsb H_crc
- *   - CRC-8 por palavra: polinomio 0x31, init 0xFF;
+ *   - CRC-8 per word: polynomial 0x31, init 0xFF;
  *   - T  = -45 + 175 * rawT/65535      [C]
- *     RH =  -6 + 125 * rawH/65535      [%], preso em 0..100
+ *     RH =  -6 + 125 * rawH/65535      [%], clamped to 0..100
  *
- * Sem float no kernel (nao ha' libgcc neste link), tudo em inteiros:
- * guardamos decimos de grau e decimos de % (t10 = -450 + 1750*rawT/65535,
- * que cabe em 32 bits porque 1750*65535 = 114,7 M).
+ * No floating point in the kernel (there is no libgcc in this link), so
+ * everything is integer: we keep tenths of a degree and tenths of a %:
+ * (t10 = -450 + 1750*rawT/65535, which fits in 32 bits because
+ * 1750*65535 = 114.7 M).
  *
- * Sem ACK (QEMU) ou CRC errado, `thok=0`, o /dev/th responde "th
- * ausente" e o boot segue igual.
+ * With no ACK (QEMU) or a bad CRC, `thok=0`, /dev/th answers "th ausente"
+ * and the boot continues as usual.
  */
 
 #include "u.h"
@@ -28,16 +29,16 @@
 
 enum {
 	THADDR		= 0x44,
-	CMDHIGH		= 0xfd,		/* medida de alta precisao */
+	CMDHIGH		= 0xfd,		/* high-precision measurement */
 	CMDRESET	= 0x94,		/* soft reset */
-	MEASMS		= 10,		/* 8,3 ms no datasheet; delay(10) sobra */
+	MEASMS		= 10,		/* 8.3 ms per the datasheet; delay(10) leaves slack */
 	NTRY		= 3,
 	NRESET		= 2,
 };
 
 int	thok;
 
-/* CRC-8 do SHT4x: poly 0x31, init 0xff, sobre 2 bytes */
+/* CRC-8 of the SHT4x: poly 0x31, init 0xff, over 2 bytes */
 static int
 crc8(uchar *p, int n)
 {
@@ -53,8 +54,8 @@ crc8(uchar *p, int n)
 }
 
 /*
- * Uma medida.  Devolve 0 e os valores em decimos (t10 de grau C, h10 de
- * %), ou -1 em erro de I2C ou CRC.
+ * One measurement.  Returns 0 and the values in tenths (t10 in tenths of
+ * a degree C, h10 in tenths of %), or -1 on an I2C or CRC error.
  */
 int
 thread(int *t10, int *h10)
@@ -82,8 +83,8 @@ thread(int *t10, int *h10)
 }
 
 /*
- * Texto do /dev/th: "23.5 48.2\n" (temperatura em C e umidade em %,
- * uma casa decimal cada).  Devolve 0, ou -1 se a medida falhar.
+ * Text of /dev/th: "23.5 48.2\n" (temperature in C and humidity in %,
+ * one decimal place each).  Returns 0, or -1 if the measurement fails.
  */
 int
 thstr(char *buf, int n)
@@ -105,8 +106,8 @@ thstr(char *buf, int n)
 }
 
 /*
- * Chamado uma vez no boot: soft reset, espera e uma medida de prova.
- * Devolve 0 se o sensor respondeu com CRC valido.
+ * Called once at boot: soft reset, wait and a test measurement.
+ * Returns 0 if the sensor answered with a valid CRC.
  */
 int
 thinit(void)
@@ -126,7 +127,7 @@ thinit(void)
 		print("th: SHT40 0x%.2ux sem ACK (segue sem temp/umid)\n", THADDR);
 		return -1;
 	}
-	delay(MEASMS+MEASMS);		/* reset leva ~1 ms; sobra folga */
+	delay(MEASMS+MEASMS);		/* reset takes ~1 ms; this leaves margin */
 	for(i = 0; i < NTRY; i++){
 		if(thread(&t10, &h10) == 0)
 			break;

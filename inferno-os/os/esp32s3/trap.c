@@ -1,9 +1,9 @@
 /*
- * Excecoes do Xtensa: instala a tabela de vetores e imprime a causa.
+ * Xtensa exceptions: install the vector table and print the cause.
  *
- * O trap.S monta um Ureg (a0..a15, PS, PC, SAR, lacos, EXCCAUSE/EXCVADDR)
- * e chama exchandler() com ele.  Este arquivo tambem confere, no build,
- * que o Ureg do C e o quadro do assembler tem os mesmos offsets.
+ * trap.S builds a Ureg (a0..a15, PS, PC, SAR, loops, EXCCAUSE/EXCVADDR)
+ * and calls exchandler() with it.  This file also checks at build time
+ * that the C Ureg and the assembler frame have the same offsets.
  */
 
 #include "u.h"
@@ -15,7 +15,7 @@
 
 #include "trap.h"
 
-/* o C e o trap.S tem que concordar sobre o quadro */
+/* C and trap.S must agree on the frame */
 typedef char uregframecheck[
 	(__builtin_offsetof(Ureg, a0) == U_A0 &&
 	 __builtin_offsetof(Ureg, a1) == U_A1 &&
@@ -76,9 +76,9 @@ exchandler(Ureg *ur)
 	epc = ur->pc;
 	vaddr = ur->vaddr;
 
-	/* Marcador pelo UART *antes* do print: print() e' silencioso antes
-	 * do uartinstall (screenputs nulo), e uma excecao nessa fase tem
-	 * que aparecer no console de qualquer jeito. */
+	/* Marker on the UART *before* print: print() is silent before
+		 * uartinstall (null screenputs), and an exception in that phase must
+		 * reach the console anyway. */
 	uartputc('!');
 	uartputc('0' + cause/10);
 	uartputc('0' + cause%10);
@@ -90,16 +90,16 @@ exchandler(Ureg *ur)
 	hexput(ur->a0);
 	uartputc('\n');
 
-	/* o console pode estar adiado (perf.c/klog.c): solta o que faltou
-	 * antes de imprimir a falha, senao o diagnostico do boot se perde */
+	/* the console may be deferred (perf.c/klog.c): flush what is missing
+		 * before printing the failure, otherwise the boot diagnostics are lost */
 	klogconsole(1);
 	print("\n*** excecao Xtensa: cause=%d epc=%p vaddr=%p ra=%p ps=%p\n",
 		cause, epc, vaddr, ur->a0, ur->ps);
-	/* sem fbdump: 96 KB de hex travam o console (pedido do bring-up) */
+	/* no fbdump: 96 KB of hex stalls the console (bring-up request) */
 
-	/* despeja a0..a15 do contexto interrompido: com -mabi=call0 a0 e'
-	 * scratch (nao e' um "ra" confiavel), entao o dump completo e' o que
-	 * permite achar a variavel culpada no disassembly. */
+	/* dump a0..a15 of the interrupted context: with -mabi=call0 a0 is
+		 * scratch (not a trustworthy "ra"), so the full dump is what lets us
+		 * find the guilty variable in the disassembly. */
 	print("regs:");
 	print(" a0=%p a1=%p a2=%p a3=%p", ur->a0, ur->a1, ur->a2, ur->a3);
 	print(" a4=%p a5=%p a6=%p a7=%p", ur->a4, ur->a5, ur->a6, ur->a7);

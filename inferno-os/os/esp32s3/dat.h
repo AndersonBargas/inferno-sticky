@@ -1,6 +1,6 @@
 /*
- * USED() e um builtin do compilador Plan 9 (silencia variavel nao usada).
- * Com GCC vira uma macro variadica sem efeito.
+ * USED() is a builtin of the Plan 9 compiler (silences an unused
+ * variable).  With GCC it becomes a variadic macro with no effect.
  */
 #ifndef USED
 #define USED(...)	((void)0)

@@ -1,7 +1,7 @@
 /*
- * Stubs para a primeira fatia do port: kernel single-threaded, sem
- * scheduler.  lock/unlock viram no-ops; quando o proc.c entrar, estes
- * simbolos vem de taslock.c.
+ * Stubs for the first slice of the port: single-threaded kernel, no
+ * scheduler.  lock/unlock become no-ops; when proc.c comes in, these
+ * symbols come from taslock.c.
  */
 
 #include "u.h"
@@ -14,9 +14,9 @@
 
 
 /*
- * O libgcc do toolchain e compilado na ABI windowed, incompativel com o
- * nosso -mabi=call0.  Estas duas rotinas sao tudo que o formatador precisa
- * de 64 bits; implementadas em C elas saem na ABI certa.
+ * The toolchain's libgcc is compiled with the windowed ABI, incompatible
+ * with our -mabi=call0.  These two routines are all the formatter needs
+ * from 64-bit; implemented in C they come out in the right ABI.
  */
 uvlong
 __udivdi3(uvlong a, uvlong b)
@@ -55,7 +55,7 @@ __umoddi3(uvlong a, uvlong b)
 	return r;
 }
 
-/* shifts de 64 bits sem chamar o libgcc (que seria recursivo) */
+/* 64-bit shifts without calling libgcc (which would be recursive) */
 typedef union { uvlong ll; ulong w[2]; } U64;	/* w[0] = low (little endian) */
 
 uvlong
@@ -112,13 +112,13 @@ getcallerpc(void *a)
 
 
 
-/* usados pelo alloc.c quando ha Dis/processos de verdade */
+/* used by alloc.c when there are real Dis/processes */
 void	*ptr;
 
 
 
 
-/* talarm agora vem de os/port/alarm.c (checkalarms de verdade, §69) */
+/* talarm now comes from os/port/alarm.c (real checkalarms, §69) */
 
 
 vlong
@@ -170,9 +170,9 @@ FPrestore(void *p)
 
 
 /*
- * Soft-float/64-bit do libgcc: o libgcc do toolchain e' windowed ABI e nao
- * pode ser linkado com -mabi=call0.  O shell nao usa aritmetica real; estas
- * rotinas existem para o linker e retornam 0 se algum modulo usar real.
+ * libgcc soft-float/64-bit: the toolchain's libgcc is windowed ABI and
+ * cannot be linked with -mabi=call0.  The shell uses no floating point;
+ * these routines exist for the linker and return 0 if a module uses it.
  */
 double	__adddf3(double a, double b){ return a+b; }
 double	__subdf3(double a, double b){ return a+b; }
@@ -334,7 +334,7 @@ newdyncode(void *m)
 	return nil;
 }
 
-/* dispatch do JIT; nunca chamado (modulos nao sao compilados) */
+/* JIT dispatch; never called (modules are not compiled) */
 void (*comvec)(void);
 
 int

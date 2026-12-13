@@ -1,25 +1,26 @@
 /*
- * IMU do reTerminal Sticky: ST LSM6DS3TR-C (6 eixos) no barramento dos
- * sensores (SCL=GPIO0/SDA=GPIO1), endereco 0x6A (SA0=0; 0x6B se a placa
- * soldar SA0 em VDD).  O INT (GPIO7) nao e' usado: lemos por polling.
+ * IMU on the Seeed reTerminal Sticky: ST LSM6DS3TR-C (6 axes) on the
+ * sensor bus (SCL=GPIO0/SDA=GPIO1), address 0x6A (SA0=0; 0x6B if the
+ * board straps SA0 to VDD).  INT (GPIO7) is not used: we poll instead.
  *
- * Registradores usados (datasheet LSM6DS3TR-C):
- *   0x0F  WHO_AM_I          0x6A neste chip (0x69 LSM6DS3, 0x6C LSM6DSO)
+ * Registers used (LSM6DS3TR-C datasheet):
+ *   0x0F  WHO_AM_I          0x6A on this chip (0x69 LSM6DS3, 0x6C LSM6DSO)
  *   0x10  CTRL1_XL          ODR_XL(7:4) FS_XL(3:2): 0x40 = 104 Hz, +-2 g
  *   0x11  CTRL2_G           ODR_G(7:4)  FS_G(3:2):  0x40 = 104 Hz, +-250 dps
- *   0x12  CTRL3_C           BDU(6) IF_INC(2): 0x44 = leitura coerente
+ *   0x12  CTRL3_C           BDU(6) IF_INC(2): 0x44 = coherent read
  *   0x1E  STATUS            bits 1:0 = gyro/xl data ready
- *   0x22  OUTX_L_G          12 bytes: giroscopio x,y,z e aceleracao x,y,z
- *                           (int16 little-endian cada)
+ *   0x22  OUTX_L_G          12 bytes: gyro x,y,z and acceleration x,y,z
+ *                           (little-endian int16 each)
  *
- * Escalas: aceleracao 0,061 mg/LSB (+-2 g) e giroscopio 8,75 mdps/LSB
- * (+-250 dps).  Tudo em inteiros (sem float/libgcc):
+ * Scales: acceleration 0.061 mg/LSB (+-2 g) and gyro 8.75 mdps/LSB
+ * (+-250 dps).  All integer (no float/libgcc):
  *   mg   = raw * 61 / 1000
  *   mdps = raw * 875 / 100
  *
- * Se o WHO_AM_I vier 0x69/0x6C (outro membro da familia, mesma mapa de
- * dados) aceitamos e o log diz o que veio; se nao vier nada em 0x6A nem
- * 0x6B, `imuok=0`, o /dev/imu responde "imu ausente" e o boot segue.
+ * If WHO_AM_I reads 0x69/0x6C (another family member, same data map) we
+ * accept it and the log says which one came back; if nothing answers at
+ * 0x6A or 0x6B, `imuok=0`, /dev/imu answers "imu ausente" and the boot
+ * continues.
  */
 
 #include "u.h"
@@ -67,7 +68,7 @@ regread1(int addr, int reg, uchar *b)
 	return i2cread(I2CSENS, addr, reg, 1, b, 1);
 }
 
-/* int16 little-endian do fluxo de saida */
+/* little-endian int16 from the output stream */
 static int
 i16(uchar *p)
 {
@@ -75,8 +76,8 @@ i16(uchar *p)
 }
 
 /*
- * Uma amostra.  Devolve 0 e os seis eixos em mg (aceleracao) e mdps
- * (giroscopio), na ordem ax ay az gx gy gz.
+ * One sample.  Returns 0 and the six axes in mg (acceleration) and mdps
+ * (gyro), in the order ax ay az gx gy gz.
  */
 int
 imuread(int *ax, int *ay, int *az, int *gx, int *gy, int *gz)
@@ -98,7 +99,7 @@ imuread(int *ax, int *ay, int *az, int *gx, int *gy, int *gz)
 	return 0;
 }
 
-/* "%d.%03d" para mg (3 casas: 12 mg -> "0.012") */
+/* "%d.%03d" for mg (3 decimals: 12 mg -> "0.012") */
 static char*
 put3(char *p, char *e, int v)
 {
@@ -112,7 +113,7 @@ put3(char *p, char *e, int v)
 	return seprint(p, e, "%s%d.%03d", sign, v/1000, v%1000);
 }
 
-/* "%d.%02d" para mdps (2 casas: -210 mdps -> "-0.21") */
+/* "%d.%02d" for mdps (2 decimals: -210 mdps -> "-0.21") */
 static char*
 put2(char *p, char *e, int v)
 {
@@ -127,8 +128,8 @@ put2(char *p, char *e, int v)
 }
 
 /*
- * Texto do /dev/imu: "0.012 -0.003 0.998 -0.21 0.05 -0.12\n"
- * (ax ay az em g, gx gy gz em graus/s).  Devolve 0 ou -1.
+ * Text of /dev/imu: "0.012 -0.003 0.998 -0.21 0.05 -0.12\n"
+ * (ax ay az in g, gx gy gz in degrees/s).  Returns 0 or -1.
  */
 int
 imustr(char *buf, int n)
@@ -172,9 +173,9 @@ whoami(int addr, int *who)
 }
 
 /*
- * Chamado uma vez no boot: acha o endereco (SA0), confere o WHO_AM_I,
- * faz o soft reset e liga aceleracao e giroscopio a 104 Hz.
- * Devolve 0 se deu tudo certo.
+ * Called once at boot: find the address (SA0), check WHO_AM_I, do the
+ * soft reset and enable the accelerometer and gyro at 104 Hz.
+ * Returns 0 if everything worked.
  */
 int
 imuinit(void)
@@ -198,7 +199,7 @@ imuinit(void)
 			addr, who);
 		return -1;
 	}
-	/* soft reset: SW_RESET(0) sobe e cai sozinho (~1 ms) */
+	/* soft reset: SW_RESET(0) rises and falls by itself (~1 ms) */
 	if(regwrite1(addr, REGCTRL3, CTRL3RESET) < 0){
 		print("imu: 0x%.2ux nao aceitou o reset; segue sem imu\n", addr);
 		return -1;
@@ -206,8 +207,8 @@ imuinit(void)
 	ok = 0;
 	for(i = 0; i < 10; i++){
 		delay(2);
-		/* SW_RESET (bit 0) e BOOT (bit 7) caem sozinhos quando o
-		 * chip terminou de recarregar os registradores de trim */
+		/* SW_RESET (bit 0) and BOOT (bit 7) fall by themselves when the
+		 * chip has finished reloading the trim registers */
 		if(regread1(addr, REGCTRL3, &c) == 0 && (c & (CTRL3RESET|0x80)) == 0){
 			ok = 1;
 			break;
@@ -229,7 +230,7 @@ imuinit(void)
 		return -1;
 	}
 
-	/* leitura de prova: os 12 bytes de saida tem que vir inteiros */
+	/* test read: the 12 output bytes must come back whole */
 	imuaddr = addr;
 	{
 		char buf[96];
@@ -238,7 +239,7 @@ imuinit(void)
 			print("imu: 0x%.2ux responde ao WHO_AM_I mas a leitura falhou; segue sem imu\n", addr);
 			return -1;
 		}
-		buf[strlen(buf)-1] = 0;		/* tira o \n do texto */
+		buf[strlen(buf)-1] = 0;		/* strip the \n from the text */
 		print("imu: LSM6DS3TR-C 0x%.2ux (WHO_AM_I=%2.2ux), 104 Hz, +-2 g/+-250 dps: %s\n",
 			addr, who, buf);
 	}

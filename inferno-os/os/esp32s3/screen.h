@@ -1,6 +1,6 @@
 /*
- * Interface do driver de tela para o devdraw (subconjunto do screen.h dos
- * outros ports): framebuffer em RAM, 8 bits por pixel, tons de cinza.
+ * Screen driver interface for devdraw (subset of the other ports'
+ * screen.h): framebuffer in RAM, 8 bits per pixel, grayscale.
  */
 extern uchar*	attachscreen(Rectangle*, ulong*, int*, int*, int*);
 extern void	flushmemscreen(Rectangle);

@@ -1,26 +1,26 @@
 /*
- * perf.c -- marcas de tempo do boot e perfil do caminho de desenho.
+ * perf.c -- boot timestamps and drawing-path profile.
  *
- * Sessao de PERFORMANCE (latencia).  Duas perguntas:
+ * PERFORMANCE (latency) session.  Two questions:
  *
- *   1. do RST ate' o primeiro pixel no painel: onde estao os segundos?
- *   2. da leitura do toque ate' a ficha nova: quanto e' decisao, desenho,
- *      espera do epd e refresh?
+ *   1. from RST to the first pixel on the panel: where do the seconds go?
+ *   2. from the touch read to the new card: how much is decision, drawing,
+ *      epd wait and refresh?
  *
- * O relogio e' o SYSTIMER do SoC (UNIT0, 16 MHz), o mesmo do epd.c/beat.c,
- * mas lido AQUI sem depender do epdinit: as primeiras marcas sao antes de
- * qualquer driver de console, e o contador do SYSTIMER comeca a contar no
- * reset do chip -- entao a marca do main() ja' inclui ROM + bootloader.
- * Esse numero e' o "reset -> app" que ninguem mede.
+ * The clock is the SoC's SYSTIMER (UNIT0, 16 MHz), the same as epd.c/beat.c,
+ * but read HERE without depending on epdinit: the first marks are before
+ * any console driver, and the SYSTIMER counter starts at chip reset -- so
+ * the main() mark already includes ROM + bootloader.  That number is the
+ * "reset -> app" that nobody measures.
  *
- * O dump e' UMA linha (o console a 115200 custa ~87 us por byte: uma linha
- * de 120 bytes e' 10 ms, e nao vale gastar mais que isso no caminho
- * critico).  Ele sai no fim do primeiro refresh (o "primeiro pixel") ou,
- * se o painel nao responder, na 5a volta do beat (25 s).
+ * The dump is ONE line (the console at 115200 costs ~87 us per byte: a
+ * 120-byte line is 10 ms, and it is not worth spending more than that on
+ * the critical path).  It comes out at the end of the first refresh (the
+ * "first pixel") or, if the panel does not answer, on the 5th beat (25 s).
  *
- * Sem SYSTIMER (QEMU nao emula o contador direito) os numeros saem em 0 e
- * nada mais muda: perfnowus() devolve 0 e as marcas ficam todas em 0, o
- * que o dump mostra como "(sem relogio)".
+ * Without SYSTIMER (QEMU does not emulate the counter properly) the
+ * numbers come out as 0 and nothing else changes: perfnowus() returns 0
+ * and all marks stay 0, which the dump shows as "(sem relogio)".
  */
 
 #include "u.h"
@@ -50,35 +50,35 @@ struct Mark {
 	ulong	us;
 };
 
-/* contadores do GC do Dis (gc.c): o custo de Limbo deste port estava
- * aqui -- rungc() a cada passo da VM em vez de 1 a cada 256 (ver dis.c) */
+/* Dis GC counters (gc.c): the Limbo cost of this port was here --
+ * rungc() at every VM step instead of 1 every 256 (see dis.c) */
 extern ulong gcnruns, gcsweeps, gcepochs;
 
 static Mark	marks[NMARK];
 static int	nmarks;
-static int	perfok;		/* o SYSTIMER conta */
-static int	perfdead;	/* ja' desistimos de esperar o VALID */
+static int	perfok;		/* the SYSTIMER counts */
+static int	perfdead;	/* we already gave up waiting for VALID */
 static int	dumped;
 static char	*zeroname = "?";
 
 /*
- * Contadores do caminho de desenho (devdraw.c): quantas chamadas, quanto
- * custou o memdraw e quanto custou o dstflush (= flushmemscreen ->
- * epdmarkdirty), que e' onde um refresh pode ser disparado no meio de
- * uma rajada de desenho.
+ * Drawing-path counters (devdraw.c): how many calls, how much memdraw
+ * cost and how much dstflush cost (= flushmemscreen -> epdmarkdirty),
+ * which is where a refresh can be triggered in the middle of a drawing
+ * burst.
  */
 static struct {
 	ulong	n;		/* chamadas */
-	ulong	memus;		/* tempo dentro do memdraw */
-	ulong	flushus;	/* tempo dentro do dstflush */
-	ulong	npx;		/* pixels (area do retangulo) */
+	ulong	memus;		/* time inside memdraw */
+	ulong	flushus;	/* time inside dstflush */
+	ulong	npx;		/* pixels (area of the rectangle) */
 	ulong	nch;		/* runes (so' texto) */
 } drawprof[NDRAW];
 
 /*
- * Le o contador do UNIT0.  O hardware so' atualiza VALUE_LO/HI quando o
- * UPDATE e' disparado; sem o snapshot os registradores podem ficar
- * congelados (foi o que aconteceu na prof1 do round 63).
+ * Read the UNIT0 counter.  The hardware only updates VALUE_LO/HI when
+ * UPDATE is triggered; without the snapshot the registers can stay frozen
+ * (that is what happened in the prof1 of round 63).
  */
 static int
 stsamp(void)
@@ -103,9 +103,9 @@ perfnowus(void)
 		return last;
 	if(!perfok){
 		/*
-		 * Liga o relogio na primeira chamada (idempotente e sem
-		 * efeito colateral: o epdinit faz o mesmo depois).  Assim a
-		 * marca do main() ja' vale.
+		 * Turn the clock on at the first call (idempotent and side-effect free:
+		 * epdinit does the same later).  That way the main() mark is already
+		 * valid.
 		 */
 		*(volatile ulong*)(SYSTIMER+STCONF) |= STCLKEN|STWORKEN;
 		perfok = 1;
@@ -126,7 +126,7 @@ perfmark(char *name)
 }
 
 /*
- * Retrato do caminho de desenho (devdraw.c chama a cada 'd' e cada 's').
+ * Snapshot of the drawing path (devdraw.c calls it for every 'd' and 's').
  */
 void
 perfdraw(int kind, ulong memus, ulong flushus, long npx, int nch)
@@ -143,9 +143,9 @@ perfdraw(int kind, ulong memus, ulong flushus, long npx, int nch)
 }
 
 /*
- * Uma linha so'.  O `us' absoluto e' desde o reset do chip; o `+ms' e' o
- * delta para a marca anterior -- e' o que responde "onde estao os
- * segundos" sem precisar de aritmetica na leitura do log.
+ * A single line.  The absolute `us' is since chip reset; the `+ms' is the
+ * delta to the previous mark -- it answers "where do the seconds go"
+ * without arithmetic when reading the log.
  */
 void
 perfdump(void)
@@ -160,12 +160,12 @@ perfdump(void)
 	if(nmarks == 0)
 		return;
 	/*
-	 * O print do kernel tem teto de PRINTSIZE (256 B) por chamada -- uma
-	 * linha unica com as 15 marcas era cortada no meio ("late0="), e
-	 * antes disso as marcas saiam em prints separados e o `lateinit'
-	 * (touch/sensores) intercalava linhas no meio dos numeros (visto no
-	 * QEMU e no silicio no `ref1').  Solucao: 3 linhas de <= 5 marcas,
-	 * cada uma atomica (o uartputs tem lock).
+	 * The kernel print has a PRINTSIZE cap (256 B) per call -- a single line
+	 * with the 15 marks was cut in half ("late0="), and before that the marks
+	 * came out in separate prints and `lateinit' (touch/sensors) interleaved
+	 * lines in the middle of the numbers (seen in QEMU and on silicon in
+	 * `ref1').  Solution: 3 lines of <= 5 marks, each atomic (uartputs has a
+	 * lock).
 	 */
 	{
 		static char b[256];

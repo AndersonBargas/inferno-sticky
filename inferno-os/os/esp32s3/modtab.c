@@ -1,6 +1,6 @@
 /*
- * Registro dos modulos nativos (o build original gera este arquivo a partir
- * da lista de modulos; aqui estao so os que linkamos).
+ * Registry of native modules (the original build generates this file from
+ * the module list; here only the ones we link).
  */
 
 #include "u.h"

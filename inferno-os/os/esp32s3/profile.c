@@ -1,41 +1,41 @@
 /*
- * Perfis de energia do Sticky (round 83).
+ * Energy profiles of the Sticky (round 83).
  *
- * O pedido da ficha 09 "energia" e' um seletor de perfil, e o perfil tem
- * que ter EFEITO, nao so' um rotulo.  Este port nao tem light sleep (nao
- * foi implementado, de proposito: ver docs/port-plan.md §83), entao o que
- * sobra para o perfil mudar de verdade e':
+ * Card 09 ("energia") asked for a profile selector, and the profile must
+ * have an EFFECT, not just a label.  This port has no light sleep (not
+ * implemented, on purpose: see docs/port-plan.md §83), so what is left
+ * for the profile to really change is:
  *
- *   cpu     frequencia da CPU: 80 ou 160 MHz (clock.c, cpuset).  E' o
- *           knob mais grosso: o interpretador Limbo, os lacos de espera
- *           do epd e todo o caminho de desenho escalam com ele.  Medido
- *           no silicio (round 63): no epd, o envio dos planos cai de
- *           221 ms para 69 ms por plano (3x, nao 2x -- o laco de espera
- *           do SPI e' CPU-bound).
- *   beat    periodo da linha `beat: ...' do console (beat.c, beatset).
- *           5 s -> 2 s e' mais log (e mais UART), 10 s e' menos.
- *   wake    intervalo do wake de ocioso do GT911 (touch.c,
- *           touchwakeset): de quanto em quanto tempo o kproc do touch
- *           pulsa o INT para saber se o chip esta' vivo.  Curto = o
- *           primeiro toque depois de uma pausa aparece antes; longo =
- *           menos corrente no touch.
- *   quiet   janela de silencio do epd (epd.c, epdsetquiet): quanto tempo
- *           o painel espera o desenho parar antes de mandar a imagem.
- *           Longa = menos refreshes (menos energia, mais atraso); curta =
- *           mais refreshes (interface mais "viva", mais energia).
+ *   cpu     CPU frequency: 80 or 160 MHz (clock.c, cpuset).  It is the
+ *           coarsest knob: the Limbo interpreter, the epd wait loops and
+ *           the whole drawing path scale with it.  Measured on silicon
+ *           (round 63): in the epd, sending the planes drops from 221 ms
+ *           to 69 ms per plane (3x, not 2x -- the SPI wait loop is
+ *           CPU-bound).
+ *   beat    period of the `beat: ...' line on the console (beat.c,
+ *           beatset).  5 s -> 2 s is more log (and more UART), 10 s is
+ *           less.
+ *   wake    idle wake interval of the GT911 (touch.c, touchwakeset): how
+ *           often the touch kproc pulses INT to find out whether the chip
+ *           is alive.  Short = the first touch after a pause shows up
+ *           sooner; long = less current in the touch.
+ *   quiet   silence window of the epd (epd.c, epdsetquiet): how long the
+ *           panel waits for drawing to stop before sending the image.
+ *           Long = fewer refreshes (less energy, more delay); short =
+ *           more refreshes (a more "alive" interface, more energy).
  *
- * A politica de refresh da Mesa (um refresh por janela, conteudo mais
- * novo) NAO esta' aqui: ela e' do cliente (mesa.b) e o perfil so' ajusta
- * a janela do relogio/ambiente.  Ver docs/port-plan.md §83.
+ * Mesa's refresh policy (one refresh per window, newest content) is NOT
+ * here: it belongs to the client (mesa.b) and the profile only adjusts the
+ * clock/environment window.  See docs/port-plan.md §83.
  *
- * O estado e' um inteiro (ProfEco/ProfBal/ProfPerf) sem persistencia: um
- * reboot volta para o default (equilibrado).  Gravar em /data exigiria a
- * escrita da particao `data', que segue sem confirmacao no silicio
- * (§81.10) -- e um perfil que mente sobreviver e nao sobrevive e' pior
- * que um perfil honestamente volatil.
+ * The state is an integer (ProfEco/ProfBal/ProfPerf) without persistence:
+ * a reboot goes back to the default (equilibrado).  Storing it in /data
+ * would require writing the `data' partition, which is still unconfirmed
+ * on silicon (§81.10) -- and a profile that lies about surviving and does
+ * not survive is worse than an honestly volatile profile.
  *
- * /dev/power (devsensors.c) le' profstr() e escreve profset(); a ficha 09
- * usa os dois.  `echo desempenho > /dev/power` no shell faz o mesmo.
+ * /dev/power (devsensors.c) reads profstr() and writes profset(); card 09
+ * uses both.  `echo desempenho > /dev/power` in the shell does the same.
  */
 
 #include "u.h"
@@ -80,7 +80,7 @@ profidx(char *s)
 	for(i = 0; i < Nprof; i++)
 		if(strcmp(s, profnames[i]) == 0)
 			return i;
-	/* apelidos curtos: sao o que os botoes da ficha 09 mostram */
+	/* short aliases: these are what the buttons of card 09 show */
 	if(strcmp(s, "eco") == 0 || strcmp(s, "economico") == 0)
 		return ProfEco;
 	if(strcmp(s, "bal") == 0 || strcmp(s, "equilibrado") == 0 ||
@@ -92,9 +92,9 @@ profidx(char *s)
 }
 
 /*
- * Aplica o perfil n.  Idempotente: chamar de novo com o mesmo n reaplica
- * os quatro knobs (barato: cpuset sai na hora se a frequencia ja' e' a
- * pedida).  Devolve 0.
+ * Apply profile n.  Idempotent: calling again with the same n reapplies
+ * the four knobs (cheap: cpuset returns immediately if the frequency is
+ * already the requested one).  Returns 0.
  */
 static int
 profapply(int n)
@@ -102,7 +102,7 @@ profapply(int n)
 	if(n < 0 || n >= Nprof)
 		return -1;
 	powprofile = n;
-	/* CPU primeiro: e' o que muda o custo de todo o resto */
+	/* CPU first: it is what changes the cost of everything else */
 	cpuset(proftab[n].mhz);
 	beatset(proftab[n].beatms);
 	touchwakeset(proftab[n].wakems);
@@ -122,11 +122,11 @@ profset(char *name)
 }
 
 /*
- * Default do boot.  "equilibrado" = 160 MHz: o silicio desta unidade ja'
- * rodou 160 MHz (round 63, `CPUMHZ=160`) e o ganho e' grande no toque
- * (compose e planos do epd).  O knob `PROFILE=eco` da Makefile permite
- * gravar uma imagem de 80 MHz sem tocar no codigo -- util se um dia
- * aparecer uma unidade que nao suba a PLL.
+ * Boot default.  "equilibrado" = 160 MHz: the silicon of this unit already
+ * ran 160 MHz (round 63, `CPUMHZ=160`) and the gain is large on touch
+ * (compose and epd planes).  The `PROFILE=eco` Makefile knob allows
+ * building an 80 MHz image without touching the code -- useful if a unit
+ * ever appears that cannot raise the PLL.
  */
 int
 profinit(void)
@@ -144,14 +144,14 @@ profinit(void)
 }
 
 /*
- * Texto do /dev/power.  Uma linha chave=valor, sem virgula, para o shell
- * e a Mesa lerem com o mesmo parser simples do /dev/battery:
+ * Text of /dev/power.  One key=value line, no commas, so the shell and
+ * Mesa can read it with the same simple parser as /dev/battery:
  *
  *   profile=equilibrado cpu=160 beat=5000 wake=5000 quiet=150 uptime=123456ms
  *
- * `uptime` vem do relogio do kernel (clockuptimems), nao do RTC: e' o
- * tempo desde o clockinit, que e' o que interessa para "ha quanto tempo
- * esta' ligado".
+ * `uptime` comes from the kernel clock (clockuptimems), not from the RTC:
+ * it is the time since clockinit, which is what matters for "how long has
+ * it been on".
  */
 char*
 profstr(char *buf, int n)

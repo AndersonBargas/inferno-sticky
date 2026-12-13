@@ -1,30 +1,30 @@
 /*
- * Anel do console do kernel -- a fonte do /dev/log (ver devsensors.c).
+ * Kernel console ring -- the source of /dev/log (see devsensors.c).
  *
- * O `print' do kernel termina em putstrn0() -> screenputs() -> uartputs()
- * (os/esp32s3/uart.c).  O uartputs entrega cada mensagem aqui, entao o que
- * o UART mostra e' o que o anel guarda -- com UMA excecao, o filtro:
+ * The kernel's `print' ends in putstrn0() -> screenputs() -> uartputs()
+ * (os/esp32s3/uart.c).  uartputs delivers each message here, so what the
+ * UART shows is what the ring stores -- with ONE exception, the filter:
  *
- *   - "epd: r#..." (3 linhas por refresh, epd.c) e "flush#..." (screen.c)
- *     saem do anel.  Nao e' cosmetico: a janela do Log e' um cliente Tk,
- *     cada linha nova vira um desenho, cada desenho vira um refresh do
- *     painel, e cada refresh imprime as 3 linhas do epd -- realimentacao
- *     infinita, um refresh de 1,42 s atras do outro.  O UART continua
- *     vendo essas linhas (o filtro so' vale para o anel).
+ *   - "epd: r#..." (3 lines per refresh, epd.c) and "flush#..." (screen.c)
+ *     leave the ring.  It is not cosmetic: the Log window is a Tk client,
+ *     every new line becomes a drawing, every drawing becomes a panel
+ *     refresh, and every refresh prints the 3 epd lines -- infinite
+ *     feedback, one 1.42 s refresh after another.  The UART still sees
+ *     those lines (the filter only applies to the ring).
  *
- * O resto entra inteiro, linha a linha: o anel tem 16 KB e guarda as
- * ultimas ~16 KB do console (o boot cabe).  Escrita nunca bloqueia (se
- * ninguem le', o mais antigo e' sobrescrito); leitura bloqueia quando nao
- * ha' nada novo, o que dispensa poll/sleep -- este port nao tem
- * interrupcao de timer, entao Sys->sleep nao volta (port-plan §62.7).
- * Com a leitura bloqueante, o leitor dorme no kernel e acorda no wakeup
- * do print: zero espera ocupada.
+ * Everything else goes in whole, line by line: the ring has 16 KB and
+ * keeps the last ~16 KB of the console (the boot fits).  Writes never
+ * block (if nobody reads, the oldest is overwritten); reads block when
+ * there is nothing new, which removes the need for poll/sleep -- this
+ * port has no timer interrupt, so Sys->sleep does not return (port-plan
+ * §62.7).  With blocking reads, the reader sleeps in the kernel and wakes
+ * on the print's wakeup: zero busy waiting.
  *
- * Consumidores:
- *   /dev/log      leitura = "tail -f" do console (a janela do Log da
- *                 toolbar); escrita = injeta uma linha (teste/eco de
- *                 programas: echo oi > /dev/log).
- *   /dev/logctl   escrita "clear" zera o anel; leitura devolve o estado
+ * Consumers:
+ *   /dev/log      read = "tail -f" of the console (the toolbar's Log
+ *                 window); write = inject a line (testing/echo from
+ *                 programs: echo oi > /dev/log).
+ *   /dev/logctl   write "clear" zeroes the ring; read returns the state
  *                 ("total=... oldest=... bytes=...").
  */
 
@@ -36,32 +36,32 @@
 #include "../port/error.h"
 
 enum {
-	Logsize	= 16*1024,	/* potencia de 2: o indice vira mascara */
-	Logmax	= 256,		/* pedaco maximo de uma linha guardada */
+	Logsize	= 16*1024,	/* power of 2: the index becomes a mask */
+	Logmax	= 256,		/* maximum piece of a stored line */
 };
 
 static char	klogring[Logsize];
 static Lock	kloglock;
 static Rendez	klogrend;
 static ulong	klogtotal;	/* bytes ja' produzidos (offset absoluto) */
-static int	kloghead;	/* proximo indice de escrita */
-static int	klogvalid;	/* bytes uteis no anel (<= Logsize) */
+static int	kloghead;	/* next write index */
+static int	klogvalid;	/* useful bytes in the ring (<= Logsize) */
 
 /*
- * Linha em construcao: o filtro so' decide quando chega o '\n'.  Uma
- * linha maior que Logmax e' despejada em pedacos (o primeiro pedaco leva
- * o filtro; os seguintes sao sempre guardados).
+ * Line under construction: the filter only decides when the '\n' arrives.
+ * A line larger than Logmax is flushed in pieces (the first piece carries
+ * the filter; the following ones are always kept).
  */
 static char	klogline[Logmax];
 static int	kloglen;
-static int	klogbol = 1;	/* 1 = inicio de linha */
+static int	klogbol = 1;	/* 1 = start of line */
 
 static char *klogdrop[] = {
-	"epd: r#",		/* 3 linhas por refresh: realimentaria a janela */
-	"epd: framebuffer identico",	/* idem (cada acao que nao muda nada) */
-	"flush#",		/* screen.c imprime os primeiros flushes */
-	"beat: ",		/* periodico (5 s): manteria a janela refrescando */
-	"vmachine: startup",	/* ruido do escalonador Dis (1 por retomada) */
+	"epd: r#",		/* 3 lines per refresh: would feed the window back */
+	"epd: framebuffer identico",	/* same (every action that changes nothing) */
+	"flush#",		/* screen.c prints the first flushes */
+	"beat: ",		/* periodic (5 s): would keep the window refreshing */
+	"vmachine: startup",	/* noise from the Dis scheduler (1 per resumption) */
 };
 
 static void
@@ -93,8 +93,8 @@ klogfiltered(char *line, int n)
 }
 
 /*
- * Entrada do console do kernel (uart.c).  Chamado com qualquer string,
- * inclusive sem '\n' no fim; monta as linhas e aplica o filtro.
+ * Kernel console entry point (uart.c).  Called with any string, including
+ * one without a trailing '\n'; builds the lines and applies the filter.
  */
 void
 klogputs(char *s, int n)
@@ -122,7 +122,7 @@ klogputs(char *s, int n)
 			if(!drop)
 				klogappend(klogline, kloglen);
 			kloglen = 0;
-			klogbol = 0;	/* o resto da linha nao tem filtro */
+			klogbol = 0;	/* the rest of the line has no filter */
 		}
 		klogline[kloglen++] = c;
 	}
@@ -131,15 +131,16 @@ klogputs(char *s, int n)
 }
 
 /*
- * Console adiado (sessao de performance): o UART a 115200 custa ~87 us por
- * byte, e o boot imprime ~7 KB de diagnostico (=~0,6 s) ANTES do primeiro
- * pixel.  `klogconsole(0)' cala o UART e deixa o texto so' no anel (16 KB,
- * cabe o boot inteiro); `klogconsole(1)' despeja o anel no UART (em ordem,
- * uma vez) e religa a saida ao vivo.  Nada de diagnostico se perde: ele
- * chega depois do primeiro refresh em vez de atrasar o desenho.
+ * Deferred console (performance session): the UART at 115200 costs ~87 us
+ * per byte, and the boot prints ~7 KB of diagnostics (=~0.6 s) BEFORE the
+ * first pixel.  `klogconsole(0)' silences the UART and leaves the text
+ * only in the ring (16 KB, the whole boot fits); `klogconsole(1)' flushes
+ * the ring to the UART (in order, once) and reconnects the live output.
+ * No diagnostic is lost: it arrives after the first refresh instead of
+ * delaying the drawing.
  *
- * Quem chama: main.c (cala), epd.c (despeja no fim do 1o refresh), beat.c
- * (rede de seguranca), trap.c (antes de imprimir uma falha).
+ * Callers: main.c (silences), epd.c (flushes at the end of the 1st
+ * refresh), beat.c (safety net), trap.c (before printing a failure).
  */
 void
 klogconsole(int on)
@@ -150,7 +151,7 @@ klogconsole(int on)
 
 	static int busy;
 
-	if(busy)				/* nao reentra (trap no meio do despejo) */
+	if(busy)				/* does not re-enter (trap in the middle of the flush) */
 		return;
 	if(on){
 		if(!kprintmute)			/* ja' despejado */
@@ -172,7 +173,7 @@ klogconsole(int on)
 		kprintmute = 1;
 }
 
-/* offset absoluto do byte mais antigo que ainda esta' no anel */
+/* absolute offset of the oldest byte still in the ring */
 ulong
 klogstart(void)
 {
@@ -191,14 +192,14 @@ klogwait(void *arg)
 }
 
 /*
- * Leitura: devolve o que houver a partir de `off' e bloqueia se `off' ja'
- * chegou no fim (o "follow" do /dev/log).
+ * Read: return what exists starting at `off' and block if `off' has
+ * already reached the end (the "follow" of /dev/log).
  *
- * O rread() do kernel soma o valor devolvido ao c->offset depois da
- * chamada; quando o leitor ficou para tras (o anel deu a volta) a
- * leitura comeca em klogstart() e o c->offset e' corrigido AQUI para o
- * mesmo ponto -- senao o chamador somaria n a um offset velho e a leitura
- * seguinte repetiria o mesmo trecho.
+ * The kernel's rread() adds the returned value to c->offset after the
+ * call; when the reader fell behind (the ring wrapped), the read starts
+ * at klogstart() and c->offset is corrected HERE to the same point --
+ * otherwise the caller would add n to an old offset and the next read
+ * would repeat the same stretch.
  */
 long
 klogread(Chan *c, void *a, long n, vlong off)
@@ -224,8 +225,8 @@ klogread(Chan *c, void *a, long n, vlong off)
 		unlock(&kloglock);
 		if(avail != 0)
 			break;
-		/* dorme ate' um print acordar (o sleep ja' levanta Eintr se
-		 * o processo for morto) */
+		/* sleep until a print wakes it (the sleep already raises Eintr if
+		 * the process is killed) */
 		sleep(&klogrend, klogwait, &off);
 	}
 	want = n < avail ? (ulong)n : avail;
@@ -235,7 +236,7 @@ klogread(Chan *c, void *a, long n, vlong off)
 	return want;
 }
 
-/* escrita: injeta bytes no anel sem filtro (usado por echo > /dev/log) */
+/* write: inject bytes into the ring without the filter (used by echo > /dev/log) */
 long
 klogwrite(void *a, long n)
 {
@@ -257,7 +258,7 @@ klogclear(void)
 	unlock(&kloglock);
 }
 
-/* estado para o /dev/logctl (uma linha de texto) */
+/* state for /dev/logctl (one line of text) */
 int
 klogstat(char *buf, int n)
 {

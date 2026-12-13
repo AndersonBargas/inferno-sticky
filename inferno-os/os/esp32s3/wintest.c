@@ -1,11 +1,11 @@
 /*
- * Driver do teste de janela (round 69).  Ver wtest.c para o lado
- * windowed; aqui e' tudo call0.
+ * Driver for the window test (round 69).  See wtest.c for the windowed
+ * side; here everything is call0.
  *
- * psram_romcall monta a janela e faz callx8: e' o mesmo caminho que o
- * kernel usa para chamar a ROM/PSRAM.  O teste entra por ele com 24
- * niveis de recursao -- o nono call8 estoura as 8 janelas do LX7 e passa
- * pelos handlers do trap.S.
+ * psram_romcall builds the window and does callx8: it is the same path the
+ * kernel uses to call ROM/PSRAM.  The test enters through it with 24
+ * levels of recursion -- the ninth call8 overflows the LX7's 8 windows and
+ * goes through the trap.S handlers.
  */
 
 #include "u.h"
@@ -25,9 +25,9 @@ void	wmems32test(void);
 int	wintestfail;
 
 /*
- * Roda o teste uma vez.  Devolve 0 se os 24 niveis voltaram com os
- * registradores intactos, -1/-2 (do wtest) ou -3 (o callx8 nao voltou o
- * argumento) se algo se perdeu.
+ * Run the test once.  Returns 0 if all 24 levels came back with intact
+ * registers, -1/-2 (from wtest) or -3 (the callx8 did not return the
+ * argument) if something was lost.
  */
 int
 wintestrun(void)
@@ -47,7 +47,7 @@ wintestrun(void)
 	return 0;
 }
 
-/* kproc do teste: 200 voltas com o relogio interrompendo no meio */
+/* test kproc: 200 rounds with the clock interrupting in the middle */
 void
 wintestkproc(void *arg)
 {
@@ -68,7 +68,7 @@ wintestkproc(void *arg)
 				print("wintest: volta %d falhou r=%d\n", i, r);
 		}
 		delay(5);
-		sched();		/* deixa o tick entrar entre as voltas */
+		sched();		/* let the tick in between rounds */
 	}
 	wintestfail = nfail;
 	print("wintest: 24 call8 x 200 voltas: %s (%d falhas)\n",

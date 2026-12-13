@@ -1,24 +1,24 @@
 /*
- * Buzzer do reTerminal Sticky: GPIO48 (Seeed "Hardware Overview" e o
- * manifest do solar_os, que declara o audio-pwm em pwm=48).
+ * Buzzer on the Seeed reTerminal Sticky: GPIO48 (Seeed "Hardware
+ * Overview" and the solar_os manifest, which declares audio-pwm at
+ * pwm=48).
  *
- * O kernel deste port nao tem interrupcao de timer nem driver de LEDC,
- * entao o tom e' gerado por software: liga/desliga o pad com
- * microdelay(meio periodo).  Um pad ja' validado no silicio (o mesmo
- * caminho do e-ink e do touch) e um laco de microdelay nao dependem de
- * nenhum registrador novo -- preferivel a arriscar o LEDC sem como
- * testar aqui.
+ * The kernel in this port has neither a timer interrupt nor a LEDC
+ * driver, so the tone is generated in software: toggle the pad with
+ * microdelay(half period).  A pad already validated on silicon (the same
+ * path as the e-ink and touch) plus a microdelay loop needs no new
+ * register -- preferable to risking the LEDC with no way to test it here.
  *
- * O preco e' que beep() bloqueia a CPU pelo tempo pedido: sem
- * preempcao, quem chama segura o kernel.  Por isso o teto de 1000 ms e
- * um sched() a cada ~100 periodos, para o kproc do touch/epd e o shell
- * nao pararem durante um apito longo; o apito sai um pouco mais longo
- * que o pedido (o tempo dos outros processos entra no meio).
+ * The price is that beep() blocks the CPU for the requested time: with
+ * no preemption, the caller holds the kernel.  Hence the 1000 ms cap and
+ * a sched() every ~100 periods, so the touch/epd kproc and the shell do
+ * not stop during a long beep; the beep comes out slightly longer than
+ * requested (other processes' time is charged in the middle).
  *
- * /dev/buzzer aceita "freq ms" (ms opcional, 200 por omissao):
+ * /dev/buzzer accepts "freq ms" (ms optional, 200 by default):
  *     echo 440 200 > /dev/buzzer
- * Um apito por vez: se outro processo ja' esta' apitando, o write falha
- * com "buzzer ocupado" em vez de misturar as duas ondas.
+ * One beep at a time: if another process is already beeping, the write
+ * fails with "buzzer ocupado" instead of mixing the two waveforms.
  */
 
 #include "u.h"
@@ -29,12 +29,12 @@
 
 enum {
 	PBUZ		= 48,
-	FMIN		= 20,		/* abaixo disto nao e' tom, e' clique */
+	FMIN		= 20,		/* below this it is not a tone, it is a click */
 	FMAX		= 20000,
 	FDEF		= 440,		/* la' 4 */
 	MSDEF		= 200,
-	MSMAX		= 1000,		/* teto: beep bloqueia a CPU (ver acima) */
-	YIELDMS		= 10,		/* cede a CPU pelo menos a cada 10 ms */
+	MSMAX		= 1000,		/* cap: beep blocks the CPU (see above) */
+	YIELDMS		= 10,		/* yield the CPU at least every 10 ms */
 };
 
 static Lock	buzlk;
@@ -42,7 +42,7 @@ static int	buzbusy;
 static int	lastfreq, lastms;
 
 /*
- * Texto do /dev/buzzer: "440 200" do ultimo pedido (0 0 se nenhum).
+ * Text of /dev/buzzer: "440 200" from the last request (0 0 if none).
  */
 int
 buzzerlast(int *freq, int *ms)
@@ -55,8 +55,8 @@ buzzerlast(int *freq, int *ms)
 }
 
 /*
- * Apita: onda quadrada de `freq` Hz por `ms` ms.  Devolve 0, ou -1 se
- * outro processo ja' esta' apitando (nesse caso nada e' tocado).
+ * Beep: square wave of `freq` Hz for `ms` ms.  Returns 0, or -1 if
+ * another process is already beeping (in that case nothing is played).
  */
 int
 beep(int freq, int ms)
@@ -86,15 +86,15 @@ beep(int freq, int ms)
 
 	print("buzzer: %d Hz por %d ms\n", freq, ms);
 
-	half = 500000/freq;		/* meio periodo em microdelay() */
+	half = 500000/freq;		/* half period in microdelay() */
 	if(half < 2)
 		half = 2;
-	cycles = freq*ms/1000;		/* numero de periodos inteiros */
+	cycles = freq*ms/1000;		/* number of whole periods */
 	if(cycles <= 0)
 		cycles = 1;
-	/* cede a CPU com frequencia fixa em ms (nao em periodos): com 440 Hz
-	 * um periodo custa 2,3 ms, entao NSCHED=100 seriam 450 ms de console
-	 * parado; agora e' no maximo YIELDMS. */
+	/* yield the CPU at a fixed period in ms (not in periods): at 440 Hz
+	 * one period costs 2.3 ms, so NSCHED=100 would mean 450 ms of a
+	 * stalled console; now it is at most YIELDMS. */
 	every = YIELDMS*1000/(2*half);
 	if(every < 1)
 		every = 1;
@@ -117,8 +117,8 @@ beep(int freq, int ms)
 }
 
 /*
- * Chamado uma vez no boot: GPIO48 como saida em 0 (silencio).  Sempre
- * "funciona" -- nao ha' probe possivel num buzzer.
+ * Called once at boot: GPIO48 as an output at 0 (silence).  It always
+ * "works" -- there is no possible probe for a buzzer.
  */
 int
 buzzerinit(void)
