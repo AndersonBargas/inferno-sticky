@@ -1,33 +1,32 @@
 /*
- * Relogio do kernel: SYSTIMER do SoC (UNIT0) + interrupcao de nivel 1.
+ * Kernel clock: SoC SYSTIMER (UNIT0) + level-1 interrupt.
  *
- * Ate o round 69 este arquivo era so' leitura de tempo: o SYSTIMER ja'
- * contava (o epd.c usa UNIT0 como cronometro desde o §61), mas nada
- * chamava checkalarms()/hzclock(), entao `sys->sleep' nunca voltava e o
- * kernel nao tinha preempcao.  Agora o COMP0 do UNIT0 e' um alarme
- * PERIODICO de 1/HZ (10 ms) que entra por uma linha de CPU de nivel 1
- * (linha 1, ver intr.c) e faz o que os outros ports do Inferno fazem no
- * handler do relogio:
+ * Until round 69 this file was only time reading: the SYSTIMER already
+ * counted (epd.c has used UNIT0 as a chronometer since §61), but nothing
+ * called checkalarms()/hzclock(), so `sys->sleep' never returned and the
+ * kernel had no preemption.  Now UNIT0's COMP0 is a PERIODIC alarm of
+ * 1/HZ (10 ms) that enters through a level-1 CPU line (line 1, see
+ * intr.c) and does what the other Inferno ports do in the clock handler:
  *
- *   m->ticks++            -- a base de Sys->millisec, /dev/time e do
- *                            tfn() do tsleep (proc.c)
- *   checkalarms()         -- acorda quem estourou o tsleep (port/alarm.c)
- *   clock0link            -- callbacks periodicos (dis.c/random.c)
+ *   m->ticks++            -- the base of Sys->millisec, /dev/time and
+ *                            tsleep's tfn() (proc.c)
+ *   checkalarms()         -- wakes whoever expired in tsleep (port/alarm.c)
+ *   clock0link            -- periodic callbacks (dis.c/random.c)
  *
- * O periodo e' do hardware (TARGET0_PERIOD_MODE): nao ha recarga no
- * handler, entao um handler lento nao perde o ritmo -- o pendente
- * acumula e o proximo ISR paga a divida (contado em clocklost).
+ * The period is hardware (TARGET0_PERIOD_MODE): there is no reload in the
+ * handler, so a slow handler does not lose the beat -- the pending
+ * accumulates and the next ISR pays the debt (counted in clocklost).
  *
- * Por que nao o CCOMPARE do core (TIMER_HZ em mem.h): o CCOMPARE0 do
- * Xtensa e' o timer do core, que a IDF usa para o tick do FreeRTOS; o
- * SYSTIMER e' o relogio que este port ja' usa para medir (epd/beat) e o
- * mesmo que o esp_timer do blob de WiFi usa.  Um so' contador para tudo.
+ * Why not the core's CCOMPARE (TIMER_HZ in mem.h): Xtensa's CCOMPARE0 is
+ * the core timer that IDF uses for the FreeRTOS tick; the SYSTIMER is the
+ * clock this port already uses for measurement (epd/beat) and the same one
+ * the WiFi blob's esp_timer uses.  One counter for everything.
  *
- * Preempcao: ligada por CLOCKPREEMPT (default 0 nesta rodada; ver
- * docs/port-plan.md §69).  Quando ligada, sched() s'o' e' chamado se
- * WINDOWBASE==0 -- com uma janela rotacionada (dentro de um callx8 a ROM)
- * o setlabel/gotolabel do Inferno nao salva WINDOWBASE e trocar de
- * processo ali corromperia os registradores.
+ * Preemption: enabled by CLOCKPREEMPT (default 0 in this round; see
+ * docs/port-plan.md §69).  When enabled, sched() is only called if
+ * WINDOWBASE==0 -- with a rotated window (inside a callx8 to ROM)
+ * Inferno's setlabel/gotolabel does not save WINDOWBASE and switching
+ * process there would corrupt the registers.
  */
 
 #include "u.h"
@@ -38,7 +37,7 @@
 #include "ureg.h"
 
 enum {
-	CCOMPARE0	= 0x60023000 + 0x48,	/* SYSTIMER CCOMPARE0 (nao usado) */
+	CCOMPARE0	= 0x60023000 + 0x48,	/* SYSTIMER CCOMPARE0 (not used) */
 
 	/* SYSTIMER (soc/esp32s3/register/soc/systimer_struct.h) */
 	SYSTIMER	= 0x60023000,
@@ -49,7 +48,7 @@ enum {
 	STTARGET0_CONF	= 0x34,		/* PERIOD[25:0] PERIOD_MODE[30] UNIT_SEL[31] */
 	STUNIT0_VALUE_HI = 0x40,
 	STUNIT0_VALUE_LO = 0x44,
-	STCOMP0_LOAD	= 0x50,		/* pulso: aplica o target */
+	STCOMP0_LOAD	= 0x50,		/* pulse: apply the target */
 	STINT_ENA	= 0x64,
 	STINT_CLR	= 0x6c,
 	STINT_ST	= 0x70,
@@ -60,26 +59,26 @@ enum {
 	STUPDATE	= 1UL<<30,
 	STVALID		= 1UL<<29,
 	STPERIOD_MODE	= 1UL<<30,
-	STTICKHZ	= 16000000,	/* XTAL 40 MHz / 2.5 (systimer.c da IDF) */
+	STTICKHZ	= 16000000,	/* XTAL 40 MHz / 2.5 (IDF systimer.c) */
 	STTICKUS	= 16,		/* ticks por microssegundo */
 
 	ETS_SYSTIMER0	= 57,		/* ETS_SYSTIMER_TARGET0_INTR_SOURCE */
-	ClockCpuInt	= 1,		/* linha de CPU (nivel 1, livre) */
+	ClockCpuInt	= 1,		/* CPU line (level 1, free) */
 };
 
 /*
- * Clock da CPU.  O kernel sobe a 80 MHz (o bootloader da IDF deixa o
- * SOC_CLK em PLL/6; ver `psram: clk core=80' no boot).  O S3 faz 160 e
- * 240 MHz e a unica coisa que muda junto e' o clock do MSPI (SPI0/1, onde
- * vivem flash e PSRAM): por isso o cpuset() reescala os divisores do MSPI
- * ANTES de trocar a frequencia, mantendo flash em 80 MHz e PSRAM em
- * 40 MHz (as duas coisas que nao podem mudar de ritmo sem re-tuning de
- * dummy cycles).  APB (UART) continua em 80 MHz; o SYSTIMER do epd.c
- * tambem nao depende disso.
+ * CPU clock.  The kernel boots at 80 MHz (the IDF bootloader leaves
+ * SOC_CLK at PLL/6; see `psram: clk core=80' at boot).  The S3 does 160
+ * and 240 MHz and the only thing that changes with it is the MSPI clock
+ * (SPI0/1, where flash and PSRAM live): that is why cpuset() rescales the
+ * MSPI dividers BEFORE changing the frequency, keeping flash at 80 MHz and
+ * PSRAM at 40 MHz (the two things that cannot change pace without
+ * dummy-cycle re-tuning).  APB (UART) stays at 80 MHz; the epd.c SYSTIMER
+ * does not depend on it either.
  *
- * 240 MHz fica de fora: a IDF ainda mexe nos dbias analogicos via
- * REGI2C (g_*_dbias_pvt_240m, calibrados do efuse no boot) e sem isso a
- * margem de tensao nao e' garantida.
+ * 240 MHz is left out: IDF also touches the analog dbias via REGI2C
+ * (g_*_dbias_pvt_240m, calibrated from efuse at boot) and without that the
+ * voltage margin is not guaranteed.
  */
 enum {
 	SYSTEMBASE	= 0x600C0000,
@@ -90,8 +89,8 @@ enum {
 	MSPI_CORE_CLK_SEL = 0xEC,	/* 0=80 1=120 2=160 3=240 MHz */
 	RTCBASE		= 0x60008000,
 	RTC_DATE	= 0x1FC,	/* RTC_CNTL_DATE: LDO slaves [18:13] */
-	MSPI_CLOCK	= 0x14,		/* divisor do flash (SPI1) */
-	MSPI_SRAMCLK	= 0x50,		/* divisor da PSRAM (SPI0) */
+	MSPI_CLOCK	= 0x14,		/* flash divider (SPI1) */
+	MSPI_SRAMCLK	= 0x50,		/* PSRAM divider (SPI0) */
 	CLKCNT_N_S	= 12,
 	CLKCNT_H_S	= 6,
 	CLKCNT_L_S	= 0,
@@ -101,7 +100,7 @@ enum {
 int clockmhz = 80;
 
 /* ------------------------------------------------------------------ */
-/* estado do relogio */
+/* clock state */
 
 typedef struct Clock0link Clock0link;
 struct Clock0link {
@@ -112,13 +111,13 @@ struct Clock0link {
 static Clock0link *clock0link;
 static Lock	clock0lock;
 
-int	clockpreempt;		/* preempcao no tick (0 = so' acorda alarmes) */
-int	clockirqtrace;		/* imprime `irq: N' uma vez por segundo */
-ulong	clockirqs;		/* ISRs do relogio desde o boot */
-ulong	clocklost;		/* ticks que chegaram atrasados (pendente acumulado) */
-ulong	clockps0;		/* PS na primeira inicializacao (WOE/INTLEVEL) */
+int	clockpreempt;		/* preemption on tick (0 = only wake alarms) */
+int	clockirqtrace;		/* prints `irq: N' once per second */
+ulong	clockirqs;		/* clock ISRs since boot */
+ulong	clocklost;		/* ticks that arrived late (accumulated pending) */
+ulong	clockps0;		/* PS at first initialisation (WOE/INTLEVEL) */
 int	clockok;		/* alarme armado */
-static ulong clocklastcount;	/* valor do UNIT0 no ISR anterior */
+static ulong clocklastcount;	/* UNIT0 value at the previous ISR */
 
 static ulong
 streg(int off)
@@ -133,9 +132,9 @@ stset(int off, ulong v)
 }
 
 /*
- * Le o UNIT0 (52 bits) congelando o valor em UNIT0_VALUE_HI/LO.  Sem o
- * snapshot em UNIT0_OP os registradores de valor nao mudam (foi o que o
- * §61.1 descobriu no silicio).
+ * Read UNIT0 (52 bits) by freezing the value in UNIT0_VALUE_HI/LO.
+ * Without the snapshot in UNIT0_OP the value registers do not change
+ * (that is what §61.1 found on silicon).
  */
 static uvlong
 stread(void)
@@ -153,7 +152,7 @@ stread(void)
 	return (hi << 32) | streg(STUNIT0_VALUE_LO);
 }
 
-/* tempo em microssegundos desde o boot (wrap de 32 bits ~71 min) */
+/* time in microseconds since boot (32-bit wrap ~71 min) */
 ulong
 clockus(void)
 {
@@ -161,14 +160,14 @@ clockus(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* callbacks periodicos (o addclock0link dos outros ports) */
+/* periodic callbacks (the other ports' addclock0link) */
 
 Timer*
 addclock0link(void (*f)(void), int ms)
 {
 	Clock0link *lp;
 
-	USED(ms);			/* chamado a cada tick, como em js/pxa */
+	USED(ms);			/* called on every tick, as in js/pxa */
 	lp = malloc(sizeof(Clock0link));
 	if(lp == nil){
 		print("addclock0link: sem memoria\n");
@@ -193,9 +192,9 @@ windowbase(void)
 
 /* ------------------------------------------------------------------ */
 /*
- * Handler do tick (nivel 1).  Chamado pelo intrdispatch com PS.INTLEVEL=1
- * e EXCM=0; nao pode chamar print() (o fmtlock pode estar com o codigo
- * interrompido) nem dormir.
+ * Tick handler (level 1).  Called by intrdispatch with PS.INTLEVEL=1 and
+ * EXCM=0; it must not call print() (the interrupted code may hold
+ * fmtlock) nor sleep.
  */
 void
 clockintr(Ureg *ur, void *arg)
@@ -205,15 +204,15 @@ clockintr(Ureg *ur, void *arg)
 	ulong d;
 
 	USED(arg);
-	/* o pendente e' do proprio COMP0: limpa antes de qualquer coisa */
+	/* the pending belongs to COMP0 itself: clear it before anything else */
 	stset(STINT_CLR, 1);
 	clockirqs++;
 
-	/* atraso: se o contador andou mais de um periodo, o pendente
-	 * acumulou (handler lento ou interrupcao mascarada).  O primeiro
-	 * ISR so' marca a referencia: entre armar o alarme (no boot, com o
-	 * kernel mascarado) e o primeiro processo ligar as interrupcoes
-	 * passam varios periodos, e isso nao e' "perda". */
+	/* delay: if the counter moved more than one period, the pending
+	 * accumulated (slow handler or masked interrupt).  The first ISR
+	 * only sets the reference: between arming the alarm (at boot, with
+	 * the kernel masked) and the first process enabling interrupts,
+	 * several periods pass, and that is not "loss". */
 	now = stread();
 	d = now / (STTICKHZ/HZ);
 	if(clockirqs == 1)
@@ -236,15 +235,15 @@ clockintr(Ureg *ur, void *arg)
 	}
 
 	/*
-	 * Preempcao: so' com a janela em repouso.  sched() daqui roda o
-	 * escalonador na pilha da Mach e devolve o processo para dentro
-	 * deste handler (o retorno do ISR termina o contexto depois).
+	 * Preemption: only with the window at rest.  sched() from here runs
+	 * the scheduler on the Mach stack and returns the process into this
+	 * handler (the ISR return finishes the context afterwards).
 	 */
 	if(clockpreempt && up != nil && up->state == Running && anyready()
 	&& windowbase() == 0){
 		sched();
-		/* sched() volta com spllo(); o rfe do trap.S restaura o PS
-		 * do interrompido de qualquer jeito. */
+		/* sched() returns with spllo(); trap.S's rfe restores the
+		 * interrupted PS anyway. */
 	}
 
 	if(clockirqtrace && (m->ticks % HZ) == 0){
@@ -260,9 +259,9 @@ clockintr(Ureg *ur, void *arg)
 
 /* ------------------------------------------------------------------ */
 /*
- * Arma o SYSTIMER: UNIT0 a 16 MHz, COMP0 em modo periodo de 1/HZ,
- * interrupcao na linha 1 de CPU.  Roda com interrupcoes mascaradas
- * (main faz splhi), entao nada dispara antes de o kernel estar de pe.
+ * Arm the SYSTIMER: UNIT0 at 16 MHz, COMP0 in period mode of 1/HZ,
+ * interrupt on CPU line 1.  It runs with interrupts masked (main does
+ * splhi), so nothing fires before the kernel is up.
  */
 void
 clockinit(void)
@@ -276,28 +275,28 @@ clockinit(void)
 	clocklastcount = 0;
 
 	/*
-	 * ORDEM IMPORTA.  A matriz do S3 e' combinacional no silicio, mas o
-	 * modelo do QEMU (9.2.2) so' entrega a linha quando o periferico
-	 * levanta a IRQ -- ele nao reavalia quando o _MAP muda.  Se o
-	 * alarme disparar antes do intrroute(), a linha nunca chega ao
-	 * INTENABLE do QEMU.  Rotear/instalar o handler ANTES de armar o
-	 * comparador resolve nos dois e e' a ordem que a IDF usa.
+	 * ORDER MATTERS.  The S3 matrix is combinational in silicon, but the
+	 * QEMU model (9.2.2) only delivers the line when the peripheral
+	 * raises the IRQ -- it does not re-evaluate when _MAP changes.  If
+	 * the alarm fires before intrroute(), the line never reaches QEMU's
+	 * INTENABLE.  Routing/installing the handler BEFORE arming the
+	 * comparator fixes both and is the order IDF uses.
 	 */
 	if(intrroute(ETS_SYSTIMER0, ClockCpuInt) < 0)
 		print("clock: intrroute falhou\n");
 	intrenable(ClockCpuInt, clockintr, nil, 0);
 
-	/* 1. desarma comparador e interrupcao do SYSTIMER e limpa pendente */
+	/* 1. disarm the comparator and the SYSTIMER interrupt and clear pending */
 	conf = streg(STCONF);
 	stset(STCONF, (conf | STCLK_EN | STUNIT0_WORK_EN) & ~STTARGET0_WORK_EN);
 	stset(STINT_ENA, 0);
 	stset(STINT_CLR, 1);
 
-	/* 2. configura o modo periodo e aplica (comparador desarmado) */
+	/* 2. set period mode and apply (comparator disarmed) */
 	stset(STTARGET0_CONF, (STTICKHZ/HZ) | STPERIOD_MODE);
 	stset(STCOMP0_LOAD, 1);
 
-	/* 3. arma: primeiro o comparador, depois a interrupcao dele */
+	/* 3. arm: comparator first, then its interrupt */
 	stset(STCONF, conf | STCLK_EN | STUNIT0_WORK_EN | STTARGET0_WORK_EN);
 	stset(STINT_ENA, 1);
 
@@ -318,10 +317,10 @@ clockcheck(void)
 }
 
 /*
- * Controle por /dev/i2cctl (devsensors.c):
- *   echo irq on    liga o `irq: N' no console (uma linha por segundo)
- *   echo irq off   desliga
- *   echo irq stats resumo do tick/interrupcao
+ * Control via /dev/i2cctl (devsensors.c):
+ *   echo irq on    enables `irq: N' on the console (one line per second)
+ *   echo irq off   disables it
+ *   echo irq stats summary of the tick/interrupt
  */
 void
 clocksettrace(int on)
@@ -341,10 +340,10 @@ clockstatstr(char *buf, int n)
 }
 
 /*
- * Diagnostico do caminho da interrupcao (roda com o kernel mascarado, no
- * boot): espera dois periodos e mostra se o SYSTIMER levantou o pendente,
- * se ele chegou ao INTENABLE e em que linha da matriz ele foi roteado.
- * E' o que separa "o alarme nao dispara" de "o vetor/dispatcher nao roda".
+ * Interrupt-path diagnostics (runs with the kernel masked, at boot): wait
+ * two periods and show whether the SYSTIMER raised the pending, whether it
+ * reached INTENABLE and on which matrix line it was routed.  It separates
+ * "the alarm does not fire" from "the vector/dispatcher does not run".
  */
 void
 clockdiag(void)
@@ -380,26 +379,27 @@ setdiv(ulong base, int off, int mhz, int core)
 }
 
 /*
- * Troca a frequencia da CPU entre 80 e 160 MHz (os dois unicos valores que
- * este port suporta).  O MSPI (SPI0/1, onde vivem flash e PSRAM) tem clock
- * proprio, selecionado por SPI_MEM_CORE_CLK_SEL a partir da PLL -- NAO
- * segue a CPU (ver spimem_flash_ll_get_source_freq_mhz na IDF).  Entao nao
- * se mexe nele: flash continua em 80 MHz e PSRAM em 40, e a troca pode ser
- * feita com o codigo rodando do IROM.
+ * Change the CPU frequency between 80 and 160 MHz (the only two values
+ * this port supports).  The MSPI (SPI0/1, where flash and PSRAM live) has
+ * its own clock, selected by SPI_MEM_CORE_CLK_SEL from the PLL -- it does
+ * NOT follow the CPU (see spimem_flash_ll_get_source_freq_mhz in IDF).  So
+ * it is not touched: flash stays at 80 MHz and PSRAM at 40, and the switch
+ * can be made with code running from IROM.
  *
- * O que a IDF faz a mais para 160 MHz: abre os LDO slaves
- * (RTC_CNTL_SLAVE_PD = 0x7>>2) e, so' para 240, mexe nos dbias analogicos
- * via REGI2C (por isso 240 fica de fora).  O APB continua em 80 MHz, entao
- * o UART nao muda; delay()/microdelay() se reescalam por clockmhz.
+ * What IDF does extra for 160 MHz: open the LDO slaves
+ * (RTC_CNTL_SLAVE_PD = 0x7>>2) and, only for 240, touch the analog dbias
+ * via REGI2C (hence 240 stays out).  APB remains at 80 MHz, so the UART
+ * does not change; delay()/microdelay() rescale by clockmhz.
  *
- * Round 83: virou BIDIRECIONAL porque o perfil de energia "economico" tem
- * que descer para 80 MHz de verdade (antes so' subia, e a imagem saia com
- * `CPUMHZ=1`, que caia no `mhz != 160` e nao fazia nada -- o silicio
- * rodava a 80 com o knob "ligado").  O seletor de periodo e' o
- * CPU_PERIOD_SEL: 0 = PLL/6 = 80 MHz, 1 = PLL/3 = 160 MHz (o PLL e' 480
- * MHz); o divisor fracionario de 80 MHz fica no valor de boot, que o
- * clockdump mostra (`period=0`).  SOC_CLK e LDO ficam abertos nas duas
- * frequencias -- descer nao desliga nada, so' troca o divisor.
+ * Round 83: it became BIDIRECTIONAL because the "economico" energy profile
+ * must really go down to 80 MHz (before it only went up, and the image
+ * came out with `CPUMHZ=1`, which fell into `mhz != 160` and did nothing
+ * -- silicon ran at 80 with the knob "on").  The period selector is
+ * CPU_PERIOD_SEL: 0 = PLL/6 = 80 MHz, 1 = PLL/3 = 160 MHz (the PLL is 480
+ * MHz); the 80 MHz fractional divider stays at the boot value, which
+ * clockdump shows (`period=0`).  SOC_CLK and LDO stay open at both
+ * frequencies -- going down turns nothing off, it only changes the
+ * divider.
  */
 void
 cpuset(int mhz)
@@ -429,10 +429,10 @@ cpuset(int mhz)
 }
 
 /*
- * Diagnostico do clock (so' leitura): quanto a CPU esta' rodando, de onde
- * vem o SOC_CLK e em que ritmo ficaram flash e PSRAM.  Serve para decidir
- * se vale subir a CPU (cpuset) e para conferir que o MSPI nao mudou de
- * ritmo junto.
+ * Clock diagnostics (read only): how fast the CPU is running, where
+ * SOC_CLK comes from and at what pace flash and PSRAM ended up.  It helps
+ * decide whether raising the CPU (cpuset) is worth it and check that the
+ * MSPI did not change pace with it.
  */
 void
 clockdump(void)
@@ -462,12 +462,13 @@ clockdump(void)
 }
 
 /*
- * delay(1) = 1 ms de verdade.  A calibracao veio do proprio silicio
- * (round 63): com 20.000 voltas o laco custava 3,75 ms a 80 MHz (0,1875 us
- * por volta, ~15 ciclos), entao "50 unidades" de reset eram 190 ms e as
- * 150 voltas do silencio do epd eram 1,5 s.  5.333 voltas por ms.
- * O microdelay fica como estava (3,75 us por unidade): e' o ritmo em que a
- * I2C do touch/sensores foi validada; recalibrar e' assunto de outro round.
+ * delay(1) = a real 1 ms.  The calibration came from silicon itself
+ * (round 63): with 20,000 iterations the loop cost 3.75 ms at 80 MHz
+ * (0.1875 us per iteration, ~15 cycles), so "50 units" of reset were
+ * 190 ms and the 150 iterations of epd silence were 1.5 s.  5,333
+ * iterations per ms.  microdelay stays as it was (3.75 us per unit): it is
+ * the pace at which the touch/sensor I2C was validated; recalibrating is
+ * another round's business.
  */
 void
 delay(int ms)
@@ -494,11 +495,11 @@ microdelay(int us)
 }
 
 /*
- * Uptime do kernel em ms: e' o que o /dev/power (perfil de energia) e a
- * ficha 09 mostram como "ligado ha".  Vem dos ticks do relogio (HZ), nao
- * do RTC: o RTC e' hora de parede (pode ser acertado) e o uptime nao.
- * Depois de ~49 dias o contador de ticks ainda cabe num ulong (10 ms x
- * 4294967296 = 1,3 ano), entao nao ha' wrap no uso real.
+ * Kernel uptime in ms: this is what /dev/power (energy profile) and card
+ * 09 show as "on for".  It comes from the clock ticks (HZ), not from the
+ * RTC: the RTC is wall time (it can be set) and uptime is not.  After
+ * ~49 days the tick counter still fits in a ulong (10 ms x 4294967296 =
+ * 1.3 years), so there is no wrap in real use.
  */
 ulong
 clockuptimems(void)

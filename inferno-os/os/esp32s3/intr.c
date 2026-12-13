@@ -1,25 +1,26 @@
 /*
- * Controlador de interrupcoes do ESP32-S3.
+ * ESP32-S3 interrupt controller.
  *
- * O Xtensa tem 32 linhas de interrupcao (INTENABLE/INTERRUPT) e cada
- * periferico chega numa delas pela "matriz de interrupcoes" (bloco
- * INTERRUPT em 0x600C2000: um registrador _MAP por fonte, 5 bits com a
- * linha de CPU).  O nivel (1..7) NAO e' configuravel: vem fixo do core
- * (XCHAL_INTn_LEVEL no core-isa.h).  Neste port s'o usamos nivel 1 --
- * e' o nivel que o blob de WiFi usa (MAC na linha 0, BB na linha 4 no
- * IDF; o blob escolhe as dele em _set_intr) e o unico que um handler C
- * consegue atender sem trocar de pilha.
+ * Xtensa has 32 interrupt lines (INTENABLE/INTERRUPT) and each peripheral
+ * reaches one of them through the "interrupt matrix" (INTERRUPT block at
+ * 0x600C2000: one _MAP register per source, 5 bits with the CPU line).
+ * The level (1..7) is NOT configurable: it is fixed by the core
+ * (XCHAL_INTn_LEVEL in core-isa.h).  In this port we only use level 1 --
+ * it is the level the WiFi blob uses (MAC on line 0, BB on line 4 in
+ * IDF; the blob picks its own in _set_intr) and the only one a C handler
+ * can serve without switching stacks.
  *
- * O nivel 1 do S3 nao tem vetor proprio: entra pelo vetor de excecao com
- * EXCCAUSE=4 (ver o cabecalho do trap.S).  O trap.S salva o contexto e
- * chama intrdispatch(), que le INTERRUPT & INTENABLE & mascara do nivel 1
- * e chama o handler de cada linha, do bit mais alto para o mais baixo
- * (no Xtensa o numero maior tem prioridade dentro do nivel).
+ * S3 level 1 has no vector of its own: it enters through the exception
+ * vector with EXCCAUSE=4 (see the trap.S header).  trap.S saves the
+ * context and calls intrdispatch(), which reads
+ * INTERRUPT & INTENABLE & level-1 mask and calls each line's handler,
+ * from the highest bit to the lowest (on Xtensa a higher number has
+ * priority within the level).
  *
- * Nada aqui chama print()/lock() que possam ser tomados pelo codigo
- * interrompido: um ISR que espera um lock segurado pelo processo
- * interrompido trava a maquina (single core).  O dispatcher usa
- * canlock()/nada; o relogio usa canlock() no seu proprio lock.
+ * Nothing here calls print()/lock() that the interrupted code might hold:
+ * an ISR that waits for a lock held by the interrupted process hangs the
+ * machine (single core).  The dispatcher uses canlock()/nothing; the clock
+ * uses canlock() on its own lock.
  */
 
 #include "u.h"
@@ -34,14 +35,14 @@
 enum {
 	INTMATRIX	= 0x600C2000,	/* bloco INTERRUPT (core 0) */
 
-	/* fontes (soc/interrupts.h) que este port conhece */
+	/* sources (soc/interrupts.h) this port knows */
 	SrcSystimer0	= 57,		/* ETS_SYSTIMER_TARGET0_INTR_SOURCE */
 
-	/* mascara do nivel 1 (XCHAL_INTLEVEL1_MASK) */
+	/* level-1 mask (XCHAL_INTLEVEL1_MASK) */
 	Level1Mask	= 0x000637FF,
 };
 
-/* um registrador _MAP por fonte, 5 bits com a linha de CPU */
+/* one _MAP register per source, 5 bits with the CPU line */
 #define	INTMAP(f)	(INTMATRIX + 4*(f))
 
 typedef struct Sintr Sintr;
@@ -54,14 +55,14 @@ struct Sintr {
 };
 
 static Sintr	intrtab[NINTR];
-static Lock	intrlock;		/* so' para (re)instalar handler */
-static ulong	intrpending;		/* ultimo INTERRUPT lido (diagnostico) */
+static Lock	intrlock;		/* only to (re)install a handler */
+static ulong	intrpending;		/* last INTERRUPT read (diagnostics) */
 
-ulong	intrspurious;			/* linhas sem handler / que nao drenaram */
-ulong	intrstuck;			/* handler chamado e o bit continuou setado */
+ulong	intrspurious;			/* lines without a handler / that did not drain */
+ulong	intrstuck;			/* handler called and the bit stayed set */
 
 /* ------------------------------------------------------------------ */
-/* acesso aos registradores especiais do core */
+/* access to the core's special registers */
 
 static ulong
 getps(void)
@@ -96,8 +97,8 @@ intrgetpending(void)
 	return v;
 }
 
-/* limpa o pendente das fontes de borda/software (as de nivel sao drenadas
- * no periferico; escrever aqui nelas e' inofensivo) */
+/* clear the pending of edge/software sources (level sources are drained
+ * at the peripheral; writing here for them is harmless) */
 void
 intrclear(int irq, int type)
 {
@@ -122,14 +123,14 @@ intrgetps(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* matriz de interrupcoes: fonte do periferico -> linha de CPU */
+/* interrupt matrix: peripheral source -> CPU line */
 
 /*
- * Teste do caminho de interrupcao sem periferico nenhum: seta um bit no
- * INTSET (interrupcao de software, nivel 1 nas linhas 0..10) e le' o
- * INTERRUPT de volta.  Separar isto do resto diz se o problema esta' no
- * core (SR/vetor) ou na matriz/Periferico.  Roda mascarado: s'o' testa o
- * registrador, nao o dispatcher.
+ * Interrupt-path test with no peripheral at all: set a bit in INTSET
+ * (software interrupt, level 1 on lines 0..10) and read INTERRUPT back.
+ * Separating this from the rest tells whether the problem is in the core
+ * (SR/vector) or in the matrix/peripheral.  It runs masked: it only tests
+ * the register, not the dispatcher.
  */
 ulong
 intrswtest(int line)
@@ -171,20 +172,20 @@ intrinit(void)
 {
 	int i;
 
-	/* tabela de niveis (constante do core) */
+	/* level table (core constant) */
 	for(i = 0; i < NINTR; i++){
 		if(Level1Mask & (1UL<<i))
 			intrtab[i].level = 1;
 		else if(i == 14)
 			intrtab[i].level = 7;	/* NMI */
 		else
-			intrtab[i].level = 0;	/* nivel >1: nao suportado ainda */
+			intrtab[i].level = 0;	/* level >1: not supported yet */
 		intrtab[i].f = nil;
 		intrtab[i].arg = nil;
 		intrtab[i].name = nil;
 		intrtab[i].count = 0;
 	}
-	/* comeca com tudo mascarado; cada driver liga a sua linha */
+	/* start with everything masked; each driver enables its line */
 	intrsetenable(0);
 	intrpending = 0;
 	intrspurious = 0;
@@ -192,10 +193,10 @@ intrinit(void)
 }
 
 /*
- * Instala o handler de uma linha SEM tocar no INTENABLE.  E' o
- * xt_set_interrupt_handler da IDF, que o shim do WiFi usa em `_set_isr`:
- * no IDF quem liga a linha e' `_ints_on` (esp_cpu_intr_enable), e a ordem
- * importa -- registrar o handler nao pode disparar nada.
+ * Install a line's handler WITHOUT touching INTENABLE.  It is IDF's
+ * xt_set_interrupt_handler, which the WiFi shim uses in `_set_isr`: in
+ * IDF, `_ints_on` enables the line (esp_cpu_intr_enable), and the order
+ * matters -- registering the handler must not fire anything.
  */
 void
 intrsethandler(int irq, void (*f)(Ureg*, void*), void *arg)
@@ -211,9 +212,9 @@ intrsethandler(int irq, void (*f)(Ureg*, void*), void *arg)
 }
 
 /*
- * Instala o handler de uma linha de CPU e liga a linha no INTENABLE.
- * O argumento `name' segue a assinatura do port (indice/nome do vetor);
- * hoje e' so' rotulo.
+ * Install a CPU line's handler and enable the line in INTENABLE.  The
+ * `name` argument follows the port signature (vector index/name); today
+ * it is only a label.
  */
 void
 intrenable(int irq, void (*f)(Ureg*, void*), void *arg, int name)
@@ -244,8 +245,8 @@ intrdisable(int irq, void (*f)(Ureg*, void*), void *arg, int name)
 	unlock(&intrlock);
 }
 
-/* liga/desliga uma linha sem mexer no handler (equivalente ao
- * xt_ints_on/xt_ints_off da IDF, usado pelo shim do WiFi) */
+/* enable/disable a line without touching the handler (equivalent to
+ * IDF's xt_ints_on/xt_ints_off, used by the WiFi shim) */
 ulong
 ints_on(ulong mask)
 {
@@ -276,10 +277,10 @@ intrcount(int irq)
 
 /* ------------------------------------------------------------------ */
 /*
- * Dispatcher do nivel 1, chamado pelo trap.S com o Ureg do contexto
- * interrompido.  Roda com PS.INTLEVEL=1 e EXCM=0 (ver trap.S), entao
- * nivel 1 nao aninha mas um WindowOverflow/Underflow dentro do handler
- * funciona.
+ * Level-1 dispatcher, called by trap.S with the Ureg of the interrupted
+ * context.  It runs with PS.INTLEVEL=1 and EXCM=0 (see trap.S), so level
+ * 1 does not nest but a WindowOverflow/Underflow inside the handler
+ * works.
  */
 void
 intrdispatch(Ureg *ur)
@@ -298,13 +299,13 @@ intrdispatch(Ureg *ur)
 		if(pend == 0)
 			break;
 		if(++n > 64){
-			/* fonte de nivel que nao drena: sair em vez de travar o
-			 * kernel (o bit continua pendente e volta no proximo
-			 * ciclo; o contador denuncia). */
+			/* level source that does not drain: leave instead of hanging
+			 * the kernel (the bit stays pending and comes back next
+			 * cycle; the counter gives it away). */
 			intrstuck++;
 			break;
 		}
-		/* bit mais alto primeiro = maior prioridade no Xtensa */
+		/* highest bit first = highest priority on Xtensa */
 		for(i = NINTR-1; i >= 0; i--)
 			if(pend & (1UL<<i))
 				break;
@@ -314,8 +315,8 @@ intrdispatch(Ureg *ur)
 		f = h->f;
 		arg = h->arg;
 		if(f == nil){
-			/* ninguem atendeu: mascara a linha para o kernel nao
-			 * ficar preso reentrando nela. */
+			/* nobody served it: mask the line so the kernel does not
+			 * get stuck re-entering it. */
 			intrspurious++;
 			intrsetenable(intrgetenable() & ~(1UL<<i));
 			en &= ~(1UL<<i);
@@ -326,12 +327,12 @@ intrdispatch(Ureg *ur)
 		f(ur, arg);
 	}
 
-	/* lacos de clock podem ter acordado processos; a preempcao (se
-	 * ligada) e' decidida no handler do relogio, nao aqui. */
+	/* clock callbacks may have woken processes; preemption (if
+	 * enabled) is decided in the clock handler, not here. */
 }
 
 /* ------------------------------------------------------------------ */
-/* saida pelo console sem lock/fmt: usavel de ISR (ver uart.c) */
+/* console output without lock/fmt: usable from an ISR (see uart.c) */
 
 void
 intrputs(char *s)
@@ -367,9 +368,9 @@ intrdecputs(ulong v)
 }
 
 /*
- * Saida de emergencia para os vetores que nao deveriam acontecer
- * (niveis 2..7, double exception).  Sem print(): s'o' UART cru, porque
- * aqui o estado do kernel e' desconhecido.
+ * Emergency output for vectors that should not happen (levels 2..7,
+ * double exception).  No print(): only raw UART, because the kernel state
+ * here is unknown.
  */
 void
 fatalfault(int code, ulong epc, ulong vaddr, ulong depc)

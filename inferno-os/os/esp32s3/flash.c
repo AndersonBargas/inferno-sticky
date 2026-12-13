@@ -1,41 +1,40 @@
 /*
- * Flash do ESP32-S3: janela do root FS na MMU do cache.
+ * ESP32-S3 flash: root FS window in the cache MMU.
  *
- * A flash do Sticky tem 32 MB (W25Q256, JEDEC ef 4019), mas o app usa
- * so' os 16 MB de baixo: o cache do S3 mapeia a flash DROM em paginas de
- * 64 KB e, com o bootloader atual (sem CONFIG_BOOTLOADER_CACHE_32BIT_
- * ADDR_*), o endereco na flash e' de 24 bits.  Ver docs/port-plan.md
- * §67.
+ * The Sticky's flash has 32 MB (W25Q256, JEDEC ef 4019), but the app uses
+ * only the lower 16 MB: the S3 cache maps DROM flash in 64 KB pages and,
+ * with the current bootloader (no CONFIG_BOOTLOADER_CACHE_32BIT_ADDR_*),
+ * the flash address is 24 bits.  See docs/port-plan.md §67.
  *
- * A MMU do cache (0x600C5000, 512 entradas de 64 KB, compartilhada entre
- * os barramentos I e D) ja' esta' assim ocupada:
+ * The cache MMU (0x600C5000, 512 64-KB entries, shared between the I and D
+ * buses) is already occupied like this:
  *
- *   entradas   0..5    IROM do app    0x42000020 (as 6 paginas do codigo)
- *   entrada    64      DROM do app    0x3C400020 (app_desc; o FS nao mora
- *                                        mais aqui, ver §52/§67)
- *   entradas 128..255  PSRAM          0x3C800000 (8 MB, psram.c)
+ *   entries   0..5    app IROM    0x42000020 (the 6 pages of code)
+ *   entry     64      app DROM    0x3C400020 (app_desc; the FS no longer
+ *                                     lives here, see §52/§67)
+ *   entries 128..255  PSRAM       0x3C800000 (8 MB, psram.c)
  *
- * O resto esta' livre.  Como o DROM/PSRAM linear e' 0x3C000000-0x3E000000
- * (32 MB / 512 entradas), as entradas 256..511 sao uma janela de 16 MB em
- * 0x3D000000.  Em vez de um cache de paginas ou de comandos pela SPI1,
- * mapeamos a particao `rootfs' INTEIRA de uma vez:
+ * The rest is free.  Since linear DROM/PSRAM is 0x3C000000-0x3E000000
+ * (32 MB / 512 entries), entries 256..511 are a 16 MB window at
+ * 0x3D000000.  Instead of a page cache or SPI1 commands, we map the
+ * ENTIRE `rootfs' partition at once:
  *
- *   0x3D000000  janela do root FS (entradas 256..477; particao <= 13,875 MB)
- *   0x3DE00000  janela de 1 pagina para a tabela de particoes (entrada
- *               478 -> pagina 0 da flash, tabela em 0x8000)
+ *   0x3D000000  root FS window (entries 256..477; partition <= 13.875 MB)
+ *   0x3DE00000  one-page window for the partition table (entry
+ *               478 -> flash page 0, table at 0x8000)
  *
- * Depois do mapeamento o devroot le' byte a byte, exatamente como lia do
- * DROM: nenhum page cache, nenhum comando de usuario, nenhuma troca de
- * MMU em runtime (e portanto nenhum cache disable / codigo na IRAM).
+ * After mapping, devroot reads byte by byte, exactly as it read from DROM:
+ * no page cache, no user command, no MMU switch at runtime (and therefore
+ * no cache disable / code in IRAM).
  *
- * A tabela de particoes e' lida da flash (nao ha constante de build): o
- * kernel acha a particao pelo rotulo `rootfs', confere o alinhamento de
- * 64 KB e mapeia.  Se a tabela nao existir (imagem antiga), a particao
- * nao for encontrada ou a geometria nao servir, flashinit() devolve um
- * codigo negativo e o rootsel.c cai no FS de console embutido na DRAM.
+ * The partition table is read from flash (there is no build constant): the
+ * kernel finds the partition by the `rootfs' label, checks 64 KB alignment
+ * and maps it.  If the table does not exist (old image), the partition is
+ * not found or the geometry does not fit, flashinit() returns a negative
+ * code and rootsel.c falls back to the console FS embedded in DRAM.
  *
- * A janela e' montada uma vez no boot; a flash e' read-only para o
- * kernel, entao nao ha coerencia de cache a manter.
+ * The window is built once at boot; flash is read-only for the kernel, so
+ * there is no cache coherence to maintain.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -44,34 +43,34 @@
 #include "fns.h"
 
 enum {
-	MMUBASE		= 0x600C5000,	/* tabela da MMU do cache */
+	MMUBASE		= 0x600C5000,	/* cache MMU table */
 	MMUINVALID	= 1<<14,	/* 1 = entrada invalida */
 	MMUTYPE		= 1<<15,	/* 1 = PSRAM, 0 = flash */
 	MMUVADDRMASK	= 0x1ffffff,	/* 512 entradas * 64 KB = 32 MB */
 
 	MMUPAGE		= 0x10000,
-	FLASHMAX	= 0x1000000,	/* 16 MB: limite de 24 bits do cache */
+	FLASHMAX	= 0x1000000,	/* 16 MB: 24-bit cache limit */
 
-	/* janelas livres (ver o comentario acima) */
+	/* free windows (see the comment above) */
 	FLASHWIN	= 0x3D000000,	/* entradas 256..477 (222 paginas) */
 	FLASHENTRY	= (FLASHWIN & MMUVADDRMASK) >> 16,
-	FLASHWINMAX	= 0xDE0000,	/* 13.875 MB: a entrada 478 e' a tabela */
-	PARTWIN		= 0x3DE00000,	/* entrada 478: pagina 0 da flash */
+	FLASHWINMAX	= 0xDE0000,	/* 13.875 MB: entry 478 is the table */
+	PARTWIN		= 0x3DE00000,	/* entry 478: flash page 0 */
 	PARTENTRY	= (PARTWIN & MMUVADDRMASK) >> 16,
 
-	PARTOFF		= 0x8000,	/* tabela de particoes da IDF */
-	PARTMAX		= 0x1000,	/* um setor */
+	PARTOFF		= 0x8000,	/* IDF partition table */
+	PARTMAX		= 0x1000,	/* one sector */
 	PARTLABEL	= 16,
 
-	/* particao de dados (tipo 1); subtipo 0x40 = "nosso" */
+	/* data partition (type 1); subtype 0x40 = "ours" */
 	PTDATA		= 1,
 };
 
 int	flashok;			/* 1 = janela mapeada */
-ulong	flashrootoff;			/* offset da particao rootfs */
-ulong	flashrootlen;			/* tamanho da particao */
+ulong	flashrootoff;			/* offset of the rootfs partition */
+ulong	flashrootlen;			/* size of the partition */
 
-static int	flasherr;		/* primeiro erro (nao tenta de novo) */
+static int	flasherr;		/* first error (do not try again) */
 
 static ulong
 le32(uchar *p)
@@ -80,12 +79,12 @@ le32(uchar *p)
 }
 
 /*
- * Procura a particao `label' na tabela (32 bytes por entrada; a ultima
- * entrada valida e' o MD5 com magic 0xEBEB, entao o laco para no
- * primeiro magic diferente de 0xAA50).
+ * Find the partition `label' in the table (32 bytes per entry; the last
+ * valid entry is the MD5 with magic 0xEBEB, so the loop stops at the first
+ * magic different from 0xAA50).
  *
- * Nao e' static: o flashwr.c usa a mesma busca para achar a particao
- * `data' (depois do flashinit, que e' quem mapeia a pagina 0 em PARTWIN).
+ * It is not static: flashwr.c uses the same search to find the `data'
+ * partition (after flashinit, which is what maps page 0 at PARTWIN).
  */
 int
 flashpart(char *label, ulong *offp, ulong *sizep)
@@ -114,9 +113,9 @@ flashpart(char *label, ulong *offp, ulong *sizep)
 }
 
 /*
- * Mapeia as paginas da particao na janela e invalida o D-cache da faixa
- * (nenhuma linha dessas pode estar valida de outro mapeamento).  A ROM
- * conta itens de 32 bytes -- ver cacheinvalidate() em psram.c.
+ * Map the partition pages into the window and invalidate the D-cache for
+ * the range (no line of it may be valid from another mapping).  The ROM
+ * counts 32-byte items -- see cacheinvalidate() in psram.c.
  */
 static void
 flashmap(ulong off, ulong size)
@@ -132,15 +131,15 @@ flashmap(ulong off, ulong size)
 }
 
 /*
- * Monta a janela do root FS.  Devolve 0 ou um codigo negativo:
+ * Build the root FS window.  Returns 0 or a negative code:
  *
- *   -1  o que esta' em 0x8000 nao parece uma tabela de particoes
- *   -2  nao ha particao `rootfs'
- *   -3  geometria ruim (offset fora de 64 KB, tamanho 0, fim > 16 MB)
- *   -4  particao maior que a janela (13,875 MB)
+ *   -1  what is at 0x8000 does not look like a partition table
+ *   -2  no `rootfs' partition
+ *   -3  bad geometry (offset not on a 64 KB boundary, zero size, end > 16 MB)
+ *   -4  partition larger than the window (13.875 MB)
  *
- * Depois do primeiro erro o resultado fica guardado (flasherr): chamadas
- * seguintes devolvem o mesmo codigo sem tentar de novo.
+ * After the first error the result is cached (flasherr): later calls return
+ * the same code without trying again.
  */
 int
 flashinit(void)
@@ -157,7 +156,7 @@ flashinit(void)
 	}
 	mmu = (volatile ulong*)MMUBASE;
 
-	/* a tabela de particoes esta' na pagina 0 da flash */
+	/* the partition table is on flash page 0 */
 	mmu[PARTENTRY] = 0;		/* pagina 0, tipo flash */
 	cacheinvalidate(PARTWIN, MMUPAGE);
 	e = flashpart("rootfs", &off, &size);
@@ -191,12 +190,13 @@ flashinit(void)
 }
 
 /*
- * Le' n bytes da particao rootfs para buf.  `off' e' relativo ao inicio
- * da particao (o mesmo espaco da janela).  Devolve 0 ou -1.
+ * Read n bytes from the rootfs partition into buf.  `off' is relative to
+ * the start of the partition (the same space as the window).  Returns 0
+ * or -1.
  *
- * Para volumes grandes (a soma do FS no boot, o devroot) use flashat(),
- * que devolve o ponteiro direto na janela -- e' o mesmo tipo de acesso
- * que o devroot fazia no DROM.
+ * For large volumes (the FS sum at boot, devroot) use flashat(), which
+ * returns the pointer straight into the window -- it is the same kind of
+ * access devroot did on DROM.
  */
 int
 flashread(ulong off, void *buf, ulong n)
