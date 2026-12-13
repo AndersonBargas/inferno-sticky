@@ -1,5 +1,32 @@
 # QEMU com display para o Inferno no Sticky
 
+> **English summary — the body of this document is in Portuguese.** It is the
+> research note and proof-of-concept record of 2026-12-13; this summary is the
+> reference, and the body keeps the measurements and the rejected alternatives.
+>
+> **What it is.** Why and how the ESP32-S3 QEMU was extended with the Sticky's
+> SSD1677 e-ink panel and GT911 touch controller, so Mesa runs in a host window
+> from the **same `kernel.bin`** that boots on the device. The panel is a real
+> device on the GPSPI2 MMIO block; the touch controller is an I²C slave modelled
+> at the GPIO level, reconstructing the kernel's bit-banged transactions.
+>
+> **What it decides.** Patch the pinned Espressif QEMU (`esp-develop-9.2.2`,
+> commit `40edcca`) instead of using `esp_rgb` or a host-side display; keep the
+> firmware untouched; drive both devices through their real register protocols;
+> build with [`qemu/build.sh`](../qemu/build.sh) and launch with
+> [`scripts/run-qemu-display.sh`](../scripts/run-qemu-display.sh), including
+> scripted taps (`CLICK=x,y`), headless screenshots (`SHOT=`) and a log.
+>
+> **What works.** The Mesa renders at 800×480 in four tones; refresh timings are
+> in the same range as the glass; a synthetic click opens ficha 01; a QMP/monitor
+> mouse becomes a GT911 touch report.
+>
+> **What remains open / limits.** The waveform LUT is not simulated, so partial
+> updates are approximate and there is no ghosting; RST is not observed; one CS
+> and no DMA; `esp_rgb` is disabled so there is a single graphical console; no
+> zoom. Suggested next steps: model the GT911 INT/green mode, split GPSPI2 and
+> SSD1677 into a proper SSI bus, simulate the LUT, and add a `make qemu` target.
+
 Sessão de pesquisa + prova de conceito (2026-12-13). Objetivo: ver a Mesa do
 Sticky numa janela do QEMU, sem gravar no hardware, com o **mesmo binário**
 que roda no Sticky.

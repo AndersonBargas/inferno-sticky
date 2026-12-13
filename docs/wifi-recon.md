@@ -1,5 +1,30 @@
 # WiFi/BLE do ESP32-S3 dentro do kernel Inferno — reconhecimento
 
+> **English summary — the body of this document is in Portuguese.** It is the
+> feasibility study as written before any WiFi code existed; this summary is the
+> reference for its verdict and numbers.
+>
+> **What it is.** A read-only reconnaissance of running the Espressif WiFi/BLE
+> blobs as libraries inside the bare-metal Inferno kernel (ABI `call0`), with an
+> RTOS shim and without a second OS or a dedicated core. It inventories the
+> archives, maps their imports and entry points, and measures the cost of the
+> minimum link.
+>
+> **What it decides.** Viable with caveats: the blobs import no FreeRTOS symbol
+> at all — the contract is the 120-slot `wifi_osi_funcs_t` vtable (480 B, 96
+> slots actually used), plus 28 non-ROM external symbols. The minimum link costs
+> 287,685 B of `.text`, 47,938 B of `.rodata` and 13,652 B of DRAM, with 16–42 KB
+> of RX/TX buffers. The radio needs two level-1 interrupt lines (MAC on CPU int
+> 0, baseband on int 9), and the kernel must implement window overflow/underflow
+> and genuinely blocking OS slots before `esp_wifi_init` can complete. This is
+> cheaper than a companion-core design or a native driver.
+>
+> **What remains open.** The walking skeleton described in §10: the blocking
+> slots, a real `ppTask`, PHY/clock/reset, NVS storage, the event loop, and
+> wiring the MAC/BB interrupts. A later round implemented the vtable, the blob
+> link and the init experiment; the radio still does not associate (it stalls at
+> the MAC handshake). BLE is untouched.
+
 **Escopo:** medir a viabilidade de rodar os blobs de WiFi/BLE da Espressif
 *como bibliotecas* dentro do kernel bare-metal do Inferno (ABI `call0`), com
 um shim de RTOS, **sem segundo sistema operacional e sem dedicar um core**.

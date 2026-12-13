@@ -1,7 +1,31 @@
 # Plano do port: Inferno no ESP32-S3
 
+> **English summary — the body of this document is in Portuguese.** The text
+> below is the development log kept as it was written, round by round; this
+> summary is the reference for what the document contains and decides.
+>
+> **What it is.** The design plan and running engineering log of porting Inferno
+> 4e to the ESP32-S3 / Seeed reTerminal Sticky. It starts with the port plan
+> (§1–§9) and then records each bring-up round (§10–§85): what was tried, what
+> the hardware measured, which hypotheses failed, and the fix that stayed. The
+> "Status" line immediately below was written at the very beginning of the port
+> and is kept for history — it no longer describes the project.
+>
+> **What it decides.** The port contract and ABI (GCC Xtensa `call0` kernel,
+> `setlabel`/`gotolabel`, window overflow/underflow handlers); the image and
+> memory layout (DROM, IROM, DRAM, 8 MB PSRAM); PSRAM octal init inside the
+> kernel; the SSD1677 e-ink driver and its partial-refresh policy; the
+> GT911/bit-banged I²C sensor stack; the writable `/data` log FS and `/tmp`;
+> Mesa's integration and its one-refresh-per-tap rule; and the WiFi blob shim
+> (vtable, trampolines, ISR dispatch).
+>
+> **What remains open.** The WiFi radio (stalls at the MAC handshake), BLE, the
+> SD card, rotation/scale, brownout safety, light sleep, and performance work
+> (compose of a full card is still ~1.5 s on hardware). The `§NN` references are
+> used by the kernel comments and the other documents.
+
 Status: ambiente pronto e primeira fatia verificada (kernel bare-metal bootando
-no QEMU). O que falta é o port do kernel do Inferno propriamente dito.
+> no QEMU). O que falta é o port do kernel do Inferno propriamente dito.
 
 ## 1. Escopo do MVP
 

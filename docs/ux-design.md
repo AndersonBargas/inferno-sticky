@@ -1,5 +1,30 @@
 # UX/UI — Inferno OS no hardware portátil
 
+> **English summary — the body of this document is in Portuguese.** It is the
+> UX specification as written before Mesa existed; this summary is the
+> reference, and [`design-language.md`](design-language.md) supersedes its visual
+> numbers where the two differ.
+>
+> **What it is.** The interaction specification for Inferno on the Sticky: how a
+> person uses the device without fighting e-ink. It starts from measured costs
+> (1.22 s gray waveform, 1.42 s full refresh, 163 ms plane transfer) and derives
+> the latency budget, the state model, layout zones, touch targets, physical
+> buttons, `wm` chrome, toolbar, and the anchor applications.
+>
+> **What it decides.** One gesture = one refresh (D1); sound confirms, the glass
+> records (D2); an activity drawer for waits over 250 ms (D3); a fixed chrome
+> with 32 px toolbar/titlebar and ≥32 px targets (D4); gray as background and
+> interaction in two tones (D5). The seven principles — predictability over
+> apparent speed, no hover/pressed/animation states, never leave the user in the
+> dark — still guide the current UI.
+>
+> **What remains open.** At the time of writing the partial refresh had not been
+> measured (it is now ~0.93 s, and the pixel-level rule in
+> `design-language.md` replaces the "two tones per region" rule); ghosting,
+> touch accuracy, the Power button's long-press behaviour, and the Tab5
+> proportions are still unverified on hardware. The document is useful as the
+> origin of the interaction rules, not as a current measurement table.
+
 **Escopo.** Como uma pessoa usa o Inferno no reTerminal Sticky (e-ink 800×480, 4 tons, touch) sem
 brigar com o vidro: o que aparece, quando aparece, o que se toca, o que se ouve e por quê.
 Não é documento de kernel. As decisões partem das medidas reais do port (port-plan §56, §57, §59,

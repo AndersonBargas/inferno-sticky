@@ -1,5 +1,30 @@
 # Linguagem visual **Mesa** — Inferno no hardware portátil
 
+> **English summary — the body of this document is in Portuguese.** It is the
+> design document as written during development; this summary is the reference.
+>
+> **What it is.** The visual language ("form") of Mesa, the e-ink interface of
+> the port: screen model, four-tone palette, space grid, typography, components,
+> navigation, identity, and the contract between design and firmware. It extends
+> the interaction work in [`ux-design.md`](ux-design.md), and where the two
+> disagree this document wins.
+>
+> **What it decides.** Cards instead of windows (one card at a time, fixed
+> addresses 01–08, no z-order, no overlap); a four-tone system where gray is
+> immutable structure and everything that changes must land on ink or paper (the
+> "paper rule": a changed pixel may only end at L0/L3, otherwise the refresh must
+> be a full gray one); a two-ruler chrome (32 px ruler + 24 px spine); a layout
+> that does not reflow when data changes; state expressed as a stroke, never as
+> fill; typography 26/19/15/13 plus 6×13; an 8 px design grid on a 400×240
+> logical screen. It also corrects `ux-design.md`: partial refresh works per
+> pixel and costs ~0.93 s, not a region-wide 0.6 s.
+>
+> **What remains open.** Ghosting cleanup policy, the partial waveform/LUT, the
+> widget budget of future cards, rotation/scale, and a few surface decisions
+> recorded in §12.6 (round 83) and §12.7 (round 85): the wall clock belongs to
+> the ruler, the battery is a glyph and not a tab, and panels show live data.
+> Mockups live in `out/vl-*.png` (not versioned).
+
 **O que este documento é.** A linguagem visual do Inferno no reTerminal Sticky: o que a tela
 mostra, com que traço, em que tom e por quê. Não é documento de kernel: as decisões partem das
 medidas reais do port (`docs/port-plan.md` §56, §57, §59, §61, §66) e dos mockups `out/vl-*.png`.
