@@ -84,6 +84,24 @@ schedinit(void)		/* never returns */
 void
 sched(void)
 {
+#ifdef WIFI
+	/*
+	 * WiFi Phase C (docs/port-plan.md §87.2): the blob runs WINDOWED but
+	 * the kernel (call0) can call sched() from inside the blob chain (the
+	 * print lock, an unlock with higher priority, the ppTask sleep).  The
+	 * setlabel/gotolabel below does not save WINDOWBASE: switching
+	 * processes with a rotated window would corrupt the registers.
+	 * wifi_win_sched() saves the live windows, runs the real sched() at
+	 * WINDOWBASE=0 on a private stack, and restores them.
+	 */
+	{
+		extern int wifi_win_active(void);
+		extern int wifi_win_sched(void);
+
+		if(up != nil && wifi_win_active() && wifi_win_sched() == 0)
+			return;
+	}
+#endif
 	if(up) {
 		splhi();
 		procsave(up);

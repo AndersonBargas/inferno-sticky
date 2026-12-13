@@ -191,18 +191,42 @@ ifdef FONTDBG
 CFLAGS += -DFONTDBG
 endif
 
-# Shim do WiFi (round 71, ver docs/port-plan.md §70):
-#   WIFI=1   liga a vtable + o link do pull minimo do blob e roda o teste
-#            de boot (registro + uma funcao pura do blob)
-#   WIFI=2   alem disso, chama esp_wifi_init_internal (experimento)
-# Os objetos dos blobs vem de wifi/extract.py (ar x + objcopy --redefine-sym
-# para as referencias de libc que colidem com o kernel).
+# WiFi (rounds 71-77, see docs/port-plan.md §86-§89):
+#   WIFI=1   vtable + minimum blob pull and the boot test (Phase A)
+#   WIFI=2   also call esp_wifi_init_internal (Phase B init)
+#   WIFI=3   also set_mode/start at boot and the Phase C kprocs after the
+#            scheduler exists (ppTask, ets_timer, blocktest, scan)
+# The blob objects come from wifi/extract.py (ar x + objcopy --redefine-sym
+# for the libc symbols that collide with the kernel).
+#   WIFIPHY=0    no PHY (QEMU: the analog calibration never finishes)
+#   WIFIPHY=1    real register_chipv7_phy (silicon)
+#   WIFIPHY=2    fake g_phyFuns table (QEMU: exercises the rest of start)
+#   WIFITRACE=1  trace every vtable slot entered (boot, before scheduler)
+#   WIFIPROF=1   sample the interrupted PC in the tick during bring-up
+#   WIFIKICK=1   clear the MAC-disable bits before start (experiment)
+#   WIFIRST1=1   reset only WIFIMAC (like periph_module_reset)
+ifdef WIFITRACE
+CFLAGS += -DWIFITRACE=$(WIFITRACE)
+endif
+ifdef WIFIPROF
+CFLAGS += -DWIFIPROF=$(WIFIPROF)
+endif
+ifdef WIFIKICK
+CFLAGS += -DWIFIKICK=$(WIFIKICK)
+endif
+ifdef WIFIRST1
+CFLAGS += -DWIFIRST1=$(WIFIRST1)
+endif
+ifdef WIFIPHY
+CFLAGS += -DWIFIPHY=$(WIFIPHY)
+endif
 ifdef WIFI
 CFLAGS += -DWIFI=$(WIFI)
 -include wifi/obj.mk
 ROM_LD = wifi/rom.ld
 WIFI_OBJ = wifi/osi.o wifi/osi_stubs.o wifi/osi_vtable.o wifi/syms.o \
-	   wifi/syms_stubs.o wifi/regdata.o wifi/wifi.o
+	   wifi/syms_stubs.o wifi/regdata.o wifi/phyinit.o wifi/fakephy.o \
+	   wifi/osi_block.o wifi/wblock.o wifi/wifiprof.o wifi/blocktest.o wifi/wifi.o
 WIFI_EXTRACT = wifi/.extracted
 endif
 
@@ -266,6 +290,13 @@ kernel.elf: $(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK
 wifi/%.o: wifi/%.S
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# wifi/blocktest.o is WINDOWED on purpose (like wtest.o): wbt_run must get
+# a real entry/retw so the switching happens in window 4 (0 -> 2 -> 4, the
+# same depth as the ppTask inside _queue_recv).  -mabi=windowed after the
+# call0 ABI in CFLAGS applies to this object only.
+wifi/blocktest.o: wifi/blocktest.c
+	$(CC) $(CFLAGS) -mabi=windowed -c $< -o $@
+
 wifi/.extracted: wifi/extract.py
 	python3 wifi/extract.py
 	touch $@
@@ -278,6 +309,7 @@ wifi-gen:
 	python3 wifi/gensyms.py
 	python3 wifi/genrom.py
 	python3 wifi/gen_reg.py
+	python3 wifi/gen_phyinit.py
 	python3 wifi/extract.py
 	rm -f $(WIFI_EXTRACT)
 	@touch wifi/.generated
@@ -301,7 +333,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)
+IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -327,7 +359,10 @@ ramfs.o: ramfs.c $(IMGSTAMP)
 # WIFI entra no CFLAGS (o teste do wifi.c tem um #if WIFI>=2): sem esta
 # dependencia um `make image WIFI=1` depois de WIFI=2 reusa o wifi.o
 # errado -- aconteceu na primeira rodada.
-wifi/wifi.o: wifi/wifi.c $(IMGSTAMP)
+# WIFI/WIFIPHY/WIFITRACE/WIFIPROF enter CFLAGS.  proc.o too: the sched()
+# hook is #ifdef WIFI; without the dependency a non-WIFI build reuses a
+# proc.o with the hook and fails to link wifi_win_sched.
+wifi/wifi.o wifi/osi.o wifi/osi_stubs.o wifi/wblock.o wifi/wifiprof.o ../port/proc.o: $(IMGSTAMP)
 epd.o: epd.c $(IMGSTAMP)
 # profile.o: PROFILE entra no CFLAGS (o default do perfil de energia).
 profile.o main.o: $(IMGSTAMP)

@@ -10863,3 +10863,1007 @@ boot).  Use-a para um estado limpo ou para o primeiro flash.
   sem o grey full de 1,25 s, mas precisa dos valores do fornecedor --
   fora de escopo sem bancada.
 - **`versao=round78` no attrdb default**: cosmetico (a Mesa nao le').
+
+## 86. Round 74: Fase B do WiFi — o init passa, o start chega na PHY
+
+A Fase A (§70) deixou o blob ligado, a vtable registrada e o
+`esp_wifi_init_internal()` parando em `0x102`.  Esta rodada atravessa esse
+ponto: **`esp_wifi_init_internal() -> 0` no QEMU**, com a ppTask criada, o
+`esp_wifi_set_mode(STA) -> 0` e o `esp_wifi_start()` chegando ate' a
+inicializacao da PHY.  Tambem entram a sequencia de energia/clock do
+modem, a tabela `esp_phy_init_data_t` do IDF e o `register_chipv7_phy()`
+— o primeiro pedaco que **so' o silicio pode validar** (o QEMU nao emula
+os registradores analogicos e a calibracao espera para sempre).
+
+O log de boot no QEMU (`WIFI=3 WIFIPHY=0`, a imagem validada):
+
+```
+wifi: shim do WiFi -- Fase A (vtable+link) + Fase B (init/start/scan)
+[wifi] vtable: 120 slots, 480 B, versao 8, magic deadbeaf @+0x1dc ...
+wifi: teste versao errada -> 0x102 (ok)
+wifi: teste magic errado -> 0x102 (ok)
+wifi: wifi_osi_funcs_register -> 0 (ok)
+wifi: wifi_get_init_state() -> 1 (ok (estado inicial do blob))
+[wifi] chamando esp_wifi_init_internal (config 38 palavras)
+[wifi] pp: pp rom version: e7ae62f
+[wifi] net80211: net80211 rom version: e7ae62f
+[wifi] task wifi: 6144 B, prio 23, core 0 (so' a criacao; o kproc nao roda)
+[wifi] read_mac: efuse vazia, uso MAC local
+[wifi] esp_wifi_init_internal -> 0x0
+wifi: --- Fase B: set_mode/start/scan ---
+wifi: esp_wifi_set_mode(STA) -> 0x0 (ok)
+wifi: WIFIPHY=0 (sem PHY): start/scan pulados (esperado no QEMU)
+wifi: slots chamados = 25: 8(1) 13(1) 14(1) 15(1) 18(1) 19(2) 21(12) 22(12)
+      36(1) 39(1) 41(5) 42(2) 44(2) 55(2) 57(1) 59(12) 62(1) 63(1) 86(10)
+      88(3) 89(1) 93(4) 94(1) 114(1) 115(1)
+wifi: ultimo slot = 41 (_task_get_current_task)
+```
+
+E no silicio, com `WIFIPHY=1`, **o esperado** (nada disto foi observado
+ainda; e' onde o QEMU para) e' que o mesmo boot siga para o
+`esp_wifi_start`:
+
+```
+[wifi] phy: register_chipv7_phy(init_data, cal, FULL) ...      <- calibracao (~1 s)
+[wifi] phy: register_chipv7_phy -> 0 (g_phyFuns ok)
+wifi: esp_wifi_start -> 0x0 (ok)
+[wifi] ... (_set_intr/_ints_on do MAC, ets_timer do scan) ...
+wifi: esp_wifi_scan_start(nil, 0) -> 0x0 (ok)
+wifi: scan_get_ap_num -> 0x0, N APs ...
+```
+
+### 86.1 Os cinco defeitos que seguravam o init em `0x102`
+
+O `0x102` do §70.8 nao era um: eram cinco, e cada um so' aparecia depois
+de consertar o anterior.  Todos foram achados no QEMU, com o log do
+proprio blob como bussola.
+
+**1. O magic do `wifi_init_config_t` estava errado no §70.8.**  O valor do
+`esp_wifi.h` do IDF 5.5.6 e' **`0x1F2F3F4F`** (o §70.8 anotou
+`0x2F3F4F5F`, e essa linha e' o *primeiro* `if` do
+`wifi_menuconfig_init`).  A instrucao que denuncia:
+
+```
+wifi_menuconfig_init:  l32r a8, .Lmagic ; beq a14(=cfg[37]), a8 -> ok
+```
+
+com o literal `4f 3f 2f 1f` no `.text` do `ieee80211_ioctl.o`.  Ou seja:
+o `0x102` da Fase A nunca foi o `size`/`version` de crypto — era o magic,
+e o comentario do §70.8 mandou procurar no lugar errado (a mensagem "campos
+em +4 = 44, +8 = 1" veio da *segunda* validacao, que nunca era alcancada).
+
+**2. O `wpa_crypto_funcs_t` tem que ser preenchido.**  O IDF valida
+`cfg[1] == 44` (`sizeof(wpa_crypto_funcs_t)`, que e' o campo `size`) e
+`cfg[2] == 1` (o campo `version`).  Sem isso, mesmo com o magic certo o
+init para em `0x102`.  Os ponteiros de crypto ficam nulos por enquanto
+(scan nao usa WPA; o connect e' Fase C).
+
+**3. `_wifi_create_queue` devolve um *wrapper*, nao a fila.**  O
+`esp_adapter.c` do S3 devolve um `wifi_static_queue_t*` cujo primeiro
+campo e' o handle:
+
+```c
+typedef struct { QueueHandle_t handle; ... } wifi_static_queue_t;
+```
+
+e o blob faz `*(void**)q` para achar a fila (`pp_create_task` em
+`libpp/pp.o`: `l32i a4, a10, 0` logo depois do `_wifi_create_queue`).  Se
+devolvermos a fila direto, o blob passa o **magic `'QMSG'` (0x514d5347)**
+como ponteiro e o primeiro `_queue_send` vira `fault: cause=15 epc=...`.
+A correcao: `Wqueue { void *handle; }` em `osi.c`, e o `_queue_create`
+(slot 23, usado pelo net80211) continua devolvendo a fila crua, como no
+IDF.
+
+**4. `q_new()` zerava o `q->buf` (bug dormente da Fase A).**  A ordem era
+`malloc(q); q->buf = malloc(...); memset(q, 0, sizeof *q);` — o `memset`
+depois apagava o buffer.  Na Fase A nenhuma fila era usada, entao ninguem
+viu; na primeira `_queue_send` o `memmove` escreve no endereco 0
+(`fault: cause=29 (store prohibited) vaddr=0`).  Agora o `memset` vem
+antes do `malloc` do buffer.
+
+**5. `_task_create_pinned_to_core` tem que devolver `pdPASS` (1).**  O
+`pp_create_task()` cria a fila, o event group e o semaforo, cria a task e,
+se ela "subiu", faz `_semphr_take(sem, portMAX_DELAY)` **ignorando o
+retorno** (por isso o init passa mesmo sem a task rodar) e devolve 0.  Com
+a criacao devolvendo 0, o init devolvia `0x101` e nunca chegava ao
+`ieee80211_ioctl_init()`.
+
+Com os cinco, o `esp_wifi_init_internal()` devolve 0 e o conjunto de slots
+exercitados sobe de 8 para **25** (heap, NVS, semaforos, mutexes, filas,
+event group, task, MAC, clock, PHY).
+
+### 86.2 O que o `wifi_menuconfig_init` faz (struct decodificado)
+
+Vale registrar porque e' o contrato entre o nosso `wifi_init_config_t` e o
+`g_wifi_menuconfig` (104 B) que o resto do blob le.  O
+`wifi_init_in_caller_task()` faz `wifi_menuconfig_init(cfg)` e este:
+
+1. `memset(&g_wifi_menuconfig, 0, 104)`;
+2. valida (nesta ordem): `cfg[37] == 0x1F2F3F4F`, `cfg[1] == 44`,
+   `cfg[2] == 1`, `cfg[12]` em 2..32, `cfg[13] <= 0x400`, `cfg[14]` 0/1
+   (com `cfg[15]` em 1..64 ou `cfg[16]` em 1..128), `cfg[29]` em 6..32,
+   `cfg[21] ? cfg[26] em 2..32 : ok`, `cfg[27] < 2`;
+3. copia 26 campos para `g_wifi_menuconfig`.
+
+| menu off | cfg off | campo do IDF |
+|---:|---:|---|
+| +0 | 48 | `static_rx_buf_num` |
+| +4 | 52 | `dynamic_rx_buf_num` |
+| +8 | 56 | `tx_buf_type` |
+| +12 | 60 | `static_tx_buf_num` |
+| +16 | 64 | `dynamic_tx_buf_num` |
+| +20 | 76 | `cache_tx_buf_num` |
+| +24 | 80 | `csi_enable` |
+| +28 | 84 | `ampdu_rx_enable` |
+| +32 | 88 | `ampdu_tx_enable` |
+| +36 | 96 | `nvs_enable` (normalizado 0/1) |
+| +40 | 100 | `nano_enable` (normalizado 0/1) |
+| +48 | 104 | `rx_ba_win` |
+| +52 | 108 | `wifi_task_core_id` |
+| +56 | 112 | `beacon_max_len` |
+| +60 | 116 | `mgmt_sbuf_num` |
+| +64/+68 | 120/124 | `feature_caps` (u64) |
+| +72 (u8) | 128 | `sta_disconnected_pm` |
+| +76 | 92 | `amsdu_tx_enable` |
+| +80 | 132 | `espnow_max_encrypt_num` |
+| +84 | 68 | `rx_mgmt_buf_type` |
+| +88 | 72 | `rx_mgmt_buf_num` |
+| +92 | 136 | `tx_hetb_queue_num` |
+| +96 (u8) | 140 | `dump_hesigb_enable` |
+| +100 | 144 | `wifi_task_stack_size` |
+
+(O `cfg[30..31]` = `feature_caps` e' repassado como u64; o `+44` do menu
+nao e' escrito por esta funcao.)
+
+### 86.3 A ppTask e o `current_task_is_wifi_task` (o "modo single-threaded")
+
+O blob tem **uma** task de verdade: a `ppTask` (criada pelo
+`pp_create_task`, 6 KB de pilha, prioridade 23).  Ela e' um laco
+`queue_recv(fila, &msg, portMAX_DELAY)` + `switch(msg->id)` que processa
+os ioctls e os eventos do MAC.
+
+O `ieee80211_ioctl()` decide onde processar o pedido por
+`current_task_is_wifi_task()` (`ieee80211_ioctl.o`: compara
+`_task_get_current_task()` com `s_wifi_task_hdl`):
+
+* **chamador e' a task do WiFi** -> processa o ioctl **ali** (sincrono, sem
+  fila);
+* **qualquer outro** -> poe a mensagem na fila da ppTask, espera num
+  semaforo e a ppTask responde.
+
+Como a ppTask ainda nao roda (o bloqueio de verdade e' o item aberto
+73.9), o `osi.c` ganhou `wifi_impersonate`: enquanto a ppTask nao existe
+como kproc, `_task_get_current_task()` devolve o handle da unica task
+criada, e **todo processo se apresenta como a task do WiFi**.  Isso faz o
+`esp_wifi_set_mode`/`esp_wifi_start`/`esp_wifi_scan_start` rodarem o
+trabalho deles no proprio chamador — sem fila, sem semaforo, sem troca de
+contexto.  E' o "modo single-threaded de bring-up": o que falta nele e'
+so' o que a ppTask faria em *segundo plano* (eventos de RX/TX, timeouts).
+
+O `pp_create_task()` tambem cria um `_wifi_create_queue(200, 8)` (a fila
+de mensagens) — e' o primeiro usuario real das filas do shim, e foi o que
+revelou o bug 4 acima.
+
+### 86.4 O caminho do `esp_wifi_start` (o que ele chama)
+
+Com o modo single-threaded, o `esp_wifi_start()` (blob) monta a mensagem
+de ioctl, o `ieee80211_ioctl()` a processa no chamador e o handler do
+start faz:
+
+1. `_phy_enable` (slot 53) — **implementado nesta rodada** (73.5);
+2. `_coex_enable` (slot 98) — stub que devolve 0 (sem coex no build);
+3. `_wifi_reset_mac` (slot 61) — pulso de reset em `SYSCON_WIFI_RST_EN`;
+4. `_event_post` (slot 45) — devolve OK (nao ha event loop ainda);
+5. `set_chanfreq()` (libphy) — **primeiro usuario de `g_phyFuns`**: se a
+   PHY nao foi inicializada, o ponteiro e' nulo e o codigo faulta em
+   `l32i a8, a8, 92` (vaddr 0x5c).  Foi o que aconteceu no QEMU com
+   `WIFIPHY=0`.
+
+Ou seja: o `start` e' o primeiro ponto do port que **depende do radio
+ligado**, e a fronteira e' exatamente o `register_chipv7_phy()`.
+
+### 86.5 PHY, dominio de energia e clock (o que o silicio decide)
+
+O `_phy_enable` do IDF (`esp_phy_enable(PHY_MODEM_WIFI)`) e' codigo-fonte,
+nao esta' no blob; o que o blob tem e' o `register_chipv7_phy()` (libphy).
+A sequencia implementada em `osi_phy_enable()`:
+
+```c
+/* esp_wifi_bt_power_domain_on() -- SOC_PM_MODEM_PD_BY_SW=1 no S3 */
+RTCCNTL(DIG_PWC) &= ~WIFI_FORCE_PD;        /* 0x60008090, bit 17 */
+microdelay(10);
+SYSCON(WIFI_CLK_EN) |= 0x78078F;           /* wifi_bt_common_module_enable */
+SYSCON(WIFI_RST_EN) |= MODEM_RESET;        /* 0x60026018, 0x2b0f (BB/FE/MAC/BT) */
+SYSCON(WIFI_RST_EN) &= ~MODEM_RESET;
+RTCCNTL(DIG_ISO) &= ~WIFI_FORCE_ISO;       /* 0x60008094, bit 28 */
+/* phy_module_enable(): clock da calibracao */
+SYSCON(WIFI_CLK_EN) |= 0x400000;
+/* a PHY do blob */
+register_chipv7_phy(phy_init_data, cal_data, PHY_RF_CAL_FULL);
+```
+
+`phy_init_data` (128 B) vem de `components/esp_phy/esp32s3/phy_init_data.c`
+com o `LIMIT(CONFIG_ESP_PHY_MAX_TX_POWER*4, 0, 0xNN)` resolvido para 20 dBm;
+o gerador `wifi/gen_phyinit.py` produz `wifi/phyinit.c` (112 bytes
+explicitos + 16 zeros implicitos).  `cal_data` = 1904 B
+(`esp_phy_calibration_data_t`) com a MAC da STA nos bytes 4..9 (o
+`register_chipv7_phy` usa a MAC no checksum dos dados de calibracao).
+
+O `_wifi_reset_mac` virou um pulso real em `SYSCON_WIFI_RST_EN`
+(`WIFIMAC|WIFIBB|FE`), e o `_wifi_clock_enable/disable` seguem o IDF no S3
+(o bit `WIFI_EN` e' 0; quem liga o clock e' o common, no `_phy_enable`).
+
+**Isto nao da' para validar no QEMU**: a calibracao (`register_chipv7_phy`)
+espera bits dos registradores analogicos que o QEMU nao emula.  A imagem
+com `WIFIPHY=1` *para* em `phy: register_chipv7_phy(...) ...` no QEMU (foi
+o observado).  E' o item que o silicio decide; ver o roteiro em 73.10.
+
+### 86.6 `WIFIPHY`: tres modos (0/1/2)
+
+| WIFIPHY | o que faz | serve para |
+|---:|---|---|
+| 0 | nao liga a PHY; o teste de start/scan e' pulado | QEMU (a imagem validada) |
+| 1 | sequencia de energia/clock + `register_chipv7_phy` | **silencio: a imagem de silicio** |
+| 2 | instala uma `g_phyFuns` falsa (256 entradas -> `wifi_wstub0`) | so' QEMU: exercita o resto do caminho sem radio |
+
+O modo 2 existe porque sem ele o QEMU nem chega no `set_chanfreq`: ele
+mostrou que depois do `_phy_enable` o start chama `_coex_enable`, o
+`_event_post` e so' entao cai no PHY de verdade ("pll_cal exceeds 2ms" e
+trava).  Ou seja: o que o QEMU consegue provar do start e' o caminho ate'
+o primeiro uso do radio.
+
+### 86.7 O que mudou, arquivo por arquivo
+
+| arquivo | mudanca |
+|---|---|
+| `wifi/wifi.c` | magic `0x1F2F3F4F`; `wpa_crypto_funcs` (44/1); teste `WIFI=3` (set_mode/start/scan + leitura de APs com `wifi_ap_record_t`); banner/comentarios |
+| `wifi/osi.c` | `_wifi_create_queue` com wrapper; `q_new` (memset antes do buffer); task table + `_task_create*` devolvendo pdPASS + `_task_get_current` com `wifi_impersonate`; `_phy_enable/_disable`, `_wifi_reset_mac`, `_wifi_clock_*` reais; `wifi_fake_phy()`/`wifi_phy_ready()` |
+| `wifi/phyinit.c` *(gerado)* | `phy_init_params[128]` (a tabela do IDF) |
+| `wifi/gen_phyinit.py` | gera o acima de `esp_phy/esp32s3/phy_init_data.c` |
+| `wifi/fakephy.S` | `wifi_wstub0` (trampolim windowed que devolve 0) para o `WIFIPHY=2` |
+| `Makefile` | `WIFIPHY` no CFLAGS/IMGCONF; `wifi/phyinit.o` e `wifi/fakephy.o` no `WIFI_OBJ`; `wifi/wifi.o wifi/osi.o: $(IMGSTAMP)` (sem isso o `WIFIPHY` nao forcava rebuild do `osi.o` — aconteceu: a imagem `WIFIPHY=0` chamou a PHY de verdade); `buttons.o` no `AOBJ` (ver 73.11) |
+| `docs/port-plan.md` | esta secao |
+
+Nada disso toca nos `.a` do IDF (`extract.py --check` continua com os cinco
+hashes do §70.10) nem no `ckimage.py`/`entry`.
+
+### 86.8 Memoria (medido, variante de wm)
+
+| | sem WiFi | `WIFI=3` | delta |
+|---|---:|---:|---:|
+| `.irom` | 365.178 | 608.918 | **+243.740** |
+| `.rodata` (DROM) | 256 | 36.868 | +36.612 |
+| `.dramro` | 62.752 | 69.008 | +6.256 |
+| `.data` | 41.361 | 47.176 | +5.815 |
+| `.bss` | 85.524 | 102.972 | +17.448 |
+| `kernel.bin` | 470.304 | 762.736 | **+292.432** |
+| `_bss_end` | 0x3fcb74d4 | 0x3fcbe83c | |
+| DRAM livre (com a pilha) | 208 KB | **180 KB** | **-28 KB** |
+
+O salto de ~292 KB (no app) vem em boa parte do **libphy** que o
+`register_chipv7_phy` puxa (o pull da Fase A nao precisava de nada da PHY:
+as funcoes de calibracao que o `_phy_enable` referencia arrastam o
+`phy_basic/phy_analog_cal/phy_rfpll/...` inteiros).  O app tem
+762.704 B de 4 MB (3,27 MB livres) e a DROM 36.868 B de 64 KB.
+
+Os numeros do "sem WiFi" nao batem com os do §70.6 (360.902 de `.irom`,
+215 KB de DRAM) porque a arvore andou (rounds 72/73: buttons, mesa, power,
+wm).  O que importa para o orcamento e' o delta *dentro desta arvore*:
++243 KB de `.irom`, +36 KB de DROM, -28 KB de DRAM.
+
+### 86.9 O que falta para listar redes (o caminho da Fase C)
+
+1. **A ppTask de verdade** (`_task_create_pinned_to_core` criar kproc):
+   e' o que falta para o caminho assincrono (eventos de RX/TX, timeouts do
+   MAC).  O bloqueio (`_semphr_take`/`_queue_recv` com `portMAX_DELAY`)
+   e' o mesmo problema: hoje devolve 0 na hora.  A ppTask bloqueia em
+   `queue_recv(q, &msg, -1)` **em um unico ponto da cadeia** (ppTask na
+   base 0 -> trampolim/impl na base 8), o que e' o caso mais simples para
+   o spill/restore de janela do §70.8: os registradores vivos sao 24
+   (AR0..AR23) e o `a0`..`a7` do chamador podem ser salvos pelo trampolim
+   *antes* do `entry` (a unica janela onde eles ainda sao enderecaveis como
+   a0..a7).  A volta precisa escrever AR0..7 com `wsr windowbase` (nao
+   testado no silicio) ou um `entry`-trampolim de volta.  **Nao foi feito
+   nesta rodada**: e' a proxima.
+2. **ISR do MAC/BB**: o dispatcher de nivel 1 ja' chama o handler do blob
+   (`wifi_osi_isr_dispatch`), e o `_set_intr`/`_ints_on` estao ligados ao
+   `intr.c`; falta o silicio confirmar que o MAC (fonte 0) e o BB (fonte 4)
+   caem nas linhas certas.
+3. **Timers do blob**: o `wifi_timer_poll()` e' o papel da "esp_timer
+   task" do IDF; hoje ele e' chamado no laco do teste (6 s), nao ha kproc
+   dele.  Sem isso o scan nao avanca de canal sozinho.
+4. **PHY no silicio** (73.5) — a unica parte que o QEMU nao decide.
+5. **NVS na particao** (hoje RAM) e **event loop** (`_event_post` e' OK
+   sem fio) — Fase C.
+
+### 86.10 Artefatos e roteiro de silicio
+
+| artefato | bytes | sha256 |
+|---|---:|---|
+| `out/flash-wifib.bin` (16 MB, shell + `WIFI=3 WIFIPHY=1`, **silicio**) | 16.777.216 | `da3fa99e7c2f755b133c6a72b788f38b65826e10a4260305920bf2ec2f753c65` |
+| `out/flash-wifib-qemu.bin` (16 MB, shell + `WIFI=3 WIFIPHY=0`, validada no QEMU) | 16.777.216 | `1960432b81742056993f1587b0c871db3f7524a4a6be989d9156bb2fab2ff2b9` |
+| app (`kernel.bin`) do `flash-wifib.bin` | 762.720 | `ab6f9419356126b529ad62b68bb270841cd2a9328abd878bd6d900ba6cf050d4` |
+| app do `flash-wifib-qemu.bin` | 762.720 | `9f5ce97f0c3867c6b3b490ecc2969fd368cb51e92d23df3f7a34705bff3a942b` |
+
+Os dois passam no `ckimage.py` (entry `0x40378004`, DROM 1 pagina,
+congruencia de 64 KB, checksum, sha256, ELF x segmentos).
+
+Gravar e observar (o normal e' o de silicio):
+
+```
+./scripts/flash.sh out/flash-wifib.bin /dev/cu.usbmodem5CBC4437941
+```
+
+O que deve aparecer no console, em ordem:
+
+1. o bloco do shim (8 linhas) e `wifi_osi_funcs_register -> 0`;
+2. `wifi_get_init_state() -> 1`;
+3. `esp_wifi_init_internal -> 0x0` **e nenhum `*** fault:`**;
+4. `wifi: --- Fase B: set_mode/start/scan ---` e
+   `esp_wifi_set_mode(STA) -> 0x0`;
+5. `[wifi] phy: register_chipv7_phy(init_data, cal, FULL) ...` — a
+   calibracao leva ~1 s (as vezes mais na primeira vez, com a
+   `PHY_RF_CAL_FULL`);
+6. `[wifi] phy: register_chipv7_phy -> 0 (g_phyFuns ok)`;
+7. `wifi: esp_wifi_start -> 0x0 (ok)`;
+8. `wifi: esp_wifi_scan_start(nil, 0) -> ...`;
+9. `wifi: scan_get_ap_num -> ..., N APs` a cada ~1 s por 6 s; com N != 0
+   vem a lista `ssid "..." rssi .. canal ..` e o marco da Fase B esta'
+   cumprido.
+
+Se parar em um destes pontos, o que cada um significa:
+
+| onde para | hipotese | o que fazer |
+|---|---|---|
+| `phy: register_chipv7_phy ...` e nada | a PHY nao terminou a calibracao (clock/dominio errado) | conferir 73.5: `RTC_CNTL_DIG_PWC`/`DIG_ISO`, `SYSCON_WIFI_CLK_EN`; se o log nao tem a linha `g_phyFuns ok`, nada depois dela rodou |
+| `*** fault` logo depois de `phy: ...` | calibracao usou um registrador que nao respondeu | mandar o dump de registradores do fault (o trap imprime a0..a15/ps) |
+| `esp_wifi_start -> 0x101/0x103` | o ioctl nao foi aceito (estado/argumento) | ver os slots chamados no fim do bloco |
+| `esp_wifi_scan_start -> 0x3002` | o estado ainda nao e' "started" (o start nao completou) | idem |
+| `0 APs` ate' o fim | o radio esta' de pe' mas ninguem avancou os canais / recebeu beacons | e' a ppTask/timers (73.9 itens 1 e 3) |
+
+### 86.11 Regressao (o que nao podia quebrar)
+
+* **sem `WIFI`, nada muda**: `make image` (wm ou shell) linka 470.304 B,
+  `_bss_end` 0x3fcb... e o boot do wm/shell no QEMU nao tem nenhuma linha
+  `wifi:`.
+* **wm com `WIFI=3`**: sobe inteiro no QEMU (`wm: ctxt/window/startinput/
+  makescreen/wmsrv/file2chan ok`, clientes, `raise`), zero faults.
+* **timer/IRQ/janelas, touch, sensores, e-ink, FS na particao**: intocados
+  (nenhum arquivo do kernel fora de `wifi/` foi alterado, exceto o
+  `Makefile`).
+* `ckimage.py` ok nas tres imagens (shell/wm, com e sem WiFi); entry
+  0x40378004; FS na particao com a mesma soma (`d42a94e0`).
+* `wifi/extract.py --check` = os cinco hashes do §70.10.
+* O `buttons.o` entrou no `AOBJ` porque a copia isolada do repo veio com o
+  `conf.c`/`buttons.c` do round 73 mas com o `Makefile` anterior (sem
+  `buttons.o`): sem essa linha o `conf.o` nao linka
+  (`undefined reference to buttonsdevtab`).  Nao e' mudanca de WiFi; e'
+  sincronizar a copia com o repo principal.
+
+### 86.12 O que fica aberto nesta rodada
+
+* A ppTask/bloqueio (73.9 item 1) — o unico item de *software* que falta
+  para o scan andar sozinho; o desenho do spill/restore esta' em 73.9.
+* A PHY no silicio (73.5/73.10) — tudo que o QEMU pode dizer sobre o
+  `esp_wifi_start` ja' foi dito.
+* `wifi_ap_record_t`: os offsets usados (ssid +6, rssi +44, auth +48)
+  vieram do `esp_wifi_types_generic.h` do IDF 5.5.6; o buffer e' de 128 B
+  por registro (o struct tem ~92 B) para nao depender de padding.
+
+## 87. Round 75: Fase C do WiFi — a ppTask roda, bloqueia e acorda
+
+A Fase B (§86) deixou o `esp_wifi_init_internal() -> 0`, a ppTask *criada*
+(handle devolvido) mas sem kproc, e o `start` chegando na PHY.  Esta
+rodada faz a ppTask **rodar de verdade como kproc**, bloqueia no
+`_queue_recv` com o processo dormindo (e a janela de registrador
+salva/restaurada) e acorda no `wakeup` -- o caminho que faltava para o
+scan andar sozinho.  Tambem entram o kproc dos `ets_timer` do blob (o
+papel da "esp_timer task" do IDF) e o bloqueio de verdade nos outros
+primitivos (semaforo, mutex, event group).
+
+O que **nao** mudou: o init/set_mode/start continuam rodando no boot
+(como na Fase B), a vtable tem os mesmos 120 slots, os `.a` do IDF nao
+foram tocados e o entry continua `0x40378004`.
+
+### 87.1 O problema de verdade: `sched()` dentro de uma cadeia windowed
+
+O §86.9 tinha o desenho do bloqueio: salvar 24 registradores (AR0..23) e
+trocar de processo.  Implementando isso apareceu o problema que o desenho
+nao cobria: **o kernel (call0) chama `sched()` de dentro da cadeia
+windowed do blob** -- e nao so' no nosso bloqueio:
+
+* `lock()`/`unlock()` do port (`os/port/taslock.c`) chamam `sched()`
+  quando ha' processo de prioridade maior (`anyhigher()`);
+* `print()` pega o `fmtl` (lock) e o `unlock` no fim pode chamar `sched()`;
+* `malloc`/`qiwrite` idem.
+
+O `setlabel`/`gotolabel` do Inferno salva sp/pc/a12..a15 e **nao conhece
+o `WINDOWBASE`**.  Com a janela rotacionada (o blob roda em 0 -> 2 -> 4),
+qualquer um desses `sched()` trocaria de processo com as janelas vivas e
+o processo seguinte herdaria uma base errada.  No QEMU isso apareceu como
+`WINDOWBASE` virando 0/1/13 no meio de um `print` e faults de janela.
+
+A solucao: um **hook no `sched()`** (`os/port/proc.c`).  Se
+`WINDOWBASE != 0`, o `sched()` de verdade e' adiado para um contexto
+call0 em `WINDOWBASE=0`:
+
+```
+sched():
+	if(up != nil && wifi_win_active() && wifi_win_sched() == 0)
+		return;		/* a troca ja' aconteceu, com as janelas salvas */
+	... caminho normal (call0, WB=0) ...
+```
+
+`wifi_win_active()` le' o `WINDOWBASE`; `wifi_win_sched()` (em
+`wifi/osi_block.c`, o asm em `wifi/wblock.S`):
+
+1. salva as janelas **0..W** (W = WINDOWBASE) numa area por processo
+   (`Wsave`, 16 x 64 B) e o `PS` (INTLEVEL/WOE/...);
+2. troca para `WINDOWBASE=0` e para uma **pilha privada** (2 KB, por
+   processo), chama o `sched()` de verdade (que agora ve' WB=0) e dorme;
+3. ao acordar, restaura as janelas 0..W, o `WINDOWSTART` e o `PS`, e
+   devolve o controle para o chamador C, que continua em `WINDOWBASE=W`.
+
+O `sched()` de verdade e' chamado do mesmo processo, na pilha privada:
+o `setlabel(&up->sched)` grava sp/pc/a12..a15 do contexto WB=0, entao a
+troca de processo e' a normal do Inferno (o scheduler sempre roda em
+WB=0 e todo processo e' retomado em WB=0 -- ver 74.2).
+
+### 87.2 Os detalhes que o QEMU cobrou (todos necessarios)
+
+1. **A base tem que ser 0.**  O `WINDOWBASE` e' um registrador global do
+   core e o boot terminava em **base 9** (herdada das chamadas windowed
+   da ROM/PSRAM).  Codigo call0 nao liga, mas a cadeia do blob e'
+   [base, base+2, ...] e a restauracao assume 0..W.  `kproctramp` (l.s)
+   agora **normaliza `WINDOWBASE=0` e `WINDOWSTART=0`** na entrada de
+   todo processo de kernel (salvando sp/arg/func em EXCSAVE5/6/7, que nao
+   sao janelados).  Assim todo kproc (e a ppTask) roda em call0 na janela
+   0, e a cadeia do blob e' sempre 0 -> 2 -> 4.
+2. **`entry` marca o bit da janela no `WINDOWSTART`, `retw` limpa o da
+   janela que sai** -- foi medido no QEMU (`ws=0x200` com `wb=9` no fim
+   do boot).  Trocar `WINDOWBASE` para uma janela com o bit **limpo** e'
+   *underflow*: por isso o `wblock.S` escreve `WINDOWSTART = mask` (bits
+   0..W) **antes** de qualquer `wsr windowbase` -- tanto no laco de
+   derrame quanto na volta.
+3. **A restauracao comeca SEMPRE na janela 0** e sobe de 2 em 2 ate' W.
+   A primeira versao despachava direto para o bloco da janela W e
+   restaurava a janela W **em WB=0** (registradores no lugar errado); o
+   sintoma no QEMU era o `ret` com `a0` = ponteiro da area de derrame.
+   O bloco k restaura `a0,a1,a12..a15` (o suficiente para uma janela
+   windowed: `a8..a15` do chamador sao consumidos pelo `call8`) e passa
+   para k+2; o bloco final (k==W) restaura os 16 e faz o `ret`.
+4. **A janela 0 e' call0, mas nao e' so' ABI:** o `psram_romcall` (escrito
+   a mao) usa **a4** depois do `callx8` (o `save`), contando com o
+   isolamento da janela.  A restauracao da janela 0 inclui `a4` e usa
+   `a2` (morto: `mov a2, a10` depois do call) como rascunho para trocar o
+   `WINDOWBASE`.
+5. **Nada de alocar dentro do hook.**  A `Wsave` (e a pilha privada) sao
+   criadas **antes** de entrar no blob (`wifi_wsave_prepare()` no inicio
+   de cada kproc, em WB=0).  Se o `malloc` do proprio hook pegasse um
+   lock e o `unlock` chamasse `sched()`, o hook recursaria em cima da
+   mesma `Wsave`.
+6. **O `PS` volta no fim.**  O hook entra com `rsil 15`, e o ultimo ato
+   do asm e' restaurar o PS salvo (INTLEVEL/WOE).  `rsync` antes do `ret`.
+7. **O autoteste (`wifi/blocktest.c` + `wbt_tramp` em `wblock.S`).**  Uma
+   funcao WINDOWED (janela 2) chama um trampolim (janela 4) que chama um
+   callback call0 que bloqueia; outro kproc acorda.  O callback confere
+   `WINDOWBASE==4` na entrada e na volta e um valor callee-saved
+   (0x1234abcd) -- e o driver confere que o blob voltou com o valor certo
+   pelo `retw`.  No QEMU:
+
+   ```
+   [wifi] block: primeiro bloqueio real (up 3c835110, wb=4, sem timeout)
+   wifi: blocktest ok (wb 0->8->4, com tick: 4->4, r=0x5a)
+   ```
+
+   O `com tick: 4->4` e' um `delay(50)` de proposito **dentro** da janela
+   4: ~5 ticks do relogio interrompem a cadeia e o `rfe` tem que devolver
+   o `WINDOWBASE` certo (devolve).  E' o mesmo que o MAC/BB vao fazer no
+   silicio.
+
+### 87.3 Os kprocs (ppTask e timer)
+
+`_task_create_pinned_to_core` continua devolvendo `pdPASS` com o handle,
+mas agora **cria o kproc de verdade** quando ha' scheduler
+(`wifi_task_proc()` em `osi.c`).  No boot (`up == nil`, §86.3) a criacao
+fica *pedida* (`t->req`) e `wifi_start_tasks()` -- chamada do
+`kdemoproc` (main.c), antes do `disinit` -- cria os kprocs pendentes e o
+kproc dos timers.  Por isso o log do WiFi agora tem **duas partes**: a do
+boot (init/set_mode/start/PHY) e a da Fase C (depois do `chandevinit`).
+
+* `wifi_task_proc()`: prepara a `Wsave`, chama a funcao da task do blob
+  pelo `psram_romcall` (call0 -> call8, janela 0 -> 2) e, se ela
+  retornar, dorme para sempre.  A ppTask nao retorna (laco do blob).
+* `wifi_timer_kproc()`: `wifi_timer_poll()` a cada 2 ms num kproc proprio
+  (o papel da "esp_timer task" do IDF).  Sem ele o scan nao avanca de
+  canal; antes era o laco do teste que bombeava os timers por 6 s.
+
+### 87.4 Bloqueio de verdade nos primitivos
+
+Com o hook do `sched()`, bloquear e' so' chamar o `sleep`/`tsleep` do
+kernel em qualquer `WINDOWBASE`:
+
+| primitivo | antes (Fase B) | agora |
+|---|---|---|
+| `_semphr_take(sem, N)` | devolvia 0 | `sleep`/`tsleep(&sem->r)`; `_semphr_give` faz `wakeup` |
+| `_mutex_lock` | devolvia 0 se tomado | bloqueia no `r` do Sem (recursivo continua dono-dono) |
+| `_queue_recv(q, N)` | devolvia 0 | bloqueia em `&q->r` ate' `q->cnt > 0` (ate' `portMAX_DELAY`) |
+| `_queue_send*` | nao acordava | `wakeup(&q->r)` (tambem de ISR: `wakeup` ja' e' seguro) |
+| `_event_group_wait_bits` | devolvia o estado | bloqueia; `set_bits` faz `wakeup` |
+| `_task_delay(ticks)` | laco curto/no-op | `tsleep(10*ticks ms)` |
+
+Contexto de boot (`up == nil`) e ISR (`INTLEVEL != 0`) continuam **sem
+bloquear** (devolvem falha/0 como antes) -- o `_semphr_take` do
+`pp_create_task` no boot, por exemplo, continua devolvendo 0 e o init
+segue (o blob ignora o retorno, §86.1).
+
+`wifi_impersonate` continua **1**: os ioctls dos processos (set_mode,
+start, scan_start) rodam no proprio chamador (`current_task_is_wifi_task`
+verdadeiro para todos), como na Fase B; a ppTask roda em paralelo e
+processa o que os timers/ISR posam na fila.  E' o modo de bring-up; o
+caminho assincrono puro (ioctl -> fila -> ppTask) fica para quando o
+silicio confirmar o resto (74.11).
+
+### 87.5 O que o QEMU validou (evidencia)
+
+Imagem `out/flash-wific-qemu.bin` (shell + `WIFI=3 WIFIPHY=0`),
+`out/wific-qemu.log`:
+
+```
+wifi: blocktest ok (wb 0->8->4, com tick: 4->4, r=0x5a)
+[wifi] task wifi: kproc 3c836bf8 rodando (pilha do kernel, 8192 B, wb=0 ws=0x0)
+wifi: --- Fase C: ppTask/timer kprocs iniciados ---
+wifi: WIFIPHY=0: scan nao roda no QEMU (sem radio); ppTask bloqueada=2
+[wifi] queue_recv(3c8208f8): timeout sem item
+wifi: wake da ppTask: 1 acordadas, 3 bloqueios
+[wifi] task wifi: proc 3c836bf8 estado 6 pc=42008281 pri=7
+wifi: Fase C: 27 slots, 3 bloqueios (1 acordadas), 43 voltas do timer, ultimo slot 29 (_queue_recv)
+disinit: root=Sh prog=3c871918 nprog=5871 entry=3c871b88 entryoff=52
+```
+
+* a ppTask e' um kproc (`estado 6` = `Wakeme` depois do teste: ela fica
+  dormindo no `_queue_recv` da fila do blob);
+* `bloqueada=2` = o bloqueio do autoteste + o da ppTask;
+* o *wake* sintetico (`wifi_test_wake()` faz `wakeup` sem mensagem) tira
+  a ppTask do sleep, ela ve' a fila vazia e volta a dormir (`3 bloqueios`,
+  `1 acordada`) -- e' o caminho `wakeup -> ready -> sched -> restauracao
+  das janelas` completo;
+* o timer kproc deu 43 voltas em ~0,3 s de boot (2 ms cada);
+* o shell sobe normalmente depois.
+
+O `WIFIPHY=0` nao chama `start`, entao **o scan nao roda no QEMU** (o
+QEMU tambem nao emula o radio).  Com `WIFIPHY=2` (PHY falsa) o start
+trava no `pll_cal exceeds 2ms` do blob, como na Fase B -- nao ha' como
+validar o scan sem silicio.
+
+### 87.6 No silicio: a imagem e o que observar
+
+`out/flash-wific.bin` = shell + `WIFI=3 WIFIPHY=1` (a de silencio).
+Gravar:
+
+```
+./scripts/flash.sh out/flash-wific.bin /dev/cu.usbmodem5CBC4437941
+```
+
+Ordem esperada no console (a parte do boot e' a mesma da Fase B):
+
+1. bloco do shim (8 linhas), `wifi_osi_funcs_register -> 0`,
+   `wifi_get_init_state() -> 1`;
+2. `[wifi] task wifi: 6144 B, prio 23, core 0 (kproc adiado ate' o scheduler)`
+   + `semphr_take(...): sem contexto de processo` + `task_delay no boot`;
+3. `[wifi] esp_wifi_init_internal -> 0x0`;
+4. `wifi: --- Fase B: set_mode/start ---`,
+   `esp_wifi_set_mode(STA) -> 0x0`, `phy: register_chipv7_phy(...)` (~1 s),
+   `phy: ... -> 0 (g_phyFuns ok)`, `esp_wifi_start -> 0x0`;
+5. `slots chamados = ...` / `ultimo slot = ...` (fim do boot);
+6. depois do `chandevinit` (kdemoproc):
+   `wifi: blocktest ok (wb 0->8->4, com tick: 4->4, r=0x5a)`,
+   `[wifi] task wifi: kproc ... rodando`,
+   `wifi: --- Fase C: ppTask/timer kprocs iniciados ---`,
+   `[wifi] block: primeiro bloqueio real (up ..., wb=4, sem timeout)`;
+7. `wifi: --- Fase C: scan (ppTask real + timer kproc) ---`,
+   `esp_wifi_scan_start(nil, 0) -> 0x0`;
+8. `wifi: scan_get_ap_num -> 0x0, N APs (...)` a cada 100 ms por 6 s;
+9. com N != 0: `wifi: scan_get_ap_records -> 0x0, N APs` e as linhas
+   `wifi:   0: ssid "..." rssi .. canal .. auth ..` — **e' o marco da
+   Fase C**;
+10. `wifi: Fase C: ... bloqueios ... voltas do timer ...`.
+
+Se parar, o que cada ponto quer dizer:
+
+| onde para | hipotese | o que mandar |
+|---|---|---|
+| `blocktest FALHOU (wb 0->8->4, ...)` | o chaveamento de janela nao voltou como devia (registrador/`WINDOWBASE`) | a linha inteira + as `[wifi]` anteriores |
+| `*** fault` logo depois de `task wifi: kproc ... rodando` | o hook do `sched()` ou a restauracao das janelas (mas o autoteste passou antes: ver o `wb ... -> ...` dele) | dump do fault (a0..a15/ps/epc/wb/ws) |
+| nenhum `block: primeiro bloqueio` | a ppTask nem chegou no `_queue_recv` (morreu antes, ou o kproc nao foi criado) | o log ate' o fim + `wifi_task_dump` (sai no resumo) |
+| `esp_wifi_scan_start -> 0x30xx` | o start nao completou/estado | idem Fase B; ver os slots no fim |
+| `0 APs` ate' o fim | ppTask/timer rodando mas nenhum beacon: ISR do MAC/BB nao entregou (fontes 0/4) ou o radio nao esta' de pe' | `scan_get_ap_num` + as linhas do `phy:` |
+| `*** fault` dentro do scan/ISR | o handler do MAC/BB (blob) chamado do ISR; o dispatcher chama `wifi_callw` de ISR | dump + a linha `wifi:` anterior |
+
+O ponto que o QEMU **nao** decide e' o do sempre: PHY, MAC/BB acordando e
+o ISR entregando beacon.  Tudo o que e' software (ppTask, bloqueio,
+wakeup, timers) esta' validado no QEMU.
+
+### 87.7 Arquivos (round 75)
+
+| arquivo | mudanca |
+|---|---|
+| `wifi/osi_block.c` *(novo)* | `Wsave` por processo, `wifi_block()` (sleep/tsleep), `wifi_win_sched()` (hook), `wifi_wsave_prepare()`, `wifi_delay()` (task_delay), autoteste (`wifi_blocktest`, kprocs `wbt`/`wbtwake`), kproc do timer (`wifi_timer_kproc`), `wifi_test_wake`/`wifi_task_dump` |
+| `wifi/wblock.S` *(novo)* | `wifi_win_block` (salva janelas 0..W, pilha privada, chama o helper em WB=0, restaura) e `wbt_tramp` (trampolim windowed do autoteste) |
+| `wifi/blocktest.c` *(novo)* | `wbt_run`: funcao WINDOWED (janela 2) que chama o trampolim (janela 4) |
+| `wifi/osi.c` | Rendez em `Sem`/`Q`/`EG`; `_semphr_take`/`_mutex_lock`/`_queue_recv`/`_event_group_wait_bits` bloqueiam; `give`/`unlock`/`send`/`set_bits` acordam; `_task_create*` cria kproc (ou adia); `wifi_start_tasks()`; `_task_delay` -> `wifi_delay`; `wifi_task_dump`; `semphr_give(nil)` silencioso |
+| `wifi/wifi.c` | `wifibringup()` (set_mode/start no boot) separado de `wifi_afterboot()` (kprocs + autoteste + scan); scan com `tsleep` (sem bombear timers a mao); resumo da Fase C |
+| `os/port/proc.c` | hook no `sched()` (`#ifdef WIFI`): se `WINDOWBASE != 0`, `wifi_win_sched()` |
+| `l.s` | `kproctramp` normaliza `WINDOWBASE=0`/`WINDOWSTART=0` (processo novo sempre em call0/janela 0) |
+| `main.c` | `wifi_afterboot()` no `kdemoproc`, antes do `disinit` |
+| `Makefile` | `wifi/osi_block.o wifi/wblock.o wifi/blocktest.o` no `WIFI_OBJ`; regra windowed do `wifi/blocktest.o`; `../port/proc.o: $(IMGSTAMP)` (o hook e' `#ifdef WIFI`: sem a dependencia um build sem WiFi reusa o `proc.o` com hook) |
+
+Nada toca nos `.a` do IDF: `wifi/extract.py --check` continua com os cinco
+hashes do §70.10.  `ckimage.py` passa nos dois sentidos (entry
+`0x40378004`, DROM 1 pagina, congruencia de 64 KB, checksum, sha256, ELF x
+segmentos) e o FS na particao continua com a soma `d42a94e0`.
+
+### 87.8 Memoria (medido, shell, `WIFI=3`)
+
+| secao | Fase B (§86) | Fase C | delta |
+|---|---:|---:|---:|
+| `.irom` | 608.918 | 613.870 | +4.952 |
+| `.rodata` (DROM) | 36.868 | 36.868 | 0 |
+| `.dramro` | 69.008 | 69.520 | +512 |
+| `.data` | 47.176 | 47.176 | 0 |
+| `.bss` | 102.972 | 103.316 | +344 |
+| `kernel.bin` (app) | 762.720 | **768.240** | **+5.520** |
+| `_bss_end` | 0x3fcbe83c | 0x3fcbeb94 | +856 |
+| DRAM livre (com a pilha) | ~180 KB | ~192 KB | |
+
+(A "sem WiFi" medida nesta arvore e' 470.336 B de app -- era 470.304 no
+§86.8; o delta e' de rounds anteriores, nao desta.)
+
+O delta vs a Fase B (762.720) e' **+5.520 B** de app, quase todo o
+`osi_block.c` + `wblock.S` + `blocktest.c`.  O `Wsave` (1.152 B) + pilha
+(2 KB) por processo que bloqueia ficam no heap (3 KB na ppTask).
+
+### 87.9 Regressao (o que nao podia quebrar)
+
+* **sem `WIFI`**: `make image` linka 470.336 B, zero linhas `wifi:` no
+  boot, shell sobe (QEMU).  O hook do `sched()` e' `#ifdef WIFI`.
+* **wm com `WIFI=3 WIFIPHY=0`**: sobe no QEMU (`wm: ctxt ok`,
+  `wm: window ok`, ...) com a Fase C rodando (ppTask dormindo, timer).
+* **timer/IRQ/janelas/touch/sensores/e-ink/FS**: so' `l.s` (o
+  `kproctramp`) e `proc.c` (o hook) foram tocados fora de `wifi/`; o
+  `WINTEST` do §69.4 nao foi rebuildado nesta rodada, mas o autoteste do
+  bloqueio exercita o mesmo mecanismo de janelas.
+* **init/set_mode/start**: o log do boot e' identico ao da Fase B (mesmos
+  25 slots no init).
+
+### 87.10 O que fica aberto
+
+1. **Silicio**: PHY (§86.5), MAC/BB acordando, ISR entregando beacon e o
+   scan listando redes.  E' o item 4 do §86.9, o unico que o QEMU nao
+   decide.
+2. **ISR do MAC/BB no silicio**: o dispatcher de nivel 1 ja' chama o
+   handler do blob (`wifi_osi_isr_dispatch` -> `wifi_callw`), e
+   `_set_intr`/`_ints_on` estao ligados ao `intr.c`; falta o silicio
+   confirmar que as fontes 0 (MAC) e 4 (BB) caem nas linhas certas e que
+   o handler nao derruba nada.  Se der fault dentro do ISR, o dump diz.
+3. **Caminho assincrono puro**: hoje `wifi_impersonate=1` faz os ioctls
+   rodarem no chamador.  Com o bloqueio funcionando, o proximo passo e'
+   desligar a impersonate (ioctl -> fila -> ppTask -> semaforo) -- mas
+   isso so' faz sentido depois do silicio confirmar o resto, porque o
+   caminho sincrono e' o que ja' chegou na PHY.
+4. **NVS na particao** e **event loop** (`_event_post`): ainda RAM/OK
+   sem fio (§86.9 itens 4/5 da Fase B).
+
+## 88. Round 76: o `start` no silencio para depois do `_event_post` (o traco)
+
+A `flash-wific.bin` do round 75 foi gravada no Sticky e **parou dentro do
+`esp_wifi_start()`**, logo depois do `_event_post`:
+
+```
+wifi: esp_wifi_set_mode(STA) -> 0x0 (ok)
+[wifi] phy: register_chipv7_phy(init_data, cal, FULL) ...
+[wifi] phy: register_chipv7_phy -> 1 (g_phyFuns ok)
+[wifi] slot 98 _coex_enable: stub (devolve 0)
+[wifi] slot 45 _event_post: ... devolve OK
+<fim -- 65 s, nada mais, sem fault, sem beat>
+```
+
+(O `-> 1` do `register_chipv7_phy` **nao e' erro**: a funcao devolve o
+estado da calibracao; o que importa e' `g_phyFuns` ter sido instalada, e
+foi.)
+
+### 88.1 O que o QEMU diz do mesmo trecho
+
+Com `WIFIPHY=2` (PHY falsa) o QEMU **reproduz a parada no mesmo lugar**:
+depois do `_event_post` o blob entra no `chm_init()` (gerente de canal),
+arma/desarma `ets_timer`s e chama `chm_set_current_channel()` ->
+PHY; com a tabela falsa o `wait_rfpll_cal_end` estoura o timeout de 2 ms
+(`phy: error: pll_cal exceeds 2ms!!!`) e trava.
+
+Um traco de slots (`WIFITRACE`, ver 75.2) mostra a ultima atividade antes
+da parada:
+
+```
+wifi: [t] > 45 ra=8200fea1   <- _event_post
+wifi: [t] < 45
+wifi: [t] > 1  ra=82028b2a   <- _env_is_chip (chm_init)
+wifi: [t] < 1
+wifi: [t] > 57 ra=82030548   <- _timer_disarm
+wifi: [t] > 21 ra=82028b45   <- _mutex_lock
+wifi: [t] > 22 ra=82028b60   <- _mutex_unlock
+wifi: [t] > 59 ra=82028c6c   <- _timer_setfn (chm_init, 1o timer)
+wifi: [t] > 59 ra=82028c7d   <- _timer_setfn (chm_init, 2o timer)
+wifi: [t] < 59
+<fim>
+```
+
+Os `ra` (com os 2 bits de `callinc` no topo; o PC e' `ra & 0x3fffffff`)
+caem em `chm_init` (0x42028c6c / 0x42028c7d), que e' quem arma os
+`ets_timer` do canal e chama `chm_set_current_channel()`.
+
+### 88.2 A causa provavel: o bring-up roda no contexto de BOOT
+
+O init/start do WiFi continuam rodando em `main()`, **antes do
+`schedinit()`**: nao ha' scheduler, nao ha' o kproc dos timers (entao os
+`ets_timer` armados por `chm_init` nunca disparam), nao ha' a ppTask e as
+interrupcoes estao mascaradas (`INTLEVEL=15`).  Tudo o que o start espera
+de um timer/evento/task nao pode acontecer -- e' a mesma classe de
+problema que a Fase C resolveu para a ppTask, mas o bring-up ficou de
+fora no round 75.
+
+### 88.3 A instrumentacao nova: `WIFITRACE`
+
+* `wifi/gen.py` gera, em cada trampolim da vtable, um bloco `#ifdef
+  WIFITRACE` que chama `wifi_trace_slot` **antes** e
+  `wifi_trace_slot_out` **depois** da implementacao;
+* `wifi/wblock.S` salva/restaura a2..a7 e o `a0` e chama
+  `wifi_trace_print(slot, ra, out)` em `wifi/osi_block.c`;
+* a saida e' `wifi: [t] > N ra=... us=...` (entrada) e `< N ...` (saida),
+  com o **RA do blob** (o `a12` que o trampolim guardou) e o SYSTIMER em
+  us.  So' imprime no contexto de boot (`up == nil`), com teto de 800
+  linhas.
+* build: `make image INITMOD=/dis/sh.dis WIFI=3 WIFIPHY=1 WIFITRACE=1`
+  -> `out/flash-wific-tr.bin`.
+
+O RA identifica o ponto exato do blob: `ra & 0x3fffffff` e' o PC, e o
+`kernel.elf` tem os simbolos do blob (`nm -n kernel.elf`).  No QEMU a
+imagem de traco para no `register_chipv7_phy` (esperado, sem PHY), com
+`> 53` e sem `< 53`.
+
+### 88.4 O experimento do bring-up em kproc (nao fechado)
+
+Antes de pedir outro silencio, tentei mover o init+start para um kproc
+(como o `wifi_afterboot` ja' faz com o scan):
+
+* **funciona a maior parte**: o `esp_wifi_init_internal` roda no kproc,
+  o `_semphr_take` do `pp_create_task` **bloqueia de verdade** (wb=10) e
+  a ppTask (criada no init) o acorda; o init devolve 0 com 27 slots
+  (`15(1) 16(1) 29(1)` novos), e no QEMU `WIFIPHY=2` o start chega no
+  mesmo `pll_cal` de antes;
+* **dois bloqueios** apareceram e nao foram fechados nesta rodada:
+  1. `up->pri = 0` (PriLock) foi usado para o `unlock()` do kernel nao
+     chamar `sched()` no meio da cadeia windowed funda (a ppTask chega em
+     **WB=14**, com a janela 0 ja' derramada na pilha LIFO).  Mudar
+     `up->pri` *depois* do `ready()` quebra a contabilidade do runq: o
+     boot trava depois do bring-up (a `wakeup` acorda o kdemoproc mas o
+     scheduler nao o escala mais).  O certo e' criar o kproc ja' com a
+     prioridade (`kprocpri()`), nao mexer em `up->pri`;
+  2. mesmo com a prioridade certa, um `sched()` vindo de um lock com
+     **WB=14 e a janela 0 derramada** nao e' suportado pelo save/restore
+     atual (ele assume 0..W todas vivas).  O hook precisaria empurrar as
+     janelas para a pilha LIFO do §69.4 em vez de restaurar direto.
+
+Por isso a imagem desta rodada mantem o bring-up no boot (identico ao
+round 75) e entrega so' o **traco**.  O caminho do kproc fica para o
+proximo round, com `kprocpri()` e o hook ciente do LIFO.
+
+### 88.5 O que fazer com a imagem de traco
+
+`out/flash-wific-tr.bin` = shell + `WIFI=3 WIFIPHY=1 WIFITRACE=1`.
+Gravar e capturar o console ate' parar:
+
+```
+./scripts/flash.sh out/flash-wific-tr.bin /dev/cu.usbmodem5CBC4437941
+```
+
+O que olhar: as **ultimas linhas `wifi: [t]`**.  Elas dizem o ultimo slot
+chamado e o ponto do blob (`ra`).  Se a ultima for um `> N` sem o `< N`
+correspondente, a parada esta' **dentro** daquele slot; se for um `< N`,
+a parada e' no codigo do blob *depois* daquele retorno (o `ra` do `< N` e'
+o ponto de retorno; o codigo seguinte esta' logo depois dele).
+
+No silencio a sequencia deve passar pelo que o QEMU mostrou
+(`45`, `1`, `57`, `21/22`, `59`, `59`) e **continuar** (PHY real) -- o
+que vier depois e' o que interessa.  Se parar no `59`/`chm_init` como no
+QEMU, e' o `chm_set_current_channel` (PHY/MAC); se for mais adiante,
+o ultimo `ra` diz onde.
+
+### 88.6 Artefatos
+
+| artefato | bytes | sha256 |
+|---|---:|---|
+| `out/flash-wific.bin` (16 MB, shell + `WIFI=3 WIFIPHY=1`) | 16.777.216 | `70b0599a531264edcfa49163c3b5eb13664f7dda1f64458e17efd74142bab075` |
+| `out/flash-wific-tr.bin` (16 MB, idem + `WIFITRACE=1`) | 16.777.216 | `e6ad45e441d31051ec3560ec5d8a36782aab8b44b166f542864565fbd61dfa4a` |
+| `out/flash-wific-qemu.bin` (16 MB, `WIFIPHY=0`) | 16.777.216 | `d6ae7ee57b7f23c065624bed8e393187c895cf444e3e605db7b9cfe73e146143` |
+| app do `flash-wific.bin` | 768.448 | `c788ac4c9da55039bed47899135b51d1f41425ce9c9f784f447264a6a0b2a5e6` |
+| app do `flash-wific-tr.bin` | 769.888 | `448df9d12b42f98b4042775f8acf69986ecdf9ededfd428f32dcec6027da05f5` |
+| app do `flash-wific-qemu.bin` | 768.448 | `def51d166800a2ef17f353f5e2e2dcb76ad38c3b47dbbab2df0ea1c0bb6027c6` |
+
+Entry `0x40378004`; `ckimage.py` ok nos tres; blobs intactos.  O codigo da
+imagem sem traco e' o do round 75 (o unico delta e' o `#ifdef WIFITRACE`,
+que nao entra no build normal) -- o QEMU valida boot, blocktest, ppTask e
+shell (`out/wific-qemu.log`).
+
+## 89. Round 77: `kprocpri()` + o bring-up no kproc (resultado)
+
+O traco de silencio do round 76 confirmou o do QEMU: a parada e' depois dos
+dois `_timer_setfn` do `chm_init`, no `chm_set_current_channel()`/PHY.
+Pedido: fechar os dois bloqueios (prioridade do kproc e o hook do `sched()`
+ciente do LIFO) e mover o bring-up para um kproc.
+
+### 89.1 `kprocpri()` (feito)
+
+`port/proc.c` agora tem `kprocpri(nome, fn, arg, flags, pri)`: igual ao
+`kproc()`, mas com a prioridade gravada **antes** do `ready()`.  O `kproc()`
+virou uma chamada com `PriNormal`.  Mudar `up->pri` depois do `ready()`
+(como na primeira tentativa) deixa o `occupied`/runq inconsistente e o
+boot trava depois do bring-up.
+
+### 89.2 O hook do `sched()` ciente do LIFO (feito e **revertido**)
+
+Implementei o modelo do §69.4: `Wsave.wsorig` (offset 88) guarda o
+`WINDOWSTART` de origem; o save pula as janelas com o bit limpo (elas estao
+na pilha LIFO), o switch deixa so' o bit 0 e a restauracao repoe `wsorig`
+janela a janela, deixando as derramadas para o *fill* do hardware.
+
+Resultado: **nao ficou estavel** -- com o hook novo o proprio caminho raso
+(o `blocktest` do round 75, wb=4) passou a falhar (`blocktest FALHOU`,
+depois `fault nivel 64`).  Descobri tambem que **o hook nao pode imprimir**:
+um `intrputs`/`snprint` de diagnostico dentro dele corrompia o estado (era
+o que derrubava o cenario com varios processos).  O hook foi **revertido**
+para a versao validada do round 75; o `wsorig` fica no Wsave (setado, nao
+usado) para a proxima rodada.
+
+### 89.3 O bring-up no kproc: init funciona, scheduler morre depois
+
+Com `kprocpri("wifi", ..., PriLock)` + `wifi_noblock` (ninguem bloqueia
+durante o init/start; o `_semphr_take` do `pp_create_task` devolve 0 como no
+boot) o bring-up **roda inteiro no kproc**:
+
+* `esp_wifi_init_internal -> 0x0`, 27 slots (15/16/29 novos), sem fault;
+* `set_mode` ok e o `start` chega no mesmo ponto do QEMU (`event_post` ->
+  `chm_init` -> `pll_cal` com a PHY falsa) -- no QEMU;
+* a ppTask nasce no init e, no modo normal (sem noblock), bloqueia de
+  verdade (o handshake `_semphr_take` a wb=10 foi observado).
+
+**Mas**: quando o kproc do bring-up termina e chama `sleep`, o sistema
+inteiro para (sem fault, sem beat) -- com `kprocpri`, com espera por
+`tsleep` em vez de `wakeup`, e com o `blocktest` desligado.  O suspeito e' o
+primeiro `sched()`/hook depois do bring-up (a ppTask nova) ou o
+`runproc()` sem fila; nao deu tempo de fechar.  Por isso a imagem
+**confiavel** continua com o bring-up no boot.
+
+### 89.4 Imagem experimental (diagnostico)
+
+`out/flash-wific-kp.bin`: bring-up no kproc (`PriLock` + `noblock`), shell
++ `WIFI=3 WIFIPHY=1`.  No silencio o log mostra **ate' onde o `start` vai**
+dentro do kproc (que e' o dado decisivo: o PHY/MAC real passa ou nao do
+`chm_set_current_channel`), mesmo que o sistema pare depois do bring-up.
+
+### 89.5 Artefatos (round 77)
+
+| artefato | bytes | sha256 |
+|---|---:|---|
+| `out/flash-wific.bin` (confiavel: bring-up no boot) | 16.777.216 | `b45804fe732192e4230378da4010466ed881428ee112fecbdcd73f22a1f3129e` |
+| `out/flash-wific-tr.bin` (idem + `WIFITRACE=1`) | 16.777.216 | `708afb9f71f9d002cf48ee4a109496d6bdb13ffb4179fb76fa196c6c41bf36eb` |
+| `out/flash-wific-qemu.bin` (`WIFIPHY=0`) | 16.777.216 | `766cd44093177eb9a955051de16aef5d1abe951aaeea630f809bd35aaa6fa215` |
+| `out/flash-wific-kp.bin` (**experimental**: bring-up no kproc) | 16.777.216 | `b1563b0102d5405a861b575f1415a156ab1aef32654b3fb66d64f5db5c66a2e4` |
+
+QEMU: `out/wific-qemu.log` (seguro: init, blocktest, ppTask bloqueia/acorda,
+shell) e `out/wific-kp-phy2-qemu.log` (kproc: init + set_mode + start ate'
+o `pll_cal` da PHY falsa).
+
+### 89.6 Round 78: kproc + `WIFITRACE` (para o silencio)
+
+O resultado da `flash-wific-kp.bin` no silencio parou no mesmo ponto, mas sem
+o traco nao da' para saber se passou do `chm_init`.  A imagem
+**`out/flash-wific-kp-tr.bin`** = bring-up no kproc + `WIFITRACE=1` responde
+isso: o emissor do traco agora imprime tambem durante o bring-up (gate em
+`wifi_noblock`, nao em `up == nil`), entao as linhas `> 1/57/21/22/59`
+aparecem mesmo com o init rodando no kproc.
+
+No QEMU (`WIFIPHY=2`) a sequencia do start no kproc e' a mesma do boot:
+`45` -> `1` (`_env_is_chip`) -> `57` -> `21/22` -> `59` (`_timer_setfn`) x2
+-> silencio.  `out/wific-kp-tr-phy2-qemu.log` (222 linhas `[t]`).
+
+### 89.7 Round 79: perfil de PC (`WIFIPROF`)
+
+Pedido do round 78: amostrar `epc`/`ur->pc` no tick enquanto o bring-up
+roda no kproc, com anel e despejo quando ele nao volta.
+
+* **`wifi/wifiprof.c`** (novo): anel de 512 PCs (5,12 s a 100 Hz).  O
+  `clockintr` chama `wifi_prof_tick(ur)` (sob `#ifdef WIFI` + flag
+  `wifi_prof_on`, entao o custo fora do build de perfil e' um teste).
+  O bring-up chama `wifi_prof_start()`/`wifi_prof_stop()` (`#ifdef
+  WIFIPROF`).
+* **Watchdog**: 5 s depois do inicio, se o bring-up nao terminou, o
+  proprio ISR despeja (com `intrputs`, seguro no ISR): nº de amostras, PC
+  atual, `wb`, histograma de 4 KB (top 10) e as ultimas 10 amostras.
+* **Sonda de registradores**: o despejo imprime `0x60033d14` (o handshake
+  em que o `hal_init` gira), `SYSCON WIFI_CLK_EN` (0x60026014) e
+  `WIFI_RST_EN` (0x60026018) -- para ver se o clock/reset estao certos no
+  silencio.
+* Build: `WIFIPROF=1` (flag no Makefile/IMGCONF), `wifi/wifiprof.o` na
+  `WIFI_OBJ`.
+
+**Resultado no QEMU (`WIFIPHY=2`, kproc+trace+prof):** 500 amostras,
+`487` no bucket `0x4202d000`, PC atual `0x4202d6ae`, `wb=14`.  Decodificando:
+
+```
+4202d6a9: memw
+4202d6ac: l32i.n a3, a2, 0
+4202d6ae: bbci a3, 0, 4202d6a9      ; gira enquanto o bit 0 for 0
+```
+
+com `a2 = 0x60033d14` (escrito com bit 1 antes).  Ou seja: **o `hal_init`
+espera um handshake de hardware no registrador 0x60033d14 do MAC**; no
+QEMU ele le 0 (nao modelado) e gira para sempre.  No silencio o despejo
+do `flash-wific-kp-prof.bin` dira' se o mesmo acontece (bit 0 nunca sobe)
+e a sonda mostrara' `clk_en`/`rst_en`.
+
+Suspeita a investigar se o bit nao subir no silencio: o `hal_init` roda
+antes do `mac_txrx_init` e espera o MAC sair de um estado de reset/halt;
+nossos `_wifi_reset_mac` (pulso em `WIFI_RST_EN`) e `_wifi_clock_enable`
+(`WIFI_CLK_EN |= 0x78078F`, igual ao `wifi_module_enable` do IDF-S3)
+podem nao ser suficientes -- falta ver o valor real dos registradores.
+
+**Imagem**: `out/flash-wific-kp-prof.bin` = bring-up no kproc +
+`WIFITRACE=1` + `WIFIPROF=1` (shell + `WIFI=3 WIFIPHY=1`).  Log do QEMU:
+`out/wific-kp-prof-phy2-qemu.log`.
+
+### 89.8 Round 80: o perfil no silencio — mesma parada do QEMU
+
+Perfil do `flash-wific-kp-prof.bin` (20336497) no silencio:
+
+```
+[wifi] prof: 500 amostras, pc=4202dc34 wb=14, fora=0x2
+[wifi] prof:   4202d000  419
+[wifi] prof: reg 60033d14=0 clk_en=fffce7bf rst_en=0
+[wifi] prof:   ult 4202dc36 (x6)
+```
+
+Decodificando no `kernel.elf` **daquela imagem** (app `a6ca9b93`, que eu
+reproduzi exatamente com o mesmo build):
+
+```
+4202dc1c <hal_init>:            ; libpp/hal_mac.o
+4202dc24: memw
+4202dc27: l32i.n  a3, a2, 0     ; a2 = 0x60033d14
+4202dc29: or      a3, a3, a8    ; a8 = 2  -> liga o bit 1
+4202dc2f: s32i.n  a3, a2, 0
+4202dc31: memw
+4202dc34: l32i.n  a3, a2, 0     ; <-- PC no silencio
+4202dc36: bbci    a3, 0, 4202dc31   ; gira enquanto o bit 0 = 0
+```
+
+Ou seja: **o silencio para no MESMO laco do QEMU** (`hal_init+0x18/0x1a`);
+a diferenca de endereco (0x4202dc34 vs 0x4202d6ae) e' so' o build (o
+`hal_init` muda de offset entre imagens -- `nm` confirma `hal_init` em
+0x4202dc1c nesta).
+
+`clk_en = 0xfffce7bf`: e' o default do registrador (`0xfffce030`) **com os
+nossos bits** (`| 0x78078F`) -- `0xfffce7bf & 0x78078f = 0x78078f`, isto e',
+**todos os bits de clock WiFi/BT que o IDF liga estao ligados**.  Nao e'
+clock.
+
+`0x60033d14 = 0`: o blob escreveu bit 1 e le 0 -- o handshake do MAC nao
+responde (nem retem o bit 1).  Hipoteses: (a) o registrador e'
+write-only/self-clearing e o bit 0 ("pronto") depende do MAC sair de um
+estado que nunca sai; (b) o bloco do MAC nao esta' respondendo (leitura 0
+em tudo).
+
+**Imagem nova**: `out/flash-wific-kp-prof2.bin` = kproc + traco + perfil,
+com **janelas do bloco do MAC** no despejo (`0x60033d08`, `0x60033d1c`,
+`0x60033c2c`, `0x60033000`, `0x60033400`) e **dois despejos** (5 s e 10 s).
+Se todas as janelas lerem 0 no silencio, o bloco esta' morto (clock/power
+do modem); se lerem valores, o problema e' so' o 0xd14.

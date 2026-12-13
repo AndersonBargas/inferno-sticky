@@ -177,6 +177,11 @@ int	klogstat(char*, int);
 
 /* wifi/: WiFi shim (round 71) -- vtable, symbols and boot test */
 void	wifishiminit(void);
+void	wifi_afterboot(void);
+void	wifi_prof_tick(Ureg*);
+void	wifi_prof_start(void);
+void	wifi_prof_stop(void);
+extern	int	wifi_prof_on;
 void	wifi_osi_log(char*, ...);
 extern	int	wifi_osi_lastslot;
 

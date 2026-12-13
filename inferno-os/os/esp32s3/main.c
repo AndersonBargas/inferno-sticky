@@ -630,7 +630,7 @@ mesatestkproc(void *arg)
  * edge ↑ closes and reopens, and the 4 s gesture closes for good.  Each
  * dump waits for the epd; the taps have 700 ms of spacing (the devpointer
  * queue can lose the last event if the app is slower than the injection --
- * §74.5).
+ * §87.5).
  */
 static void
 testkbdkey(int x, int y)
@@ -1245,6 +1245,15 @@ kdemoproc(void *arg)
 	 * compose.  That is: the pack gain (zero subfonts on the first frame)
 	 * stays, the preload cost goes.  See this round's MERGE.md.
 	 */
+#ifdef WIFI
+	/*
+	 * WiFi Phase C: with the scheduler up, create the kprocs the blob
+	 * asked for at boot (ppTask) and the ets_timer kproc, run the
+	 * windowed-blocking self-test and (with a radio) scan.  See
+	 * wifi/wifi.c and docs/port-plan.md §87.
+	 */
+	wifi_afterboot();
+#endif
 	print("disinit...\n");
 	perfmark("dis0");
 	disinit(INITMOD);

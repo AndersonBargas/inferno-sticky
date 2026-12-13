@@ -224,6 +224,10 @@ clockintr(Ureg *ur, void *arg)
 	m->ticks++;
 	if(m->proc != nil)
 		m->proc->pc = ur->pc;
+#ifdef WIFI
+	if(wifi_prof_on)		/* WIFIPROF: raw PC ring (round 79) */
+		wifi_prof_tick(ur);
+#endif
 
 	checkalarms();
 

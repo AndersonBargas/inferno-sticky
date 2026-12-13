@@ -32,6 +32,10 @@
 	.word	wifi_osi_lastslot
 .Lcounts:
 	.word	wifi_osi_calls
+.Ltracer:
+	.word	wifi_trace_slot
+.Ltracerout:
+	.word	wifi_trace_slot_out
 
 /* tabela de enderecos das implementacoes (literal pool unico).
  * O indice no pool NAO e o indice do slot: `_version` e `_magic`
@@ -173,8 +177,18 @@ wstub_1:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+0
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -191,8 +205,18 @@ wstub_2:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+4
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -209,8 +233,18 @@ wstub_3:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+8
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -227,8 +261,18 @@ wstub_4:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+12
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -245,8 +289,18 @@ wstub_5:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+16
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -263,8 +317,18 @@ wstub_6:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+20
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -281,8 +345,18 @@ wstub_7:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+24
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -299,8 +373,18 @@ wstub_8:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+28
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -317,8 +401,18 @@ wstub_9:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+32
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -335,8 +429,18 @@ wstub_10:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+36
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -353,8 +457,18 @@ wstub_11:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+40
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -371,8 +485,18 @@ wstub_12:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+44
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -389,8 +513,18 @@ wstub_13:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+48
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -407,8 +541,18 @@ wstub_14:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+52
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -425,8 +569,18 @@ wstub_15:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+56
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -443,8 +597,18 @@ wstub_16:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+60
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -461,8 +625,18 @@ wstub_17:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+64
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -479,8 +653,18 @@ wstub_18:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+68
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -497,8 +681,18 @@ wstub_19:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+72
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -515,8 +709,18 @@ wstub_20:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+76
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -533,8 +737,18 @@ wstub_21:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+80
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -551,8 +765,18 @@ wstub_22:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+84
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -569,8 +793,18 @@ wstub_23:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+88
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -587,8 +821,18 @@ wstub_24:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+92
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -605,8 +849,18 @@ wstub_25:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+96
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -623,8 +877,18 @@ wstub_26:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+100
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -641,8 +905,18 @@ wstub_27:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+104
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -659,8 +933,18 @@ wstub_28:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+108
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -677,8 +961,18 @@ wstub_29:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+112
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -695,8 +989,18 @@ wstub_30:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+116
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -713,8 +1017,18 @@ wstub_31:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+120
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -731,8 +1045,18 @@ wstub_32:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+124
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -749,8 +1073,18 @@ wstub_33:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+128
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -767,8 +1101,18 @@ wstub_34:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+132
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -785,8 +1129,18 @@ wstub_35:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+136
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -805,8 +1159,18 @@ wstub_36:
 	s32i	a8, a10, 0
 	l32i	a8, a1, 16
 	s32i	a8, a1, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+140
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -823,8 +1187,18 @@ wstub_37:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+144
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -841,8 +1215,18 @@ wstub_38:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+148
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -859,8 +1243,18 @@ wstub_39:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+152
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -877,8 +1271,18 @@ wstub_40:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+156
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -895,8 +1299,18 @@ wstub_41:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+160
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -913,8 +1327,18 @@ wstub_42:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+164
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -931,8 +1355,18 @@ wstub_43:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+168
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -949,8 +1383,18 @@ wstub_44:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+172
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -967,8 +1411,18 @@ wstub_45:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+176
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -985,8 +1439,18 @@ wstub_46:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+180
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1003,8 +1467,18 @@ wstub_47:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+184
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1021,8 +1495,18 @@ wstub_48:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+188
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1039,8 +1523,18 @@ wstub_49:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+192
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1057,8 +1551,18 @@ wstub_50:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+196
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1075,8 +1579,18 @@ wstub_51:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+200
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1093,8 +1607,18 @@ wstub_52:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+204
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1111,8 +1635,18 @@ wstub_53:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+208
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1129,8 +1663,18 @@ wstub_54:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+212
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1147,8 +1691,18 @@ wstub_55:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+216
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1165,8 +1719,18 @@ wstub_56:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+220
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1183,8 +1747,18 @@ wstub_57:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+224
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1201,8 +1775,18 @@ wstub_58:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+228
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1219,8 +1803,18 @@ wstub_59:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+232
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1237,8 +1831,18 @@ wstub_60:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+236
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1255,8 +1859,18 @@ wstub_61:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+240
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1273,8 +1887,18 @@ wstub_62:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+244
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1291,8 +1915,18 @@ wstub_63:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+248
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1309,8 +1943,18 @@ wstub_64:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+252
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1327,8 +1971,18 @@ wstub_65:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+256
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1345,8 +1999,18 @@ wstub_66:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+260
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1363,8 +2027,18 @@ wstub_67:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+264
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1381,8 +2055,18 @@ wstub_68:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+268
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1399,8 +2083,18 @@ wstub_69:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+272
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1417,8 +2111,18 @@ wstub_70:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+276
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1435,8 +2139,18 @@ wstub_71:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+280
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1453,8 +2167,18 @@ wstub_72:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+284
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1471,8 +2195,18 @@ wstub_73:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+288
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1489,8 +2223,18 @@ wstub_74:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+292
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1507,8 +2251,18 @@ wstub_75:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+296
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1525,8 +2279,18 @@ wstub_76:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+300
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1543,8 +2307,18 @@ wstub_77:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+304
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1561,8 +2335,18 @@ wstub_78:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+308
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1579,8 +2363,18 @@ wstub_79:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+312
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1597,8 +2391,18 @@ wstub_80:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+316
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1615,8 +2419,18 @@ wstub_81:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+320
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1633,8 +2447,18 @@ wstub_82:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+324
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1659,8 +2483,18 @@ wstub_83:
 	s32i	a8, a1, 8
 	l32i	a8, a1, 28
 	s32i	a8, a1, 12
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+328
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1677,8 +2511,18 @@ wstub_84:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+332
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1695,8 +2539,18 @@ wstub_85:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+336
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1713,8 +2567,18 @@ wstub_86:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+340
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1731,8 +2595,18 @@ wstub_87:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+344
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1749,8 +2623,18 @@ wstub_88:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+348
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1767,8 +2651,18 @@ wstub_89:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+352
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1785,8 +2679,18 @@ wstub_90:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+356
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1803,8 +2707,18 @@ wstub_91:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+360
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1821,8 +2735,18 @@ wstub_92:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+364
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1839,8 +2763,18 @@ wstub_93:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+368
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1857,8 +2791,18 @@ wstub_94:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+372
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1875,8 +2819,18 @@ wstub_95:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+376
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1893,8 +2847,18 @@ wstub_96:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+380
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1911,8 +2875,18 @@ wstub_97:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+384
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1929,8 +2903,18 @@ wstub_98:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+388
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1947,8 +2931,18 @@ wstub_99:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+392
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1965,8 +2959,18 @@ wstub_100:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+396
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -1983,8 +2987,18 @@ wstub_101:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+400
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2001,8 +3015,18 @@ wstub_102:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+404
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2019,8 +3043,18 @@ wstub_103:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+408
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2037,8 +3071,18 @@ wstub_104:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+412
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2055,8 +3099,18 @@ wstub_105:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+416
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2073,8 +3127,18 @@ wstub_106:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+420
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2091,8 +3155,18 @@ wstub_107:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+424
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2109,8 +3183,18 @@ wstub_108:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+428
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2127,8 +3211,18 @@ wstub_109:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+432
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2145,8 +3239,18 @@ wstub_110:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+436
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2163,8 +3267,18 @@ wstub_111:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+440
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2181,8 +3295,18 @@ wstub_112:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+444
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2199,8 +3323,18 @@ wstub_113:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+448
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2217,8 +3351,18 @@ wstub_114:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+452
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2235,8 +3379,18 @@ wstub_115:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+456
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2253,8 +3407,18 @@ wstub_116:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+460
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2271,8 +3435,18 @@ wstub_117:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+464
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n
 
@@ -2289,7 +3463,17 @@ wstub_118:
 	l32i	a8, a10, 0
 	addi	a8, a8, 1
 	s32i	a8, a10, 0
+#ifdef WIFITRACE
+	/* traco de boot (ate o scheduler existir): entrada do slot */
+	/* + RA do blob, para achar o ponto exato. */
+	l32r	a8, .Ltracer
+	callx0	a8
+#endif
 	l32r	a8, .Limpl+468
 	callx0	a8
+#ifdef WIFITRACE
+	l32r	a8, .Ltracerout
+	callx0	a8
+#endif
 	mov	a0, a12
 	retw.n

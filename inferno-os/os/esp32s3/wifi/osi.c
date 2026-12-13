@@ -64,6 +64,7 @@ struct Sem {
 	Proc	*owner;
 	int	depth;
 	int	warned;
+	Rendez	r;		/* quem espera no take/lock (Fase C) */
 };
 
 typedef struct Q Q;
@@ -76,6 +77,7 @@ struct Q {
 	int	tail;
 	uchar	*buf;
 	int	warned;
+	Rendez	r;		/* a ppTask dorme aqui (Fase C) */
 };
 
 typedef struct EG EG;
@@ -83,6 +85,7 @@ struct EG {
 	int	magic;
 	uint	bits;
 	int	warned;
+	Rendez	r;
 };
 
 typedef struct Tsem Tsem;
@@ -111,6 +114,16 @@ enum {
 static NvsEnt	nvstab[NNVS];
 static int	nvsbytes;
 static int	nvsnext = 1;
+
+/* wifi/osi_block.c: bloqueio de verdade (janelas salvas/restauradas) */
+extern int	wifi_block(Rendez*, int(*)(void*), void*, uint);
+extern void	wifi_blocktest(void);
+extern void	wifi_delay(uint);
+extern void	wifi_timer_start(void);
+extern int	wifi_block_count, wifi_block_wakes;
+extern int	wifi_getwb(void);
+extern int	wifi_wsave_prepare(void);
+extern int	wifi_getws(void);
 
 static Tsem	*tsems;
 static int	osi_initdone;
@@ -427,6 +440,35 @@ osi_task_yield_from_isr(void)
 	warnonce(12, "yield_from_isr: ignorado (sem preempcao em janela)");
 }
 
+/* ultima fila em que a ppTask dormiu (so' para o autoteste do wake) */
+void		*wifi_lastq;
+Rendez		*wifi_lastrendez;
+
+/* ---- predicados do bloqueio (Fase C) -------------------------------- */
+static int
+sem_avail(void *a)
+{
+	Sem *s = a;
+
+	return s->magic == SEMMAGIC && s->cnt > 0;
+}
+
+static int
+q_avail(void *a)
+{
+	Q *q = a;
+
+	return q->magic == QMAGIC && q->cnt > 0;
+}
+
+static int
+eg_avail(void *a)
+{
+	EG *e = a;
+
+	return e->magic == EGMAGIC && e->bits != 0;
+}
+
 /* ---- semaforos, mutexes -------------------------------------------- */
 static Sem*
 sem_new(int max, int init, int recursive)
@@ -496,12 +538,19 @@ osi_semphr_take(void *v, uint ticks)
 		s->cnt--;
 		return 1;
 	}
-	if(ticks == 0)
+	if(ticks == 0 || up == nil){
+		if(!s->warned){
+			s->warned = 1;
+			wifi_osi_log("semphr_take(%p, %lud ticks): sem contexto de "
+				"processo; devolve 0", v, (ulong)ticks);
+		}
 		return 0;
-	if(!s->warned){
-		s->warned = 1;
-		wifi_osi_log("semphr_take(%p, %lud ticks): bloqueio ainda nao "
-			"implementado (Fase B); devolve 0", v, (ulong)ticks);
+	}
+	/* bloqueia de verdade (Fase C): o processo dorme e a janela de
+	 * registrador do blob e' salva/restaurada por wifi_block() */
+	if(wifi_block(&s->r, sem_avail, s, ticks) && s->cnt > 0){
+		s->cnt--;
+		return 1;
 	}
 	return 0;
 }
@@ -511,12 +560,15 @@ osi_semphr_give(void *v)
 {
 	Sem *s = v;
 
-	if(s == nil || s->magic != SEMMAGIC){
+	if(s == nil)		/* o blob zera o handle apos o handshake */
+		return 0;
+	if(s->magic != SEMMAGIC){
 		wifi_osi_log("semphr_give: %p invalido", v);
 		return 0;
 	}
 	if(s->cnt < s->max)
 		s->cnt++;
+	wakeup(&s->r);
 	return 1;
 }
 
@@ -539,10 +591,18 @@ osi_mutex_lock(void *v)
 		s->depth = 1;
 		return 1;
 	}
+	if(up == nil || up == s->owner)
+		return 0;
+	if(wifi_block(&s->r, sem_avail, s, ~0UL) && s->cnt > 0){
+		s->cnt = 0;
+		s->owner = up;
+		s->depth = 1;
+		return 1;
+	}
 	if(!s->warned){
 		s->warned = 1;
-		wifi_osi_log("mutex_lock(%p): ja' tomado (owner %p); bloqueio "
-			"nao implementado (Fase B)", v, s->owner);
+		wifi_osi_log("mutex_lock(%p): ja' tomado (owner %p); devolve 0",
+			v, s->owner);
 	}
 	return 0;
 }
@@ -567,6 +627,7 @@ osi_mutex_unlock(void *v)
 	}
 	s->owner = nil;
 	s->cnt = 1;
+	wakeup(&s->r);
 	return 1;
 }
 
@@ -625,12 +686,12 @@ q_new(int n, int isz)
 	q = osi_malloc(sizeof *q);
 	if(q == nil)
 		return nil;
+	memset(q, 0, sizeof *q);
 	q->buf = osi_malloc((ulong)n * isz);
 	if(q->buf == nil){
 		osi_free(q);
 		return nil;
 	}
-	memset(q, 0, sizeof *q);
 	q->magic = QMAGIC;
 	q->n = n;
 	q->isz = isz;
@@ -641,12 +702,6 @@ void*
 osi_queue_create(uint n, uint isz)
 {
 	return q_new((int)n, (int)isz);
-}
-
-void*
-osi_wifi_create_queue(int n, int isz)
-{
-	return q_new(n, isz);
 }
 
 void
@@ -665,10 +720,45 @@ osi_queue_delete(void *v)
 	osi_free(q);
 }
 
+/*
+ * `_wifi_create_queue` NAO devolve a fila: devolve um wrapper de 4 bytes
+ * cujo primeiro campo e' o handle (wifi_static_queue_t do
+ * esp_adapter.c do IDF).  O blob faz `*(void**)wrapper` e usa esse valor
+ * nas chamadas de _queue_*; devolver a fila direto fazia o blob passar
+ * o magic 'QMSG' como ponteiro (fault no primeiro _queue_send).
+ */
+typedef struct Wqueue Wqueue;
+struct Wqueue {
+	void	*handle;
+};
+
+void*
+osi_wifi_create_queue(int n, int isz)
+{
+	Wqueue *w;
+	void *q;
+
+	q = q_new(n, isz);
+	if(q == nil)
+		return nil;
+	w = osi_malloc(sizeof *w);
+	if(w == nil){
+		osi_queue_delete(q);
+		return nil;
+	}
+	w->handle = q;
+	return w;
+}
+
 void
 osi_wifi_delete_queue(void *v)
 {
-	osi_queue_delete(v);
+	Wqueue *w = v;
+
+	if(w == nil)
+		return;
+	osi_queue_delete(w->handle);
+	osi_free(w);
 }
 
 static int
@@ -687,6 +777,7 @@ q_push(Q *q, void *item, int front)
 	}
 	memmove(slot, item, q->isz);
 	q->cnt++;
+	wakeup(&q->r);
 	return 1;
 }
 
@@ -759,10 +850,15 @@ osi_queue_recv(void *v, void *item, uint ticks)
 	}
 	if(q_pop(q, item))
 		return 1;
-	if(ticks != 0 && !q->warned){
+	if(ticks == 0 || up == nil)
+		return 0;
+	wifi_lastq = q;
+	wifi_lastrendez = &q->r;
+	if(wifi_block(&q->r, q_avail, q, ticks) && q_pop(q, item))
+		return 1;
+	if(!q->warned){
 		q->warned = 1;
-		wifi_osi_log("queue_recv(%p): vazia (bloqueio nao implementado)",
-			v);
+		wifi_osi_log("queue_recv(%p): timeout sem item", v);
 	}
 	return 0;
 }
@@ -816,6 +912,7 @@ osi_event_group_set_bits(void *v, uint bits)
 		return 0;
 	}
 	e->bits |= bits;
+	wakeup(&e->r);
 	return e->bits;
 }
 
@@ -849,10 +946,20 @@ osi_event_group_wait_bits(void *v, uint want, int clearonxit,
 			e->bits &= ~want;
 		return cur;
 	}
-	if(ticks != 0 && !e->warned){
+	if(ticks != 0 && up != nil){
+		if(wifi_block(&e->r, eg_avail, e, ticks)){
+			cur = e->bits;
+			if(waitall ? ((cur & want) == want) : ((cur & want) != 0)){
+				if(clearonxit)
+					e->bits &= ~want;
+				return cur;
+			}
+		}
+	}
+	if(!e->warned){
 		e->warned = 1;
-		wifi_osi_log("event_group_wait_bits(%p, %ux): espera nao "
-			"implementada (Fase B); devolve o estado atual", v, want);
+		wifi_osi_log("event_group_wait_bits(%p, %ux): timeout; devolve "
+			"o estado atual", v, want);
 	}
 	return cur;
 }
@@ -860,46 +967,233 @@ osi_event_group_wait_bits(void *v, uint want, int clearonxit,
 /* ---- tasks --------------------------------------------------------- */
 /*
  * O blob cria UMA task (`ppTask`, via _task_create_pinned_to_core) e uma
- * fila.  Criar a kproc de verdade exige que o chaveamento salve a janela
- * de registrador (Fase B), entao por ora a criacao falha de forma limpa:
- * `esp_wifi_init_internal` devolve erro e o kernel continua de pe'.
+ * fila.  `pp_create_task()` (libpp/pp.o) cria tambem um event group e um
+ * semaforo e faz `_semphr_take(sem, portMAX_DELAY)` esperando o ppTask
+ * sinalizar que subiu -- mas IGNORA o retorno do take, entao um timeout
+ * imediato nao impede o init de completar.
+ *
+ * Fase B round 74: a criacao passa a devolver sucesso com um handle de
+ * verdade (a tabela abaixo).  A task de verdade (kproc + entrada windowed
+ * + bloqueio) vem em 74.x -- `wifi_tasks_run` diz se o kproc roda.
  */
+typedef struct Wtask Wtask;
+struct Wtask {
+	int	used;
+	int	magic;
+	char	name[16];
+	void	(*fn)(void*);
+	void	*param;
+	uint	stack;
+	uint	prio;
+	uint	core;
+	int	req;		/* pediu kproc */
+	Proc	*p;		/* kproc (nil = ainda nao rodou) */
+	Rendez	r;
+	Wtask	*next;
+};
+
+enum {
+	TASKMAGIC	= 0x5441534b,	/* 'TASK' */
+	NTASK		= 4,
+};
+
+static Wtask	wtasks[NTASK];
+static Wtask	*wifitasklist;
+
+int		wifi_tasks_run;		/* 1 = kprocs criados (Fase C) */
+static int	wifi_tasks_req;		/* a criacao foi pedida no boot */
+
+/* handle -> Wtask (o blob guarda o que devolvemos em *_task_handle) */
+static Wtask*
+task_of(void *h)
+{
+	Wtask *t;
+
+	for(t = wifitasklist; t != nil; t = t->next)
+		if((void*)t == h && t->magic == TASKMAGIC)
+			return t;
+	return nil;
+}
+
+static Wtask*
+task_new(void (*fn)(void*), char *name, uint stack, void *param, uint prio,
+	 uint core)
+{
+	Wtask *t;
+	int i;
+
+	for(i = 0; i < NTASK; i++)
+		if(!wtasks[i].used)
+			break;
+	if(i == NTASK){
+		wifi_osi_log("task_create: tabela cheia (%d)", NTASK);
+		return nil;
+	}
+	t = &wtasks[i];
+	memset(t, 0, sizeof *t);
+	t->used = 1;
+	t->magic = TASKMAGIC;
+	t->fn = fn;
+	t->param = param;
+	t->stack = stack;
+	t->prio = prio;
+	t->core = core;
+	if(name != nil)
+		strncpy(t->name, name, sizeof t->name - 1);
+	t->next = wifitasklist;
+	wifitasklist = t;
+	return t;
+}
+
+static void
+task_free(Wtask *t)
+{
+	Wtask **l;
+
+	for(l = &wifitasklist; *l != nil; l = &(*l)->next)
+		if(*l == t){
+			*l = t->next;
+			break;
+		}
+	t->magic = 0;
+	t->used = 0;
+}
+
+static int
+never(void *a)
+{
+	USED(a);
+	return 0;
+}
+
+static void
+wifi_task_proc(void *arg)
+{
+	Wtask *t = arg;
+	ulong a[6];
+
+	t->p = up;
+	/* a Wsave tem que existir antes de entrar no blob: o hook do
+	 * sched() nao pode alocar no meio da cadeia windowed */
+	wifi_wsave_prepare();
+	wifi_osi_log("task %s: kproc %p rodando (pilha do kernel, %d B, "
+		"wb=%d ws=0x%x)", t->name, up, KSTACK, wifi_getwb(), wifi_getws());
+	memset(a, 0, sizeof a);
+	a[0] = (ulong)t->param;
+	/* a funcao da task do blob: windowed, chamada de call0 pelo
+	 * psram_romcall (janela 0 -> 2).  Ela nao retorna (laco da ppTask);
+	 * se retornar, o kproc fica dormindo em vez de queimar CPU. */
+	wifi_callw((void*)t->fn, a);
+	wifi_osi_log("task %s: a funcao do blob retornou", t->name);
+	for(;;)
+		sleep(&t->r, never, nil);
+}
+
+static void
+task_start(Wtask *t)
+{
+	if(t->p != nil || !t->used)
+		return;
+	t->req = 0;
+	kproc(t->name, wifi_task_proc, t, 0);
+}
+
+void
+wifi_task_dump(void)
+{
+	Wtask *t;
+
+	for(t = wifitasklist; t != nil; t = t->next)
+		if(t->p != nil)
+			wifi_osi_log("task %s: proc %p estado %d pc=%p "
+				"pri=%d", t->name, t->p, t->p->state,
+				(void*)t->p->pc, t->p->pri);
+}
+
+/*
+ * Chamada do kdemoproc (main.c) depois que o scheduler existe: cria os
+ * kprocs que o blob pediu no boot (a ppTask) e o kproc dos timers.
+ */
+void
+wifi_start_tasks(void)
+{
+	Wtask *t;
+
+	if(wifi_tasks_run)
+		return;
+	wifi_tasks_run = 1;
+	for(t = wifitasklist; t != nil; t = t->next)
+		if(t->req)
+			task_start(t);
+	wifi_timer_start();
+}
+
 int
 osi_task_create_pinned(void *fn, char *name, uint stack, void *param,
 		       uint prio, void *handle, uint core)
 {
+	Wtask *t;
+
+	t = task_new((void(*)(void*))fn, name, stack, param, prio, core);
+	if(t == nil){
+		if(handle != nil)
+			*(void**)handle = nil;
+		return 0;		/* pdFAIL */
+	}
 	if(handle != nil)
-		*(void**)handle = nil;
-	warnonce(36, "task_create_pinned: ainda nao cria kproc (Fase B)");
-	USED(fn, name, stack, param, prio, core);
-	return 0;			/* pdFAIL */
+		*(void**)handle = t;
+	/*
+	 * A Fase C cria o kproc de verdade.  No boot (`up == nil`) ainda
+	 * nao ha scheduler: a criacao fica pedida e `wifi_start_tasks()`
+	 * (chamada do kdemoproc, ver main.c) cria o kproc depois.  O blob
+	 * usa o handle na hora; so' o `p` muda.
+	 */
+	t->req = 1;
+	wifi_tasks_req = 1;
+	if(up != nil)
+		task_start(t);
+	wifi_osi_log("task %s: %d B, prio %d, core %d%s",
+		t->name, (int)stack, (int)prio, (int)core,
+		t->p != nil ? " (kproc criado)" : " (kproc adiado ate' o scheduler)");
+	return 1;			/* pdPASS */
 }
 
 int
 osi_task_create(void *fn, char *name, uint stack, void *param, uint prio,
 		void *handle)
 {
-	if(handle != nil)
-		*(void**)handle = nil;
-	warnonce(37, "task_create: ainda nao cria kproc (Fase B)");
-	USED(fn, name, stack, param, prio);
-	return 0;
+	return osi_task_create_pinned(fn, name, stack, param, prio, handle, 0);
 }
 
 void
 osi_task_delete(void *handle)
 {
-	USED(handle);
-	warnonce(38, "task_delete: ignorado");
+	Wtask *t;
+
+	t = task_of(handle);
+	if(t == nil){
+		warnonce(38, "task_delete: handle desconhecido");
+		return;
+	}
+	wifi_osi_log("task %s: delete", t->name);
+	task_free(t);
 }
 
+/*
+ * `_task_delay(ticks)`: o vTaskDelay do IDF.  Com processo e' um tsleep
+ * de verdade (o bloqueio salva/restaura a janela, ver wi_block.c); no
+ * contexto de boot so' nao faz nada, como antes.
+ */
 void
 osi_task_delay(uint ticks)
 {
-	/* chamado de dentro da janela rotacionada: dormir exigiria o
-	 * chaveamento com janela (Fase B).  Devolve na hora. */
-	warnonce(39, "task_delay: ignorado (sem chaveamento em janela)");
-	USED(ticks);
+	if(ticks == 0)
+		return;
+	if(up == nil){
+		warnonce(39, "task_delay no boot: sem processo");
+		return;
+	}
+	wifi_delay(ticks);
 }
 
 int
@@ -911,9 +1205,32 @@ osi_task_ms_to_tick(uint ms)
 	return t > 0 ? t : 1;
 }
 
+/*
+ * Qual e' a "task atual" para o blob.
+ *
+ * O blob decide onde processar um ioctl por `current_task_is_wifi_task()`
+ * (ieee80211_ioctl.o): se o chamador for a task do WiFi, o pedido e'
+ * executado ALI (sincrono); se nao, vira mensagem para a fila da ppTask e
+ * o chamador espera num semaforo.  Como a ppTask ainda nao roda, o modo
+ * `wifi_impersonate` (WIFI>=3) faz todo processo se apresentar como a
+ * unica task criada -- e' o "single-threaded bring-up": init, start e scan
+ * rodam no processo que os chama, sem fila e sem bloqueio.
+ */
+int		wifi_impersonate = 1;
+
 void*
 osi_task_get_current(void)
 {
+	Wtask *t;
+
+	for(t = wifitasklist; t != nil; t = t->next)
+		if(t->p != nil && t->p == up)
+			return t;
+	if(wifi_impersonate){
+		for(t = wifitasklist; t != nil; t = t->next)
+			if(t->used)
+				return t;
+	}
 	return up;
 }
 
@@ -1238,43 +1555,215 @@ wifi_timer_poll(void)
 	}
 }
 
-/* ---- PHY / clock / MAC (stubs de Fase A) --------------------------- */
+/* ---- PHY / clock / MAC (Fase B) ------------------------------------ */
+/*
+ * SYSCON do S3 (soc/esp32s3/register/soc/syscon_reg.h):
+ *   SYSCON_WIFI_CLK_EN_REG = 0x60026014
+ *     SYSTEM_WIFI_CLK_WIFI_BT_COMMON_M = 0x78078F  (clock do WiFi+BT)
+ *     SYSTEM_WIFI_CLK_PHY_EN_M         = 0x400000  (calibracao da PHY)
+ *   SYSCON_WIFI_RST_EN_REG = 0x60026018
+ *     SYSTEM_WIFIMAC_RST = BIT(2)
+ *
+ * No IDF o `_phy_enable` e' `esp_phy_enable(PHY_MODEM_WIFI)`:
+ *   esp_phy_common_clock_enable()  -> WIFI_CLK_EN |= 0x78078F
+ *   phy_module_enable()            -> WIFI_CLK_EN |= 0x400000 (+ RNG)
+ *   register_chipv7_phy(init_data, cal_data, PHY_RF_CAL_FULL)
+ * e o `_wifi_reset_mac` e' `periph_module_reset(PERIPH_WIFI_MODULE)`.
+ */
+enum {
+	SYSCON_BASE	= 0x60026000,
+	WIFI_CLK_EN	= 0x14,
+	WIFI_RST_EN	= 0x18,
+	CLK_BT_COMMON	= 0x78078F,
+	CLK_PHY		= 0x400000,
+	WIFIMAC_RST	= 1 << 2,
+	WIFIBB_RST	= 1 << 0,
+	FE_RST		= 1 << 1,
+
+	/*
+	 * RTC_CNTL: o dominio de energia do WiFi.  O S3 tem
+	 * SOC_PM_MODEM_PD_BY_SW=1, logo quem liga o dominio e'
+	 * `esp_wifi_bt_power_domain_on()`: limpa WIFI_FORCE_PD, espera
+	 * 10 us, liga o clock comum, reseta o modem (MODEM_RESET_FIELD_
+	 * WHEN_PU) e limpa WIFI_FORCE_ISO.  Sem isso a PHY nao acorda.
+	 */
+	RTC_BASE	= 0x60008000,
+	RTC_DIG_PWC	= 0x90,
+	RTC_DIG_ISO	= 0x94,
+	WIFI_FORCE_PD	= 1 << 17,
+	WIFI_FORCE_ISO	= 1 << 28,
+
+	/* SYSTEM_WIFIBB_RST|FE_RST|WIFIMAC_RST|BTBB_RST|BTMAC_RST|
+	 * RW_BTMAC_RST|RW_BTMAC_REG_RST|BTBB_REG_RST */
+	MODEM_RESET	= 0x2b0f,
+};
+
+#define SYSCON(r)	(*(volatile uint*)(SYSCON_BASE + (r)))
+#define RTCCNTL(r)	(*(volatile uint*)(RTC_BASE + (r)))
+
+/* `esp_phy_calibration_data_t`: version[4] + mac[6] + opaque[1894] */
+enum { CALDATASZ = 1904 };
+
+extern uchar	phy_init_params[128];		/* wifi/phyinit.c (gerado) */
+extern int	register_chipv7_phy(void*, void*, int);
+extern void	*g_phyFuns;			/* libphy/phy_init.o */
+int		osi_read_mac(uchar*, uint);
+
+static uchar	phycaldata[CALDATASZ] __attribute__((aligned(16)));
+static int	phyup;
+
+/*
+ * WIFIPHY=0 desliga a init da PHY (o QEMU nao emula os registradores
+ * analogicos: a calibracao pode esperar para sempre por um bit que nunca
+ * vem).  No silicio e' 1.
+ */
+#ifndef WIFIPHY
+#define WIFIPHY 1
+#endif
+int		wifi_phy = WIFIPHY;
+
+/* WIFIPHY=2: tabela de funcoes de PHY falsa (so' QEMU, ver fakephy.S) */
+#if WIFI >= 3
+extern void	wifi_wstub0(void);
+static void	*wifi_fakefuns[256];
+static int	wifi_fakeused;
+
+void
+wifi_fake_phy(void)
+{
+	int i;
+
+	for(i = 0; i < nelem(wifi_fakefuns); i++)
+		wifi_fakefuns[i] = (void*)wifi_wstub0;
+	g_phyFuns = wifi_fakefuns;
+	wifi_fakeused = 1;
+	wifi_osi_log("phy: g_phyFuns FALSA (%d entradas -> wifi_wstub0); "
+		"so' para QEMU", nelem(wifi_fakefuns));
+}
+
+int
+wifi_phy_ready(void)
+{
+	return g_phyFuns != nil;
+}
+#else
+/*
+ * WIFI=1/2 (Phase A shim, the hardware build): no PHY and no libphy
+ * reference.  wifibringup() still names these, but never runs, so the
+ * stubs keep the link small and the DRAM budget unchanged.
+ */
+void
+wifi_fake_phy(void)
+{
+}
+
+int
+wifi_phy_ready(void)
+{
+	return 0;
+}
+#endif
+
 void
 osi_phy_enable(void)
 {
-	warnonce(53, "phy_enable: PHY ainda nao e' ligada aqui (Fase B)");
+	ulong a[6];
+	int r;
+
+	/*
+	 * WIFI=1/2 is the Phase A shim (and the hardware build): keep the
+	 * slot as a no-op so the linker does not pull libphy/phyinit for an
+	 * image that never starts the radio.  Only WIFI=3 reaches the real
+	 * PHY path.
+	 */
+#if WIFI < 3
+	USED(a);
+	USED(r);
+	warnonce(53, "phy_enable: WIFI<3 (shim only; no PHY)");
+#else
+	if(phyup)
+		return;
+	if(!wifi_phy){
+		warnonce(53, "phy_enable: WIFIPHY=0 (sem PHY; so' para QEMU)");
+		return;
+	}
+	if(wifi_phy == 2){
+		wifi_fake_phy();
+		phyup = 1;
+		return;
+	}
+	/* 1) dominio de energia do WiFi (esp_wifi_bt_power_domain_on) */
+	RTCCNTL(RTC_DIG_PWC) &= ~WIFI_FORCE_PD;
+	microdelay(10);
+	SYSCON(WIFI_CLK_EN) |= CLK_BT_COMMON;
+	SYSCON(WIFI_RST_EN) |= MODEM_RESET;
+	SYSCON(WIFI_RST_EN) &= ~MODEM_RESET;
+	RTCCNTL(RTC_DIG_ISO) &= ~WIFI_FORCE_ISO;
+	/* 2) clock da calibracao da PHY (phy_module_enable) */
+	SYSCON(WIFI_CLK_EN) |= CLK_PHY;
+	memset(phycaldata, 0, sizeof phycaldata);
+	osi_read_mac(phycaldata + 4, 0);	/* cal_data->mac (STA) */
+	memset(a, 0, sizeof a);
+	a[0] = (ulong)phy_init_params;
+	a[1] = (ulong)phycaldata;
+	a[2] = 2;				/* PHY_RF_CAL_FULL */
+	wifi_osi_log("phy: register_chipv7_phy(init_data, cal, FULL) ...");
+	r = (int)wifi_callw((void*)register_chipv7_phy, a);
+	wifi_osi_log("phy: register_chipv7_phy -> %d (g_phyFuns %s)",
+		r, g_phyFuns == nil ? "NULA" : "ok");
+	phyup = 1;
+#endif
 }
 
 void
 osi_phy_disable(void)
 {
-	warnonce(52, "phy_disable: idem");
+	if(!phyup)
+		return;
+	phyup = 0;
+	SYSCON(WIFI_CLK_EN) &= ~CLK_PHY;
 }
 
 int
 osi_phy_update_country_info(char *country)
 {
 	USED(country);
-	warnonce(54, "phy_update_country_info: sem tabela regulatoria (Fase B)");
+	warnonce(54, "phy_update_country_info: sem tabela regulatoria (Fase C)");
 	return ESP_OK;
 }
 
 void
 osi_wifi_reset_mac(void)
 {
-	warnonce(61, "wifi_reset_mac: nao implementado (Fase B)");
+#ifdef WIFIRST1
+	/* Experimento (round 81): o IDF faz
+	 * periph_module_reset(PERIPH_WIFI_MODULE) = so' SYSTEM_WIFIMAC_RST
+	 * (BIT 2).  Nos pulsamos tambem WIFIBB (BIT 0) e FE (BIT 1) -- e o
+	 * FE/BB ja' estavam calibrados pela PHY, entao o pulso pode
+	 * derrubar o clock/handshake do MAC (0x60033d14 bit 0). */
+	wifi_osi_log("reset_mac: so' WIFIMAC (WIFIRST1)");
+	SYSCON(WIFI_RST_EN) |= WIFIMAC_RST;
+	SYSCON(WIFI_RST_EN) &= ~WIFIMAC_RST;
+	wifi_osi_log("reset_mac: rst_en=0x%ux", SYSCON(WIFI_RST_EN));
+#else
+	SYSCON(WIFI_RST_EN) |= WIFIMAC_RST | WIFIBB_RST | FE_RST;
+	SYSCON(WIFI_RST_EN) &= ~(WIFIMAC_RST | WIFIBB_RST | FE_RST);
+#endif
 }
 
 void
 osi_wifi_clock_enable(void)
 {
-	warnonce(62, "wifi_clock_enable: nao implementado (Fase B)");
+	/* `wifi_module_enable()` no S3: o bit WIFI_EN e' 0 (o clock vem do
+	 * common, ligado no _phy_enable) e o RST_EN ja' esta' limpo. */
+	SYSCON(WIFI_CLK_EN) |= CLK_BT_COMMON;
 }
 
 void
 osi_wifi_clock_disable(void)
 {
-	warnonce(63, "wifi_clock_disable: nao implementado (Fase B)");
+	/* nao desliga o common: a PHY continua de pe' (como no IDF, que so'
+	 * derruba o common no esp_phy_disable). */
 }
 
 /*

@@ -398,6 +398,31 @@ kproctramp:
 	l32i	a3, a1, 0		/* func */
 	l32i	a2, a1, 4		/* arg */
 	addi	a1, a1, 16
+	/*
+	 * Normalize WINDOWBASE=0 (WiFi Phase C, docs/port-plan.md §87).
+	 *
+	 * WINDOWBASE is a core-global register: a new process inherited the
+	 * base of whoever scheduled it (the boot ends at base 9 because of
+	 * the ROM/PSRAM windowed calls).  call0 code does not care about the
+	 * base, but the blob's window chain is [base, base+2, ...] and the
+	 * ppTask blocking (wifi/wblock.S) saves/restores "the live windows
+	 * 0..W".  Zeroing it here means every kernel process runs call0 at
+	 * window 0 and the blob chain always starts at 0 -> 2 -> 4.
+	 */
+	mov	a4, a1
+	wsr	a4, excsave5
+	mov	a4, a2
+	wsr	a4, excsave6
+	mov	a4, a3
+	wsr	a4, excsave7
+	movi	a4, 0
+	wsr	a4, windowbase
+	movi	a5, 0
+	wsr	a5, windowstart
+	rsync
+	rsr	a1, excsave5
+	rsr	a2, excsave6
+	rsr	a3, excsave7
 	/* gotolabel() nao restaura PS: um processo novo nasce com o PS do
 	 * contexto que o escalonou (o sched() vem de splhi, INTLEVEL=15).
 	 * rsil 0 zera s'o' o INTLEVEL, preservando WOE/UM/EXCM. */
