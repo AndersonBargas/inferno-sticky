@@ -1847,6 +1847,67 @@ disprodump(void)
 }
 #endif
 
+#ifdef HOTDEC
+/*
+ * P3 (docs/dis-performance.md §4.1): the eight address modes below cover
+ * ~83% of Mesa and ~96% of the benchmark, and each one paid an indirect
+ * call through dec[] (plus its call/return) per Dis instruction.  The
+ * bodies are the same code as libinterp/dec.c; the switch lets the
+ * compiler build a jump table and the call disappears for the hot modes.
+ * The AXIMM mode (0x4a) must copy R.t exactly as D4A does -- the operand
+ * of a branch lives in R.t, not in the instruction.
+ */
+static void
+dechot(void)
+{
+	switch(R.PC->add){
+	case 0x8a:	/* D8A: s=FP+ind; d=&d.imm; m=FP+reg */
+		R.s = R.FP+R.PC->s.ind;
+		R.d = (uchar*)&R.PC->d.imm;
+		R.m = R.FP+R.PC->reg;
+		break;
+	case 0x09:	/* D09: s=FP+ind; d=FP+ind; m=d */
+		R.s = R.FP+R.PC->s.ind;
+		R.d = R.FP+R.PC->d.ind;
+		R.m = R.d;
+		break;
+	case 0x11:	/* D11: s=&s.imm; d=FP+ind; m=d */
+		R.s = (uchar*)&R.PC->s.imm;
+		R.d = R.FP+R.PC->d.ind;
+		R.m = R.d;
+		break;
+	case 0x89:	/* D89: s=FP+ind; d=FP+ind; m=FP+reg */
+		R.s = R.FP+R.PC->s.ind;
+		R.d = R.FP+R.PC->d.ind;
+		R.m = R.FP+R.PC->reg;
+		break;
+	case 0x1a:	/* D1A: d=&d.imm; m=d (the jmp) */
+		R.d = (uchar*)&R.PC->d.imm;
+		R.m = R.d;
+		break;
+	case 0x4a:	/* D4A: s=FP+ind; d=&d.imm; m=&R.t */
+		R.s = R.FP+R.PC->s.ind;
+		R.d = (uchar*)&R.PC->d.imm;
+		R.t = (short)R.PC->reg;
+		R.m = &R.t;
+		break;
+	case 0x92:	/* D92: s=&s.imm; d=&d.imm; m=FP+reg */
+		R.s = (uchar*)&R.PC->s.imm;
+		R.d = (uchar*)&R.PC->d.imm;
+		R.m = R.FP+R.PC->reg;
+		break;
+	case 0x0d:	/* D0D: s=FP+ind; d=DIND(FP,d); m=d */
+		R.s = R.FP+R.PC->s.ind;
+		R.d = (uchar*)((*(ulong*)(R.FP+R.PC->d.i.f))+R.PC->d.i.s);
+		R.m = R.d;
+		break;
+	default:
+		dec[R.PC->add]();
+		break;
+	}
+}
+#endif
+
 void
 xec(Prog *p)
 {
@@ -1882,7 +1943,11 @@ xec(Prog *p)
 		dispro_op[op]++;
 		dispro_total++;
 #endif
+#ifdef HOTDEC
+		dechot();
+#else
 		dec[R.PC->add]();
+#endif
 		op = R.PC->op;
 		R.PC++;
 		optab[op]();
