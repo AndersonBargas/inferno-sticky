@@ -8,13 +8,13 @@
 
 #define	MAXCONF	32
 #define	IRAM_TOP		0x403E0000
-/* 64 KB no topo do D/IRAM, abaixo do cache de dados (ver mem.h) */
+/* 64 KB at the top of D/IRAM, below the data cache (see mem.h) */
 
 /*
- * Modulo Dis inicial.  O shell e' o alvo do bring-up no silicio; o wm
- * (que hoje para no bug conhecido do about/spawn) pode ser iniciado a
- * mao do shell:  wm
- * Para voltar ao demo grafico no boot, compile com
+ * Initial Dis module.  The shell is the bring-up target on silicon; the
+ * wm (which today stops at the known about/spawn bug) can be started by
+ * hand from the shell:  wm
+ * To go back to the graphical demo at boot, compile with
  *   make image INITMOD=\"/dis/wm/wm.dis\"
  */
 #ifndef INITMOD
@@ -22,8 +22,8 @@
 #endif
 
 /*
- * O bootloader da IDF exige um esp_app_desc_t (256 bytes, magic 0xABCD5432)
- * no inicio do primeiro segmento da imagem.
+ * The IDF bootloader requires an esp_app_desc_t (256 bytes, magic
+ * 0xABCD5432) at the start of the image's first segment.
  */
 typedef struct {
 	ulong	magic_word;
@@ -69,43 +69,43 @@ poolsizeinit(void)
 	chunk = psramok ? 64*1024 : 16*1024;
 	poolsize(mainmem, nb, 0);
 	if(!psramok){
-		/* DRAM apertada (~148 KB): um pool so', como antes.  Separar
-		 * mainmem/heapmem aqui estoura a memoria (cada pool guarda os
-		 * seus chunks e nao ha compactacao entre pools: "no free
-		 * Blocks").  O preco e' o GC poder varrer alocacoes do kernel
-		 * (o bug abaixo), que so' aparece com draw/wm -- e sem PSRAM
-		 * nao ha memoria para o wm mesmo. */
+		/* Tight DRAM (~148 KB): a single pool, as before.  Splitting
+		 * mainmem/heapmem here runs out of memory (each pool keeps its
+		 * own chunks and there is no compaction between pools: "no free
+		 * Blocks").  The price is that the GC can scan kernel allocations
+		 * (the bug below), which only shows up with draw/wm -- and
+		 * without PSRAM there is no memory for the wm anyway. */
 		heapmem = mainmem;
 		poolsize(imagmem, 64*1024, 0);
 		poolsetchunk(mainmem, 16*1024);
 		poolsetchunk(imagmem, 16*1024);
 		return;
 	}
-	/* O heap do Dis precisa de um Pool PROPRIO.  O GC (libinterp/gc.c:
-	 * rungc) percorre todos os blocos de heapmem e trata cada um como
-	 * um Heap (Type* em +8), chamando t->free(h, 1) nos que estao na
-	 * cor do sweep.  Com `heapmem = mainmem' ele varria tambem as
-	 * pilhas do Dis, Prog, Chan e nomes do kernel, cujo conteudo nao e'
-	 * um Heap: o "Type" era lixo e o callx0 saltava para 0xff ->
-	 * EXCCAUSE 20 (fetch proibido pelo atributo de cache).  Era o crash
-	 * que aparecia no wm/about (docs/port-plan.md §52).
+	/* The Dis heap needs its OWN Pool.  The GC (libinterp/gc.c:
+	 * rungc) walks every block of heapmem and treats each one as a
+	 * Heap (Type* at +8), calling t->free(h, 1) on those in the sweep
+	 * colour.  With `heapmem = mainmem' it also scanned the Dis, Prog,
+	 * Chan and kernel-name stacks, whose contents are not a Heap: the
+	 * "Type" was garbage and callx0 jumped to 0xff -> EXCCAUSE 20
+	 * (fetch forbidden by the cache attribute).  That was the crash seen
+	 * in wm/about (docs/port-plan.md §52).
 	 *
-	 * mainmem e heapmem disputam o mesmo xalloc; cada um pode chegar ao
-	 * total, como antes (o teto e' so' um limite de arena por pool). */
+	 * mainmem and heapmem share the same xalloc; each can reach the
+	 * total, as before (the cap is only an arena limit per pool). */
 	poolsize(heapmem, nb, 0);
-	/* Com PSRAM sobra memoria: o imagmem (memimage/Draw) pode passar dos
-	 * 64 KB que bastavam para o console. */
+	/* With PSRAM there is memory to spare: imagmem (memimage/Draw) can
+	 * exceed the 64 KB that sufficed for the console. */
 	poolsize(imagmem, 2*1024*1024, 0);
-	/* Chunks pequenos demais fazem o pool crescer em pedacos de xalloc e
-	 * fragmentam; grandes demais pegam espaco de uma vez.  Com 8 MB de
+	/* Chunks that are too small make the pool grow in xalloc pieces and
+	 * fragment; too large and they take space at once.  With 8 MB of
 	 * PSRAM, 64 KB. */
 	poolsetchunk(mainmem, chunk);
 	poolsetchunk(heapmem, chunk);
 	poolsetchunk(imagmem, 16*1024);
 }
 
-/* tamanho de cada banco em bytes (xinit() reescreve npage0/npage1 com o
- * endereco final, entao guardamos os tamanhos para o print do boot) */
+/* size of each bank in bytes (xinit() rewrites npage0/npage1 with the
+ * final address, so we keep the sizes for the boot print) */
 ulong	bank0bytes, bank1bytes;
 
 void
@@ -115,26 +115,26 @@ confinit(void)
 	ulong base;
 
 	/*
-	 * Pools do Dis.  A PSRAM (quando o init deu certo) vira o banco
-	 * grande; a DRAM continua como banco menor.  xinit() soma os dois
-	 * (um xhole por banco) e o alocador enxerga tudo como um pool so'.
+	 * Dis pools.  PSRAM (when init succeeded) becomes the large bank;
+	 * DRAM remains the smaller one.  xinit() adds the two (one xhole per
+	 * bank) and the allocator sees everything as a single pool.
 	 *
-	 * Sem PSRAM cai no arranjo antigo: um unico banco na janela D do
-	 * D/IRAM (0x3FC88000-0x3FCF0000), com o framebuffer fixo logo
-	 * abaixo da pilha.
+	 * Without PSRAM it falls back to the old arrangement: a single bank
+	 * in the D window of D/IRAM (0x3FC88000-0x3FCF0000), with the
+	 * framebuffer fixed just below the stack.
 	 *
-	 * A janela I (0x40378000-0x403E0000) e' o MESMO silicio com offset
-	 * 0x6F0000: somar as duas contagens duplica memoria e joga o pool
-	 * em cima do .data/.bss (ver docs/port-plan.md §45.2).  Acima de
-	 * 0x3FCF0000 esta' o cache de dados de 64 KB, tambem fora do pool.
+	 * The I window (0x40378000-0x403E0000) is the SAME silicon at offset
+	 * 0x6F0000: adding the two counts duplicates memory and throws the
+	 * pool on top of .data/.bss (see docs/port-plan.md §45.2).  Above
+	 * 0x3FCF0000 is the 64 KB data cache, also outside the pool.
 	 */
 	base = PGROUND((ulong)end);
 
 	if(psramok){
-		/* banco 0: DRAM livre (o framebuffer foi para a PSRAM) */
+		/* bank 0: free DRAM (the framebuffer went to PSRAM) */
 		conf.base0 = base;
 		conf.npage0 = (DRAM_TOP - KSTACK_RESERVE - base)/BY2PG;
-		/* banco 1: PSRAM, depois dos 128 KB do framebuffer */
+		/* bank 1: PSRAM, after the 128 KB framebuffer */
 		conf.base1 = PSRAM_POOL_BASE;
 		conf.npage1 = PSRAM_POOL_SIZE/BY2PG;
 		conf.topofmem = PSRAM_MAP_BASE + PSRAM_MAP_SIZE;
@@ -151,25 +151,26 @@ confinit(void)
 	conf.npage = conf.npage0 + conf.npage1;
 	conf.ialloc = (conf.npage*BY2PG)/100;
 	/*
-	 * Procs: cada um custa sizeof(Proc) (~3 KB, quase tudo errlab[30])
-	 * no pool, mais KSTACK (8 KB) quando criado.  Com PSRAM ha' folga
-	 * para o wm, o kproc do touch e os `spawn` dos clientes; sem PSRAM
-	 * o pool de ~148 KB mal cabe o console e fica em 8, como antes.
+	 * Procs: each costs sizeof(Proc) (~3 KB, almost all errlab[30]) in
+	 * the pool, plus KSTACK (8 KB) when created.  With PSRAM there is
+	 * room for the wm, the touch kproc and the clients' `spawn`; without
+	 * PSRAM the ~148 KB pool barely fits the console and stays at 8, as
+	 * before.
 	 *
-	 * O valor 8 estourava com o touch: o kproc a mais esgotava a tabela
-	 * e o `newproc` do startinput do wm travava em "no procs" (o wm tem
-	 * varios spawns: ptrproc/wptrproc/kbdproc), congelando o boot --
-	 * ver docs/port-plan.md §57.
+	 * The value 8 overflowed with touch: the extra kproc exhausted the
+	 * table and the `newproc` of the wm's startinput hung at "no procs"
+	 * (the wm has several spawns: ptrproc/wptrproc/kbdproc), freezing
+	 * the boot -- see docs/port-plan.md §57.
 	 *
-	 * 16 -> 32 (consolidacao): com a Mesa o boot ja' gasta 13 slots (o
-	 * VM da Mesa, uart, power, epd, beat, lateinit, touch e as maquinas
-	 * do Dis que o `release()' cria e deixa em `isched.idlevmq'), e cada
-	 * comando da ficha 08 (terminal) pede mais 1-2 maquinas -- com 16 a
-	 * tabela enchia no 3o comando e o `newproc' dormia em "no procs",
-	 * congelando o sh e a Mesa (medido no QEMU: 13 -> 15 -> 16/16 e o
-	 * laco parado).  O beat passa a mostrar `procs=N/16' para quem
-	 * quiser conferir.  32 slots = ~96 KB de Proc + 8 KB de pilha por
-	 * proc criado, no PSRAM que tem 8 MB.
+	 * 16 -> 32 (consolidation): with Mesa the boot already spends 13
+	 * slots (the Mesa VM, uart, power, epd, beat, lateinit, touch and the
+	 * Dis machines that `release()` creates and leaves in
+	 * `isched.idlevmq`), and each command of card 08 (terminal) asks for
+	 * 1-2 more machines -- with 16 the table filled on the 3rd command
+	 * and `newproc` slept at "no procs", freezing the sh and Mesa
+	 * (measured in QEMU: 13 -> 15 -> 16/16 and the loop stopped).  The
+	 * beat now shows `procs=N/16' for anyone checking.  32 slots = ~96 KB
+	 * of Proc + 8 KB of stack per created proc, in the 8 MB PSRAM.
 	 */
 	conf.nproc = psramok ? 32 : 8;
 	conf.nmach = 1;
@@ -177,16 +178,16 @@ confinit(void)
 
 
 int	consoleprint = 1;
-int	kprintmute;		/* 1 = print do kernel so' no anel (perf) */
+int	kprintmute;		/* 1 = kernel print only to the ring (perf) */
 char	*eve = "inferno";
 
 extern ulong _stack_top;
-/* escolhe as tabelas do devroot: FS completo do DROM ou console na DRAM */
+/* select the devroot tables: full FS from DROM or console on DRAM */
 extern void rootfsinit(void);
 extern void quotefmtinstall(void);
 int	cflag;
 int	keepbroken;
-ulong	bootps;			/* PS com que o bootloader/ROM entregou o app */
+ulong	bootps;			/* PS that the bootloader/ROM handed the app */
 
 
 
@@ -210,51 +211,50 @@ void
 main(void)
 {
 	/*
-	 * Interrupcoes mascaradas durante o boot inteiro: quem liga e' o
-	 * primeiro processo (kproctramp faz rsil 0), depois que o kernel
-	 * esta' de pe -- o contrario deixaria um tick do SYSTIMER entrar no
-	 * meio do init da PSRAM/epd.  O valor devolvido e' o PS que a
-	 * ROM/bootloader deixou; e' ele que diz se a WOE (window overflow
-	 * enable) veio ligada (ver docs/port-plan.md §69).
+	 * Interrupts masked for the whole boot: the first process enables
+	 * them (kproctramp does rsil 0), after the kernel is up -- the
+	 * opposite would let a SYSTIMER tick enter in the middle of the
+	 * PSRAM/epd init.  The returned value is the PS the ROM/bootloader
+	 * left; it tells whether WOE (window overflow enable) came on (see
+	 * docs/port-plan.md §69).
 	 */
 	bootps = splhi();
 	/*
-	 * PRIMEIRA coisa: assumir o latch de energia (PWR_HOLD=GPIO45,
-	 * PWR_LOCK=GPIO46).  Na bateria o trilho de 3,3 V so' fica de pe'
-	 * enquanto o usuario segura o Power; o latch tem que ser fechado
-	 * antes dele soltar o botao.  Sem delay() nem print(): o clock e o
-	 * console ainda nao existem (ver power.c e docs/port-plan.md §71).
+	 * FIRST thing: take the power latch (PWR_HOLD=GPIO45,
+	 * PWR_LOCK=GPIO46).  On battery the 3.3 V rail only stays up while
+	 * the user holds Power; the latch must be closed before they release
+	 * the button.  No delay() or print(): the clock and console do not
+	 * exist yet (see power.c and docs/port-plan.md §71).
 	 */
 	powerhold();
 	/*
-	 * A marca do main() e' a primeira coisa depois do latch: o SYSTIMER
-	 * do SoC conta desde o reset, entao este numero inclui ROM +
-	 * bootloader de 2o estagio -- o "reset -> app" que o bootloader da
-	 * IDF mede so' em parte (ver docs/port-plan.md §77).
+	 * The main() mark is the first thing after the latch: the SoC
+	 * SYSTIMER counts from reset, so this number includes ROM + second
+	 * stage bootloader -- the "reset -> app" that the IDF bootloader
+	 * measures only in part (see docs/port-plan.md §77).
 	 */
 	perfmark("app");
 	memset(m, 0, sizeof(Mach));
 	conf.nmach = 1;
 
 	uartputc('[');
-	/* DROM do app: DROM_BASE e' o esp_app_desc_t do segmento 0; o
-	 * segmento esta' no offset 0x20 da imagem, entao a pagina 1 do
-	 * flash (app em 0x10000).  A MMU do cache e' compartilhada entre os
-	 * barramentos I e D: por isso o DROM mora na entrada 64 (0x3C400020)
-	 * e nao em 0x3C010020, que colide com a 2a pagina do IROM.  O
-	 * bootloader mapeia o DROM, mas reescrevemos a entrada (inofensivo
-	 * se ja' estiver certa) para nao depender da ordem dos mapeamentos
-	 * -- ver docs/port-plan.md §50. */
+	/* App DROM: DROM_BASE is the esp_app_desc_t of segment 0; the
+	 * segment is at offset 0x20 of the image, i.e. flash page 1 (app at
+	 * 0x10000).  The cache MMU is shared between the I and D buses: that
+	 * is why DROM lives in entry 64 (0x3C400020) and not at 0x3C010020,
+	 * which collides with the 2nd IROM page.  The bootloader maps DROM,
+	 * but we rewrite the entry (harmless if already right) so we do not
+	 * depend on mapping order -- see docs/port-plan.md §50. */
 	*(volatile ulong*)(0x600C5000 + 4*(DROM_BASE>>16 & 0x1ff)) = 1;
 	uartputc(*(volatile uchar*)DROM_BASE == 0x32 ? 'Y' : 'N');
-	/* NAO ler bytes da IRAM: 0x4037xxxx so' aceita acesso de 4 bytes.
-	 * (O entry agora e' _startup na IRAM; ler *(uchar*)_startup da'
-	 * LoadStoreError -- foi o fault de 0x40378004 no Sticky.) */
+	/* Do NOT read bytes from IRAM: 0x4037xxxx only accepts 4-byte access.
+	 * (The entry is now _startup in IRAM; reading *(uchar*)_startup gives
+	 * LoadStoreError -- it was the 0x40378004 fault on the Sticky.) */
 	uartputc('I');
-	/* (sonda de alias D/IRAM removida: lia 0x40390000, janela IRAM --
-	 * acesso de dado la' e' arriscado no silicio.) */
+	/* (D/IRAM alias probe removed: it read 0x40390000, the IRAM window --
+	 * data access there is risky on silicon.) */
 	uartputc(']');
-	/* desarma os watchdogs que o ROM/bootloader deixa armados */
+	/* disarm the watchdogs the ROM/bootloader leaves armed */
 	*(volatile ulong*)(0x60008000 + 0xB0) = 0x50D83AA1;	/* RTC WDT wprotect */
 	*(volatile ulong*)(0x60008000 + 0x98) = 0;		/* RTC WDTCONFIG0 */
 	*(volatile ulong*)(0x6001F000 + 0x64) = 0x50D83AA1;	/* TIMG0 WDT wprotect */
@@ -265,13 +265,13 @@ main(void)
 		bootps, bootps&0xf, (bootps>>4)&1, (bootps>>18)&1, (bootps>>5)&1,
 		((bootps>>18)&1) ? "" : " -- WOE=0! forca em _startup");
 
-	/* Vetores de excecao ANTES de mexer na PSRAM: se o init (ou o teste)
-	 * faultar, o nosso handler imprime causa/epc/vaddr em vez de deixar
-	 * o PC cair no vetor da ROM.  `print' ainda e' silencioso (falta o
-	 * uartinstall), mas uartputc dos marcadores funciona. */
+	/* Exception vectors BEFORE touching PSRAM: if init (or the test)
+	 * faults, our handler prints cause/epc/vaddr instead of letting the
+	 * PC fall into the ROM vector.  `print' is still silent (uartinstall
+	 * is missing), but uartputc of the markers works. */
 	trapinit();
-	/* tabela de handlers de interrupcao vazia e INTENABLE=0 (nenhum
-	 * driver liga nada ate' o clockinit) */
+	/* empty interrupt handler table and INTENABLE=0 (no driver enables
+	 * anything until clockinit) */
 	intrinit();
 	uartputc('P');
 	psraminit();
@@ -292,45 +292,46 @@ main(void)
 	uartputs("B", 1);
 	printinit();
 	/*
-	 * Console adiado (perf): daqui ate' o primeiro refresh o UART fica
-	 * calado e o texto vai so' para o anel do /dev/log; o klogconsole(1)
-	 * do epd.c despeja tudo em ordem quando o vidro ja' tem a Mesa.  So'
-	 * o diagnostico muda de hora -- ~0,6 s de UART saem do caminho
-	 * critico do primeiro pixel.
+	 * Deferred console (perf): from here until the first refresh the
+	 * UART stays quiet and the text goes only to the /dev/log ring;
+	 * epd.c's klogconsole(1) flushes everything in order once the glass
+	 * already has Mesa.  Only diagnostics change time -- ~0.6 s of UART
+	 * leaves the critical path of the first pixel.
 	 */
-	/* klogconsole(0); -- console adiado DESLIGADO nesta rodada: 0,6 s de
-	 * UART nao valem esconder o log do que ainda esta' sendo depurado */
-	/* %q/%Q do print: o wmclient/wm mandam "!reshape ... %q" e sem isto
-	 * o %q sai literal e o wm recusa o pedido ("unkown placement
-	 * method"), deixando a janela do cliente sem mapear.  O emu chama
-	 * quotefmtinstall() no main (emu/port/main.c); o kernel nao chamava. */
+	/* klogconsole(0); -- deferred console DISABLED in this round: 0.6 s of
+	 * UART is not worth hiding the log of what is still being debugged */
+	/* %q/%Q of print: wmclient/wm send "!reshape ... %q" and without this
+	 * %q comes out literal and the wm rejects the request ("unkown
+	 * placement method"), leaving the client window unmapped.  The emu
+	 * calls quotefmtinstall() in main (emu/port/main.c); the kernel did
+	 * not. */
 	quotefmtinstall();
 	uartputc('5'); uartputc('\n');
 	clockinit();
 	clockdump();
 	clockdiag();
 	/*
-	 * Perfil de energia (round 83, profile.c): aplica CPU (80/160 MHz),
-	 * periodo do beat, intervalo do wake do touch e janela de silencio
-	 * do epd.  O default e' "equilibrado" = 160 MHz -- o silicio desta
-	 * unidade ja' rodou a 160 no round 63 e o interpretador Limbo, os
-	 * lacos do epd e o caminho de desenho inteiro escalam com a CPU.
-	 * ANTES do Dis e antes do primeiro frame, que e' onde o ganho
-	 * aparece (o boot tambem encurta).
+	 * Energy profile (round 83, profile.c): applies CPU (80/160 MHz),
+	 * beat period, touch wake interval and epd silence window.  The
+	 * default is "equilibrado" = 160 MHz -- this unit's silicon already
+	 * ran 160 in round 63 and the Limbo interpreter, the epd loops and
+	 * the whole drawing path scale with the CPU.  BEFORE Dis and before
+	 * the first frame, which is where the gain shows (the boot also gets
+	 * shorter).
 	 */
 	profinit();
 #ifdef CPUMHZ
-	/* knob antigo, mantido para comparar: CPUMHZ=1 nao muda nada
-	 * (cpuset so' aceita 80/160) -- era o bug do .imgconf antigo. */
+	/* old knob, kept for comparison: CPUMHZ=1 changes nothing
+	 * (cpuset only accepts 80/160) -- it was the old .imgconf bug. */
 	cpuset(CPUMHZ);
 #endif
 	print("cpu: %d MHz (flash 80 / psram 40 intocados)\n", clockmhz);
 	uartputc('6'); uartputc('\n');
 	perfmark("clock");
 #ifdef WINTEST
-	/* teste sintetico de janela de registrador: 24 call8 aninhados por
-	 * cima do psram_romcall (com o relogio mascarado ainda).
-	 * WINTEST=2 pula o teste do boot (depuracao do caso do kproc). */
+	/* synthetic register-window test: 24 nested call8 on top of
+	 * psram_romcall (with the clock still masked).
+	 * WINTEST=2 skips the boot test (kproc case debugging). */
 #if WINTEST != 2
 	{
 		int r = wintestrun();
@@ -340,10 +341,10 @@ main(void)
 #endif
 
 #ifdef WIFI
-	/* Shim do WiFi (round 71, ver docs/port-plan.md §70): monta a vtable
-	 * dos 120 slots, registra no blob e chama uma funcao pura do blob.
-	 * WIFI=2 vai alem e chama esp_wifi_init_internal.  Nada aqui liga
-	 * interrupcao nem toca no radio: e' o teste de link/ABI. */
+	/* WiFi shim (round 71, see docs/port-plan.md §70): builds the 120-slot
+	 * vtable, registers it with the blob and calls a pure blob function.
+	 * WIFI=2 goes further and calls esp_wifi_init_internal.  Nothing here
+	 * enables an interrupt or touches the radio: it is the link/ABI test. */
 	wifishiminit();
 #endif
 
@@ -363,32 +364,33 @@ main(void)
 			psramnbad, psrambadaddr, psrambadexp, psrambadgot);
 	}
 	print("drom[%p]=%p (esperado ABCD5432)\n", DROM_BASE, *(volatile ulong*)DROM_BASE);
-	/* le' a string version[] do app_desc BYTE a byte: e' o mesmo tipo de
-	 * acesso que o devroot faz nos arquivos do root FS (agora na janela
-	 * da flash, 0x3D000000 -- ver flash.c). */
+	/* read the app_desc version[] string BYTE by byte: it is the same kind
+	 * of access devroot does on root FS files (now in the flash window,
+	 * 0x3D000000 -- see flash.c). */
 	print("drom: version=\"%s\" base=%p\n", (char*)(DROM_BASE + 16), DROM_BASE);
-	/* Monta o root FS da particao `rootfs' (janela da MMU do cache,
-	 * flash.c) e valida o cabecalho 'RFS1' + a soma dos dados; se a
-	 * particao nao estiver la' (imagem/tabela antiga) cai no FS de
-	 * console que vive na DRAM.  Ver rootsel.c e docs/port-plan.md §67. */
+	/* Mount the root FS from the `rootfs' partition (cache-MMU window,
+	 * flash.c) and validate the 'RFS1' header + data sum; if the partition
+	 * is not there (old image/table) it falls back to the console FS that
+	 * lives in DRAM.  See rootsel.c and docs/port-plan.md §67. */
 	rootfsinit();
 	perfmark("rootfs");
 	print("hello %s %d %c\n", "mundo", 42, 'x');
 
 	/*
-	 * Escrita na particao `data' (round 78): o flashwr.c acha a particao
-	 * na tabela (que o flashinit/rootfsinit ja' mapeou), mapeia a janela
-	 * propria (0x3DF00000) e prepara o SPI1.  Falha nao e' fatal: sem a
-	 * particao o /data simplesmente nao existe (o /tmp e' RAM).
+	 * Writes to the `data' partition (round 78): flashwr.c finds the
+	 * partition in the table (already mapped by flashinit/rootfsinit),
+	 * maps its own window (0x3DF00000) and prepares SPI1.  Failure is not
+	 * fatal: without the partition /data simply does not exist (/tmp is
+	 * RAM).
 	 */
 	flashwrinit();
 #ifdef FLASHWRTEST
 	flashwrprobe();
 #endif
 	/*
-	 * BUGFIX round 81: o flashwr mexe em PS/SPI1; imprime o estado das
-	 * interrupcoes no ponto em que ele termina.  `islo()' le o INTLEVEL
-	 * do PS: 1 = interrupcoes abertas (o normal daqui para a frente).
+	 * BUGFIX round 81: flashwr touches PS/SPI1; print the interrupt state
+	 * at the point where it ends.  `islo()' reads INTLEVEL from PS: 1 =
+	 * interrupts open (the normal state from here on).
 	 */
 	print("boot: apos flashwr (int=%d ok=%d)\n", islo(), flashwrok);
 
@@ -431,13 +433,13 @@ dumpstack(void)
 }
 
 /*
- * Dump automatico do framebuffer (RLE) depois do boot.
+ * Automatic framebuffer dump (RLE) after boot.
  *
- * DESLIGADO por padrao (FBDUMPMS=0): este port ainda nao tem interrupcao
- * de timer (clock.c), entao nao ha tsleep -- o atraso e' um laco
- * delay()+sched() que come CPU e atrasa o boot (no QEMU, muito).  O
- * gatilho normal e' Ctrl-P no console (uart.c), que despeja na hora.
- * Para um dump automatico:
+ * OFF by default (FBDUMPMS=0): this port still has no timer interrupt
+ * (clock.c), so there is no tsleep -- the delay is a delay()+sched() loop
+ * that eats CPU and delays the boot (a lot in QEMU).  The normal trigger is
+ * Ctrl-P on the console (uart.c), which dumps immediately.  For an
+ * automatic dump:
  *   make image INITMOD=/dis/wm/wm.dis FBDUMPMS=20000
  */
 #ifndef FBDUMPMS
@@ -458,16 +460,15 @@ fbdumpkproc(void *arg)
 }
 
 /*
- * Injecao sintetica de ponteiro, para validar no QEMU o caminho
- * kernel -> #m/devpointer -> wm (o QEMU nao emula o GT911):
+ * Synthetic pointer injection, to validate the kernel -> #m/devpointer ->
+ * wm path in QEMU (QEMU does not emulate the GT911):
  *
  *   make image INITMOD=/dis/wm/wm.dis TOUCHTEST=1
  *
- * Cinco segundos depois do boot (o wm ja' desenhou), "arrasta" o
- * ponteiro de (120,60) a (240,120) e solta.  Com o debug de touch do
- * wm.b, o wm pinta a marca 7x7 em cada ponto e o epd faz o refresh; o
- * log do kernel mostra os mesmos eventos que o GT911 vai produzir no
- * silicio.
+ * Five seconds after boot (the wm has drawn), "drags" the pointer from
+ * (120,60) to (240,120) and releases.  With the wm.b touch debug, the wm
+ * paints the 7x7 mark at each point and the epd refreshes; the kernel log
+ * shows the same events the GT911 will produce on silicon.
  */
 #ifdef TOUCHTEST
 static void
@@ -493,7 +494,7 @@ touchtestkproc(void *arg)
 	sched();
 	mousetrack(0, px[nelem(px)-1], py[nelem(px)-1], 0);
 	print("touch: TESTE sintetico terminou\n");
-	/* kproc nao pode retornar: kproctramp faz `j 1b` e a CPU fica presa */
+	/* kproc must not return: kproctramp does `j 1b` and the CPU stays stuck */
 	for(;;){
 		delay(100);
 		sched();
@@ -503,24 +504,24 @@ touchtestkproc(void *arg)
 
 #ifdef MESATEST
 /*
- * Roteiro sintetico de toques da Mesa, SO' para o QEMU (o QEMU nao emula o
- * GT911).  Chama mousetrack() direto -- o mesmo caminho que o driver do
- * touch usa -- com os gestos que o /dis/mesa.dis precisa validar:
- * tap numa ficha, tap numa pestana, swipe vertical no log, tap em
- * "mesa", tap na pestana 03, swipe horizontal e a ficha 07 (4 tons).
+ * Synthetic Mesa tap script, ONLY for QEMU (QEMU does not emulate the
+ * GT911).  Calls mousetrack() directly -- the same path the touch driver
+ * uses -- with the gestures /dis/mesa.dis needs to validate: tap on a
+ * card, tap on a tab, vertical swipe in the log, tap on "mesa", tap on
+ * tab 03, horizontal swipe and card 07 (4 tones).
  *
- * Espera 6 s (Mesa desenhou e abriu /dev/pointer), separa cada gesto por
- * 3,5 s (o refresh do epd no QEMU leva ~1 s) e imprime o roteiro.
+ * Waits 6 s (Mesa drew and opened /dev/pointer), separates each gesture by
+ * 3.5 s (the epd refresh in QEMU takes ~1 s) and prints the script.
  *   make image INITMOD=/dis/mesa.dis MESATEST=1 FBDUMPMS=0
  */
 static void
 testwait(int ms)
 {
 	/*
-	 * tsleep de verdade: delay() e' calibrado no silicio e no QEMU roda
-	 * ~70x mais rapido, entao o roteiro inteiro cabia antes da Mesa
-	 * abrir /dev/pointer.  Com o tick de 100 Hz do round 69 o alarme
-	 * acorda o kproc no tempo pedido nos dois.
+	 * real tsleep: delay() is calibrated on silicon and runs ~70x faster
+	 * in QEMU, so the whole script used to fit before Mesa opened
+	 * /dev/pointer.  With the 100 Hz tick from round 69 the alarm wakes
+	 * the kproc in the requested time on both.
 	 */
 	tsleep(&up->sleep, return0, nil, ms);
 }
@@ -550,24 +551,25 @@ testswipe(int x0, int y0, int x1, int y1)
 }
 
 /*
- * Despeja o framebuffer DEPOIS que o refresh do epd acabou (3 s) e sem o
- * ruido do console: o fbdump() do screen.c zera consolelogputs e liga
- * beatquiet, entao o dump sai limpo no UART.  E' o screenshot do QEMU.
+ * Dump the framebuffer AFTER the epd refresh finished (3 s) and without
+ * console noise: screen.c's fbdump() zeroes consolelogputs and sets
+ * beatquiet, so the dump comes out clean on the UART.  It is the QEMU
+ * screenshot.
  */
 static void
 testdump(char *name)
 {
 	int i;
 
-	/* 2 s para a Mesa compor/commitar o gesto; depois espera o epd
-	 * ficar quieto (dirty ou refresh em curso) antes da rajada do
-	 * fbdump -- um "epd: r#" no meio corrompe o RLE. */
+	/* 2 s for Mesa to compose/commit the gesture; then wait for the epd
+	 * to go quiet (dirty or refresh in progress) before the fbdump burst
+	 * -- an "epd: r#" in the middle corrupts the RLE. */
 	testwait(5000);
 	/*
-	 * Espera o painel ficar quieto.  O teto e' grande de proposito: no
-	 * QEMU o tsleep e o relogio do epd nao andam na mesma escala (o
-	 * silencio de 1,8 s do epd pode valer mais que 10 s de tsleep) e
-	 * um "epd: r#" no meio do RLE corrompe o dump inteiro.
+	 * Wait for the panel to go quiet.  The cap is large on purpose: in
+	 * QEMU tsleep and the epd clock do not run on the same scale (the
+	 * epd's 1.8 s silence can be worth more than 10 s of tsleep) and an
+	 * "epd: r#" in the middle of the RLE corrupts the whole dump.
 	 */
 	for(i = 0; i < 600 && epdbusy(); i++)
 		testwait(200);
@@ -581,11 +583,11 @@ testdump(char *name)
 
 #if MESATEST == 3
 /*
- * Variante da ficha 06 (SISTEMA) SO' QEMU: abre a ficha, toca a linha
- * "som" (liga), abre a ficha 07 pelo "sobre", volta e desliga o som de
- * novo.  O log tem que mostrar o global do kernel mudando
- * (`buttons: som ligado/desligado`), a Mesa concordando
- * (`mesa: som ...`) e o toggle em parcial.
+ * Card 06 (SISTEMA) variant, QEMU ONLY: open the card, tap the "som" row
+ * (on), open card 07 through "sobre", go back and turn sound off again.
+ * The log must show the kernel global changing
+ * (`buttons: som ligado/desligado`), Mesa agreeing (`mesa: som ...`) and
+ * the toggle in a partial.
  */
 static void
 mesatestkproc(void *arg)
@@ -621,13 +623,14 @@ mesatestkproc(void *arg)
 }
 #elif MESATEST == 4
 /*
- * Roteiro do teclado virtual (SO' QEMU, com BUTTONSTEST=4): o gesto 5+6
- * por 4 s abre a ficha 03 (campo em foco), os toques sinteticos digitam
- * "olá mundo" (com acento, via camada 123 e volta), o retorno grava a
- * nota no log, um gesto curto (1,5 s) NAO alterna, a borda inferior ↑
- * fecha e reabre, e o gesto de 4 s fecha de vez.  Cada dump espera o
- * epd; os toques tem 700 ms de espaco (a fila do devpointer pode perder
- * o ultimo evento se o app estiver mais lento que a injecao -- §74.5).
+ * Virtual keyboard script (QEMU ONLY, with BUTTONSTEST=4): the 5+6 gesture
+ * for 4 s opens card 03 (field in focus), the synthetic taps type
+ * "olá mundo" (with the accent, via layer 123 and back), Enter saves the
+ * note in the log, a short gesture (1.5 s) does NOT toggle, the bottom
+ * edge ↑ closes and reopens, and the 4 s gesture closes for good.  Each
+ * dump waits for the epd; the taps have 700 ms of spacing (the devpointer
+ * queue can lose the last event if the app is slower than the injection --
+ * §74.5).
  */
 static void
 testkbdkey(int x, int y)
@@ -642,10 +645,10 @@ mesatestgesto4(void)
 	int i;
 
 	/*
-	 * O detector da Mesa conta 4 s no relogio do app; com o painel
-	 * ainda refrescando, o kproc do epd segura a CPU e o tick do gesto
-	 * atrasa (no QEMU o tsleep do roteiro nao espera pelo painel).
-	 * Espera o painel ficar quieto antes de injetar o acorde.
+	 * Mesa's detector counts 4 s on the app clock; with the panel still
+	 * refreshing, the epd kproc holds the CPU and the gesture tick is
+	 * late (in QEMU the script's tsleep does not wait for the panel).
+	 * Wait for the panel to go quiet before injecting the chord.
 	 */
 	for(i = 0; i < 300 && epdbusy(); i++)
 		testwait(200);
@@ -683,7 +686,7 @@ mesatestkproc(void *arg)
 	testkbdkey(257, 152);		/* n */
 	testkbdkey(105, 120);		/* d */
 	testkbdkey(333, 88);		/* o */
-	testkbdkey(352, 184);		/* retorno: grava a nota */
+	testkbdkey(352, 184);		/* return: saves the note */
 	testdump("kbd-typed");
 
 	print("mesatest4: gesto curto (1,5 s) nao alterna\n");
@@ -716,23 +719,22 @@ mesatestkproc(void *arg)
 }
 #elif MESATEST == 5
 /*
- * Roteiro da ficha 08 (terminal) SO' QEMU.  Abre a pestana 08, toca o
- * campo (teclado virtual), digita `echo oi' com as teclas de 38x32,
- * retorno -> a saida mostra oi; depois `cat /dev/time' (com a camada 123
- * para o `/'), `ls /dis' (enche a saida), um ↑ no historico e um swipe
- * na saida.  Cada passo com dump: e' o screenshot da rodada.
+ * Card 08 (terminal) script, QEMU ONLY.  Opens tab 08, taps the field
+ * (virtual keyboard), types `echo oi` with the 38x32 keys, Enter -> the
+ * output shows oi; then `cat /dev/time` (with layer 123 for the `/`),
+ * `ls /dis` (fills the output), an ↑ in the history and a swipe on the
+ * output.  Each step with a dump: it is the round's screenshot.
  *
  *   make image INITMOD=/dis/mesa.dis MESATEST=5 EPDPARTIAL=1 WIFI=1 BEAT=1
  *
- * As coordenadas das teclas sao as do mesa.b (KbX=10, KbY=72, 38x32);
- * '' e' a tecla de camada (123/abc) e '
-' e' o retorno.
+ * The key coordinates are mesa.b's (KbX=10, KbY=72, 38x32); '^A' is the
+ * layer key (123/abc) and the newline is Enter.
  */
 static void
 termkeyat(int x, int y)
 {
-	/* o refresh (parcial) da tecla leva ~1 s no QEMU: 1,2 s de espaco
-	 * para o proximo evento nao cair na fila do devpointer */
+	/* the (partial) refresh of the key takes ~1 s in QEMU: 1.2 s of spacing
+	 * so the next event does not fall into the devpointer queue */
 	testtap(x, y);
 	testwait(1200);
 }
@@ -752,7 +754,7 @@ termkey(int c)
 		for(j = 0; rows[i][j] != 0; j++)
 			if(rows[i][j] == c){
 				r = i;
-				col = j + (i == 2 ? 1 : 0);	/* a linha 2 comeca no shift */
+				col = j + (i == 2 ? 1 : 0);	/* line 2 starts at shift */
 			}
 	if(c == '\001'){			/* 123/abc (2 teclas) */
 		x = 48;
@@ -844,10 +846,10 @@ mesatestkproc(void *arg)
 }
 #elif MESATEST == 6
 /*
- * Roteiro do UART (SO' QEMU): abre a ficha 08 e deixa o campo em paz --
- * as linhas chegam pelo stdin do QEMU, viram runas no /dev/keyboard (o
- * mesmo kbdq do teclado virtual) e o Enter executa.  Depois um swipe
- * para baixo rola a saida (o `ls /dis' passa das 9 linhas).
+ * UART script (QEMU ONLY): opens card 08 and leaves the field alone --
+ * lines arrive through QEMU's stdin, become runes in /dev/keyboard (the
+ * same kbdq as the virtual keyboard) and Enter executes.  Then a downward
+ * swipe scrolls the output (`ls /dis` goes past 9 lines).
  *
  *   (sleep 45; printf 'ls /dis\n'; sleep 10; printf 'cat /dev/time\n') |
  *       ./scripts/runqemu.sh out/term-uart.bin 300
@@ -875,9 +877,9 @@ mesatestkproc(void *arg)
 }
 #elif MESATEST == 2
 /*
- * Variante curta (SO' QEMU) para os gestos que nao cabem no roteiro com
- * screenshots: borda inferior ↑ (teclado), swipe horizontal na mesa e
- * tap numa pestana sem painel no mosaico (04).
+ * Short variant (QEMU ONLY) for the gestures that do not fit in the
+ * script with screenshots: bottom edge ↑ (keyboard), horizontal swipe on
+ * the table and tap on a tab with no panel in the mosaic (04).
  */
 static void
 mesatestkproc(void *arg)
@@ -903,14 +905,14 @@ mesatestkproc(void *arg)
 }
 #elif MESATEST == 7
 /*
- * Variante da sessao de performance (SO' QEMU): a troca de ficha, que e'
- * o que o silicio reporta como "leva uma vida".  Tap na pestana 02, na 03
- * e volta para a mesa, com um dump do framebuffer depois de cada uma --
- * o log mostra compose/commit da Mesa e `part=`/`total=` do epd para cada
- * passo, e o PNG confere o desenho.
+ * Performance session variant (QEMU ONLY): switching cards, which is what
+ * silicon reports as "takes forever".  Tap tab 02, 03 and back to the
+ * table, with a framebuffer dump after each -- the log shows Mesa's
+ * compose/commit and the epd's `part=`/`total=` for each step, and the PNG
+ * checks the drawing.
  *
- * (Era MESATEST=5 na copia da sessao de performance; nesta arvore o 5 e'
- * o roteiro da ficha 08/terminal, que veio depois -- por isso o 7.)
+ * (It was MESATEST=5 in the performance session copy; in this tree 5 is
+ * the card 08/terminal script, which came later -- hence 7.)
  *   make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 MESATEST=7
  */
 static void
@@ -935,10 +937,10 @@ mesatestkproc(void *arg)
 }
 #elif MESATEST == 8
 /*
- * Roteiro da ficha 06 (SISTEMA) SO' QEMU: abre a ficha, confere o som
- * desligado no boot, toca a linha 0 (o alvo inteiro de 384x32) e volta
- * -- o `mesa: som ...' no log e' o toggle.  O dump mostra a caixa cheia
- * (ligado) e a saida "ligado".
+ * Card 06 (SISTEMA) script, QEMU ONLY: opens the card, checks sound off
+ * at boot, taps row 0 (the whole 384x32 target) and goes back -- the
+ * `mesa: som ...` in the log is the toggle.  The dump shows the box filled
+ * (on) and the "ligado" output.
  *   make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 MESATEST=8
  */
 static void
@@ -963,9 +965,9 @@ mesatestkproc(void *arg)
 }
 #elif MESATEST == 9
 /*
- * Roteiro do round 83 SO' QEMU: o toque de 1 refresh (pestana), a ficha 09
- * "energia" pelo icone da bateria, os 3 perfis e a volta para a mesa.
- * Serve para contar os `epd: r#N' de cada toque e para os dumps.
+ * Round 83 script, QEMU ONLY: the 1-refresh tap (tab), card 09 "energia"
+ * through the battery icon, the 3 profiles and back to the table.  It is
+ * for counting the `epd: r#N' of each tap and for the dumps.
  *   make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 MESATEST=9 BQTEST=1
  */
 static void
@@ -995,9 +997,9 @@ mesatestkproc(void *arg)
 }
 #elif MESATEST == 10
 /*
- * Roteiro do round 83, parte 2 SO' QEMU: ficha 02 (log ao vivo com
- * throttle/coalescing) e ficha 08 (terminal + teclado).  Conta os
- * `epd: r#N' e os `mesa: log +N linha(s) -> 1 refresh'.
+ * Round 83, part 2, QEMU ONLY: card 02 (live log with throttle/coalescing)
+ * and card 08 (terminal + keyboard).  Counts the `epd: r#N' and the
+ * `mesa: log +N linha(s) -> 1 refresh'.
  *   make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 MESATEST=10
  */
 static void
@@ -1025,16 +1027,16 @@ mesatestkproc(void *arg)
 }
 #elif MESATEST == 11
 /*
- * Roteiro do round 85 SO' QEMU: a arvore (palmeira) da regua, a ficha 06
- * por pestana, a energia PELO ICONE (a ficha nao tem mais pestana), a
- * ficha 03 com uma nota gravada em /data/notas e a volta pela arvore.
+ * Round 85 script, QEMU ONLY: the tree (palm) on the ruler, card 06 by
+ * tab, energy THROUGH THE ICON (the card no longer has a tab), card 03
+ * with a note saved in /data/notas and back through the tree.
  *   make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 MESATEST=11 BQTEST=1
  */
 static void
 mesatestkproc(void *arg)
 {
 	USED(arg);
-	/* espera os dois primeiros lotes de leitura (10 s + 30 s) */
+	/* wait for the first two read batches (10 s + 30 s) */
 	testwait(20000);
 	print("mesatest11: dump da mesa (home, dado real)\n");
 	testdump("home");
@@ -1054,7 +1056,7 @@ mesatestkproc(void *arg)
 	testwait(800);
 	testtap(295, 90);		/* i */
 	testwait(800);
-	testtap(371, 198);		/* retorno: grava a nota em /data/notas */
+	testtap(371, 198);		/* return: saves the note in /data/notas */
 	testdump("anotacoes-nota");
 	print("mesatest11: volta pela arvore (16,16)\n");
 	testtap(16, 16);
@@ -1137,7 +1139,7 @@ kdemoproc(void *arg)
 	o->pgrp->slash->name = newcname("/");
 	o->pgrp->dot = cclone(o->pgrp->slash);
 
-	/* devices no namespace */
+	/* devices in the namespace */
 	print("bind c=%d p=%d s=%d e=%d i=%d m=%d S=%d B=%d\n",
 		kbind("#c", "/dev", MREPL), kbind("#p", "/prog", MREPL),
 		kbind("#s", "/chan", MREPL), kbind("#e", "/env", MREPL),
@@ -1145,37 +1147,38 @@ kdemoproc(void *arg)
 		kbind("#S", "/dev", MAFTER), kbind("#B", "/dev", MAFTER));
 	print("bind err: %s\n", up->env->errstr);
 	/*
-	 * FS gravavel (round 78, ramfs.c):
-	 *   #R -> /tmp   RAM (volatil): pipes do shell, notas, compilar;
-	 *   #P -> /data  log na particao `data' do flash (sobrevive).
-	 * O datafsinit le' o log e monta a arvore ANTES do bind; sem a
-	 * particao `data' ele deixa so' a raiz (e o bind funciona igual).
+	 * Writable FS (round 78, ramfs.c):
+	 *   #R -> /tmp   RAM (volatile): shell pipes, notes, compiling;
+	 *   #P -> /data  log on the flash `data' partition (survives).
+	 * The datafsinit reads the log and mounts the tree BEFORE the bind;
+	 * without the `data' partition it leaves only the root (and the bind
+	 * works the same).
 	 */
 	ramfsinit();
 	print("boot: apos ramfs\n");
 	datafsinit();
 	print("boot: apos datafs\n");
-	/* MCREATE: sem essa flag o mount proibe criar dentro do diretorio
-	 * montado ("mounted directory forbids creation") -- e' o que o FS
-	 * gravavel precisa. */
+	/* MCREATE: without that flag mount forbids creating inside the
+	 * mounted directory ("mounted directory forbids creation") -- which
+	 * is what the writable FS needs. */
 	fsr = kbind("#R", "/tmp", MREPL|MCREATE);
 	fsd = kbind("#P", "/data", MREPL|MCREATE);
 	/*
-	 * BUGFIX round 81: `int=` e' a checagem das interrupcoes depois do
-	 * flashwr num contexto normal de kproc (o `boot: apos flashwr'
-	 * roda ainda com o PS mascarado do main): 1 = abertas.
-	 * `fw=` confirma que o flashwrinit deixou a particao pronta.
+	 * BUGFIX round 81: `int=` is the interrupt check after flashwr in a
+	 * normal kproc context (the `boot: apos flashwr' still runs with the
+	 * masked PS from main): 1 = open.  `fw=` confirms that flashwrinit
+	 * left the partition ready.
 	 */
 	print("fs: /tmp=%d /data=%d int=%d fw=%d %s\n", fsr, fsd, islo(),
 		flashwrok, (fsr < 0 || fsd < 0) ? up->env->errstr : "");
 	kproc("uart", uartkproc, nil, 0);
-	/* Energia: o latch ja' foi assumido no main(); aqui so' o estado no
-	 * console e o kproc do botao Power (panico de 4 s, ver power.c). */
+	/* Power: the latch was already taken in main(); here only the state on
+	 * the console and the Power button kproc (4 s panic, see power.c). */
 	powerstatus();
 	powerdump();
 	kproc("power", powerkproc, nil, 0);
-	/* Painel e-ink do Sticky (SSD1677).  Se o probe falhar, epdok fica 0,
-	 * nenhum kproc e' criado e o resto do boot segue igual. */
+	/* Sticky e-ink panel (SSD1677).  If the probe fails, epdok stays 0, no
+	 * kproc is created and the rest of the boot continues the same. */
 	perfmark("epd0");
 	epdinit();
 	perfmark("epd");
@@ -1183,17 +1186,17 @@ kdemoproc(void *arg)
 	if(epdok)
 		kproc("epd", epdkproc, nil, 0);
 	/*
-	 * Touch capacitivo (GT911, I2C por bit-bang nos GPIO2/3).  De volta ao
-	 * lugar original (antes do Dis): a rodada anterior adiava isto para
-	 * depois do primeiro refresh e o silicio ficou mudo depois do frame --
-	 * nesta rodada o delta em relacao a' imagem que funcionava e' zero.
-	 * Custa ~1,4 s (touch) + ~5,6 s (sensores) no silicio, mas o primeiro
-	 * frame agora e' o que importa e ele vem depois.
+	 * Capacitive touch (GT911, bit-banged I2C on GPIO2/3).  Back to the
+	 * original place (before Dis): the previous round deferred this until
+	 * after the first refresh and silicon went mute after the frame -- in
+	 * this round the delta from the image that worked is zero.  It costs
+	 * ~1.4 s (touch) + ~5.6 s (sensors) on silicon, but the first frame
+	 * is what matters now and it comes later.
 	 */
 #ifdef LATEINIT
-	/* touch e sensores DEPOIS do primeiro frame: ~7 s dos ~11 s do boot
-	 * no silicio (touch 1,4 s + sensores 5,6 s).  O kproc espera o
-	 * primeiro refresh comecar (teto de 5 s). */
+	/* touch and sensors AFTER the first frame: ~7 s of the ~11 s boot on
+	 * silicon (touch 1.4 s + sensors 5.6 s).  The kproc waits for the
+	 * first refresh to start (5 s cap). */
 	kproc("lateinit", lateinitkproc, nil, 0);
 #else
 	touchinit();
@@ -1202,20 +1205,20 @@ kdemoproc(void *arg)
 	sensorsinit();
 	perfmark("sens");
 #endif
-	/* Os tres botoes fisicos (GPIO4 Power, GPIO5 Up, GPIO6 Down).  No
-	 * QEMU os tres leem 0 (falta o pull-up da placa), buttonsok fica 0,
-	 * nenhum kproc e' criado e o boot segue; o device #B continua no
-	 * namespace (/dev/buttons, /dev/buttonsctl, /dev/buttonsinfo). */
+	/* The three physical buttons (GPIO4 Power, GPIO5 Up, GPIO6 Down).  In
+	 * QEMU all three read 0 (the board's pull-up is missing), buttonsok
+	 * stays 0, no kproc is created and the boot continues; device #B stays
+	 * in the namespace (/dev/buttons, /dev/buttonsctl, /dev/buttonsinfo). */
 	buttonsinit();
 	perfmark("btn");
-	/* buttonstest (BUTTONSTEST=4, so' QEMU): o roteiro injeta eventos e
-	 * o kproc de amostragem nao pode rodar (leria os pinos em 0 e
-	 * geraria downs falsos).  Na placa/entrega buttonstest==0. */
+	/* buttonstest (BUTTONSTEST=4, QEMU only): the script injects events and
+	 * the sampling kproc must not run (it would read the pins at 0 and
+	 * generate false downs).  On the board/delivery buttonstest==0. */
 	if(buttonsok && buttonstest == 0)
 		kproc("buttons", buttonskproc, nil, 0);
-	/* Depois de epd/touch/sensores: o SYSTIMER ja' esta' ligado pelo
-	 * epdinit e o console ja' roda; a partir daqui o kproc do console
-	 * imprime `beat: ...' a cada 5 s (ver beat.c). */
+	/* After epd/touch/sensors: the SYSTIMER is already on from epdinit and
+	 * the console already runs; from here on the console kproc prints
+	 * `beat: ...' every 5 s (see beat.c). */
 	beatstart();
 	if(FBDUMPMS > 0)
 		kproc("fbdump", fbdumpkproc, nil, 0);
@@ -1226,22 +1229,21 @@ kdemoproc(void *arg)
 	kproc("mesatest", mesatestkproc, nil, 0);
 #endif
 #ifdef WINTEST
-	/* 200 voltas com o tick do SYSTIMER entrando no meio dos call8 */
+	/* 200 rounds with the SYSTIMER tick entering in the middle of the call8 */
 	kproc("wintest", wintestkproc, nil, 0);
 #endif
 
 	/*
-	 * Fontpacks da Mesa (round 79, ver docs/port-plan.md §78): NAO ha'
-	 * pre-carga no kernel.  A rodada 79 lia os 5 packs aqui com
-	 * kopen/kread e o silicio mediu o boot PIOR: +1,8 s no `dis0'
-	 * (126 KB de leitura da janela da flash, sem cache) e o `mesa: init
-	 * fonts' de 11,6 s para 16,2 s (a disputa com o `lateinit' ficou
-	 * pior com a PSRAM mais cheia).  O caminho que vale e' o do
-	 * `openfont' SOB DEMANDA: 1 abertura do `.pack' por familia (~4
-	 * chamadas lib*, ~1,3 s) e as subfontes saem da RAM do proprio
-	 * pack, sem nenhuma abertura no compose.  Ou seja: o ganho do pack
-	 * (zero subfontes no primeiro frame) fica, o custo da pre-carga
-	 * sai.  Ver MERGE.md desta rodada.
+	 * Mesa font packs (round 79, see docs/port-plan.md §78): there is NO
+	 * preload in the kernel.  Round 79 read the 5 packs here with
+	 * kopen/kread and silicon measured the boot WORSE: +1.8 s in `dis0'
+	 * (126 KB read from the flash window, no cache) and `mesa: init
+	 * fonts' from 11.6 s to 16.2 s (the contention with `lateinit' got
+	 * worse with PSRAM fuller).  The path that works is `openfont' ON
+	 * DEMAND: 1 open of the `.pack' per family (~4 lib* calls, ~1.3 s)
+	 * and the subfonts come from the pack's own RAM, with no open during
+	 * compose.  That is: the pack gain (zero subfonts on the first frame)
+	 * stays, the preload cost goes.  See this round's MERGE.md.
 	 */
 	print("disinit...\n");
 	perfmark("dis0");
@@ -1252,26 +1254,26 @@ kdemoproc(void *arg)
 }
 
 /*
- * Init tardio (sessao de performance): touch e sensores DEPOIS do primeiro
- * pixel.  Espera o epd TERMINAR o primeiro refresh (o vidro ja' tem a Mesa
- * pintada) e so' entao paga o probe do GT911 e o scan do I2C dos sensores
- * -- os dois custam delay() de reset/conversao e imprimem varias linhas no
+ * Late init (performance session): touch and sensors AFTER the first pixel.
+ * Wait for the epd to FINISH the first refresh (the glass already has Mesa
+ * painted) and only then pay the GT911 probe and the sensor I2C scan --
+ * both cost reset/conversion delay() and print several lines on the
  * console.
  *
- * Round 82: a espera era `for(i<500){ delay(10); sched(); }' olhando
- * `epdrefstart' (o refresh *comecou*).  Dois problemas medidos no silicio
- * (§82): (1) `delay(10)' e' laco ocupado -- o kproc ficava 10 ms queimando
- * CPU a cada volta e a volta seguinte so' vinha ~28 ms depois, entao o
- * laco de 5 s durou 19 s (late0=21,5 s) e roubou ~metade da CPU justo na
- * abertura das fontes e no compose do primeiro frame (fonts=21,5 s,
- * compose=11,4 s); (2) acordar no *inicio* do refresh colocava touch e
- * sensores (7 s de delay()) em cima do envio dos planos e do waveform.
+ * Round 82: the wait was `for(i<500){ delay(10); sched(); }' looking at
+ * `epdrefstart' (the refresh *started*).  Two problems measured on silicon
+ * (§82): (1) `delay(10)' is a busy loop -- the kproc spent 10 ms burning
+ * CPU each iteration and the next iteration only came ~28 ms later, so the
+ * 5 s loop lasted 19 s (late0=21.5 s) and stole ~half the CPU right at
+ * font opening and the first frame compose (fonts=21.5 s, compose=11.4 s);
+ * (2) waking at the *start* of the refresh put touch and sensors (7 s of
+ * delay()) on top of the plane transfer and waveform.
  *
- * Agora: `tsleep' de verdade (o tick de 100 Hz acorda o kproc -- mesmo
- * caminho do testwait do MESATEST) e a condicao e' `epdrefdone' (o refresh
- * terminou).  Teto de 45 s: se o painel nao existir (!epdok) o init sai na
- * hora, e se um refresh travar o watchdog do beat zera epdok em dois
- * abortos -- este laco nao pode prender o touch para sempre.
+ * Now: a real `tsleep' (the 100 Hz tick wakes the kproc -- same path as
+ * MESATEST's testwait) and the condition is `epdrefdone' (the refresh
+ * finished).  45 s cap: if the panel does not exist (!epdok) the init
+ * leaves immediately, and if a refresh hangs, the beat watchdog clears
+ * epdok after two aborts -- this loop must not trap touch forever.
  */
 #ifdef LATEINIT
 static void
@@ -1286,18 +1288,19 @@ lateinitkproc(void *arg)
 		tsleep(&up->sleep, return0, nil, 10);
 	}
 	perfmark("late0");
-	/* Touch capacitivo (GT911, I2C por bit-bang nos GPIO2/3).  Se o
-	 * probe falhar -- no QEMU, que nao emula o controlador -- touchok
-	 * fica 0 e o kproc ja' nasce dormindo; o boot segue igual. */
+	/* Capacitive touch (GT911, bit-banged I2C on GPIO2/3).  If the probe
+	 * fails -- in QEMU, which does not emulate the controller -- touchok
+	 * stays 0 and the kproc is born sleeping; the boot continues the
+	 * same. */
 	touchinit();
 	perfmark("touch");
 	kproc("touch", touchkproc, nil, 0);
-	/* Sensores do Sticky: RTC PCF8563, SHT40, IMU LSM6DS3TR-C e o
-	 * buzzer do GPIO48 (o device #S entrega /dev/rtc, /dev/th,
-	 * /dev/imu, /dev/buzzer e /dev/scan). */
+	/* Sticky sensors: PCF8563 RTC, SHT40, LSM6DS3TR-C IMU and the GPIO48
+	 * buzzer (device #S serves /dev/rtc, /dev/th, /dev/imu, /dev/buzzer
+	 * and /dev/scan). */
 	sensorsinit();
 	perfmark("sens");
-	/* kproc nao pode retornar (kproctramp faz `j 1b') */
+	/* kproc must not return (kproctramp does `j 1b`) */
 	for(;;){
 		delay(100);
 		sched();
@@ -1306,7 +1309,7 @@ lateinitkproc(void *arg)
 #endif	/* LATEINIT */
 
 /*
- * Prepara a pilha do processo para kproctramp (ver l.s).
+ * Prepare the process stack for kproctramp (see l.s).
  */
 void
 kprocchild(Proc *p, void (*func)(void*), void *arg)
@@ -1314,13 +1317,12 @@ kprocchild(Proc *p, void (*func)(void*), void *arg)
 	ulong *sp;
 
 	/*
-	 * 16-byte alignment: a ABI windowed exige SP alinhado em 16 na
-	 * entrada de uma funcao (o `entry` desconta o quadro e o spill da
-	 * janela escreve em [SP-16..) / [SP-32..)).  smalloc() so' garante
-	 * 8, e com SP torto os 24 call8 do wintest, rodando na pilha de um
-	 * kproc (PSRAM), davam double exception dentro do
-	 * _WindowOverflow8 -- enquanto a mesma chamada da pilha de boot
-	 * (alinhada) funcionava.
+	 * 16-byte alignment: the windowed ABI requires SP aligned to 16 on
+	 * function entry (`entry` subtracts the frame and the window spill
+	 * writes at [SP-16..) / [SP-32..)).  smalloc() only guarantees 8, and
+	 * with a crooked SP the 24 call8 of wintest, running on a kproc stack
+	 * (PSRAM), gave a double exception inside _WindowOverflow8 -- while
+	 * the same call from the boot stack (aligned) worked.
 	 */
 	sp = (ulong*)((((ulong)p->kstack + KSTACK) & ~15UL) - 16);
 	sp[0] = (ulong)func;
