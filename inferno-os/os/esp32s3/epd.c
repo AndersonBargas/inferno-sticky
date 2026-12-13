@@ -1,52 +1,52 @@
 /*
- * Painel e-ink do Seeed reTerminal Sticky: SSD1677, 800x480, 4 tons
- * (2 bpp), SPI por bit-bang nos GPIOs 13/14/15/16/17/18.
+ * Seeed reTerminal Sticky e-ink panel: SSD1677, 800x480, 4 tones
+ * (2 bpp), bit-banged SPI on GPIOs 13/14/15/16/17/18.
  *
- * O controlador NAO e' um SSD168x/UC81xx: e' o SSD1677 (as unidades mais
- * novas podem vir com SSD2677, que nao tem SDO e responde 0x07 no
- * comando REV).  A identificacao e a sequencia de init vieram do driver
- * MicroPython do proprio Sticky (carlosperate/micropython-reterminal-sticky,
- * lib/drivers/display/ssd1677 + tests/common/panel_log.py, que grava os
- * bytes exatos vistos no silicio) e batem com o "Seeed_GFX2" citado nos
- * docs da Seeed.  Ver docs/port-plan.md §56.
+ * The controller is NOT an SSD168x/UC81xx: it is the SSD1677 (newer units
+ * may ship an SSD2677, which has no SDO and answers 0x07 to the REV
+ * command).  The identification and init sequence came from the Sticky's
+ * own MicroPython driver (carlosperate/micropython-reterminal-sticky,
+ * lib/drivers/display/ssd1677 + tests/common/panel_log.py, which records
+ * the exact bytes seen on silicon) and match the "Seeed_GFX2" quoted in
+ * Seeed's docs.  See docs/port-plan.md §56.
  *
- * Pinos (Seeed "Hardware Overview" + micropython pins.csv):
+ * Pins (Seeed "Hardware Overview" + micropython pins.csv):
  *
  *   SCK  GPIO13   MOSI/SDI GPIO14   CS  GPIO15   DC  GPIO16
- *   RST  GPIO17   BUSY     GPIO18   EN  GPIO47 (rail do painel)
+ *   RST  GPIO17   BUSY     GPIO18   EN  GPIO47 (panel rail)
  *   SD_EN GPIO10  SD_CS    GPIO8
  *
- * Dois detalhes de hardware que custam horas se esquecidos:
+ * Two hardware details that cost hours if forgotten:
  *
- *   1. O painel so' mostra imagem com o cartao SD **alimentado e
- *      desselecionado** (SD_EN=1, SD_CS=1).  E' o que o board_init.c do
- *      MicroPython faz antes de qualquer coisa.
- *   2. O barramento e' compartilhado com o SD; CS fica alto fora das
- *      transferencias, senao o cartao escuta (e o painel nao).
+ *   1. The panel only shows an image with the SD card **powered and
+ *      deselected** (SD_EN=1, SD_CS=1).  It is what MicroPython's
+ *      board_init.c does before anything else.
+ *   2. The bus is shared with the SD card; CS stays high outside
+ *      transfers, otherwise the card listens (and the panel does not).
  *
- * Bit-bang x SPI2: ate o round 62 o frame saia por bit-bang (24 escritas
- * de GPIO por byte).  Medido no silicio no round 63: 337 ms para os 96 KB,
- * contra 1,23 s do waveform grey -- e' dinheiro, e por isso o SPI2 (FSPI)
- * entrou como caminho padrao (EPDSPI=1, com fallback pelo BUSY).  Nada de
- * DMA: a FIFO da CPU a 10 MHz ja' leva o frame para ~80 ms e nao precisa
- * de descritores nem de coerencia de cache com a PSRAM.
+ * Bit-bang vs SPI2: until round 62 the frame went out by bit-bang (24 GPIO
+ * writes per byte).  Measured on silicon in round 63: 337 ms for the 96 KB,
+ * against 1.23 s for the grey waveform -- it is money, and that is why
+ * SPI2 (FSPI) became the default path (EPDSPI=1, with a fallback driven by
+ * BUSY).  No DMA: the CPU FIFO at 10 MHz already moves the frame in ~80 ms
+ * and needs neither descriptors nor cache coherence with PSRAM.
  *
- * Formato dos 4 tons: o SSD1677 usa DUAS ram planes de 1 bpp (0x24
- * "novo" e 0x26 "velho"), nao um buffer 2bpp empacotado.  O driver
- * MicroPython define os niveis como (bits em 0x24, bits em 0x26):
+ * Four-tone format: the SSD1677 uses TWO 1-bpp RAM planes (0x24 "new" and
+ * 0x26 "old"), not a packed 2-bpp buffer.  The MicroPython driver defines
+ * the levels as (bits in 0x24, bits in 0x26):
  *
- *   nivel 0 (preto)      -> 1,1
- *   nivel 1 (cinza escuro)-> 1,0
- *   nivel 2 (cinza claro) -> 0,1
- *   nivel 3 (branco)      -> 0,0
+ *   level 0 (black)       -> 1,1
+ *   level 1 (dark grey)   -> 1,0
+ *   level 2 (light grey)  -> 0,1
+ *   level 3 (white)       -> 0,0
  *
- * O framebuffer do Inferno e' GREY8 400x240; cada pixel vira 2x2 no
- * painel e o nivel e' v>>6 (quantizacao uniforme).  O fundo do wm
- * (0x77) cai no nivel 1, o preto no 0 e o branco no 3.
+ * Inferno's framebuffer is GREY8 400x240; each pixel becomes 2x2 on the
+ * panel and the level is v>>6 (uniform quantisation).  The wm background
+ * (0x77) falls on level 1, black on 0 and white on 3.
  *
- * Fallback: se o probe nao reconhecer SSD1677 ou o BUSY estourar, o
- * painel fica intocado, `epdok=0` e o boot continua (shell/wm/PSRAM
- * como antes).
+ * Fallback: if the probe does not recognise an SSD1677 or BUSY times out,
+ * the panel is left untouched, `epdok=0` and the boot continues
+ * (shell/wm/PSRAM as before).
  */
 
 #include "u.h"

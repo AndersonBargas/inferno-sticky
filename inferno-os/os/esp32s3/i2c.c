@@ -1,77 +1,48 @@
 /*
- * I2C por bit-bang no ESP32-S3 (dreno aberto emulado), dois barramentos.
+ * Bit-banged I2C on the ESP32-S3 (emulated open drain), two buses.
  *
- * O kernel nao tem driver de I2C nem interrupcoes, e o padrão que ja'
- * funcionou no silicio e' o do touch (touch.c, §57.2): GPIO como saida
- * aberta emulada, clock por microdelay() e recuperacao de barramento.
- * Este arquivo e' aquele codigo generalizado, para que o touch e os
- * sensores usem o mesmo motor com um lock proprio por barramento.
+ * The kernel has neither an I2C driver nor interrupts, and the pattern
+ * that already worked on silicon is the touch one (touch.c, §57.2): GPIO
+ * as an emulated open drain, clock via microdelay() and bus recovery.
+ * This file is that code generalised, so touch and sensors share the same
+ * engine with a lock per bus.
  *
- * Barramentos do reTerminal Sticky (Seeed "Hardware Overview" e o
- * manifest do solar_os, boards/manifests/seeed_reterminal_sticky.toml):
+ * reTerminal Sticky buses (Seeed "Hardware Overview" and the solar_os
+ * manifest, boards/manifests/seeed_reterminal_sticky.toml):
  *
- *   bus 0 "sensores"  SCL=GPIO0  SDA=GPIO1
- *     0x44 SHT40          temperatura/umidade
+ *   bus 0 "sensors"  SCL=GPIO0  SDA=GPIO1
+ *     0x44 SHT40          temperature/humidity
  *     0x51 PCF8563        RTC
  *     0x55 BQ27220        fuel gauge (/dev/battery, bq27220.c)
- *     0x6A LSM6DS3TR-C    IMU 6 eixos (SA0=0; 0x6B se SA0=1)
+ *     0x6A LSM6DS3TR-C    6-axis IMU (SA0=0; 0x6B if SA0=1)
  *
  *   bus 1 "touch"     SCL=GPIO2  SDA=GPIO3
- *     0x5D GT911          painel capacitivo (0x14 no reset com INT alto)
+ *     0x5D GT911          capacitive panel (0x14 at reset with INT high)
  *
- * Sao dois barramentos fisicos distintos -- o GT911 tem pull-ups proprios
- * (R73/R74) e o trilho TP_3V3 chaveado pelo GPIO42; os sensores ficam no
- * I2C0 do modulo, com pull-ups da placa e sempre alimentados.  Ainda
- * assim pode haver duas tarefas falando ao mesmo tempo (o kproc do touch
- * e o shell lendo /dev/th), entao cada barramento tem o seu QLock: uma
- * transacao inteira e' atomica.
+ * They are two distinct physical buses -- the GT911 has its own pull-ups
+ * (R73/R74) and the TP_3V3 rail switched by GPIO42; the sensors are on the
+ * module's I2C0, with board pull-ups and always powered.  Even so, two
+ * tasks can talk at the same time (the touch kproc and the shell reading
+ * /dev/th), so each bus has its own QLock: a whole transaction is atomic.
  *
- * ## Blindagem (§65): nenhuma espera sem teto
+ * ## Hardening (§65): no wait without a cap
  *
- * O escalonador do Inferno e' **cooperativo**: um kproc que gira sem
- * chamar sched() congela o sistema inteiro (console, wm, touch).  O
- * bit-bang original tinha laco limitado por *iteracoes*, mas sem teto de
- * tempo, sem ceder a CPU e sem desistir do escravo -- um barramento preso
- * (clock stretching do GT911, SDA em 0 por ruido, pull-up fraco) podia
- * segurar a CPU por dezenas de ms por transacao, a cada 20 ms, para
- * sempre.  Agora:
+ * Inferno's scheduler is **cooperative**: a kproc that spins without
+ * calling sched() freezes the whole system (console, wm, touch).  The
+ * original bit-bang had loops bounded by *iterations*, but with no time
+ * cap, no yielding and no giving up on the slave -- a stuck bus (GT911
+ * clock stretching, SDA held at 0 by noise, weak pull-up) could hold the
+ * CPU for tens of ms per transaction, every 20 ms, forever.  Now:
  *
- *   1. **Orcamento por transacao**, em microssegundos nominais (cada
- *      microdelay(1) das esperas vale 1 us; cada flanco vale b->dly):
- *        TMOWAIT  = 4 ms de *espera* (SCL/SDA) por transacao;
- *        TMOTRANS = 60 ms de tempo total (clock incluso).
- *      Estourou: aborta no meio do bit, devolve I2CTMO (-2), reseta o
- *      barramento (9 pulsos + STOP) e conta para desativar o endereco.
- *   2. **sched() dentro da espera** (a cada YIELDUS de espera): um
- *      escravo segurando o SCL nao impede o resto do sistema de rodar.
- *   3. **Desativacao por endereco**: MAXTMO=3 timeouts seguidos e o
- *      endereco entra numa tabela de "nao falar" -- as chamadas
- *      seguintes devolvem na hora (I2CTMO) sem tocar no barramento, e a
- *      cada RETRYDEAD chamadas uma tentativa de verdade e' feita, para
- *      o chip voltar sozinho se o problema foi transitorio.  O driver do
- *      touch desiste de vez (`touchok=0`); os sensores so' passam a
- *      responder erro.  `echo rescan > /dev/i2cctl` rearma tudo.
- *   4. **Nada de print com o lock na mao**: a linha de timeout
- *      (`i2c: <bus>: timeout addr=0x51 fase=dados espera=4212us
- *      total=18450us`) sai depois do qunlock, e e' limitada (3 por
- *      endereco, depois 1 em 64), para o console nao virar metralhadora.
- *   5. **Sem dormir no caminho do I2C**: o QLock so' e' tomado por
- *      transacoes de duracao limitada, entao a espera por ele tambem e'
- *      limitada; nao ha sleep()/wakeup() no meio de um bit.
- *
- * `i2cstatstr()` devolve um resumo (transacoes, timeouts, desativados)
- * para o `/dev/i2cctl` e para uma linha do `beat:` -- se o travamento
- * for de I2C, os numeros aparecem na ultima batida antes do silencio.
- *
- * ## Fallback sem hardware
- *
- * Sem ACK (QEMU nao emula os chips, ou placa sem o sensor) a transacao
- * devolve I2CERR (-1) e cada driver trata como "ausente": `rtcok=0`,
- * `thok=0`, `imuok=0`, `touchok=0`.  Nenhum kproc a mais, nenhum laco,
- * o boot segue igual.  Com o SCL preso (QEMU, sem pull-up) a primeira
- * espera de cada bit estoura SCLWAIT e a transacao morre em I2CTMO; a
- * varredura e' cancelada para o boot nao gastar tempo em 112 enderecos
- * num barramento morto.
+ *   1. **Budget per transaction**, in nominal microseconds (each
+ *      microdelay(1) of the waits is worth 1 us; each edge is worth
+ *      b->dly):
+ *        TMOWAIT  = 4 ms of *wait* (SCL/SDA) per transaction;
+ *        TMOTRANS = 60 ms of total time (clock included).
+ *      On overflow: abort in the middle of the bit, return I2CTMO (-2),
+ *      reset the bus (9 pulses + STOP) and count towards disabling the
+ *      address.
+ *   2. **sched() inside the wait** (every YIELDUS of waiting): a
  */
 
 #include "u.h"

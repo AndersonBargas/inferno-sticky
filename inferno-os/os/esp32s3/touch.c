@@ -1,45 +1,45 @@
 /*
- * Touch capacitivo do Seeed reTerminal Sticky: GT911 no I2C dos GPIOs
- * 2 (SCL) e 3 (SDA), por bit-bang.  INT no GPIO21, RST no GPIO41 e EN no
- * GPIO42 (trilho do touch, ativo em nivel alto -- o board_init do
- * solar_os liga o 42 em 1, ver docs/port-plan.md §57).
+ * Seeed reTerminal Sticky capacitive touch: GT911 on the I2C of GPIOs 2
+ * (SCL) and 3 (SDA), bit-banged.  INT on GPIO21, RST on GPIO41 and EN on
+ * GPIO42 (touch rail, active high -- solar_os's board_init drives 42 high,
+ * see docs/port-plan.md §57).
  *
- * Por que bit-bang: o kernel nao tem driver de I2C nem interrupcoes, e o
- * GT911 aceita de 0 ate' 400 kHz.  Um flanco a cada microdelay(3) (~3 us
- * a 80 MHz) da' ~160 kHz, folgado e sem depender do periferico I2C0.
- * O dreno aberto e' emulado: para soltar a linha, a saida e' desligada
- * (GPIO_ENABLE=0) e o pull-up interno leva a 1; para puxar a 0, o latch
- * vai a 0 e a saida e' ligada.  Assim nao ha contencao quando o GT911
- * segura o SDA no ACK ou o SCL no clock stretching.
+ * Why bit-bang: the kernel has no I2C driver and no interrupts, and the
+ * GT911 accepts 0 to 400 kHz.  One edge every microdelay(3) (~3 us at
+ * 80 MHz) gives ~160 kHz, comfortable and independent of the I2C0
+ * peripheral.  Open drain is emulated: to release the line, the output is
+ * disabled (GPIO_ENABLE=0) and the internal pull-up pulls it to 1; to pull
+ * it to 0, the latch goes to 0 and the output is enabled.  Thus there is
+ * no contention when the GT911 holds SDA during ACK or SCL during clock
+ * stretching.
  *
- * O motor de bit-bang (pads, transacao, lock e recuperacao de barramento)
- * mora em i2c.c, que tambem atende o barramento dos sensores
- * (SCL=GPIO0/SDA=GPIO1).  Aqui ficam so' o probe/roteiro do GT911 e os
- * wrappers de registrador de 16 bits.
+ * The bit-bang engine (pads, transaction, lock and bus recovery) lives in
+ * i2c.c, which also serves the sensor bus (SCL=GPIO0/SDA=GPIO1).  Only the
+ * GT911 probe/script and the 16-bit register wrappers live here.
  *
- * O wm abre /dev/pointer no `startinput` do Wmlib e fica lendo; cada
- * mousetrack() daqui acorda essa leitura (os/port/devpointer.c).  O
- * evento sai no formato "m%11d %11d %11d %11lud " -- 49 bytes, 12 por
- * campo (11 digitos + separador), ver pointerread.  A posicao e' a da
- * tela do Inferno, 400x240.
+ * The wm opens /dev/pointer in Wmlib's `startinput` and stays reading; each
+ * mousetrack() here wakes that read (os/port/devpointer.c).  The event
+ * comes out in the format "m%11d %11d %11d %11lud " -- 49 bytes, 12 per
+ * field (11 digits + separator), see pointerread.  The position is in the
+ * Inferno screen space, 400x240.
  *
- * Endereco: o GT911 escolhe 0x5D ou 0x14 pelo nivel do INT no reset.
- * Tentamos 0x5D com INT baixo (o normal nesta placa) e, se o product ID
- * nao vier, 0x14 com INT alto.  O product ID fica em 0x8140 e deve ser
- * "911" (bytes 39 31 31 00).
+ * Address: the GT911 picks 0x5D or 0x14 from the INT level at reset.  We
+ * try 0x5D with INT low (the normal case on this board) and, if the
+ * product ID does not come back, 0x14 with INT high.  The product ID is at
+ * 0x8140 and must be "911" (bytes 39 31 31 00).
  *
- * Mapeamento: a Sticky monta o sensor "deitado" -- as coordenadas cruas
- * sao retrato (x 0..479, y 0..799) e o painel e' paisagem 800x480.  O
- * driver de referencia (solar_os, bindings rotation=2 e swap_xy=1) faz
+ * Mapping: the Sticky mounts the sensor "lying down" -- raw coordinates are
+ * portrait (x 0..479, y 0..799) and the panel is landscape 800x480.  The
+ * reference driver (solar_os, rotation=2 and swap_xy=1 bindings) does
  *     px = 799 - rawy,  py = 479 - rawx
- * e o framebuffer do Inferno e' 400x240: dividimos por 2, com clamp.
- * Se o 0x8048 disser outra coisa (por exemplo 800x480, sensor montado
- * em paisagem), usamos identidade e o log mostra as duas hipoteses.
+ * and Inferno's framebuffer is 400x240: we divide by 2, with clamping.  If
+ * 0x8048 says something else (for example 800x480, sensor mounted in
+ * landscape), we use identity and the log shows both hypotheses.
  *
- * Fallback: se o GT911 nao responder em nenhum dos dois enderecos,
- * `touchok=0`, nenhum kproc e' criado e shell/wm/e-ink/PSRAM seguem
- * como antes.  Em operacao, se o I2C falhar muitas vezes seguidas, o
- * kproc desiste e zera `touchok` em vez de inundar o console.
+ * Fallback: if the GT911 does not answer at either address, `touchok=0`,
+ * no kproc is created and shell/wm/e-ink/PSRAM continue as before.  In
+ * operation, if I2C fails many times in a row, the kproc gives up and
+ * clears `touchok` instead of flooding the console.
  */
 
 #include "u.h"
