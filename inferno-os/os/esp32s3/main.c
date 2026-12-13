@@ -1318,6 +1318,27 @@ lateinitkproc(void *arg)
 #endif	/* LATEINIT */
 
 /*
+ * kproctramp (l.s) calls this when a kproc function returns.  Before, that
+ * path was `j 1b': a silent full-CPU spin (interrupts enabled, no
+ * preemption) that kills the console and looks exactly like a kernel hang.
+ * A kproc must never return; if one does, park it (sleep) and name it --
+ * the system stays alive and the next log line says which function it was.
+ */
+void
+kprocreturn(void *fn)
+{
+	if(up == nil){
+		print("kproc: funcao %p retornou sem up; parado\n", fn);
+		for(;;)
+			delay(100);
+	}
+	print("kproc: %s retornou (fn=%p); parado (bug: kproc nao pode retornar)\n",
+		up->text, fn);
+	for(;;)
+		sleep(&up->sleep, return0, nil);
+}
+
+/*
  * Prepare the process stack for kproctramp (see l.s).
  */
 void

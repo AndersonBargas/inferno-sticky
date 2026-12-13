@@ -428,6 +428,17 @@ kproctramp:
 	 * rsil 0 zera s'o' o INTLEVEL, preservando WOE/UM/EXCM. */
 	rsil	a4, 0
 	callx0	a3
+	/*
+	 * A kproc function MUST NOT return.  The old `j 1b' here spun the
+	 * CPU forever with interrupts enabled but without preemption: the
+	 * console stopped, nothing else ran and the machine looked hung
+	 * (one of the faces of the "4 minutes" symptom).  Park it and say
+	 * who returned: a stuck kproc is a bug to fix, not a system hang.
+	 * a2 = func: the pointer is still in the 16-byte frame kproctramp
+	 * popped at entry, and a1 points just above it.
+	 */
+	l32i	a2, a1, -16
+	call0	kprocreturn
 1:	j	1b
 	.size	kproctramp, . - kproctramp
 
