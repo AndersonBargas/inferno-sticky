@@ -1,9 +1,9 @@
-# toolchain e SDKs (não versionar)
+# toolchains and SDKs (do not version)
 .espressif
 esp-idf
 .home
 
-# artefatos de build
+# build artifacts
 out/
 *.bin
 *.img
@@ -13,8 +13,10 @@ out/
 *.a
 *.d
 *.dis.tmp
+__pycache__/
+*.pyc
 
-# inferno-os: binários e artefatos gerados
+# inferno-os: binaries and generated artifacts
 inferno-os/os/*/kernel.bin
 inferno-os/os/*/rootfs.img
 inferno-os/os/*/*.o
@@ -30,16 +32,20 @@ inferno-os/Solaris/
 inferno-os/dis/
 inferno-os/*.tgz
 
-# hostbuild: binários compilados (o fonte fica)
+# hostbuild: compiled binaries (the sources are kept)
 hostbuild/limbo/limbo
 hostbuild/limbo/*.o
 hostbuild/mk/*.o
 hostbuild/*/builtin.c
 
-# backups e temporários
+# backups and temporary files
 .bak-*/
 *.bak
 *.orig
 *.rej
 .DS_Store
 *.swp
+
+# locally built QEMU (do not version)
+qemu/build/
+qemu/src/
