@@ -138,6 +138,46 @@ accountant(void)
 
 static int	gccounter;	/* passos da VM entre fatias de GC (ver vmachine) */
 
+/*
+ * G3 (docs/gc-options.md): the idle collector used to run up to three
+ * epochs every time the VM had nothing to run, even with an unchanged
+ * heap -- measured on Mesa at ~113 sweeps for 166k Dis instructions,
+ * almost all from here (PSRAM traffic and battery on silicon).
+ *
+ * The gate has two parts: the heap must have changed since the last idle
+ * round (pool nalloc+nfree) and at least Idlegcgap must have passed.  The
+ * gap is the InferNode rule; an idle device must not collect forever.
+ * Nothing changes for the CPU path (gccounter in vmachine) or for the
+ * explicit collector in devbench.  `IDLEGC=0' restores the old policy.
+ */
+#ifdef IDLEGC
+enum {
+	Idlegcgap	= 60000,	/* ms between two idle GC rounds */
+};
+static uvlong	idleseen;	/* heap activity at the last idle round */
+static ulong	idlegclast;	/* m->ticks of the last idle round */
+static int	idlegcdone;	/* 1 after the first idle round (boot) */
+
+static uvlong
+idleheap(void)
+{
+	return poolactivity(heapmem);
+}
+
+static int
+idlegcdue(void)
+{
+	if(!gcruns())
+		return 0;
+	if(idleheap() == idleseen)
+		return 0;
+	/* the first round after boot is not held back by the gap */
+	if(!idlegcdone)
+		return 1;
+	return (long)(MACHP(0)->ticks - idlegclast) >= MS2TK(Idlegcgap);
+}
+#endif
+
 static void
 execatidle(void)
 {
@@ -162,6 +202,12 @@ execatidle(void)
 		if(((ulong)gcidlepass&0xFF) == 0)
 			sched();
 	}
+#ifdef IDLEGC
+	idleseen = idleheap();
+	idlegclast = MACHP(0)->ticks;
+	idlegcdone = 1;
+#endif
+
 	up->type = Interp;
 	delrunq(up->prog);
 }
@@ -1080,7 +1126,12 @@ vmachine(void*)
 	cycles = 0;
 	for(;;) {
 		if(tready(nil) == 0) {
+#ifdef IDLEGC
+			if(idlegcdue())
+				execatidle();
+#else
 			execatidle();
+#endif
 			idlesleep();
 		}
 

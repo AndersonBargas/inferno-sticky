@@ -519,6 +519,20 @@ poolmax(Pool *p)
 	return size;
 }
 
+/*
+ * Heap activity counter for the idle GC gate (G3, docs/gc-options.md):
+ * every allocation and every free moves this number, so a collector run
+ * with no change in between is pure waste.  `Pool' is opaque outside this
+ * file, hence the accessor.
+ */
+uvlong
+poolactivity(Pool *p)
+{
+	if(p == nil)
+		return 0;
+	return (uvlong)p->nalloc + p->nfree;
+}
+
 int
 poolread(char *va, int count, ulong offset)
 {
