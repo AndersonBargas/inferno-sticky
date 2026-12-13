@@ -9,8 +9,8 @@ what the port is, how to build it and how to run it in QEMU.
 The long documents were written in Portuguese during development and are kept
 that way as a historical record. Each one starts with an **English summary**:
 that summary is the reference for the document's content and decisions, while
-the body preserves the round-by-round detail and measurements. Shorter notes are
-being translated; see the "Language" column below.
+the body preserves the round-by-round detail and measurements. The shorter notes
+are translated; see the "Language" column below.
 
 ## Index
 
@@ -21,8 +21,8 @@ being translated; see the "Language" column below.
 | [`design-language.md`](design-language.md) | Mesa's visual language: the card model, four tones and the pixel-level "paper rule", grid, typography, components, navigation, identity, and the firmware contract. Supersedes `ux-design.md` where they differ. | English summary; body pt-BR |
 | [`ux-design.md`](ux-design.md) | The interaction and UX specification: e-ink latency budget, state model, layout, touch targets, three physical buttons, `wm` chrome, toolbar and anchor applications. Historical — written before Mesa. | English summary; body pt-BR |
 | [`wifi-recon.md`](wifi-recon.md) | Feasibility study of running the Espressif WiFi/BLE blobs inside the kernel: inventories, the 120-slot OS vtable, memory and interrupt cost, alternatives, and the walking skeleton. | English summary; body pt-BR |
-| [`roadmap.md`](roadmap.md) | Phases from the first boot to networking, memory and display; open items and the project's working principles. | pt-BR (summary in `README.md`) |
-| [`limbo-host.md`](limbo-host.md) | Building the Limbo compiler on the host (macOS arm64), generating headers, and cross-compiling `libinterp` for the ESP32-S3. | pt-BR (short) |
+| [`roadmap.md`](roadmap.md) | Phases from the first boot to networking, memory and display; open items and the project's working principles. | English |
+| [`limbo-host.md`](limbo-host.md) | Building the Limbo compiler on the host (macOS arm64), generating headers, and cross-compiling `libinterp` for the ESP32-S3. | English |
 | [`UPSTREAM.md`](UPSTREAM.md) | The exact Inferno 4e base commit this tree is derived from. | n/a |
 | [`inferno-os-vs-upstream.patch`](inferno-os-vs-upstream.patch) | Complete diff of `inferno-os/` against the upstream base commit (large; useful for reviewing what the port changed). | n/a |
 | [`img/`](img/) | Screenshots of the emulated panel and of the touch flow. | n/a |

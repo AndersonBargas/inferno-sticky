@@ -1,141 +1,137 @@
-# Roadmap — Inferno no reTerminal Sticky (ESP32-S3)
+# Roadmap — Inferno on the reTerminal Sticky (ESP32-S3)
 
-## Fase 0 — Hardware e `wm`
+## Phase 0 — Hardware and `wm`
 
-- [x] **0.0 Boot no silicio**: layout canonico, entry na **IRAM**
-  (0x40378004) com init de cache da ROM (`callx8`), pool unico na janela D,
-  console no UART0 e no USB-Serial/JTAG, `ckimage.py` no build.  No Sticky:
-  `Inferno`, `164 KB livres`, `disinit` carrega o sh (§45–§48).
-  - Confirmado no silicio: `echo ok` e `echo segunda` (§49).
-- [x] **0.0b Root FS na DRAM**: FS de console (19,6 KB) em `.dramro`;
-  o IROM e a IRAM do S3 sao instruction-only (dado byte a byte da'
-  LoadStoreError).  FS completo (200 KB) fica para a PSRAM.
-- [x] **0.1a PSRAM no kernel** (rounds 53-54, §50-§51)
-  - Init octal no proprio kernel (`psram.c`), sem bootloader especial:
-    pinos/IO_MUX, CS1, registradores de modo via ROM (ABI windowed,
-    `callx8`), fases do cache e MMU.  8 MB mapeados em
-    0x3C800000-0x3D000000 (entradas 128-255).
-  - **Fase lenta (20 MHz) antes dos comandos de registrador** — e' o que
-    a IDF faz em `mspi_timing_enter_low_speed_early()`; o silicio falhava
-    a 80 MHz lendo os MRs (todos devolviam 0x2b).  §51.
-  - PSRAM a 40 MHz no cache (sem tuning, que a IDF so' exige acima de 40;
-    cai para o clock da sonda se o teste falhar); flash intocado (80 MHz).
-  - Pool: 268 KB DRAM + 8064 KB PSRAM (2083 paginas); framebuffer em
-    0x3C800000.  Fallback: sem PSRAM o kernel sobe com 164 KB.
-  - De quebra: a MMU do cache e' compartilhada entre I e D; o DROM saiu
-    de 0x3C010020 (entrada 1, colidia com a 2a pagina do IROM) para
-    0x3C400020 (entrada 64) e o app_desc passou a ser lido.
-  - Falta: confirmar no Sticky (`psram: ok`, "8332 KB livres", `[YI]`).
-    O init agora imprime o dump de registradores/efuse/IO_MUX antes de
-    cada etapa (§51.3) — o log do console decide o proximo passo.
-- [x] **0.1b root FS completo no DROM** (§52): `.dromro` + `mkroot.py`
-  parametrizado + escolha das tabelas em runtime (fallback para o FS de
-  console).  108 qids / 210.979 B, soma 0x17979579 (§58.6).
-- [x] **0.2 Corrigir o `spawn command` do wm** (§53.1): era o GC varrendo
-  o pool errado (`heapmem == mainmem`); com tres pools o filho do
-  `spawn` roda.
-- [x] **0.3 Print do "About Inferno"** (§55/§56): framebuffer -> PNG
-  (`out/fb-wm.png`), e a mesma imagem no painel e-ink.
-- [x] **0.4 Toolbar + shell window** (`wm/toolbar`, `/dis/sh.dis` completo).
-  (`out/fb-toolbar.png`, QEMU: barra de 32 px com o icone do start e o
-  botao "Log"; About do wm inteiro).  De quebra: `/dis/sh.dis` virou o
-  shell **completo** (41.262 B) -- o pequeno nao implementa a interface
-  `Sh` que a toolbar usa (`stringlist2list`, `Context.*`), e o loader
-  transformava o import faltante em frame nil (`mframe`), nao em erro de
-  link.  Entraram `/dis/lib/arg.dis` (recompilado: o do tree tem
-  assinaturas reais e o limbo do host usa 0), `/icons/tk/vitasmall.bit`
-  e `/fonts/misc/latin1.6x13[.font]`; o `wmstart` passou a lancar a
-  toolbar; o `layout()` da barra foi fixado em 32 px (o icone e' 32x32;
-  antes a barra tinha 18 px e cortava); o `delete` de camada agora
-  redesenha o About do root (`drawabout`) e o marcador 7x7 do touch
-  saiu.  Falta gravar/fotografar no Sticky e fazer o menu ter comandos
-  uteis (`/lib/wmsetup`, `wm/sh`): hoje ele tem so' 1 item ("shell") que
-  ainda nao roda.  §59.
-- [x] **0.5 Eventos de ponteiro / touch**: GT911 no I2C dos GPIO2/3 por
-  bit-bang (`os/esp32s3/touch.c`), probe com reset por INT (0x5D/0x14,
-  product ID "911"), polling de 20 ms e injecao por `mousetrack` no
-  `#m`; o `wm` loga down/up (o marcador 7x7 era instrumentacao e saiu
-  no §59).  Mapeamento
-  retrato -> paisagem -> tela 400x240 (`swap180`).  Validado no QEMU
-  (init falha limpo + `TOUCHTEST` prova o caminho ate' o refresh do
-  e-ink); **no silicio o probe passa** (`911` em 0x5D, config 480x800,
-  npts=5, canais 13 Tx/8 Rx, ganhos 1/2, checksum ok, chip acorda, clear
-  e wake ok) e **com dedo de verdade o touch FUNCIONA**: 9 toques com
-  coordenadas variaveis, `wm: touch down/up`, marcador 7x7 desenhado e
-  refresh do e-ink com hash diferente; os cantos confirmaram o mapa
-  swap180 (raw (431,767) -> tela (16,24) no canto sup. esquerdo; raw
-  (437,19) -> (390,21) no sup. direito).  O caminho
-  GT911 -> touch.c -> `mousetrack` -> `devpointer` -> `wm` -> marcador
-  -> refresh esta' provado ponta a ponta (§57.9.1).  De quebra:
-  `conf.nproc` 8 -> 16 com PSRAM (o touch estourava a tabela), a regra
-  de que kproc nunca pode `return`, a nota de que `delay(1)` e' ~3-10 ms
-  (nao 1 ms) neste port, e o `touch.o` dependendo do `.imgconf` no
-  Makefile (senao a imagem sai misturada entre builds com/sem
-  TOUCHDIAG).  O clique no X da titlebar fecha a janela do cliente Tk
-  (confirmado pelo usuario no silicio).
-- [x] **0.6 Clientes Tk no boot** (§58): o `wm/about` sobe como cliente,
-  o `wm` aceita o `!reshape` e mapeia, e os widgets aparecem no e-ink
-  (titlebar do `tkclient` + label).  A causa do `cachechars` era o
-  `L""` (wchar_t de 2 bytes neste alvo) lido como `Rune` de 4: o laco
-  passava do NUL e andava para fora da string.  De quebra: desenho de
-  janela de cliente (camada) agora marca o painel
-  (`devdraw.c:addflush` com `softscreen==0`), `/dis/wm/wmstart.dis`
-  sobe wm+about sem argv, e `pelm/fffd.9` fechou o ultimo
-  "getsubfont: can't open".  Validado no QEMU e **no silicio**
-  (`out/panel-tk.jpg`: janela About do wm + janela do cliente Tk com
-  titlebar e label no painel).  Falta so' recapturar o log (o dessa
-  rodada saiu corrompido).  Os 3 quadradinhos pretos que nao estao no
-  framebuffer sao ghosting dos marcadores da sessao anterior (as
-  coordenadas batem, §58.8.1); o marcador 7x7 saiu no §59 e o passe de
-  clear no primeiro refresh do boot continua pendente (opcional).
-- [x] **0.7 I2C e sensores** (§60): o motor de bit-bang do touch
-  (`touch.c`) virou `os/esp32s3/i2c.c` com dois barramentos e QLock por
-  barramento, e entraram os drivers dos sensores reais do Sticky --
-  RTC **PCF8563** (0x51, GPIO0/1), T/H **SHT40** (0x44), IMU
-  **LSM6DS3TR-C** (0x6a/0x6b) -- mais o buzzer passivo do GPIO48 e o
-  device `#S`, que expoe `/dev/{rtc,th,imu,buzzer,scan}` como texto.
-  Entrou `rootimg/dis/cat.dis` (749 B) porque o FS nao tinha nenhum
-  programa que lesse arquivo.  E' o merge, na arvore principal e sobre a
-  toolbar do §59, do patch de uma sessao paralela (copia isolada); o
-  patch aplicou limpo e nenhum arquivo da toolbar mudou.  FS completo
-  114 qids / 251.371 B no DROM (251.644 B de 262.144 B, ~10,3 KB
-  livres); app 696.608 B, entry 0x40378004, `ckimage.py` ok.  Validado
-  no QEMU nas duas imagens (shell: `cat /dev/scan`, `cat /dev/th`,
-  `echo 440 200 > /dev/buzzer`; wm+toolbar: 5 refreshes do e-ink, sem
-  excecao).  Falta o silicio (gravar e fotografar), o PDM, o gauge
-  BQ27220 e o LEDC.
+- [x] **0.0 Boot on silicon**: canonical layout, entry in **IRAM**
+  (0x40378004) with the ROM cache init (`callx8`), a single pool in the D window,
+  console on UART0 and USB-Serial/JTAG, `ckimage.py` in the build.  On the
+  Sticky: `Inferno`, `164 KB livres`, `disinit` loads the sh (§45–§48).
+  - Confirmed on silicon: `echo ok` and `echo segunda` (§49).
+- [x] **0.0b Root FS in DRAM**: console FS (19.6 KB) in `.dramro`; the S3's
+  IROM and IRAM are instruction-only (a byte-wise data read gives
+  LoadStoreError).  The full FS (200 KB) waits for PSRAM.
+- [x] **0.1a PSRAM in the kernel** (rounds 53-54, §50-§51)
+  - Octal init in the kernel itself (`psram.c`), no special bootloader:
+    pins/IO_MUX, CS1, mode registers via ROM (windowed ABI, `callx8`), cache
+    phases and MMU.  8 MB mapped at 0x3C800000-0x3D000000 (entries 128-255).
+  - **Slow phase (20 MHz) before the register commands** — it is what IDF
+    does in `mspi_timing_enter_low_speed_early()`; silicon failed at 80 MHz
+    reading the MRs (all returned 0x2b).  §51.
+  - PSRAM at 40 MHz in the cache (no tuning, which IDF only requires above
+    40; falls back to the probe clock if the test fails); flash untouched
+    (80 MHz).
+  - Pool: 268 KB DRAM + 8064 KB PSRAM (2083 pages); framebuffer at
+    0x3C800000.  Fallback: without PSRAM the kernel boots with 164 KB.
+  - Bonus: the cache MMU is shared between I and D; DROM moved from
+    0x3C010020 (entry 1, collided with the 2nd IROM page) to 0x3C400020
+    (entry 64) and the app_desc became readable.
+  - Missing: confirm on the Sticky (`psram: ok`, "8332 KB livres", `[YI]`).
+    The init now prints the register/efuse/IO_MUX dump before each step
+    (§51.3) — the console log decides the next step.
+- [x] **0.1b full root FS in DROM** (§52): `.dromro` + parameterised
+  `mkroot.py` + runtime table selection (fallback to the console FS).
+  108 qids / 210,979 B, sum 0x17979579 (§58.6).
+- [x] **0.2 Fix the wm's `spawn command`** (§53.1): the GC was scanning the
+  wrong pool (`heapmem == mainmem`); with three pools the `spawn` child runs.
+- [x] **0.3 "About Inferno" print** (§55/§56): framebuffer -> PNG
+  (`out/fb-wm.png`), and the same image on the e-ink panel.
+- [x] **0.4 Toolbar + shell window** (`wm/toolbar`, full `/dis/sh.dis`).
+  (`out/fb-toolbar.png`, QEMU: 32 px bar with the start icon and the "Log"
+  button; the whole wm About).  Bonus: `/dis/sh.dis` became the **full**
+  shell (41,262 B) -- the small one does not implement the `Sh` interface the
+  toolbar uses (`stringlist2list`, `Context.*`), and the loader turned the
+  missing import into a nil frame (`mframe`) instead of a link error.
+  Added `/dis/lib/arg.dis` (recompiled: the tree's copy has real signatures
+  and the host limbo uses 0), `/icons/tk/vitasmall.bit` and
+  `/fonts/misc/latin1.6x13[.font]`; `wmstart` now launches the toolbar; the
+  bar's `layout()` is fixed at 32 px (the icon is 32x32; before the bar was
+  18 px and clipped); layer `delete` now redraws the root About
+  (`drawabout`) and the 7x7 touch marker is gone.  Still missing:
+  flash/photograph on the Sticky and useful menu commands
+  (`/lib/wmsetup`, `wm/sh`): today it has only 1 item ("shell") which does
+  not run yet.  §59.
+- [x] **0.5 Pointer / touch events**: GT911 on the GPIO2/3 I2C by bit-bang
+  (`os/esp32s3/touch.c`), probe with INT reset (0x5D/0x14, product ID "911"),
+  20 ms polling and injection through `mousetrack` into `#m`; the wm logs
+  down/up (the 7x7 marker was instrumentation and left in §59).  Mapping
+  portrait -> landscape -> 400x240 screen (`swap180`).  Validated in QEMU
+  (init fails cleanly + `TOUCHTEST` proves the path up to the e-ink refresh);
+  **on silicon the probe passes** (`911` at 0x5D, 480x800 config, npts=5,
+  13 Tx/8 Rx channels, gains 1/2, checksum ok, chip wakes, clear and wake ok)
+  and **with a real finger touch WORKS**: 9 taps with varying coordinates,
+  `wm: touch down/up`, 7x7 marker drawn and e-ink refresh with a different
+  hash; the corners confirmed the swap180 map (raw (431,767) -> screen (16,24)
+  at the top left; raw (437,19) -> (390,21) at the top right).  The path
+  GT911 -> touch.c -> `mousetrack` -> `devpointer` -> `wm` -> marker ->
+  refresh is proven end to end (§57.9.1).  Bonus: `conf.nproc` 8 -> 16 with
+  PSRAM (touch overflowed the table), the rule that a kproc must never
+  `return`, the note that `delay(1)` is ~3-10 ms (not 1 ms) in this port,
+  and `touch.o` depending on `.imgconf` in the Makefile (otherwise the image
+  mixes builds with/without TOUCHDIAG).  Clicking the titlebar X closes the
+  Tk client window (confirmed by the user on silicon).
+- [x] **0.6 Tk clients at boot** (§58): `wm/about` starts as a client, the wm
+  accepts `!reshape` and maps it, and the widgets appear on e-ink (tkclient
+  titlebar + label).  The cause of `cachechars` was `L""` (2-byte wchar_t on
+  this target) read as a 4-byte `Rune`: the loop ran past the NUL and walked
+  out of the string.  Bonus: drawing a client window (layer) now marks the
+  panel (`devdraw.c:addflush` with `softscreen==0`), `/dis/wm/wmstart.dis`
+  starts wm+about without argv, and `pelm/fffd.9` closed the last
+  "getsubfont: can't open".  Validated in QEMU and **on silicon**
+  (`out/panel-tk.jpg`: wm About window + Tk client window with titlebar and
+  label on the panel).  Only the log recapture is missing (this round's log
+  came out corrupted).  The 3 little black squares that are not in the
+  framebuffer are ghosting from the previous session's markers (the
+  coordinates match, §58.8.1); the 7x7 marker left in §59 and the clear pass
+  on the first refresh of the boot is still pending (optional).
+- [x] **0.7 I2C and sensors** (§60): the touch bit-bang engine (`touch.c`)
+  became `os/esp32s3/i2c.c` with two buses and a QLock per bus, and the
+  drivers of the Sticky's real sensors came in -- RTC **PCF8563** (0x51,
+  GPIO0/1), T/H **SHT40** (0x44), IMU **LSM6DS3TR-C** (0x6a/0x6b) -- plus
+  the passive buzzer on GPIO48 and the `#S` device, which exposes
+  `/dev/{rtc,th,imu,buzzer,scan}` as text.  Added `rootimg/dis/cat.dis`
+  (749 B) because the FS had no program that read a file.  This is the merge,
+  into the main tree and on top of the §59 toolbar, of a patch from a
+  parallel session (isolated copy); the patch applied cleanly and no toolbar
+  file changed.  Full FS 114 qids / 251,371 B in DROM (251,644 B of
+  262,144 B, ~10.3 KB free); app 696,608 B, entry 0x40378004, `ckimage.py`
+  ok.  Validated in QEMU on both images (shell: `cat /dev/scan`, `cat
+  /dev/th`, `echo 440 200 > /dev/buzzer`; wm+toolbar: 5 e-ink refreshes,
+  no exception).  Missing: silicon (flash and photograph), PDM, the BQ27220
+  gauge and the LEDC.
 
-## Fase 1 — InferNode + awesome-inferno (pesquisa e importacao)
+## Phase 1 — InferNode + awesome-inferno (research and import)
 
-- [ ] 1.1 Ler o InferNode (estrutura de build, limbo moderno, 9P, drivers).
-- [ ] 1.2 Varrer o awesome-inferno (drivers, draw, rede, dispositivos).
-- [ ] 1.3 Importar o que for barato e util (build, limbo, correcoes de modulo).
+- [ ] 1.1 Read InferNode (build structure, modern Limbo, 9P, drivers).
+- [ ] 1.2 Scan awesome-inferno (drivers, draw, networking, devices).
+- [ ] 1.3 Import what is cheap and useful (build, limbo, module fixes).
 
-## Fase 2 — Memoria e tela reais
+## Phase 2 — Real memory and screen
 
-- [x] 2.1 PSRAM no kernel (ver 0.1): pool do Dis + framebuffer (§50/§51).
-- [x] 2.2 Framebuffer 800x480 2bpp + driver e-ink do Sticky (§56):
-      SSD1677, 4 tons, init + refresh grey no silicio; About Inferno no vidro.
-- [x] 2.3 Pool do Dis na PSRAM (wiring do `conf.base1`).
+- [x] 2.1 PSRAM in the kernel (see 0.1): Dis pool + framebuffer (§50/§51).
+- [x] 2.2 800x480 2bpp framebuffer + the Sticky e-ink driver (§56):
+      SSD1677, 4 tones, init + grey refresh on silicon; About Inferno on glass.
+- [x] 2.3 Dis pool in PSRAM (`conf.base1` wiring).
 
-## Fase 3 — Rede
+## Phase 3 — Networking
 
-- [ ] 3.1 9P sobre UART/USB-serial (rede "de verdade" mais barata).
-- [ ] 3.2 WiFi: avaliar (a) blob Espressif em imagem separada exposta por 9P,
-      (b) coprocessador ESP32 companion, (c) driver nativo (inviavel a curto prazo).
-- [ ] 3.3 Bluetooth: mesma decisao da 3.2.
+- [ ] 3.1 9P over UART/USB-serial (the cheapest "real" network).
+- [ ] 3.2 WiFi: evaluate (a) Espressif blob in a separate image exposed over
+      9P, (b) companion ESP32 coprocessor, (c) native driver (not viable in
+      the short term).
+- [ ] 3.3 Bluetooth: same decision as 3.2.
 
-## Fase 4 — Modernizacao (outros kernels)
+## Phase 4 — Modernisation (other kernels)
 
-- [ ] 4.1 Estudar o que vale do FreeBSD (VFS/namespace, drivers de rede, TCP/IP).
-- [ ] 4.2 Decidir o que portar: pilha TCP/IP isolada, drivers, ferramentas.
-- [ ] 4.3 Integrar sem quebrar o modelo de namespaces do Inferno.
+- [ ] 4.1 Study what is worth taking from FreeBSD (VFS/namespace, network
+      drivers, TCP/IP).
+- [ ] 4.2 Decide what to port: isolated TCP/IP stack, drivers, tools.
+- [ ] 4.3 Integrate without breaking Inferno's namespace model.
 
-## Principios
+## Principles
 
-1. Validar sempre no QEMU esp32s3 antes do hardware.
-2. Um bloqueio por vez; documentar em `docs/port-plan.md`.
-3. Preferir 9P/coprocessador a portar blobs fechados.
-4. **Nunca** confiar no QEMU para o mapa de memoria do S3: ele nao modela o
-   D/IRAM aliasado nem os caches (ver §45.2).  Conferir com `soc.h` e
+1. Always validate on the esp32s3 QEMU before hardware.
+2. One blocker at a time; document it in `docs/port-plan.md`.
+3. Prefer 9P/a coprocessor to porting closed blobs.
+4. **Never** trust QEMU for the S3 memory map: it models neither the aliased
+   D/IRAM nor the caches (see §45.2).  Check against `soc.h` and
    `esp_system/ld/esp32s3/memory.ld.in`.
