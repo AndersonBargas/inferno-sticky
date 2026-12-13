@@ -55,6 +55,26 @@ uvlong	gcpartial;
 int keepbroken = 1;
 static Prog*	proghash[64];
 
+/*
+ * Baseline instrumentation (beat.c): microseconds this kproc spent blocked
+ * in the idle sleep, i.e. with no runnable Dis prog.  The wall clock is the
+ * SoC SYSTIMER through perfnowus(); when it does not count the two reads
+ * return 0 and nothing is added, so the behaviour does not change.
+ */
+ulong	disidleus;
+
+static void
+idlesleep(void)
+{
+	ulong t0, t1;
+
+	t0 = perfnowus();
+	sleep(&isched.irend, tready, 0);
+	t1 = perfnowus();
+	if(t1 > t0)
+		disidleus += t1 - t0;
+}
+
 static Progs*	delgrp(Prog*);
 static void	addgrp(Prog*, Prog*);
 void	printgrp(Prog*, char*);
@@ -142,7 +162,6 @@ execatidle(void)
 		if(((ulong)gcidlepass&0xFF) == 0)
 			sched();
 	}
-
 	up->type = Interp;
 	delrunq(up->prog);
 }
@@ -1062,7 +1081,7 @@ vmachine(void*)
 	for(;;) {
 		if(tready(nil) == 0) {
 			execatidle();
-			sleep(&isched.irend, tready, 0);
+			idlesleep();
 		}
 
 		if(isched.vmq != nil && (isched.runhd == nil || ++cycles > 2)){

@@ -166,6 +166,12 @@ void	perfmark(char*);
 void	perfdump(void);
 void	perfdraw(int, ulong, ulong, long, int);
 
+/* xalloc.c: free bytes per memory bank (baseline metrics) */
+void	xbankfree(ulong*, ulong*);
+
+/* os/port/dis.c: time the Dis VM spent with no runnable prog (baseline) */
+extern ulong	disidleus;
+
 /* klog.c: kernel console ring (/dev/log, see devsensors.c) */
 void	klogputs(char*, int);
 long	klogread(Chan*, void*, long, vlong);
@@ -269,6 +275,7 @@ char*	bqchargestr(Bq27220*);
 char*	bq27220str(char*, int);
 char*	bq27220fullstr(char*, int);
 extern int	bqok;
+extern int	bqpct;		/* last state of charge (%, -1 = unknown) */
 
 /*
  * profile.c: energy profile (eco / equilibrado / desempenho) and the
@@ -293,6 +300,8 @@ extern int	powprofile;
 /* Mesa font packs (libdraw/fontpack.c; see docs/port-plan.md §78) */
 int	fontpackpreload(char*);
 uchar*	fontpackdata(char*, long*);
+
+void	kprocreturn(void*);	/* kproctramp: a kproc returned (bug; parks it) */
 
 #define	waserror()	(up->nerrlab++, setlabel(&up->errlab[up->nerrlab-1]))
 #define	idlehands()	/* nothing */

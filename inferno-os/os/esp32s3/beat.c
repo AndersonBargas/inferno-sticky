@@ -92,6 +92,12 @@ beatset(int ms)
 	beatperiodms = ms;
 }
 
+/* Dis GC counters, for the idle-GC gate A/B (docs/baseline.md):
+ * gcidle/gcidlepass live in os/port/dis.c (uvlong), the other two in gc.c */
+extern uvlong	gcidle;
+extern ulong	gcsweeps;
+extern ulong	gcepochs;
+
 /* contadores (incrementados nos caminhos quentes; ulong, sem lock) */
 ulong	beatevents;		/* eventos de touch injetados */
 ulong	beatreads;		/* leituras de /dev/pointer servidas */
@@ -245,22 +251,28 @@ beatpools(ulong *kb, ulong *live)
 static void
 beatprint(ulong now, int stallms)
 {
-	ulong mem, live;
+	ulong mem, live, dramfree, psramfree;
+	int vmidle;
 
 	mem = 0;
 	live = 0;
 	beatpools(&mem, &live);
+	xbankfree(&dramfree, &psramfree);
+	vmidle = now ? (int)(disidleus*100/now) : 0;
 	if(stallms > 0)
 		print("beat: ALERTA o laco do console ficou %ds sem rodar (era %ds) "
 			"ev=%lud rd=%lud poll=%lud ref=%lud draw=%lud\n",
 			stallms/1000, beatperiodms/1000,
 			beatevents, beatreads, beatpolls, beatrefs, beatdraws);
 	print("beat: %d ev=%lud rd=%lud poll=%lud ref=%lud(+%lud) draw=%lud "
-		"flush=%lud skip=%lud/%lud/%lud mem=%ludKB/%lud procs=%d/%d idle=%ds\n",
+		"flush=%lud skip=%lud/%lud/%lud mem=%ludKB/%lud free=%lud/%ludKB "
+		"procs=%d/%d vm=%d%% gc=%lud/%lud/%lud idle=%ds\n",
 		beatseq, beatevents, beatreads, beatpolls, beatrefs,
 		beatrefs - beatrefline, beatdraws,
 		epdflushcalls, epdskiphash, epdskipaa, epdskipnofb,
-		mem, live, nprocs(), conf.nproc, beatidlems(now)/1000);
+		mem, live, dramfree/1024, psramfree/1024,
+		nprocs(), conf.nproc, vmidle,
+		(ulong)gcidle, gcsweeps, gcepochs, beatidlems(now)/1000);
 	beatrefline = beatrefs;
 }
 

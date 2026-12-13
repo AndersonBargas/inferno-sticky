@@ -249,3 +249,41 @@ xsummary(void)
 	}
 	print("%d bytes free\n", i);
 }
+
+/*
+ * Free bytes per memory bank (baseline instrumentation).
+ *
+ * xinit() adds one xhole per bank and leaves conf.base0/npage0 and
+ * conf.base1/npage1 as the mapped [base, top) bounds; the hole list is
+ * sorted by address, so a hole belongs to bank 1 exactly when it is inside
+ * that range.  With PSRAM, bank 0 is the DRAM window and bank 1 is PSRAM;
+ * without it the single bank is reported as `dram' (the caller prints 0 for
+ * PSRAM).
+ */
+void
+xbankfree(ulong *dram, ulong *psram)
+{
+	Hole *h;
+	ulong b0, t0, b1, t1;
+
+	*dram = *psram = 0;
+	if(!psramok){
+		b0 = conf.base1;
+		t0 = conf.npage1;
+		b1 = t1 = 0;
+	}else{
+		b0 = conf.base0;
+		t0 = conf.npage0;
+		b1 = conf.base1;
+		t1 = conf.npage1;
+	}
+	ilock(&xlists);
+	for(h = xlists.table; h; h = h->link){
+		if(b0 != 0 && h->addr >= b0 && h->top <= t0)
+			*dram += h->size;
+		else if(b1 != 0 && h->addr >= b1 && h->top <= t1)
+			*psram += h->size;
+	}
+	iunlock(&xlists);
+}
+
