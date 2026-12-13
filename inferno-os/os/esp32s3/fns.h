@@ -19,10 +19,10 @@ void	dumpproc(Proc*);
 void	excp(Ureg*);
 void	intr(Ureg*, void*);
 
-/* intr.c: matriz de interrupcoes, handlers de nivel 1 e dispatcher */
+/* intr.c: interrupt matrix, level-1 handlers and dispatcher */
 void	intrinit(void);
 void	intrdispatch(Ureg*);
-int	intrroute(int, int);		/* fonte do periferico -> linha de CPU */
+int	intrroute(int, int);		/* peripheral source -> CPU line */
 int	intrgetroute(int);
 int	intrlevel(int);
 void	intrsetenable(ulong);
@@ -30,7 +30,7 @@ ulong	intrgetenable(void);
 ulong	intrgetpending(void);
 ulong	intrgetps(void);
 ulong	intrswtest(int);
-ulong	ints_on(ulong);			/* mascara de linhas (estilo IDF) */
+ulong	ints_on(ulong);			/* line mask (IDF style) */
 ulong	ints_off(ulong);
 ulong	intrcount(int);
 extern	ulong	intrspurious, intrstuck;
@@ -55,13 +55,13 @@ void	delay(int);
 void	cpuset(int);
 void	clockdump(void);
 extern int clockmhz;
-ulong	clockuptimems(void);		/* ms desde o clockinit (uptime do /dev/power) */
+ulong	clockuptimems(void);		/* ms since clockinit (uptime of /dev/power) */
 ulong	screenmemsize(void);
 uchar*	screenfb(int*, int*);
 int	epdinit(void);
 void	epdkproc(void*);
-int	epdbusy(void);		/* dirty/refresh em curso (roteiro MESATEST) */
-void	epdsetquiet(int);	/* janela de silencio base (perfil de energia) */
+int	epdbusy(void);		/* dirty/refresh in progress (MESATEST script) */
+void	epdsetquiet(int);	/* base silence window (energy profile) */
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);
 extern	volatile int epdphase, epdabort;
@@ -78,32 +78,32 @@ void	touchstats(void);
 int	touchlowpwr(int);
 extern	int	touchok;
 extern	int	touchwakeon;
-void	touchwakeset(int);	/* intervalo do wake de ocioso (perfil) */
+void	touchwakeset(int);	/* idle wake interval (profile) */
 
 /*
- * power.c: latch de energia (U3 74AHC1G79) e botao Power do Sticky.
- * PWR_HOLD = GPIO45 (D) e PWR_LOCK = GPIO46 (CP); powerhold() roda no
- * comeco do main(), antes de tudo que demora.
+ * power.c: power latch (U3 74AHC1G79) and the Sticky's Power button.
+ * PWR_HOLD = GPIO45 (D) and PWR_LOCK = GPIO46 (CP); powerhold() runs at
+ * the start of main(), before anything slow.
  */
 void	powerhold(void);
 int	powerheld(void);
 int	powerdown(void);
 void	powerkproc(void*);
 /*
- * buttons.c: os 3 botoes fisicos (GPIO4 Power, GPIO5 Up, GPIO6 Down) e o
- * device #B (/dev/buttons, /dev/buttonsctl, /dev/buttonsinfo).
+ * buttons.c: the 3 physical buttons (GPIO4 Power, GPIO5 Up, GPIO6 Down)
+ * and the #B device (/dev/buttons, /dev/buttonsctl, /dev/buttonsinfo).
  */
 int	buttonsinit(void);
 void	buttonskproc(void*);
 extern	int	buttonsok;
-extern	int	buttonstest;		/* BUTTONSTEST=4: injecao sem kproc */
-void	btninject(int, int);		/* SO' teste (BUTTONSTEST=4) */
+extern	int	buttonstest;		/* BUTTONSTEST=4: injection without a kproc */
+void	btninject(int, int);		/* TEST only (BUTTONSTEST=4) */
 void	powerstatus(void);
-int	powerarm(int);			/* estrategia de arme (0..4, ver power.c) */
-void	powerdump(void);		/* registradores crus dos pads 45/46 */
-void	padtest(void);			/* prova que os pads dirigem */
-int	holdtest(void);			/* solta os pads: so' o U3 segura */
-void	powerbeep(int);			/* tique de 2 s no buzzer (teste sem UART) */
+int	powerarm(int);			/* arming strategy (0..4, see power.c) */
+void	powerdump(void);		/* raw registers of pads 45/46 */
+void	padtest(void);			/* proves the pads drive */
+int	holdtest(void);			/* release the pads: only U3 holds */
+void	powerbeep(int);			/* 2 s beep on the buzzer (test without UART) */
 void	screeninit(void);
 int	psraminit(void);
 extern int	psramok;
@@ -117,8 +117,8 @@ extern ulong	psrambadaddr, psrambadexp, psrambadgot;
 void	cacheinvalidate(ulong, ulong);
 
 /*
- * flash.c: janela do root FS na particao `rootfs' (MMU do cache).
- * flashread()/flashat() trabalham com offsets DENTRO da particao.
+ * flash.c: root FS window on the `rootfs' partition (cache MMU).
+ * flashread()/flashat() work with offsets INSIDE the partition.
  */
 int	flashinit(void);
 int	flashread(ulong, void*, ulong);
@@ -128,8 +128,8 @@ extern int	flashok;
 extern ulong	flashrootoff, flashrootlen;
 
 /*
- * flashwr.c: escrita na particao `data' (SPI1).  Offsets DENTRO da
- * particao; toda operacao e' conferida contra flashwrlen.
+ * flashwr.c: writes to the `data' partition (SPI1).  Offsets INSIDE the
+ * partition; every operation is checked against flashwrlen.
  */
 int	flashwrinit(void);
 int	flashwrread(ulong, void*, ulong);
@@ -142,31 +142,31 @@ void	uartputs(char*, int);
 void	uartputsecho(char*, int);
 void	uartputc(int);
 int	uartgetc(void);
-/* ramfs.c: FS gravavel (#R na RAM, #P no log da particao `data') */
+/* ramfs.c: writable FS (#R in RAM, #P in the log of the `data' partition) */
 void	ramfsinit(void);
 void	datafsinit(void);
 
-/* beat.c: instrumentacao "o kernel esta' vivo?" (linha beat: no console) */
+/* beat.c: "is the kernel alive?" instrumentation (`beat:' line on the console) */
 void	beatstart(void);
 extern int	beatquiet;
 void	beatcheck(void);
 void	beattouch(int);
-void	beatset(int);		/* periodo da linha beat (perfil de energia) */
+void	beatset(int);		/* period of the beat line (energy profile) */
 void	beatrefresh(void);
 void	beatdraw(void);
 ulong	beatnowus(void);
 
 /*
- * perf.c (sessao de performance): marcas de tempo desde o RST e perfil do
- * caminho de desenho.  perfnowus() devolve 0 se o SYSTIMER nao contar
- * (QEMU), e nada mais muda no comportamento.
+ * perf.c (performance session): timestamps since RST and drawing-path
+ * profile.  perfnowus() returns 0 if the SYSTIMER does not count (QEMU),
+ * and nothing else changes behaviour.
  */
 ulong	perfnowus(void);
 void	perfmark(char*);
 void	perfdump(void);
 void	perfdraw(int, ulong, ulong, long, int);
 
-/* klog.c: anel do console do kernel (/dev/log, ver devsensors.c) */
+/* klog.c: kernel console ring (/dev/log, see devsensors.c) */
 void	klogputs(char*, int);
 long	klogread(Chan*, void*, long, vlong);
 long	klogwrite(void*, long);
@@ -175,12 +175,12 @@ ulong	klogstart(void);
 void	klogconsole(int);
 int	klogstat(char*, int);
 
-/* wifi/: shim do WiFi (round 71) -- vtable, simbolos e teste de boot */
+/* wifi/: WiFi shim (round 71) -- vtable, symbols and boot test */
 void	wifishiminit(void);
 void	wifi_osi_log(char*, ...);
 extern	int	wifi_osi_lastslot;
 
-/* wintest.c: teste sintetico de window overflow/underflow (WINTEST=1) */
+/* wintest.c: synthetic window overflow/underflow test (WINTEST=1) */
 int	wintestrun(void);
 void	wintestkproc(void*);
 extern	int	wintestfail;
@@ -190,22 +190,21 @@ void	kproctramp(void);
 extern void (*screenputs)(char*, int);
 
 /*
- * i2c.c: bit-bang nos dois barramentos do Sticky.  O lock e' por
- * barramento, dentro do driver; os drivers de sensor so' escolhem o
- * indice (I2CSENS) e o tamanho do registrador (1 byte na maioria, 2 no
- * GT911).
+ * i2c.c: bit-bang on the Sticky's two buses.  The lock is per bus, inside
+ * the driver; the sensor drivers only pick the index (I2CSENS) and the
+ * register size (1 byte for most, 2 for the GT911).
  */
 enum {
 	I2CSENS,	/* SCL=GPIO0 SDA=GPIO1: SHT40/PCF8563/LSM6DS3TR-C */
 	I2CTOUCH,	/* SCL=GPIO2 SDA=GPIO3: GT911 */
 	Ni2cbus,
 };
-/* codigos de retorno do i2c (0 = ok; ver a blindagem do §65 no i2c.c) */
+/* i2c return codes (0 = ok; see the §65 hardening in i2c.c) */
 enum {
 	I2COK		= 0,
-	I2CERR		= -1,	/* NACK / erro de protocolo (chip ausente) */
-	I2CTMO		= -2,	/* estourou o teto de tempo (barramento travado) */
-	I2CDATA		= -3,	/* o chip respondeu mas o conteudo nao faz sentido */
+	I2CERR		= -1,	/* NACK / protocol error (chip absent) */
+	I2CTMO		= -2,	/* time cap exceeded (bus stuck) */
+	I2CDATA		= -3,	/* the chip answered but the content makes no sense */
 };
 int	i2cinit(void);
 int	i2cprobe(int, int);
@@ -220,8 +219,8 @@ void	i2cpinset(int, int);
 int	i2cpinread(int);
 ulong	i2ctmo(int);			/* timeouts acumulados por barramento */
 int	i2cdead(int, int);		/* 1 = endereco desativado */
-void	i2crevive(int);			/* rearma a tabela de desativados */
-char*	i2cstatstr(char*, int);		/* resumo para /dev/i2cctl e o beat */
+void	i2crevive(int);			/* re-arms the disabled table */
+char*	i2cstatstr(char*, int);		/* summary for /dev/i2cctl and the beat */
 
 /* rtc.c (PCF8563, 0x51), th.c (SHT40, 0x44), imu.c (LSM6DS3TR-C, 0x6a) */
 int	rtcinit(void);
@@ -242,10 +241,10 @@ int	sensorsinit(void);
 extern int	rtcok, thok, imuok;
 
 /*
- * bq27220.c: fuel gauge BQ27220 em 0x55 (I2C0, GPIO0/1).  Uma leitura
- * preenche Bq27220; `charge` aponta para uma string literal (charging,
- * discharging, full, idle) e nao deve ser liberada.  O /dev/battery
- * (devsensors.c) usa bq27220fullstr(); a Mesa le esse arquivo.
+ * bq27220.c: BQ27220 fuel gauge at 0x55 (I2C0, GPIO0/1).  One read fills
+ * Bq27220; `charge` points to a string literal (charging, discharging,
+ * full, idle) and must not be freed.  /dev/battery (devsensors.c) uses
+ * bq27220fullstr(); Mesa reads that file.
  */
 typedef struct Bq27220 Bq27220;
 struct Bq27220 {
@@ -254,7 +253,7 @@ struct Bq27220 {
 	int	pct;		/* state of charge, % */
 	int	remmah;		/* capacidade restante, mAh */
 	int	fullmah;	/* capacidade cheia, mAh */
-	int	designmah;	/* capacidade de projeto, mAh */
+	int	designmah;	/* design capacity, mAh */
 	int	tempc10;	/* temperatura, 0,1 C */
 	uint	flags;		/* BATTERY_STATUS cru */
 	char	*charge;	/* charging | discharging | full | idle */
@@ -267,11 +266,11 @@ char*	bq27220fullstr(char*, int);
 extern int	bqok;
 
 /*
- * profile.c: perfil de energia (eco / equilibrado / desempenho) e os
- * knobs que ele muda de verdade -- CPU (80/160 MHz), periodo do beat,
- * intervalo do wake do touch e janela de silencio do epd.  O /dev/power
- * (devsensors.c) deixa a ficha 09 da Mesa ler o perfil e o uptime e
- * escrever um perfil novo.  Ver docs/port-plan.md §83.
+ * profile.c: energy profile (eco / equilibrado / desempenho) and the
+ * knobs it really changes -- CPU (80/160 MHz), beat period, touch wake
+ * interval and epd silence window.  /dev/power (devsensors.c) lets Mesa's
+ * card 09 read the profile and uptime and write a new profile.  See
+ * docs/port-plan.md §83.
  */
 enum {
 	ProfEco,
@@ -279,14 +278,14 @@ enum {
 	ProfPerf,
 	Nprof,
 };
-int	profinit(void);			/* aplica o perfil default (ProfBal) */
+int	profinit(void);			/* apply the default profile (ProfBal) */
 int	profset(char*);			/* "eco" | "equilibrado" | "desempenho" */
-char*	profnth(int);			/* nome do perfil n */
-int	profidx(char*);			/* indice do nome, -1 se nao existe */
+char*	profnth(int);			/* name of profile n */
+int	profidx(char*);			/* index of the name, -1 if it does not exist */
 char*	profstr(char*, int);		/* profile=... cpu=... beat=... ... */
 extern int	powprofile;
 
-/* fontpacks da Mesa (libdraw/fontpack.c; ver docs/port-plan.md §78) */
+/* Mesa font packs (libdraw/fontpack.c; see docs/port-plan.md §78) */
 int	fontpackpreload(char*);
 uchar*	fontpackdata(char*, long*);
 

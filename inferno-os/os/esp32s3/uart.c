@@ -9,7 +9,7 @@
 #include "dat.h"
 #include "fns.h"
 
-extern void	fbdump(void);	/* screen.c: dump RLE do framebuffer */
+extern void	fbdump(void);	/* screen.c: RLE dump of the framebuffer */
 
 void	(*screenputs)(char*, int);
 
@@ -17,13 +17,13 @@ void	(*screenputs)(char*, int);
 #define	FIFO	(*(volatile ulong*)UART_FIFO)
 
 /*
- * USB-Serial/JTAG (0x60038000).  O bootloader da IDF nesta placa foi
- * configurado com CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y, entao
- * o ROM/bootloader aparecem no USB nativo, mas o nosso kernel so'
- * escrevia no UART0 (GPIO43/44) -- invisivel se a unica porta ligada for
- * o USB.  Espelhamos cada byte aqui.  Se o host nao estiver lendo, o FIFO
- * de 64 bytes enche; a espera e' limitada e o byte e' descartado (o
- * console nunca pode parar o kernel por causa do USB).
+ * USB-Serial/JTAG (0x60038000).  The IDF bootloader on this board was
+ * configured with CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y, so the
+ * ROM/bootloader appear on the native USB, but our kernel only wrote to
+ * UART0 (GPIO43/44) -- invisible if the only connected port is USB.  We
+ * mirror every byte here.  If the host is not reading, the 64-byte FIFO
+ * fills; the wait is bounded and the byte is dropped (the console must
+ * never stall the kernel because of USB).
  */
 #define	USBJ_EP1	(*(volatile ulong*)0x60038000)
 #define	USBJ_CONF	(*(volatile ulong*)0x60038004)
@@ -45,21 +45,21 @@ usbputc(int c)
 }
 
 /*
- * O console NUNCA pode travar o kernel.  Antes este laco era
- * `while(fifo cheio);` -- se o TX do UART parasse de drenar (CTS, FIFO
- * travada ou leitura de STATUS ruim) qualquer print congelava o sistema
- * com a linha pela metade; foi o que aconteceu no travamento de 63.4.
- * Agora: escreve no USB primeiro (o USB tem espera propria e limitada) e
- * depois tenta o UART com teto; se o UART nao drenar, o byte e' perdido em
- * vez de travar tudo.
+ * The console must NEVER stall the kernel.  This loop used to be
+ * `while(fifo full);` -- if the UART TX stopped draining (CTS, a stuck
+ * FIFO or a bad STATUS read) any print froze the system with the line
+ * half-written; that is what happened in the 63.4 hang.  Now: write to
+ * USB first (USB has its own bounded wait) and then try the UART with a
+ * cap; if the UART does not drain, the byte is lost instead of stalling
+ * everything.
  *
- * O teto do UART e' curto de proposito: ~2000 voltas do laco (dezenas de
- * us a 240 MHz) cobrem a espera normal de um byte no FIFO e, se o TX
- * parar de drenar, custam ~0,1 ms -- nao os ~25 ms por byte do teto
- * antigo de 2.000.000, que transformavam uma linha `epd` de ~200 chars em
- * ~5 s com o uartkproc preso dentro do print (console mudo e `beat`
- * parado).  Perder um byte e' melhor que perder o console; o USB, escrito
- * antes, ja' tem a linha.
+ * The UART cap is short on purpose: ~2000 loop iterations (tens of us at
+ * 240 MHz) cover the normal wait for one byte in the FIFO and, if TX
+ * stops draining, cost ~0.1 ms -- not the ~25 ms per byte of the old
+ * 2,000,000 cap, which turned a ~200-char `epd` line into ~5 s with the
+ * uartkproc stuck inside print (mute console and `beat` stopped).  Losing
+ * a byte is better than losing the console; USB, written first, already
+ * has the line.
  */
 void
 uartputc(int c)
@@ -68,28 +68,28 @@ uartputc(int c)
 
 	usbputc(c);
 	/*
-	 * Espera a FIFO de TX ter espaco.  O laco era 2000 voltas: com o
-	 * console carregado (um fbdump de 30 KB, o epd imprimindo no meio)
-	 * a FIFO enche e o byte era DESCARTADO -- o RLE chegava com
-	 * buracos e o dump nao fechava os 96000 px.  1000000 de voltas
-	 * (~10-50 ms) e' curto para um console travado e suficiente para a
-	 * FIFO drenar alguns bytes a 115200 (87 us cada).  Ver §77.7.
+	 * Wait for the TX FIFO to have space.  The loop used to be 2000
+	 * iterations: with a loaded console (a 30 KB fbdump, the epd printing in
+	 * the middle) the FIFO filled and the byte was DROPPED -- the RLE arrived
+	 * with holes and the dump did not close the 96000 px.  1000000
+	 * iterations (~10-50 ms) is short for a stuck console and enough for the
+	 * FIFO to drain a few bytes at 115200 (87 us each).  See §77.7.
 	 */
 	for(i = 0; i < 1000000; i++)
 		if(((STATUS>>16) & 0x3ff) < 0x7e)
 			break;
 	if(i == 1000000)
-		return;			/* UART travado: perde o byte, nao trava */
+		return;			/* UART stuck: drop the byte, do not hang */
 	FIFO = c & 0xff;
 }
 
 /*
- * Lock do console: o despejo do log adiado (klog.c/klogconsole) e o print
- * do kernel podem sair de kprocs diferentes; sem o lock as linhas se
- * misturavam caractere a caractere.  `canlock' em vez de `lock': o print
- * tambem roda em contexto de trap (splhi) e nao pode bloquear ali -- se o
- * lock estiver preso, escreve assim mesmo (o caso e' raro e um byte
- * trocado e' melhor que um deadlock).
+ * Console lock: the deferred log flush (klog.c/klogconsole) and the
+ * kernel print can come from different kprocs; without the lock the lines
+ * mixed character by character.  `canlock' instead of `lock': print also
+ * runs in trap context (splhi) and cannot block there -- if the lock is
+ * held, write anyway (the case is rare and a swapped byte is better than
+ * a deadlock).
  */
 static Lock	uartoutlock;
 
@@ -114,19 +114,20 @@ uartgetc(void)
 	/* RX FIFO count is bits 0..7 of UART_STATUS */
 	if((STATUS & 0xff) != 0)
 		return FIFO & 0xff;
-	/* USB-Serial/JTAG: bit2 = SERIAL_OUT_EP_DATA_AVAIL; ler EP1 tira
-	 * o byte do FIFO de RX.  Assim o console tambem e' interativo
-	 * quando a unica porta ligada e' o USB nativo. */
+	/* USB-Serial/JTAG: bit2 = SERIAL_OUT_EP_DATA_AVAIL; reading EP1 takes
+	 * the byte out of the RX FIFO.  That makes the console interactive
+	 * even when the only connected port is the native USB. */
 	if(USBJ_CONF & (1<<2))
 		return USBJ_EP1 & 0xff;
 	return -1;
 }
 
 /*
- * Eco local do caractere digitado (devcons.c: consoleecho -> echo).  Vai
- * SO' para o UART: o anel do /dev/log nao ve' o que o usuario digita, so'
- * o que o sistema imprime.  Sem isto o console fica "cego" (o uartpoll
- * enche a fila de teclado direto, sem passar pelo kbdputc do devcons).
+ * Local echo of the typed character (devcons.c: consoleecho -> echo).  It
+ * goes ONLY to the UART: the /dev/log ring does not see what the user
+ * types, only what the system prints.  Without it the console is "blind"
+ * (uartpoll fills the keyboard queue directly, without going through
+ * devcons's kbdputc).
  */
 void
 uartputsecho(char *s, int n)
@@ -148,20 +149,20 @@ uartinstall(void)
 {
 	screenputs = uartputs;
 	consoleechoputs = uartputsecho;
-	/* o anel do /dev/log e' alimentado pelo putstrn0 (so' print do
-	 * kernel, nao a escrita dos programas no /dev/cons) */
+	/* the /dev/log ring is fed by putstrn0 (only the kernel print, not
+	 * programs writing to /dev/cons) */
 	consolelogputs = klogputs;
 	if(kbdq == nil)
 		kbdq = qopen(2*1024, 0, nil, nil);
 }
 
 /*
- * Processo de kernel que drena o UART0 para a fila de teclado.  Sem
- * interrupcao de UART, ele roda cooperativamente: poll, delay curto e
- * sched() para ceder a CPU ao shell.
+ * Kernel process that drains UART0 into the keyboard queue.  With no UART
+ * interrupt it runs cooperatively: poll, short delay and sched() to yield
+ * the CPU to the shell.
  *
- * Tecle Ctrl-P para despejar o framebuffer (RLE) a qualquer momento; ha
- * tambem um dump automatico FBDUMPMS apos o boot, em main.c.
+ * Press Ctrl-P to dump the framebuffer (RLE) at any time; there is also an
+ * automatic FBDUMPMS dump after boot, in main.c.
  */
 void
 uartkproc(void *arg)
@@ -171,19 +172,18 @@ uartkproc(void *arg)
 		uartpoll();
 		delay(2);
 		sched();
-		beatcheck();	/* beat.c: a batida pega carona neste laco */
+		beatcheck();	/* beat.c: the heartbeat rides on this loop */
 		/*
-		 * Watchdog do refresh do epd: se o kproc do painel ficou
-		 * parado numa fase (BUSY que nao desce, SPI2 travado), aborta.
-		 * Roda aqui porque este kproc acorda a cada ~2 ms e nao
-		 * depende do proprio epd.
+		 * Watchdog of the epd refresh: if the panel kproc got stuck in a phase
+		 * (BUSY that never falls, SPI2 stuck), abort.  It runs here because this
+		 * kproc wakes every ~2 ms and does not depend on the epd itself.
 		 */
 		epdwatch();
 	}
 }
 
 /*
- * Drena o RX do UART0 para a fila de teclado do devcons.
+ * Drain UART0 RX into the devcons keyboard queue.
  */
 void
 uartpoll(void)
@@ -195,12 +195,12 @@ uartpoll(void)
 	while((c = uartgetc()) >= 0){
 		char ch = c;
 
-		/* Ctrl-P: despeja o framebuffer em RLE (nao chega ao shell/wm) */
+		/* Ctrl-P: dump the framebuffer as RLE (does not reach the shell/wm) */
 		if(c == 0x10){
 			fbdump();
 			continue;
 		}
 		qwrite(kbdq, &ch, 1);
-		consoleecho(c);		/* eco local (respeita o modo raw) */
+		consoleecho(c);		/* local echo (respects raw mode) */
 	}
 }

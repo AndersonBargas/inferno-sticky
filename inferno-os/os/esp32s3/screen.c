@@ -1,13 +1,12 @@
 /*
- * Tela do ESP32-S3: framebuffer em RAM, 8 bpp GREY8 400x240 no QEMU.
- * No hardware sera' o painel e-ink 800x480 2bpp; o flushmemscreen copia
- * para o painel (aqui e' no-op).
+ * ESP32-S3 screen: framebuffer in RAM, 8 bpp GREY8 400x240 in QEMU.
+ * On hardware it will be the 800x480 2bpp e-ink panel; flushmemscreen
+ * copies to the panel (here it is a no-op).
  *
- * O framebuffer e' ALOCADO na hora em que o device draw e' aberto, e nao
- * estatico em .bss: 96 KB de .bss a menos viram 96 KB de pool.  Num boot
- * so' de console (sem Draw) ele nem chega a ser alocado.  No silicio o
- * .bss e o pool disputam os mesmos 412 KB de D/IRAM (ver mem.h), entao
- * isso e' dinheiro.
+ * The framebuffer is ALLOCATED when the draw device is opened, not static
+ * in .bss: 96 KB less .bss means 96 KB more pool.  In a console-only boot
+ * (no Draw) it is never allocated.  On silicon, .bss and the pool compete
+ * for the same 412 KB of D/IRAM (see mem.h), so this is money.
  */
 
 #include "u.h"
@@ -23,17 +22,17 @@
 enum {
 	W = 400,
 	H = 240,
-	/* 8 KB de folga depois dos pixels: protege os globais do kernel de
-	 * escritas que passem do fim da tela (investigacao do crash do wm). */
+	/* 8 KB of slack after the pixels: protects the kernel globals from
+	 * writes that run past the end of the screen (wm crash investigation). */
 	SLACK = 8*1024,
 };
 
 static uchar *framebuf;
 
-/* O framebuffer fica em endereco fixo, fora do pool:
- *   - com PSRAM: 0x3C800000 (os 128 KB reservados antes do pool);
- *   - sem PSRAM: no topo da DRAM, logo abaixo da pilha.
- * main.c desconta esse tamanho de conf.npage1 so' no caso sem PSRAM. */
+/* The framebuffer sits at a fixed address, outside the pool:
+ *   - with PSRAM: 0x3C800000 (the 128 KB reserved before the pool);
+ *   - without PSRAM: at the top of DRAM, just below the stack.
+ * main.c subtracts that size from conf.npage1 only in the no-PSRAM case. */
 ulong
 screenmemsize(void)
 {
@@ -50,10 +49,11 @@ screeninit(void)
 	else
 		framebuf = (uchar*)(DRAM_TOP - KSTACK_RESERVE - screenmemsize());
 	/*
-	 * O libmemlayer compoe janelas escrevendo direto na imagem da tela
-	 * (memlhide/memlexpose) e nao avisa ninguem.  Num port softscreen o
-	 * atraso e' so' de exibicao; aqui o framebuffer E' o painel, entao o
-	 * hook marca o epd na hora -- era o "abrir o Log nao aparece" (§61.8.1).
+	 * libmemlayer composites windows by writing straight to the screen image
+	 * (memlhide/memlexpose) and tells nobody.  On a softscreen port that is
+	 * only a display delay; here the framebuffer IS the panel, so the hook
+	 * marks the epd immediately -- that was the "opening the Log does not
+	 * show" bug (§61.8.1).
 	 */
 	memlscreenflush = flushmemscreen;
 }
@@ -68,12 +68,12 @@ attachscreen(Rectangle *r, ulong *chan, int *d, int *width, int *softscreen)
 		memimageinit();		/* memopaque, memwhite, memblack, ... */
 	}
 	screeninit();
-	memset(framebuf, 0xAA, W*H);	/* marca de teste */
+	memset(framebuf, 0xAA, W*H);	/* test mark */
 	r->min = Pt(0, 0);
 	r->max = Pt(W, H);
 	*chan = GREY8;
 	*d = 8;
-	*width = (W*8/8 + 3)/4;	/* largura em palavras de 32 bits */
+	*width = (W*8/8 + 3)/4;	/* width in 32-bit words */
 	*softscreen = 0;
 	print("attachscreen: fb=%p r=[0 0][%d %d] chan=%lux depth=%d width=%d soft=%d\n",
 		framebuf, W, H, *chan, *d, *width, *softscreen);
@@ -81,11 +81,11 @@ attachscreen(Rectangle *r, ulong *chan, int *d, int *width, int *softscreen)
 }
 
 /*
- * Agora o painel e-ink de verdade (epd.c): nao da' para copiar 96 KB por
- * draw para um controlador que leva ~1,2 s por refresh.  O flush so'
- * marca o framebuffer como sujo; o kproc do painel espera o desenho
- * ficar quieto e manda uma imagem so'.  Sem painel (QEMU, probe falhou)
- * a marca e' inofensiva e o comportamento antigo continua.
+ * Now the real e-ink panel (epd.c): we cannot copy 96 KB per draw to a
+ * controller that takes ~1.2 s per refresh.  The flush only marks the
+ * framebuffer dirty; the panel kproc waits for drawing to go quiet and
+ * sends a single image.  With no panel (QEMU, probe failed) the mark is
+ * harmless and the old behaviour continues.
  */
 void
 flushmemscreen(Rectangle r)
@@ -98,8 +98,8 @@ flushmemscreen(Rectangle r)
 }
 
 /*
- * O framebuffer GREY8 400x240 e o do devdraw; o driver do painel le' por
- * aqui para ampliar para 800x480.  nil se o Draw nunca foi aberto.
+ * The GREY8 400x240 framebuffer is devdraw's; the panel driver reads it
+ * through here to scale up to 800x480.  nil if Draw was never opened.
  */
 uchar*
 screenfb(int *w, int *h)
@@ -139,28 +139,29 @@ cursordisable(void)
 }
 
 /*
- * Despeja o framebuffer pelo console em RLE, para inspecao/conversao em
- * PNG (scripts/fbdump2png.py).  O dump cru em hex (96000 bytes -> 200 KB
- * de texto) travava o console a 115200; com RLE o fundo cinza e as areas
- * chapadas viram poucos tokens.
+ * Dump the framebuffer over the console as RLE, for inspection/conversion
+ * to PNG (scripts/fbdump2png.py).  The raw hex dump (96000 bytes -> 200 KB
+ * of text) stalled the console at 115200; with RLE the grey background
+ * and the flat areas become a few tokens.
  *
  *   FBSTART <w> <h>
- *   <n>x<hex> <n>x<hex> ...      (n em decimal, hex com 2 digitos)
+ *   <n>x<hex> <n>x<hex> ...      (n in decimal, hex with 2 digits)
  *   FBEND
  *
- * Ha dois gatilhos: Ctrl-P no console (uartpoll intercepta antes da fila
- * de teclado, ver uart.c) e um dump automatico FBDUMPMS ms apos o boot
- * (kproc em main.c).
+ * There are two triggers: Ctrl-P on the console (uartpoll intercepts it
+ * before the keyboard queue, see uart.c) and an automatic FBDUMPMS dump
+ * after boot (kproc in main.c).
  */
 #define RLEMAX 4096
 
 /*
- * Enquanto o RLE esta' saindo, `dumpquiet' corta o console de todo mundo
- * (print() do kernel e o fd 1 dos programas, ambos em putstrn0): um
- * "mesa: refresh ..." ou um "epd: r#..." no meio de um token nao e' so'
- * ruido, ele QUEBRA o RLE (`60024842x00' no lugar de `6x00').  Os tokens
- * do dump saem por uartputs(), que nao passa por putstrn0.
- * Vale so' durante o dump (Ctrl-P/FBDUMPMS/teste) -- ver §77.
+ * While the RLE is going out, `dumpquiet' cuts everybody else's console
+ * (the kernel print() and the programs' fd 1, both in putstrn0): a
+ * "mesa: refresh ..." or an "epd: r#..." in the middle of a token is not
+ * just noise, it BREAKS the RLE (`60024842x00' instead of `6x00').  The
+ * dump tokens go out through uartputs(), which does not go through
+ * putstrn0.  It only applies during the dump (Ctrl-P/FBDUMPMS/test). --
+ * see §77.
  */
 int	dumpquiet;
 
@@ -177,22 +178,22 @@ fbdump(void)
 	void (*savelog)(char*, int);
 	uchar v;
 	int seen[256];
-	char tok[32];		/* "FBSTART 400 240\n" = 16; 16 truncava e colava a 1a linha */
+	char tok[32];		/* "FBSTART 400 240\n" = 16; 16 truncated and glued the 1st line */
 
 	if(framebuf == nil){
 		print("fbdump: sem framebuffer (Draw nunca foi aberto)\n");
 		return;
 	}
 	/*
-	 * O dump e' um despejo de teste (Ctrl-P): nao entra no anel do
-	 * /dev/log, senao (a) os ~100 KB de tokens expulsam o log de boot
-	 * de 16 KB e (b) uma janela do Log aberta mostra o proprio dump em
-	 * vez do console.  O UART continua vendo tudo.
+	 * The dump is a test dump (Ctrl-P): it does not enter the /dev/log ring,
+	 * otherwise (a) the ~100 KB of tokens push the 16 KB boot log out and
+	 * (b) an open Log window would show the dump itself instead of the
+	 * console.  The UART still sees everything.
 	 */
 	savelog = consolelogputs;
 	consolelogputs = nil;
-	beatquiet = 1;		/* nem a linha beat: no meio do RLE */
-	/* resumo textual: serve de prova mesmo sem decodificar o RLE */
+	beatquiet = 1;		/* not even the beat: line in the middle of the RLE */
+	/* text summary: works as proof even without decoding the RLE */
 	memset(seen, 0, sizeof seen);
 	aa = 0;
 	for(i = 0; i < W*H; i++){
@@ -206,10 +207,10 @@ fbdump(void)
 		W, H, distinct, aa, W*H);
 
 	/*
-	 * Fecha o console ANTES do FBSTART e deixa o que ja' estava em voo
-	 * terminar: um "kbd: ... teclado on" de outro kproc entrando no
-	 * meio do cabecalho desalinha o RLE inteiro.  O atraso e' o tempo
-	 * de um print de ~40 caracteres na UART.
+	 * Close the console BEFORE FBSTART and let what is already in flight
+	 * finish: a "kbd: ... teclado on" from another kproc entering in the
+	 * middle of the header misaligns the whole RLE.  The delay is the time of
+	 * a ~40-character print on the UART.
 	 */
 	dumpquiet = 1;
 	delay(30);

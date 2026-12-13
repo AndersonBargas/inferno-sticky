@@ -48,47 +48,48 @@
 #define MACHADDR	((ulong)&Mach0)
 #define KTZERO		0x42000020		/* IROM, after the image header */
 #define KSTACK		8192
-/* reserva no topo do D/IRAM para a pilha de boot (o pool termina antes) */
+/* reserve at the top of D/IRAM for the boot stack (the pool ends before it) */
 #define KSTACK_RESERVE	(16*1024)
 
 #define IROM_BASE	0x42000020
-/* DROM do app.  0x3C400020 = entrada 64 da MMU do cache: as entradas
- * 0..5 sao do IROM e 128..255 sao da PSRAM (a MMU e' compartilhada entre
- * os barramentos I e D -- ver linker.ld e port-plan §50). */
+/* app DROM.  0x3C400020 = entry 64 of the cache MMU: entries 0..5 are
+ * IROM and 128..255 are PSRAM (the MMU is shared between the I and D
+ * buses -- see linker.ld and port-plan §50). */
 #define DROM_BASE	0x3C400020
 #define DRAM_BASE	0x3FC88000
 /*
- * Mapa de SRAM do ESP32-S3 (soc.h + memory.ld da IDF):
+ * ESP32-S3 SRAM map (soc.h + IDF memory.ld):
  *
- *   0x40370000-0x40378000  cache de instrucoes (32 KB)   NAO USAR
- *   0x40378000-0x403E0000  D/IRAM visto pelo barramento I |
- *   0x3FC88000-0x3FCF0000  D/IRAM visto pelo barramento D | mesmos 416 KB
- *   0x3FCF0000-0x3FD00000  cache de dados (64 KB)        NAO USAR
+ *   0x40370000-0x40378000  instruction cache (32 KB)   DO NOT USE
+ *   0x40378000-0x403E0000  D/IRAM seen on the I bus |
+ *   0x3FC88000-0x3FCF0000  D/IRAM seen on the D bus | same 416 KB
+ *   0x3FCF0000-0x3FD00000  data cache (64 KB)          DO NOT USE
  *
- * As duas janelas D/IRAM sao o MESMO silicio (offset 0x6F0000); somar as
- * duas contagens de paginas duplica memoria e, pior, o pool da IRAM cai
- * em cima do .data/.bss do kernel.  Por isso o pool usa so' a janela D.
- * O QEMU da Espressif nao modela esse alias (ver docs/port-plan.md §45).
+ * The two D/IRAM windows are the SAME silicon (offset 0x6F0000); adding
+ * the two page counts duplicates memory and, worse, the IRAM pool lands
+ * on top of the kernel's .data/.bss.  That is why the pool uses only the
+ * D window.  Espressif's QEMU does not model this alias (see
+ * docs/port-plan.md §45).
  */
-#define DRAM_TOP	0x3FCF0000		/* fim do D/IRAM */
-#define DCACHE_BASE	0x3FCF0000		/* cache de dados: nao usar */
+#define DRAM_TOP	0x3FCF0000		/* end of D/IRAM */
+#define DCACHE_BASE	0x3FCF0000		/* data cache: do not use */
 #define DCACHE_TOP	0x3FD00000
-#define ICACHE_BASE	0x40370000		/* cache de instrucoes: nao usar */
+#define ICACHE_BASE	0x40370000		/* instruction cache: do not use */
 #define ICACHE_TOP	0x40378000
 #define PSRAM_BASE	0x3C000000
 #define PSRAM_TOP	0x3E000000
 /*
- * PSRAM octal (8 MB).  O bootloader nao a inicializa: o kernel mapeia as
- * 128 paginas de 64 KB em 0x3C800000-0x3D000000 (fora da pagina de DROM
- * do app, 0x3C010000) -- ver psram.c e docs/port-plan.md §50.
+ * Octal PSRAM (8 MB).  The bootloader does not initialise it: the kernel
+ * maps the 128 64-KB pages at 0x3C800000-0x3D000000 (outside the app's
+ * DROM page, 0x3C010000) -- see psram.c and docs/port-plan.md §50.
  *
- *   0x3C800000  framebuffer (128 KB reservados)
- *   0x3C820000  pool do Dis (o resto dos 8 MB)
+ *   0x3C800000  framebuffer (128 KB reserved)
+ *   0x3C820000  Dis pool (the rest of the 8 MB)
  */
 #define PSRAM_MAP_BASE	0x3C800000
 #define PSRAM_MAP_SIZE	(8*1024*1024)
 #define PSRAM_FB	PSRAM_MAP_BASE
-#define PSRAM_FB_RESERVE 0x20000	/* 128 KB para o framebuffer */
+#define PSRAM_FB_RESERVE 0x20000	/* 128 KB for the framebuffer */
 #define PSRAM_POOL_BASE	(PSRAM_MAP_BASE + PSRAM_FB_RESERVE)
 #define PSRAM_POOL_SIZE	(PSRAM_MAP_SIZE - PSRAM_FB_RESERVE)
 
