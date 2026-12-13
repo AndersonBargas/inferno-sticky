@@ -7,6 +7,37 @@
 REG	R;			/* Virtual Machine registers */
 String	snil;			/* String known to be zero length */
 
+/*
+ * Diagnostico de performance (make image DISPROF=1): conta instrucoes
+ * de Dis executadas e a mistura de opcodes.  Custa ~2 instrucoes Xtensa
+ * por instrucao de Dis (~1-3%), so' serve para medir -- ver
+ * docs/dis-performance.md.  Sem DISPROF nao gera codigo nenhum.
+ */
+#ifdef DISPROF
+ulong	dispro_total;
+ulong	dispro_op[256];
+ulong	dispro_add[256];
+#ifdef DISPAIR
+/*
+ * Pares (op anterior, op atual) entre os 16 opcodes mais quentes da
+ * primeira medicao (bench.dis no QEMU, DISPROF=1); o resto cai no
+ * balde NHot.  hotidx[] evita o laco por instrucao (que custaria 30+
+ * instrucoes Xtensa por instrucao de Dis).
+ */
+#ifndef NHot
+#define NHot	16
+#endif
+#define NPair	(NHot+1)
+static uchar hotop[NHot] = {
+	IADDW, IJMP, IBLEW, IANDW, IINDW, IINDB, ICVTWB, IXORW,
+	IMOVP, IMOVW, INEW, ICVTBW, INEWA, ILEA, IMCALL, IFRAME,
+};
+static uchar hotidx[256];
+static uchar dispro_last;
+ulong	dispro_pair[NPair*NPair];
+#endif
+#endif
+
 #define Stmp	*((WORD*)(R.FP+NREG*IBY2WD))
 #define Dtmp	*((WORD*)(R.FP+(NREG+2)*IBY2WD))
 
@@ -1690,7 +1721,131 @@ opinit(void)
 	for(i = 0; i < 256; i++)
 		if(optab[i] == nil)
 			optab[i] = badop;
+#ifdef DISPAIR
+	for(i = 0; i < 256; i++)
+		hotidx[i] = NHot;
+	for(i = 0; i < NHot; i++)
+		hotidx[hotop[i]] = i;
+#endif
 }
+
+#ifdef DISPROF
+/*
+ * Imprime o total, os 16 opcodes mais quentes e (com DISPAIR) os pares
+ * (op_anterior, op) mais frequentes entre os opcodes quentes.  Chamada
+ * pelo kernel (os/port/dis.c) uma vez, quando o VM fica ocioso ou por
+ * tempo -- ver docs/dis-performance.md.
+ */
+static char*
+opname(int op)
+{
+	static char buf[16];
+	static char *tab[MAXDIS] = {
+	[INOP] "nop", [IALT] "alt", [INBALT] "nbalt", [IGOTO] "goto",
+	[ICALL] "call", [IFRAME] "frame", [ISPAWN] "spawn", [IRUNT] "runt",
+	[ILOAD] "load", [IMCALL] "mcall", [IMSPAWN] "mspawn", [IMFRAME] "mframe",
+	[IRET] "ret", [IJMP] "jmp", [ICASE] "case", [IEXIT] "exit",
+	[INEW] "new", [INEWA] "newa", [INEWCB] "newcb", [INEWCW] "newcw",
+	[INEWCF] "newcf", [INEWCP] "newcp", [INEWCM] "newcm", [INEWCMP] "newcmp",
+	[ISEND] "send", [IRECV] "recv", [ICONSB] "consb", [ICONSW] "consw",
+	[ICONSP] "consp", [ICONSF] "consf", [ICONSM] "consm", [ICONSMP] "consmp",
+	[IHEADB] "headb", [IHEADW] "headw", [IHEADP] "headp", [IHEADF] "headf",
+	[IHEADM] "headm", [IHEADMP] "headmp", [ITAIL] "tail", [ILEA] "lea",
+	[IINDX] "indx", [IMOVP] "movp", [IMOVM] "movm", [IMOVMP] "movmp",
+	[IMOVB] "movb", [IMOVW] "movw", [IMOVF] "movf", [ICVTBW] "cvtbw",
+	[ICVTWB] "cvtwb", [ICVTFW] "cvtfw", [ICVTWF] "cvtwf", [IADDB] "addb",
+	[IADDW] "addw", [IADDF] "addf", [ISUBB] "subb", [ISUBW] "subw",
+	[IMULW] "mulw", [IDIVW] "divw", [IMODW] "modw", [IANDW] "andw",
+	[IORW] "orw", [IXORW] "xorw", [ISHLW] "shlw", [ISHRW] "shrw",
+	[ILENA] "lena", [ILENL] "lenl",
+	[IBEQW] "beqw", [IBNEW] "bnew", [IBLTW] "bltw", [IBLEW] "blew",
+	[IBGTW] "bgtw", [IBGEW] "bgew", [IBEQC] "beqc", [IBNEC] "bnec",
+	[ISLICEA] "slicea", [ISLICELA] "slicela", [IINDW] "indw", [IINDB] "indb",
+	[INEGF] "negf", [IMOVL] "movl", [IADDL] "addl", [ISUBL] "subl",
+	[IMULL] "mull", [IANDL] "andl", [IORL] "orl", [IXORL] "xorl",
+	[IBEQL] "beql", [IBNEL] "bnel", [IBLTL] "bltl",
+	[ICVTFL] "cvtfl", [ICVTLW] "cvtlw", [IMOVPC] "movpc", [ITCMP] "tcmp",
+	[INEWZ] "newz", [INEWAZ] "newaz", [IRAISE] "raise", [ICASEL] "casel",
+	[ISELF] "self",
+	};
+	if(op < 0 || op >= MAXDIS || tab[op] == nil){
+		snprint(buf, sizeof buf, "op%d", op);
+		return buf;
+	}
+	return tab[op];
+}
+
+void
+disprodump(void)
+{
+	int i, j, n, best;
+	ulong c[256], v, tot, pm;
+#ifdef DISPAIR
+	ulong p[NPair*NPair];
+#endif
+
+	tot = dispro_total;
+	print("dispro: total=%lud instrucoes de Dis\n", tot);
+	if(tot == 0)
+		return;
+	memmove(c, dispro_op, sizeof c);
+	for(n = 0; n < 16; n++){
+		best = -1;
+		v = 0;
+		for(i = 0; i < 256; i++)
+			if(c[i] > v){
+				v = c[i];
+				best = i;
+			}
+		if(best < 0)
+			break;
+		c[best] = 0;
+		/* permilagem sem estourar ulong (32 bits): divide o total */
+		pm = tot >= 1000 ? v/(tot/1000) : 0;
+		print("dispro: %2d. %-8s %8lud %3lud.%lud%%\n", n+1, opname(best), v,
+			pm/10, pm%10);
+	}
+	/* modos de enderecamento (dec[]) mais usados */
+	memmove(c, dispro_add, sizeof c);
+	for(n = 0; n < 8; n++){
+		best = -1;
+		v = 0;
+		for(i = 0; i < 256; i++)
+			if(c[i] > v){
+				v = c[i];
+				best = i;
+			}
+		if(best < 0)
+			break;
+		c[best] = 0;
+		pm = tot >= 1000 ? v/(tot/1000) : 0;
+		print("dispro: add %2x      %8lud %3lud.%lud%%\n", best, v,
+			pm/10, pm%10);
+	}
+#ifdef DISPAIR
+	memmove(p, dispro_pair, sizeof p);
+	for(n = 0; n < 8; n++){
+		best = -1;
+		v = 0;
+		for(i = 0; i < NPair*NPair; i++)
+			if(p[i] > v){
+				v = p[i];
+				best = i;
+			}
+		if(best < 0 || v == 0)
+			break;
+		p[best] = 0;
+		i = best / NPair;
+		j = best % NPair;
+		pm = tot >= 1000 ? v/(tot/1000) : 0;
+		print("dispro: par %-7s %-7s %8lud %3lud.%lud%%\n",
+			i < NHot ? opname(hotop[i]) : "*",
+			j < NHot ? opname(hotop[j]) : "*",
+			v, pm/10, pm%10);
+	}
+#endif
+}
+#endif
 
 void
 xec(Prog *p)
@@ -1715,6 +1870,18 @@ xec(Prog *p)
 	if(R.M->compiled)
 		comvec();
 	else do {
+#ifdef DISPROF
+		dispro_add[R.PC->add]++;
+#ifdef DISPAIR
+		/* par (op anterior, op atual) entre os opcodes quentes */
+		op = R.PC->op;
+		dispro_pair[hotidx[dispro_last]*NPair + hotidx[op]]++;
+		dispro_last = op;
+#endif
+		op = R.PC->op;
+		dispro_op[op]++;
+		dispro_total++;
+#endif
 		dec[R.PC->add]();
 		op = R.PC->op;
 		R.PC++;

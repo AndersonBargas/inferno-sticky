@@ -120,6 +120,25 @@ ifdef TODTEST
 CFLAGS += -DTODTEST=$(TODTEST)
 endif
 
+# Dis interpreter profiling (xec.c/dis.c, see docs/dis-performance.md):
+# counts Dis instructions executed, prints the rate per second and the
+# opcode mix.  Costs ~1-3%; measurement only, off by default.
+#   make image DISPROF=1                 # rate + top-16 opcodes
+#   make image DISPROF=1 DISPAIR=1       # + opcode pairs (superinstructions)
+#   make image DISPROF=1 DISPROFMS=40000 # histogram dump later
+ifdef DISPROF
+CFLAGS += -DDISPROF=$(DISPROF)
+ifdef DISPROFMS
+CFLAGS += -DDISPROFMS=$(DISPROFMS)
+endif
+ifdef DISPAIR
+CFLAGS += -DDISPAIR=$(DISPAIR)
+endif
+ifdef DISPROFNOEXIT
+CFLAGS += -DDISPROFNOEXIT=$(DISPROFNOEXIT)
+endif
+endif
+
 # Perfil de energia default (profile.c, round 83): eco|equilibrado|desempenho.
 #   make image ... PROFILE=eco
 # O default e' "equilibrado" (CPU 160 MHz).  PROFILE=eco gera uma imagem
@@ -282,7 +301,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)
+IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -294,6 +313,10 @@ $(IMGSTAMP): FORCE
 	@echo '$(IMGCONF)' | cmp -s - $@ 2>/dev/null || { echo '$(IMGCONF)' > $@; sleep 1; touch $@; }
 FORCE:
 main.o: main.c $(IMGSTAMP)
+# DISPROF/DISPAIR enter CFLAGS (xec.c counts, dis.c prints): without this
+# dependency a `make image DISPROF=1' reuses the old objects and the image
+# comes out without the instrumentation.
+../port/dis.o libinterp/xec.o: $(IMGSTAMP)
 clock.o intr.o: $(IMGSTAMP)
 # FLASHSAFE/FLASHWRTEST mudam o codigo do flashwr.o e nao entram no CFLAGS
 # de forma rastreavel pelo make: sem esta dependencia um `FLASHSAFE=0'

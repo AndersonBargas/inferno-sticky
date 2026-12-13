@@ -30,6 +30,24 @@ struct
 
 int	bflag;
 int	cflag;
+
+/*
+ * Diagnostico de performance (make image DISPROF=1): taxa de instrucoes
+ * de Dis por segundo e mistura de opcodes.  Os contadores vivem em
+ * libinterp/xec.c (xec()); aqui so' se imprime.  Ver
+ * docs/dis-performance.md.
+ */
+#ifdef DISPROF
+#ifndef DISPROFMS
+#define DISPROFMS	20000		/* dump do histograma (ms de uptime) */
+#endif
+extern	ulong	dispro_total;
+extern	void	disprodump(void);
+static	ulong	disprolast;	/* ticks da ultima amostra */
+static	ulong	disprolastn;	/* total na ultima amostra */
+static	int	disprodone;
+#endif
+
 uvlong	gcbusy;
 uvlong	gcidle;
 uvlong	gcidlepass;
@@ -944,6 +962,13 @@ progexit(void)
 	int broken;
 	char *estr, msg[ERRMAX+2*KNAMELEN];
 
+#if defined(DISPROF) && !defined(DISPROFNOEXIT)
+	/* o fim do prog e' o fim natural de um benchmark (bench.dis) */
+	if(!disprodone && dispro_total > 0){
+		disprodone = 1;
+		disprodump();
+	}
+#endif
 	estr = up->env->errstr;
 	broken = 0;
 	if(estr[0] != '\0' && strcmp(estr, Eintr) != 0 && strncmp(estr, "fail:", 5) != 0)
@@ -1085,6 +1110,32 @@ vmachine(void*)
 				up->type = Interp;
 				delrunq(up->prog);
 			}
+#ifdef DISPROF
+			/*
+			 * Uma linha por segundo (ticks de 10 ms) e o
+			 * histograma uma vez: quando o primeiro prog sai
+			 * (progexit) ou aos DISPROFMS de uptime.
+			 */
+			if(disprolast == 0){
+				disprolast = MACHP(0)->ticks;
+				disprolastn = dispro_total;
+			}
+			if(MACHP(0)->ticks - disprolast >= HZ){
+				ulong dn;
+
+				dn = dispro_total - disprolastn;
+				print("dispro: t=%ludms n=%lud %lud instr/s\n",
+					MACHP(0)->ticks*MS2HZ, dispro_total,
+					dn*HZ/(MACHP(0)->ticks - disprolast));
+				disprolast = MACHP(0)->ticks;
+				disprolastn = dispro_total;
+			}
+			if(!disprodone && dispro_total > 0 &&
+			   MACHP(0)->ticks >= DISPROFMS/MS2HZ){
+				disprodone = 1;
+				disprodump();
+			}
+#endif
 		}
 	}
 }
