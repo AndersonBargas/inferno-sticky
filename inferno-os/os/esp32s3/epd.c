@@ -1,0 +1,1907 @@
+/*
+ * Painel e-ink do Seeed reTerminal Sticky: SSD1677, 800x480, 4 tons
+ * (2 bpp), SPI por bit-bang nos GPIOs 13/14/15/16/17/18.
+ *
+ * O controlador NAO e' um SSD168x/UC81xx: e' o SSD1677 (as unidades mais
+ * novas podem vir com SSD2677, que nao tem SDO e responde 0x07 no
+ * comando REV).  A identificacao e a sequencia de init vieram do driver
+ * MicroPython do proprio Sticky (carlosperate/micropython-reterminal-sticky,
+ * lib/drivers/display/ssd1677 + tests/common/panel_log.py, que grava os
+ * bytes exatos vistos no silicio) e batem com o "Seeed_GFX2" citado nos
+ * docs da Seeed.  Ver docs/port-plan.md §56.
+ *
+ * Pinos (Seeed "Hardware Overview" + micropython pins.csv):
+ *
+ *   SCK  GPIO13   MOSI/SDI GPIO14   CS  GPIO15   DC  GPIO16
+ *   RST  GPIO17   BUSY     GPIO18   EN  GPIO47 (rail do painel)
+ *   SD_EN GPIO10  SD_CS    GPIO8
+ *
+ * Dois detalhes de hardware que custam horas se esquecidos:
+ *
+ *   1. O painel so' mostra imagem com o cartao SD **alimentado e
+ *      desselecionado** (SD_EN=1, SD_CS=1).  E' o que o board_init.c do
+ *      MicroPython faz antes de qualquer coisa.
+ *   2. O barramento e' compartilhado com o SD; CS fica alto fora das
+ *      transferencias, senao o cartao escuta (e o painel nao).
+ *
+ * Bit-bang x SPI2: ate o round 62 o frame saia por bit-bang (24 escritas
+ * de GPIO por byte).  Medido no silicio no round 63: 337 ms para os 96 KB,
+ * contra 1,23 s do waveform grey -- e' dinheiro, e por isso o SPI2 (FSPI)
+ * entrou como caminho padrao (EPDSPI=1, com fallback pelo BUSY).  Nada de
+ * DMA: a FIFO da CPU a 10 MHz ja' leva o frame para ~80 ms e nao precisa
+ * de descritores nem de coerencia de cache com a PSRAM.
+ *
+ * Formato dos 4 tons: o SSD1677 usa DUAS ram planes de 1 bpp (0x24
+ * "novo" e 0x26 "velho"), nao um buffer 2bpp empacotado.  O driver
+ * MicroPython define os niveis como (bits em 0x24, bits em 0x26):
+ *
+ *   nivel 0 (preto)      -> 1,1
+ *   nivel 1 (cinza escuro)-> 1,0
+ *   nivel 2 (cinza claro) -> 0,1
+ *   nivel 3 (branco)      -> 0,0
+ *
+ * O framebuffer do Inferno e' GREY8 400x240; cada pixel vira 2x2 no
+ * painel e o nivel e' v>>6 (quantizacao uniforme).  O fundo do wm
+ * (0x77) cai no nivel 1, o preto no 0 e o branco no 3.
+ *
+ * Fallback: se o probe nao reconhecer SSD1677 ou o BUSY estourar, o
+ * painel fica intocado, `epdok=0` e o boot continua (shell/wm/PSRAM
+ * como antes).
+ */
+
+#include "u.h"
+#include "../port/lib.h"
+#include "mem.h"
+#include "dat.h"
+#include "fns.h"
+
+/*
+ * Configuracao de performance (round 63).  Tudo tem fallback:
+ *
+ *   EPDSPI=1       manda o frame pelo SPI2 (FSPI) por hardware, modo 0,
+ *                  10 MHz, FIFO da CPU -- no lugar do bit-bang.  O init e
+ *                  o probe continuam no bit-bang; se o hardware nao
+ *                  responder (USR nao limpa, ou o BUSY nao sobe depois do
+ *                  0x20 no primeiro refresh), o driver volta ao bit-bang
+ *                  sozinho e repete o refresh.  EPDSPI=0 forca o bit-bang.
+ *   EPDUS=1        esperas pelo SYSTIMER (10/50 ms do datasheet valendo de
+ *                  verdade) no lugar do laco de delay() do clock.c.
+ *   EPDQUIET=ms    janela de silencio antes de mandar a imagem: o wm faz
+ *                  uma acao em varios draws, e um refresh por draw seria
+ *                  pior que esperar.  100 ms com o relogio real.
+ *   EPDSKIPFILL=1  pula FILL_OLD/FILL_NEW depois do primeiro init: as duas
+ *                  RAM planes sao reescritas inteiras em cada refresh, e
+ *                  cada fill custa um BUSY.
+ */
+#ifndef EPDSPI
+#define EPDSPI	1
+#endif
+#ifndef EPDUS
+#define EPDUS	1
+#endif
+#ifndef EPDQUIET
+#define	EPDQUIET	150	/* silencio base (ms) antes de mandar a imagem */
+#endif
+#ifndef EPDQUIETMAX
+#define	EPDQUIETMAX	400	/* teto do silencio aprendido (63.4: o
+				 * usuario preferiu 400 a 900) */
+#endif
+#ifndef EPDSKIPFILL
+#define EPDSKIPFILL	1
+#endif
+#ifndef EPDNOSKIP
+#define EPDNOSKIP	0	/* 1 = nunca pula refresh por hash identico */
+#endif
+#ifndef EPDPARTIAL
+#define EPDPARTIAL	0	/* 1 = partial mono (0x22=0xFC) quando a
+				 * mudanca e' toda em preto/branco */
+#endif
+#ifndef EPDPARTMAX
+#define EPDPARTMAX	10	/* parciais seguidos antes de um grey full de
+				 * limpeza (o parcial mono deixa residuo) */
+#endif
+/*
+ * Round 85 (relato do silicio): "digitando no terminal a tela comecou a
+ * se esvaecer e depois um refresh diferente melhorou o contraste".  O
+ * parcial mono (LUT 0xFC) deixa residuo; uma TROCA DE FICHA muda milhares
+ * de pixels de uma vez e o residuo some no meio do desenho, mas TEXTO
+ * (digitacao, rolagem) muda poucos pixels e o residuo se acumula na
+ * mesma faixa -- era o "esvaecer".  Entao a contagem de limpeza e' mais
+ * curta para mudancas pequenas (texto): EPDPARTTEXT parciais, contra
+ * EPDPARTMAX para as grandes.  O limpeza e' o grey full (1,25 s), que
+ * devolve o contraste.
+ */
+#ifndef EPDPARTTEXT
+#define EPDPARTTEXT	5	/* parciais pequenos (texto) antes de limpar */
+#endif
+#ifndef EPDPARTEXTPX
+#define EPDPARTEXTPX	6000	/* ate' este numero de pixels mudados = texto */
+#endif
+
+#define	EPDVER	"63.2"		/* marca no log: qual build esta' no silicio */
+
+/* SPI2 = FSPI (host 1 do IDF), na base dos perifericos do S3 */
+enum {
+	SYSBASE		= 0x600C0000,
+	SYSPERICLKEN0	= 0x18,		/* SYSTEM_PERIP_CLK_EN0 */
+	SYSPERICLKEN1	= 0x1C,
+	SYSPERICRSTEN0	= 0x20,
+
+	SPIBASE		= 0x60024000,
+	SPICMD		= 0x00,
+	SPICTRL		= 0x08,
+	SPICLOCK	= 0x0C,
+	SPIUSER		= 0x10,
+	SPIUSER1	= 0x14,
+	SPIUSER2	= 0x18,
+	SPIMSDLEN	= 0x1C,
+	SPIMISC		= 0x20,
+	SPICLKGATE	= 0xE8,
+	SPIW0		= 0x98,
+
+	SPIUSR		= 1UL<<24,	/* dispara; o hardware limpa no fim */
+	SPIUPDATE	= 1UL<<23,	/* sincroniza os regs com o dominio do SPI */
+	SPIUSRMOSI	= 1UL<<27,
+
+	SPI2CLKEN	= 1<<6,		/* SYSTEM_PERIP_CLK_EN0 / RST_EN0 */
+	SPI2DMACLKEN	= 1<<22,	/* SYSTEM_PERIP_CLK_EN1 (DMA nao usado) */
+
+	FSPICLKOUT	= 101,		/* soc/gpio_sig_map.h */
+	FSPIDOUT	= 103,
+	SIGGPIOOUT	= 256,		/* OUT_SEL = GPIO simples (bit-bang) */
+
+	/* 80 MHz / (pre+1) / (n+1): 10 MHz -> pre=1, n=8, h=4, l=8 */
+	SPICLKDIV	= (7<<12)|(3<<6)|7,
+	SPIFIFO		= 64,		/* 16 palavras de 32 bits */
+
+	GPIOOUTSEL	= 0x554,	/* GPIO_FUNC0_OUT_SEL_CFG + 4*pino */
+};
+
+enum {
+	/* GPIO (soc/esp32s3/register/soc/gpio_reg.h): pinos 32..48 ficam
+	 * no segundo banco (out1/enable1). */
+	GPIOBASE	= 0x60004000,
+	GOUT		= 0x04,
+	GOUT_W1TS	= 0x08,
+	GOUT_W1TC	= 0x0C,
+	GOUT1_W1TS	= 0x14,
+	GOUT1_W1TC	= 0x18,
+	GEN_W1TS	= 0x24,
+	GEN_W1TC	= 0x28,
+	GEN1_W1TS	= 0x30,
+	GEN1_W1TC	= 0x34,
+	GIN		= 0x3C,
+
+	/* IO_MUX: pad n = base + 4 + 4*n (mesma convencao do psram.c) */
+	IOMUXBASE	= 0x60009000,
+	IOMUXREG	= 4,
+	IFUN_PD		= 1<<7,
+	IFUN_PU		= 1<<8,
+	IFUN_IE		= 1<<9,
+	IFUN_DRV_S	= 10,
+	IMCU_SEL_S	= 12,
+	IFUNC_GPIO	= 1,	/* no S3 a funcao 1 do IO_MUX e' GPIO */
+
+	PSCK	= 13,
+	PMOSI	= 14,
+	PCS	= 15,
+	PDC	= 16,
+	PRST	= 17,
+	PBUSY	= 18,
+	PSD_CS	= 8,
+	PSD_EN	= 10,
+	PEPD_EN	= 47,
+
+	/* painel */
+	PANELW	= 800,
+	PANELH	= 480,
+	ROWBYTES = PANELW/8,	/* 100 bytes por linha, por plano */
+	EPDFBW	= 400,		/* framebuffer logico (screen.c) */
+	EPDFBH	= 240,
+	PLANESZ	= ROWBYTES*PANELH,	/* 48000 bytes por plano */
+
+	/* comando REV: 0x07 = SSD2677 (nao tem SDO, responde no SDA);
+	 * 0x00/0xFF = ninguem dirigiu o SDA, tipico do SSD1677 */
+	CREV	= 0x70,
+	REV_SSD2677 = 0x07,
+
+	/* tempos em ms (delay() e' um laco ocupado, ver clock.c) */
+	PWRMS	= 100,		/* delay() e' um laco ocupado (clock.c): */
+	RSTMS	= 50,		/* 50 unidades ja' dao dezenas de ms */
+	INITWAIT = 1000,	/* ms: fills de ~16 ms; 1 s ja' e' folga */
+	GREYWAIT = 15000,	/* teto do parcial/power-off (nao usado no grey) */
+	BUSYMAX	= 3000,		/* ms: waveform grey mede 1,22 s; 3 s e' o teto */
+
+	/* SYSTIMER: base do tempo real deste driver (16 MHz, ver §61).
+	 * Cuidado: UNIT0_VALUE_LO/0x44 e' um valor *congelado* -- so' muda
+	 * quando o firmware dispara um snapshot em UNIT0_OP (bit 30) e
+	 * espera VALUE_VALID (bit 29).  E o modulo so' conta com
+	 * SYSTIMER_CLK_EN (CONF bit 31) ligado; no Sticky ele vem DESLIGADO
+	 * (CONF lido = 0x46000000), o que fez a primeira instrumentacao
+	 * medir zero. */
+	SYSTIMER = 0x60023000,
+	STCONF		 = 0x00,	/* CLK_EN bit31, UNIT0_WORK_EN bit30 */
+	STUNIT0_OP	 = 0x04,	/* UPDATE bit30 (W), VALUE_VALID bit29 */
+	STUNIT0_VALUE_HI = 0x40,
+	STUNIT0_VALUE_LO = 0x44,
+	STTICKUS	 = 16,		/* 16 ticks por us */
+	STCLKEN		 = 1UL<<31,
+	STWORKEN	 = 1UL<<30,
+	STUPDATE	 = 1UL<<30,
+	STVALID		 = 1UL<<29,
+};
+
+#define	SCKMASK		(1UL<<PSCK)
+#define	MOSIMASK	(1UL<<PMOSI)
+#define	CSMASK		(1UL<<PCS)
+#define	DCMASK		(1UL<<PDC)
+#define	RSTMASK		(1UL<<PRST)
+
+#define	W1TS(r, v)	(*(volatile ulong*)(GPIOBASE+(r)) = (v))
+#define	W1TC(r, v)	(*(volatile ulong*)(GPIOBASE+(r)) = (v))
+#define	SCK_HI()	W1TS(GOUT_W1TS, SCKMASK)
+#define	SCK_LO()	W1TC(GOUT_W1TC, SCKMASK)
+#define	MOSI_HI()	W1TS(GOUT_W1TS, MOSIMASK)
+#define	MOSI_LO()	W1TC(GOUT_W1TC, MOSIMASK)
+#define	CS_LO()		W1TC(GOUT_W1TC, CSMASK)
+#define	CS_HI()		W1TS(GOUT_W1TS, CSMASK)
+#define	DC_LO()		W1TC(GOUT_W1TC, DCMASK)
+#define	DC_HI()		W1TS(GOUT_W1TS, DCMASK)
+#define	RST_LO()	W1TC(GOUT_W1TC, RSTMASK)
+#define	RST_HI()	W1TS(GOUT_W1TS, RSTMASK)
+
+#define	SPIR(r)		(*(volatile ulong*)(SPIBASE+(r)))
+#define	SPIW(r, v)	(*(volatile ulong*)(SPIBASE+(r)) = (v))
+#define	SYSR(r)		(*(volatile ulong*)(SYSBASE+(r)))
+#define	SYSW(r, v)	(*(volatile ulong*)(SYSBASE+(r)) = (v))
+#define	GPIOOUTSEL(p)	(*(volatile ulong*)(GPIOBASE+GPIOOUTSEL+4*(p)))
+
+int	epdok;			/* painel inicializado e respondendo */
+static int epdn;		/* numero de refreshes */
+static int hadfb;		/* lastfbfnv e' valido */
+static ulong lastfbfnv;		/* hash do framebuffer do ultimo refresh */
+static Rendez epdr;		/* acorda o kproc quando ha' desenho novo */
+static volatile int epdgen;	/* cada flushmemscreen incrementa */
+static int epdlast;		/* ultima geracao ja' enviada (so' o kproc) */
+
+/*
+ * Contadores do caminho flush -> refresh (round 77).  O beat mostra
+ * esses numeros: se `draw' cresce e `flush' fica em 0, o desenho nao
+ * chegou na tela (a Mesa ainda compoe no image fora da tela); se `flush'
+ * cresce e `ref' nao, o refresh esta' sendo pulado (hash) ou o kproc do
+ * painel nao esta' rodando -- as duas hipoteses do relatorio.
+ */
+ulong	epdflushcalls;		/* epdmarkdirty (flushmemscreen) chamado */
+ulong	epdflushnoepd;		/* ... com epdok=0 (painel fora) */
+ulong	epdskiphash;		/* refresh pulado: frame identico ao anterior */
+ulong	epdskipaa;		/* ... framebuffer ainda e' a marca 0xAA */
+ulong	epdskipnofb;		/* ... sem framebuffer (Draw fechado) */
+ulong	epdrefstart;		/* refreshes iniciados (dorefresh entrou) */
+ulong	epdrefdone;		/* refreshes concluidos (BUSY baixou; round 82:
+				 * e' o que o `lateinit' espera para o touch e os
+				 * sensores nao disputarem o primeiro frame) */
+
+/* SPI por hardware (FSPI/SPI2), com fallback para o bit-bang */
+static int spihw;		/* 1 = mandando pelo SPI2 */
+static int spifallback;		/* ja' caiu para bit-bang alguma vez */
+static int spius;		/* 1 = esperas pelo SYSTIMER */
+static ulong spibytes;		/* bytes ja' enviados pelo SPI2 */
+static ulong spitestus;		/* custo de 96000 B no autoteste (us) */
+static int spierr;		/* transferencia pelo SPI2 falhou */
+static int spiprovoked;		/* ja' houve um refresh que provou o SPI2 */
+
+
+/*
+ * Instrumentacao (round 63): sem interrupcao de timer no port, o unico
+ * relogio confiavel e' o SYSTIMER do SoC (UNIT0, 16 MHz).  Ele ja' vem
+ * ligado do bootloader; `epdclockok=0' (QEMU que nao emule, ou CONF
+ * zerado) faz todo mundo cair em 0 us e o driver segue como antes.
+ *
+ * As medidas respondem as tres perguntas do round: quanto custa o
+ * bit-bang dos 96 KB, quanto custa o waveform (espera de BUSY) e quantos
+ * refreshes cada acao do usuario dispara.
+ */
+static int epdclockok;
+static ulong epdbootus;		/* nowus() no fim do epdinit (t=0 do log) */
+static ulong epdt0;		/* inicio do refresh corrente */
+static int epdinrefresh;	/* refresh() esta' rodando */
+static int ndirty;		/* flushmemscreen desde o ultimo refresh */
+static int ndirtyinref;		/* ... e quantos chegaram durante o refresh */
+static int dirtyr[4];		/* uniao dos retangulos sujos (x0 y0 x1 y1) */
+static int nbadr;		/* retangulos invalidos descartados */
+static ulong tfirstdirty;	/* nowus() do primeiro dirty da serie */
+static ulong tlastdirty;	/* nowus() do dirty mais recente */
+static int quietit;		/* voltas do laco na espera de silencio */
+static ulong maxgapus;		/* maior intervalo entre dois flushes da rajada */
+static int ngap150, ngap400;	/* intervalos acima de 150 ms e 400 ms */
+static ulong prevdirtyus;	/* nowus() do ultimo flush (persiste no refresh) */
+static ulong blastus;		/* gap entre a rajada anterior e esta: e' o que
+				 * diz se um silencio maior juntaria as duas */
+static int epdquiet = EPDQUIET;	/* alvo atual do silencio (aprendido) */
+/*
+ * Alvo BASE do silencio (round 83).  O perfil de energia escolhe (250 ms
+ * no economico, 150 no equilibrado, 100 no desempenho) e o aprendizado do
+ * epdkproc soma por cima ate' EPDQUIETMAX.  epdsetquiet() reinicia o alvo
+ * atual no valor pedido -- trocar de perfil nao pode esperar o
+ * relaxamento de 100 em 100 ms.
+ */
+static int epdquietbase = EPDQUIET;
+
+void
+epdsetquiet(int ms)
+{
+	if(ms < 20)
+		ms = 20;
+	if(ms > EPDQUIETMAX)
+		ms = EPDQUIETMAX;
+	epdquietbase = ms;
+	epdquiet = ms;
+}
+static int epdsplit;		/* o refresh anterior teve continuacao */
+
+/* Partial mono (0x22=0xFC): tabelas e sombra do que esta' no vidro */
+static uchar mnew[256], mold[256];
+static uchar *prevfb;		/* GREY8 do ultimo frame mostrado */
+static uchar *snapfb;		/* copia estavel do frame do refresh corrente */
+static int prevok;
+static int lastpart;		/* o ultimo refresh foi partial */
+static int npartrun;		/* parciais grandes seguidos (EPDPARTMAX) */
+static int nparttext;		/* parciais de texto seguidos (EPDPARTTEXT) */
+static ulong epdcleans;		/* limpezas de vidro forcadas (diagnostico) */
+static ulong lastoffus;		/* custo do power-off do partial */
+static int lastnchg;		/* pixels que mudaram no ultimo partial */
+
+/*
+ * Fase do refresh + abort: o kproc do epd avisa em que passo esta' e o
+ * watchdog (kproc "beat", main.c) aborta um refresh que passe de 6 s.
+ * Sem isso, um BUSY que nunca desce (ou um SPI2 travado) congela o
+ * sistema inteiro -- escalonamento cooperativo (travamento de 63.4).
+ */
+enum {
+	PH_IDLE, PH_SLEEP, PH_QUIET, PH_HASH, PH_INIT, PH_PLANES,
+	PH_UPDATE, PH_WAVE, PH_OFF, PH_LOG,
+};
+volatile int epdphase;
+volatile int epdabort;
+ulong epdphaseus;
+static int epdnabort;
+
+static char *phasename[] = {
+	"idle", "sleep", "silence", "hash", "init", "planes",
+	"update", "wave", "poweroff", "log",
+};
+static ulong quietus;		/* ... e quanto tempo real isso custou */
+static ulong lwus;		/* duracao do ultimo waitidle() */
+static char *lwname;		/* qual BUSY era */
+static ulong lwwakes;		/* voltas do laco de waitidle */
+static ulong resetus;		/* custo do reset() (RST low+high) */
+static ulong swus;		/* custo do SW reset + BUSY */
+static ulong filloldus;		/* custo do FILL_OLD + BUSY */
+static ulong fillnewus;		/* custo do FILL_NEW + BUSY */
+static ulong lastrefend;	/* nowus() no fim do ultimo refresh */
+
+/*
+ * Congela o contador do UNIT0 em UNIT0_VALUE_HI/LO.  Devolve 0 se o
+ * snapshot ficou valido.  Sem isso os registradores de valor nao mudam
+ * nunca (foi o que aconteceu na prof1).
+ */
+static int
+stsamp(void)
+{
+	volatile ulong *op;
+	int i;
+
+	op = (volatile ulong*)(SYSTIMER+STUNIT0_OP);
+	*op = STUPDATE;
+	for(i = 0; i < 200; i++)
+		if((*op & STVALID) != 0)
+			return 0;
+	return -1;
+}
+
+/*
+ * Tempo em microssegundos desde o boot (wrap de 32 bits a cada ~71 min;
+ * usince() usa diferencas, entao nao importa).  Custa um snapshot do
+ * SYSTIMER (~1 us), caro so' para o laco do bit-bang -- que nao usa isso.
+ */
+static ulong
+nowus(void)
+{
+	static ulong last;
+	ulong v;
+
+	if(!epdclockok)
+		return last;
+	if(stsamp() == 0){
+		v = *(volatile ulong*)(SYSTIMER+STUNIT0_VALUE_LO)/STTICKUS;
+		last = v;
+	}
+	return last;
+}
+
+/* delta em us que sobrevive ao wrap de 32 bits (268 s) */
+static int
+usince(ulong t)
+{
+	return (int)(nowus() - t);
+}
+
+static void
+phase(int p)
+{
+	epdphase = p;
+	epdphaseus = nowus();
+}
+
+
+/*
+ * Espera ms milissegundos de verdade.  Com o SYSTIMER medido, 1 ms e' 1 ms
+ * (o delay() do clock.c e' ~5 ms por unidade no silicio, §57.9.1); sem ele,
+ * cai no laco antigo -- o QEMU nao emula o contador.
+ */
+static void
+epdms(int ms)
+{
+	ulong t;
+	long i;
+
+	if(!spius){
+		delay(ms);
+		return;
+	}
+	t = nowus();
+	/* o cap cobre o caso do SYSTIMER parar no meio (senao trava aqui) */
+	for(i = 0; usince(t) < ms*1000 && i < 20000000L && !epdabort; i++)
+		;
+}
+
+static uchar*
+iomux(int pin)
+{
+	return (uchar*)(IOMUXBASE + IOMUXREG + 4*pin);
+}
+
+static void
+gpioenable(int pin, int on)
+{
+	if(pin < 32){
+		if(on)
+			W1TS(GEN_W1TS, 1UL<<pin);
+		else
+			W1TC(GEN_W1TC, 1UL<<pin);
+	}else{
+		if(on)
+			W1TS(GEN1_W1TS, 1UL<<(pin-32));
+		else
+			W1TC(GEN1_W1TC, 1UL<<(pin-32));
+	}
+}
+
+static void
+gpioout(int pin, int v)
+{
+	if(pin < 32){
+		if(v)
+			W1TS(GOUT_W1TS, 1UL<<pin);
+		else
+			W1TC(GOUT_W1TC, 1UL<<pin);
+	}else{
+		if(v)
+			W1TS(GOUT1_W1TS, 1UL<<(pin-32));
+		else
+			W1TC(GOUT1_W1TC, 1UL<<(pin-32));
+	}
+}
+
+/*
+ * Configura o pad como GPIO.  ie=1 deixa a entrada ligada (para ler
+ * BUSY/SDA); pu=1 liga o pull-up interno.  Saida: MCU_SEL=1, drive 3.
+ */
+static void
+gpioconf(int pin, int ie, int pu)
+{
+	volatile ulong *r;
+	ulong v;
+
+	r = (volatile ulong*)iomux(pin);
+	v = *r;
+	v &= ~(7UL<<IMCU_SEL_S);
+	v |= (ulong)IFUNC_GPIO<<IMCU_SEL_S;
+	v &= ~(3UL<<IFUN_DRV_S);
+	v |= 3UL<<IFUN_DRV_S;
+	v &= ~(IFUN_IE|IFUN_PU|IFUN_PD);
+	if(ie)
+		v |= IFUN_IE;
+	if(pu)
+		v |= IFUN_PU;
+	*r = v;
+	gpioenable(pin, !ie);
+}
+
+/*
+ * SPI2 (FSPI) por hardware: modo 0, 1 linha (so' MOSI), MSB first, sem
+ * cmd/addr/dummy, clock de 10 MHz.  O CS/DC continuam GPIO -- e' o que
+ * deixa cmd()/cmddata() iguais nos dois caminhos.  Os dados vao pela
+ * FIFO da CPU (64 bytes por transferencia), sem DMA: 96000 B a 10 MHz
+ * custam ~77 ms e o DMA economizaria so' uma fracao disso, com o custo
+ * de descritores e coerencia de cache (o framebuffer mora na PSRAM).
+ *
+ * Se o USR nao limpar (modulo sem clock, registrador errado) ou o BUSY
+ * nao subir no primeiro refresh (roteamento errado dos pinos), o driver
+ * volta ao bit-bang sozinho.
+ */
+
+/* Espera um bit de SPI_CMD (USR/UPDATE) limpar; -1 se travou. */
+static int
+spiwait(ulong bit)
+{
+	int i;
+
+	for(i = 0; i < 1000000; i++){
+		if((SPIR(SPICMD) & bit) == 0)
+			return 0;
+		if(epdabort)
+			break;
+	}
+	return -1;
+}
+
+/* Envia n <= 64 bytes pela FIFO; 0 ok, -1 travou. */
+static int
+spihwchunk(uchar *p, int n)
+{
+	int i;
+	ulong w;
+
+	for(i = 0; i < n; i += 4){
+		w = p[i];
+		if(i+1 < n)
+			w |= (ulong)p[i+1]<<8;
+		if(i+2 < n)
+			w |= (ulong)p[i+2]<<16;
+		if(i+3 < n)
+			w |= (ulong)p[i+3]<<24;
+		SPIW(SPIW0 + i, w);
+	}
+	SPIW(SPIMSDLEN, n*8 - 1);
+	SPIW(SPICMD, SPIUPDATE);
+	if(spiwait(SPIUPDATE) < 0)
+		return -1;
+	SPIW(SPICMD, SPIUSR);
+	if(spiwait(SPIUSR) < 0)
+		return -1;
+	spibytes += n;
+	return 0;
+}
+
+static int
+spihwwrite(uchar *p, int n)
+{
+	int k;
+
+	while(n > 0){
+		k = n > SPIFIFO ? SPIFIFO : n;
+		if(spihwchunk(p, k) < 0)
+			return -1;
+		p += k;
+		n -= k;
+	}
+	return 0;
+}
+
+/*
+ * Liga o modulo e faz o autoteste: com CS alto (painel fora do barramento)
+ * manda 9600 bytes e mede.  Nao prova o roteamento dos pinos -- isso o
+ * primeiro refresh real confere pelo BUSY.
+ */
+static int
+spihwsetup(void)
+{
+	uchar buf[SPIFIFO];
+	ulong v, t;
+	int i, n, chunks;
+
+	v = SYSR(SYSPERICLKEN0) | SPI2CLKEN;
+	SYSW(SYSPERICLKEN0, v);
+	SYSW(SYSPERICLKEN1, SYSR(SYSPERICLKEN1) | SPI2DMACLKEN);
+	SYSW(SYSPERICRSTEN0, SYSR(SYSPERICRSTEN0) | SPI2CLKEN);
+	SYSW(SYSPERICRSTEN0, SYSR(SYSPERICRSTEN0) & ~(ulong)SPI2CLKEN);
+
+	/* modulo ligado, fonte = PLL 80 MHz (SPI_CLK_GATE_REG) */
+	SPIW(SPICLKGATE, (1<<2)|(1<<1)|1);
+
+	/* modo 0, so' fase de dados no MOSI, MSB first, CS por GPIO */
+	SPIW(SPIUSER, SPIUSRMOSI);
+	SPIW(SPIUSER1, 0);
+	SPIW(SPIUSER2, 0);
+	SPIW(SPICTRL, 0);
+	SPIW(SPIMISC, 0);
+	SPIW(SPICLOCK, SPICLKDIV);
+	SPIW(SPIMSDLEN, 0);
+
+	/* CLK/MOSI pelo GPIO matrix; CS (GPIO15) e DC (GPIO16) ficam GPIO */
+	GPIOOUTSEL(PSCK) = FSPICLKOUT;
+	GPIOOUTSEL(PMOSI) = FSPIDOUT;
+	gpioconf(PSCK, 0, 0);
+	gpioout(PSCK, 0);
+	gpioconf(PMOSI, 0, 0);
+	gpioout(PMOSI, 0);
+
+	memset(buf, 0xa5, sizeof buf);
+	if(spihwwrite(buf, 1) < 0)
+		return -1;
+	chunks = 150;			/* 9600 B = 10% de um frame */
+	t = nowus();
+	for(n = 0; n < chunks; n++){
+		if(spihwwrite(buf, SPIFIFO) < 0)
+			return -1;
+		if(spius && usince(t) > 300000)
+			return -1;	/* < 0,3 MB/s: nao compensa */
+	}
+	spitestus = spius ? usince(t) : 0;
+	if(spitestus){
+		/* 96000 B em quanto? (estimativa linear) */
+		spitestus *= 10;
+		/* 96000 B = 768000 bits: MHz*10 = 7680000/us */
+		/* 96000 B = 768000 bits: MHz*10 = 7680000/us */
+		print("epd: spi2 ok: 9600 B em %ludus -> frame de 96000 B em ~%ludus "
+			"(~%lud.%lud MHz)\n", spitestus/10, spitestus,
+			(7680000UL/spitestus)/10, (7680000UL/spitestus)%10);
+	}
+	(void)i;
+	return 0;
+}
+
+/* volta CLK/MOSI para GPIO simples (bit-bang) */
+static void
+spipins(int hw)
+{
+	if(hw){
+		GPIOOUTSEL(PSCK) = FSPICLKOUT;
+		GPIOOUTSEL(PMOSI) = FSPIDOUT;
+	}else{
+		GPIOOUTSEL(PSCK) = SIGGPIOOUT;
+		GPIOOUTSEL(PMOSI) = SIGGPIOOUT;
+		gpioout(PSCK, 0);
+		gpioout(PMOSI, 0);
+	}
+}
+
+static void
+spifail(char *why)
+{
+	if(spihw)
+		print("epd: SPI2 falhou (%s) depois de %lud B; volta ao bit-bang\n",
+			why, spibytes);
+	spihw = 0;
+	spifallback = 1;
+	spierr = 1;
+	spipins(0);
+}
+
+static void
+spiprobe(void)
+{
+	if(spihwsetup() < 0){
+		print("epd: SPI2 nao completou transferencia; fica no bit-bang\n");
+		spipins(0);
+		spihw = 0;
+		return;
+	}
+#if EPDSPI
+	spihw = 1;
+	print("epd: SPI2 ligado nos refreshes (10 MHz, FIFO da CPU, sem DMA)\n");
+#else
+	spihw = 0;
+	spipins(0);
+	print("epd: SPI2 so' no autoteste; refreshes no bit-bang (EPDSPI=0)\n");
+#endif
+}
+
+static int
+busy(void)
+{
+	return (*(volatile ulong*)(GPIOBASE+GIN) & (1UL<<PBUSY)) != 0;
+}
+
+static int spihwwrite(uchar*, int);
+
+/* SPI modo 0: MOSI muda com SCK baixo, o painel amostra na subida. */
+static void
+spibyte(int b)
+{
+	uchar c;
+	int i;
+
+	if(spihw){
+		c = b;
+		if(spihwwrite(&c, 1) < 0)
+			spierr = 1;
+		return;
+	}
+	for(i = 7; i >= 0; i--){
+		if(b & (1<<i))
+			MOSI_HI();
+		else
+			MOSI_LO();
+		SCK_HI();
+		SCK_LO();
+	}
+}
+
+static void
+spiwrite(uchar *p, int n)
+{
+	if(spihw){
+		if(spihwwrite(p, n) < 0)
+			spierr = 1;
+		return;
+	}
+	while(n-- > 0)
+		spibyte(*p++);
+}
+
+static void
+cmd(int c)
+{
+	CS_LO();
+	DC_LO();
+	spibyte(c);
+	DC_HI();
+	CS_HI();
+}
+
+static void
+cmddata(int c, uchar *d, int n)
+{
+	CS_LO();
+	DC_LO();
+	spibyte(c);
+	DC_HI();
+	spiwrite(d, n);
+	CS_HI();
+}
+
+static void
+cmd1(int c, int v)
+{
+	uchar b;
+
+	b = v;
+	cmddata(c, &b, 1);
+}
+
+/*
+ * Espera o BUSY baixar (SSD1677: 1 = ocupado).  O loop usa delay(1), que
+ * neste port e' um laco ocupado: sem interrupcao de timer nao ha sleep.
+ * Devolve -1 no timeout -- o chamador desliga o painel e segue.
+ *
+ * lwus/lwwakes guardam quanto tempo real a espera custou; e' o numero que
+ * separa "waveform do painel" de "laco de espera" no log do round 63.
+ */
+static int
+waitidle(int ms, char *what)
+{
+	int i;
+	ulong t;
+
+	t = nowus();
+	lwwakes = 0;
+	lwname = what;
+	for(i = 0; i < ms; i++){
+		lwwakes++;
+		if(!busy()){
+			lwus = usince(t);
+			return 0;
+		}
+		delay(1);
+	}
+	lwus = usince(t);
+	print("epd: timeout no BUSY (%s, %d ms); painel desligado\n", what, ms);
+	return -1;
+}
+
+/*
+ * Igual ao waitidle, mas amostra o BUSY em laco apertado com o SYSTIMER:
+ * sem o passo de delay(1) (~5 ms no silicio) a duracao do waveform sai
+ * com resolucao de microssegundos.  E' o que mede o custo do vidro.
+ */
+static int
+waitidleus(ulong usmax, char *what)
+{
+	ulong t, ty;
+
+	t = ty = nowus();
+	lwwakes = 0;
+	lwname = what;
+	while(busy()){
+		lwwakes++;
+		if(epdabort){
+			lwus = usince(t);
+			print("epd: refresh abortado na espera de BUSY (%s)\n", what);
+			return -1;
+		}
+		if(epdclockok && usince(t) > (int)usmax){
+			lwus = usince(t);
+			print("epd: timeout no BUSY (%s, %lud us); painel desligado\n",
+				what, usmax);
+			return -1;
+		}
+		if(lwwakes > 5000000UL){	/* ~15 s mesmo com o relogio morto */
+			lwus = usince(t);
+			print("epd: timeout no BUSY (%s, sem relogio); painel desligado\n",
+				what);
+			return -1;
+		}
+		/*
+		 * O waveform leva ~1-2 s.  Antes o kproc ficava girando nesse
+		 * laco e o sistema inteiro parava (escalonamento cooperativo):
+		 * o toque nao era lido e o `raise` do cliente so' era
+		 * processado depois do refresh.  Ceder a CPU a cada ~2 ms
+		 * deixa o wm desenhar e o touch amostrar; o refresh seguinte
+		 * ja' pega o desenho novo.  Sem SYSTIMER (QEMU, relogio que
+		 * parou) o tempo nao pode ser medido: cede a cada ~2048
+		 * voltas, que e' a mesma ordem de grandeza.
+		 */
+		if(epdclockok){
+			if(usince(ty) >= 2000){
+				sched();
+				ty = nowus();
+			}
+		}else if((lwwakes & 0x7ff) == 0){
+			sched();
+		}
+	}
+	lwus = usince(t);
+	return 0;
+}
+
+static void
+reset(void)
+{
+	ulong t;
+
+	t = nowus();
+	RST_LO();
+	epdms(10);			/* datasheet/vendor: RST baixo 10 ms */
+	RST_HI();
+	epdms(10);
+	resetus = usince(t);
+}
+
+/*
+ * Le o byte de REV (0x70) pelo SDA (o proprio MOSI, solto como entrada).
+ * E' o probe que distingue SSD1677 de SSD2677 sem datasheet na mao: o
+ * SSD2677 responde 0x07; no SSD1677 ninguem dirige a linha (0x00/0xFF,
+ * dependendo do pull) e a decisao cai no nivel ocioso do BUSY.
+ */
+static int
+readrev(void)
+{
+	int i, v, b;
+
+	reset();
+	CS_LO();
+	DC_LO();
+	spibyte(CREV);
+	DC_HI();
+	gpioconf(PMOSI, 1, 1);		/* SDA = entrada com pull-up */
+	delay(1);			/* tempo do painel dirigir o 1o bit */
+	v = 0;
+	for(i = 0; i < 8; i++){
+		b = (*(volatile ulong*)(GPIOBASE+GIN) >> PMOSI) & 1;
+		v = (v<<1) | b;
+		SCK_HI();
+		SCK_LO();
+	}
+	CS_HI();
+	gpioconf(PMOSI, 0, 0);		/* volta a saida, nivel 0 */
+	return v;
+}
+
+/*
+ * Nivel em que o BUSY estabiliza depois de um reset: 0 no SSD1677,
+ * 1 no SSD2677 (que fica com o pino em alta).  Espera a primeira
+ * mudanca ou 200 ms, como ready_level() do driver MicroPython.
+ */
+static int
+busyidle(void)
+{
+	int i, lvl;
+
+	reset();
+	lvl = busy();
+	for(i = 0; i < 200; i++){
+		delay(2);
+		if(busy() != lvl)
+			return !lvl;
+	}
+	return lvl;
+}
+
+/*
+ * Sequencia de init do vidro do Sticky (panel_log.py:INIT + _GLASS).
+ * O border 0x80 e' o do init; o refresh grey usa 0x00 (em epdrefresh).
+ */
+static int
+softinit(int fills)
+{
+	static uchar booster[] = { 0xae, 0xc7, 0xc3, 0xc0, 0x80 };
+	static uchar driverout[] = { 0xdf, 0x01, 0x02 };	/* 479 gates + scan */
+	static uchar xwin[] = { 0x00, 0x00, 0x1f, 0x03 };	/* 0..799 */
+	static uchar ywin[] = { 0xdf, 0x01, 0x00, 0x00 };	/* 479..0 */
+	static uchar homex[] = { 0x00, 0x00 };
+	static uchar homey[] = { 0xdf, 0x01 };
+	ulong tmo;
+
+	/*
+	 * Com o SPI2 ligado mas ainda nao provado (roteamento dos pinos), um
+	 * BUSY que nao responde custaria 3 s por espera aqui -- e sao tres.
+	 * 300 ms bastam de sobra para o SW reset e os fills (medidos no
+	 * silicio: 6 us e 10-16 ms); se estourar, o chamador troca para
+	 * bit-bang e repete o refresh.
+	 */
+	tmo = (spihw && !spiprovoked) ? 300000UL : INITWAIT*1000UL;
+	filloldus = fillnewus = 0;
+	reset();
+	cmd(0x12);			/* SW reset */
+	epdms(10);			/* o pos-SW reset precisa de ~10 ms */
+	if(waitidleus(tmo, "swreset") < 0)
+		return -1;
+	swus = lwus;
+	cmd1(0x18, 0x80);		/* temp sensor interno */
+	cmddata(0x0c, booster, sizeof booster);
+	cmddata(0x01, driverout, sizeof driverout);
+	cmd1(0x3c, 0x80);		/* border */
+	cmd1(0x11, 0x01);		/* data entry: X sobe, Y desce */
+	cmddata(0x44, xwin, sizeof xwin);
+	cmddata(0x45, ywin, sizeof ywin);
+	cmddata(0x4e, homex, sizeof homex);
+	cmddata(0x4f, homey, sizeof homey);
+	/*
+	 * Os dois FILL enchem as RAM planes com 0xF7 e esperam BUSY cada um.
+	 * Como cada refresh reescreve os 48000 B das duas planes do zero, o
+	 * fill e' redundante depois do primeiro -- e' o que EPDSKIPFILL faz.
+	 * O primeiro refresh mantem a sequencia do fornecedor (validada no
+	 * silicio) para o painel sair do estado indefinido do boot.
+	 */
+	if(fills){
+		cmd1(0x46, 0xf7);		/* FILL_OLD */
+		if(waitidleus(tmo, "fill-old") < 0)
+			return -1;
+		filloldus = lwus;
+		cmd1(0x47, 0xf7);		/* FILL_NEW */
+		if(waitidleus(tmo, "fill-new") < 0)
+			return -1;
+		fillnewus = lwus;
+	}
+	return 0;
+}
+
+static ulong
+fnv(ulong h, uchar *p, int n)
+{
+	while(n-- > 0)
+		h = (h ^ *p++) * 16777619UL;
+	return h;
+}
+
+/*
+ * Hash do que o painel MOSTRA: o nivel de 2 bits (v>>6) de cada pixel.
+ * O wm as vezes redesenha a mesma tela com bytes de cinza diferentes que
+ * caem no mesmo nivel (texto re-renderizado, realce, etc.); o hash do
+ * framebuffer cru nao via isso e gastava um refresh grey de 1,42 s para
+ * mostrar exatamente a mesma imagem.  O log da prof3 tem um caso: o r#3
+ * saiu com os MESMOS hashes de plano do r#2 (hi=01c8f645 lo=ae50cfa9).
+ */
+static ulong
+fnvlev(ulong h, uchar *p, int n)
+{
+	while(n-- > 0)
+		h = (h ^ (*p++ >> 6)) * 16777619UL;
+	return h;
+}
+
+/*
+ * O attachscreen marca o framebuffer com 0xAA.  O wm faz um drawflush
+ * antes de desenhar o About; sem esta checagem o painel gastaria um
+ * refresh grey (~1,2 s) para mostrar so' a marca cinza.  O hash do
+ * framebuffer tambem evita repetir um refresh identico ao anterior
+ * (o wm chama drawflush depois de desenhar e outra vez no idle).
+ */
+static int
+allaa(uchar *p, int n)
+{
+	while(n-- > 0)
+		if(*p++ != 0xAA)
+			return 0;
+	return 1;
+}
+
+/*
+ * Tabelas de expansao (round 63): cada byte do plano cobre 8 pixels do
+ * painel, que ve^m de 4 pixels do framebuffer (cada um vira 2x2).  O
+ * indice e' (n0<<6)|(n1<<4)|(n2<<2)|n3, ni = v>>6; a saida ja' sai com o
+ * bit 7 = pixel da esquerda, igual ao buildrowgen.  Conferido byte a byte
+ * contra ele em 200 framebuffers (planos e histograma identicos), o que
+ * torna a troca segura: o que muda e' so' o custo.
+ */
+static uchar pl0[256], pl1[256];
+
+static void
+buildtabs(void)
+{
+	int i, k, n, sh, b0, b1;
+
+	for(i = 0; i < 256; i++){
+		b0 = b1 = 0;
+		for(k = 0; k < 4; k++){
+			n = (i >> (6 - 2*k)) & 3;
+			sh = 6 - 2*k;
+			if(n < 2)
+				b0 |= 3 << sh;
+			if((n & 1) == 0)
+				b1 |= 3 << sh;
+		}
+		pl0[i] = b0;
+		pl1[i] = b1;
+	}
+}
+
+/* 400 pixels de fonte -> 100 bytes do plano, sem laco por pixel */
+static void
+buildrowfast(uchar *src, int plane, uchar *row, int *nlev)
+{
+	uchar *tab, *p;
+	int j;
+
+	tab = plane ? pl1 : pl0;
+	p = src;
+	for(j = 0; j < ROWBYTES; j++){
+		row[j] = tab[(p[0]&0xc0) | (p[1]&0xc0)>>2 | (p[2]&0xc0)>>4 | (p[3]&0xc0)>>6];
+		p += 4;
+	}
+	if(nlev)
+		for(j = 0; j < PANELW/2; j++)
+			nlev[src[j] >> 6] += 2;	/* 2 pixels de painel por pixel */
+}
+
+/*
+ * Linha do plano mono (partial): compara o frame com a sombra do que esta'
+ * no vidro.  Pixel que nao mudou fica com velho == novo (o LUT nao aciona);
+ * pixel que mudou vira preto (1) ou branco (2) no codigo da tabela, com
+ * velho = !novo -- o LUT entao o leva ate' o alvo.  `plane' 0 = 0x24 (novo),
+ * 1 = 0x26 (velho).
+ */
+static void
+buildmonorow(uchar *src, uchar *prev, int plane, uchar *row)
+{
+	uchar *tab, *p, *q;
+	int j, c0, c1, c2, c3, l, pl;
+
+	tab = plane ? mold : mnew;
+	p = src;
+	q = prev;
+	for(j = 0; j < ROWBYTES; j++){
+		l = p[0]>>6; pl = q[0]>>6; c0 = l == pl ? 0 : (l == 3 ? 2 : 1);
+		l = p[1]>>6; pl = q[1]>>6; c1 = l == pl ? 0 : (l == 3 ? 2 : 1);
+		l = p[2]>>6; pl = q[2]>>6; c2 = l == pl ? 0 : (l == 3 ? 2 : 1);
+		l = p[3]>>6; pl = q[3]>>6; c3 = l == pl ? 0 : (l == 3 ? 2 : 1);
+		row[j] = tab[(c0<<6)|(c1<<4)|(c2<<2)|c3];
+		p += 4;
+		q += 4;
+	}
+}
+
+/*
+ * Diz se a mudanca cabe num partial mono: todo pixel que mudou tem que ir
+ * para preto (nivel 0) ou branco (nivel 3).  Cinza no *destino* de um pixel
+ * que muda desqualifica (mono nao escreve cinza); cinza que nao muda fica
+ * (o LUT nao aciona o pixel).  Devolve 1 e o numero de pixels mudados.
+ */
+static int
+monoable(uchar *fb, int n, int *nchg)
+{
+	int i, c;
+	uchar l, p;
+
+	c = 0;
+	for(i = 0; i < n; i++){
+		l = fb[i] >> 6;
+		p = prevfb[i] >> 6;
+		if(l == p)
+			continue;
+		if(l != 0 && l != 3)
+			return 0;
+		c++;
+	}
+	*nchg = c;
+	return 1;
+}
+
+/*
+ * Monta uma linha do plano (100 bytes, 8 pixels cada, bit 7 = pixel da
+ * esquerda) a partir do framebuffer GREY8, ampliando para 800x480.  O
+ * mapeamento 8 -> 2 bits e' v>>6; `plane' 0 = 0x24 (1 nos niveis 0/1),
+ * 1 = 0x26 (1 nos niveis 0/2).  A contagem dos niveis so' e' feita na
+ * primeira passada, para nao contar duas vezes.
+ */
+static void
+buildrowgen(uchar *fb, int w, int h, int y, int plane, uchar *row, int *nlev)
+{
+	int x, sx, sy, acc, b, lvl;
+	uchar *src;
+
+	sy = y*h/PANELH;
+	src = fb + sy*w;
+	memset(row, 0, ROWBYTES);
+	acc = 0;
+	sx = 0;
+	for(x = 0; x < PANELW; x++){
+		lvl = src[sx] >> 6;
+		b = 7 - (x & 7);
+		if(plane == 0){
+			if(lvl < 2)
+				row[x>>3] |= 1<<b;
+			nlev[lvl]++;
+		}else{
+			if((lvl & 1) == 0)
+				row[x>>3] |= 1<<b;
+		}
+		/* sx = x*w/800, sem divisao no laco */
+		acc += w;
+		while(acc >= PANELW){
+			acc -= PANELW;
+			sx++;
+		}
+	}
+}
+
+/*
+ * Envia o framebuffer atual e dispara um refresh de 4 tons.
+ *
+ * O SSD1677 precisa de reset antes de CADA waveform grey: numa unidade,
+ * o segundo refresh grey sem reset trocou os dois cinzas do meio (nota
+ * do driver MicroPython).  Por isso softinit() abre esta funcao.
+ * O update 0xd7 ja' desliga a alta tensao no fim; nao ha power_off.
+ */
+static int
+dorefresh(void)
+{
+	static uchar homex[] = { 0x00, 0x00 };
+	static uchar homey[] = { 0xdf, 0x01 };
+	static uchar tempset[] = { 0x67, 0x00 };	/* waveform grey do OTP */
+	int w, h, pass, y, nlev[4];
+	int fast, countlev, part, nchg;
+	uchar *fb, *src, *ref, row[ROWBYTES];
+	ulong hi, lo, hash, fbhash;
+	ulong t0, t1, thash, tinit, tp[2], tb[2], ts[2], tupd, twave, tend;
+	ulong dfirst, dlast, drawus, waitus, gmax;
+	int g150, g400;
+	int gen, dcount, dinref, dr[4], n, riseus, fills;
+	ulong updus;
+
+	t0 = nowus();
+	epdinrefresh = 1;
+	spierr = 0;
+	phase(PH_HASH);
+	gen = epdgen;
+	dcount = ndirty;
+	dinref = ndirtyinref;
+	dfirst = tfirstdirty;
+	dlast = tlastdirty;
+	gmax = maxgapus;
+	g150 = ngap150;
+	g400 = ngap400;
+	maxgapus = 0;
+	ngap150 = 0;
+	ngap400 = 0;
+	drawus = (dcount && dfirst && dlast) ? (ulong)(int)(dlast - dfirst) : 0;
+	waitus = (dcount && dlast) ? (ulong)(int)(t0 - dlast) : 0;
+	dr[0] = dirtyr[0];
+	dr[1] = dirtyr[1];
+	dr[2] = dirtyr[2];
+	dr[3] = dirtyr[3];
+	ndirty = 0;
+	ndirtyinref = 0;
+	dirtyr[0] = dirtyr[1] = dirtyr[2] = dirtyr[3] = 0;
+
+	fb = screenfb(&w, &h);
+	if(fb == nil || w <= 0 || h <= 0){
+		if(epdskipnofb++ < 3)
+			print("epd: sem framebuffer (Draw nunca foi aberto)\n");
+		epdinrefresh = 0;
+		return 0;
+	}
+	if(epdn == 0 && allaa(fb, w*h)){
+		if(epdskipaa++ < 3)
+			print("epd: framebuffer ainda e' a marca 0xAA (nada desenhado); refresh adiado\n");
+		epdinrefresh = 0;
+		return 0;
+	}
+	t1 = nowus();
+	fbhash = fnvlev(2166136261UL, fb, w*h);
+	thash = usince(t1);
+#if !EPDNOSKIP
+	if(hadfb && fbhash == lastfbfnv){
+		epdskiphash++;
+		if(epdskiphash <= 3 || epdskiphash % 100 == 0)
+			print("epd: framebuffer identico ao ultimo refresh; nada a enviar (skip=%lud gen=%d dirty=%d)\n",
+				epdskiphash, gen, dcount);
+		epdinrefresh = 0;
+		return 0;
+	}
+#endif
+	fills = 1;
+#if EPDSKIPFILL
+	if(epdn > 0)
+		fills = 0;
+#endif
+	/*
+	 * Partial mono (EPDPARTIAL): so' quando o frame anterior e' conhecido
+	 * e TODO pixel que mudou vai para preto (0) ou branco (3).  Cinza no
+	 * destino de um pixel que muda exige o waveform grey (1,22 s); cinza
+	 * que nao muda fica no vidro porque o LUT mono nao aciona o pixel
+	 * (velho == novo).  No partial so' a area que muda e' acionada -- a
+	 * tela nao pisca inteira.  Ver docs/ux-design.md §2.4.
+	 */
+	part = 0;
+	nchg = 0;
+#if EPDPARTIAL
+	/*
+	 * A sombra (prevfb) e a copia do frame corrente (snapfb) existem
+	 * desde o primeiro refresh.  O plano e' montado a partir de snapfb,
+	 * nao do framebuffer vivo: a Mesa pode desenhar durante o refresh
+	 * (o epd nao bloqueia o desenho) e o frame enviado tem que ser o
+	 * que foi comparado, senao a sombra do fim vira o frame novo e o
+	 * partial seguinte acha que nada mudou (nchg=0).
+	 */
+	if(prevfb == nil)
+		prevfb = malloc(w*h);
+	if(snapfb == nil)
+		snapfb = malloc(w*h);
+	if(hadfb && prevfb != nil && prevok){
+		part = monoable(fb, w*h, &nchg);
+		if(part && (nchg == 0 || nchg > (w*h*2)/5))
+			part = 0;	/* nada mudou, ou mudanca grande */
+		/*
+		 * A regra de area (recusar o parcial quando o retangulo sujo
+		 * passava de 90% da tela) SAIU -- sessao de performance, §77.
+		 * Numa troca de ficha de texto o diff cobria o palco quase
+		 * inteiro (98,7% da area com 26% dos pixels mudando), entao
+		 * TODA troca virava grey full de 1,42 s.  O `monoable' acima
+		 * ja' garante que todo pixel que MUDA vai para L0/L3, e o
+		 * parcial mono so' aciona o pixel que muda: a area do
+		 * retangulo nao e' o que gera fantasma.
+		 *
+		 * Quem limpa o vidro de verdade e' o grey full periodico,
+		 * contado AQUI (EPDPARTMAX): o parcial mono deixa residuo, e
+		 * com a area livre uma sequencia longa de acoes de tinta
+		 * ficaria sem nenhum full.  Um full a cada 10 parciais limpa.
+		 */
+		if(part){
+			/*
+			 * Duas corridas: mudancas pequenas (texto) acumulam
+			 * fantasma mais rapido no MESMO lugar; as grandes
+			 * (troca de ficha) espalham o residuo e podem
+			 * esperar EPDPARTMAX.
+			 */
+			if(nchg <= EPDPARTEXTPX)
+				nparttext++;
+			else
+				npartrun++;
+			if(nparttext >= EPDPARTTEXT || npartrun >= EPDPARTMAX){
+				if(nparttext >= EPDPARTTEXT)
+					print("epd: limpando o vidro (%d parciais de texto, nchg=%d)\n",
+						nparttext, nchg);
+				else
+					print("epd: limpando o vidro (%d parciais, nchg=%d)\n",
+						npartrun, nchg);
+				epdcleans++;
+				part = 0;
+				nparttext = 0;
+				npartrun = 0;
+			}
+		}
+		if(!part){
+			/* um grey full tambem limpa: zera as duas corridas */
+			nparttext = 0;
+			npartrun = 0;
+		}
+	}
+#endif
+	/*
+	 * Congela o frame que este refresh vai mandar.  Sem EPDPARTIAL
+	 * nao ha' sombra e o caminho antigo (fb direto) continua.
+	 */
+	ref = fb;
+#if EPDPARTIAL
+	if(snapfb != nil && prevfb != nil){
+		memmove(snapfb, fb, w*h);
+		ref = snapfb;
+	}
+#endif
+	/*
+	 * Marca de inicio (round 77): a linha de fim (`epd: r#...') so'
+	 * aparece quando o refresh termina.  Se o painel travar no meio, o
+	 * log antigo nao dizia NADA -- so' o ref=0 do beat.  Nas primeiras
+	 * imagens (e de 32 em 32) o inicio sai antes do primeiro I/O.
+	 */
+	epdrefstart++;
+	if(epdn < 3 || (epdn % 32) == 0)
+		print("epd: r#%d inicio gen=%d dirty=%d+%d part=%d nchg=%d [%d %d %d %d] flush=%lud\n",
+			epdn + 1, gen, dcount, dinref, part, nchg,
+			dr[0], dr[1], dr[2], dr[3], epdflushcalls);
+	phase(PH_INIT);
+	t1 = nowus();
+	if(softinit(fills) < 0){
+		epdinrefresh = 0;
+		if(spihw){
+			spifail("softinit sem BUSY");
+			return -1;
+		}
+		print("epd: softinit falhou no refresh#%d\n", epdn + 1);
+		epdok = 0;
+		return 0;
+	}
+	tinit = usince(t1);
+	cmd1(0x3c, part ? 0xc0 : 0x00);	/* border: HiZ no mono, 0 no grey */
+	memset(nlev, 0, sizeof nlev);
+	fast = w*2 == PANELW;
+	/*
+	 * O histograma de niveis custa ~31 ms por refresh (192.000
+	 * incrementos) e so' serve de diagnostico: fica nas primeiras
+	 * imagens e depois a cada 16 refreshes.
+	 */
+	countlev = epdn < 2 || (epdn % 16) == 0;
+	hi = lo = 0;
+	phase(PH_PLANES);
+	for(pass = 0; pass < 2; pass++){
+		hash = 2166136261UL;
+		cmddata(0x4e, homex, sizeof homex);
+		cmddata(0x4f, homey, sizeof homey);
+		CS_LO();
+		DC_LO();
+		spibyte(pass == 0 ? 0x24 : 0x26);
+		DC_HI();
+		tb[pass] = 0;
+		ts[pass] = 0;
+		tp[pass] = nowus();
+		for(y = 0; y < PANELH; y++){
+			if(epdabort)
+				break;
+			src = ref + (y*h/PANELH)*w;
+			t1 = nowus();
+			if(part)
+				buildmonorow(src, prevfb + (y*h/PANELH)*w, pass, row);
+			else if(fast)
+				buildrowfast(src, pass, row, (pass == 0 && countlev) ? nlev : nil);
+			else
+				buildrowgen(ref, w, h, y, pass, row, (pass == 0 && countlev) ? nlev : nil);
+			tb[pass] += usince(t1);
+			t1 = nowus();
+			spiwrite(row, ROWBYTES);
+			hash = fnv(hash, row, ROWBYTES);
+			ts[pass] += usince(t1);
+		}
+		tp[pass] = usince(tp[pass]);
+		CS_HI();
+		if(pass == 0)
+			hi = hash;
+		else
+			lo = hash;
+	}
+	if(spierr){
+		epdinrefresh = 0;
+		spifail("transferencia");
+		return -1;
+	}
+	phase(PH_UPDATE);
+	cmd1(0x21, 0x00);		/* UPDATE_1 */
+	if(part)
+		cmd1(0x22, 0xfc);	/* UPDATE_2 mono/partial: LUT rapido */
+	else{
+		cmddata(0x1a, tempset, sizeof tempset);	/* temperatura forcada */
+		cmd1(0x22, 0xd7);	/* clock+analog, grey, desliga */
+	}
+	tupd = nowus();
+	cmd(0x20);			/* ACTIVATE */
+	/*
+	 * O BUSY sobe quando o booster liga (o painel levou ate' ~20 ms
+	 * noutros controladores).  Medir esse atraso separa "tempo de
+	 * comando" de "tempo de waveform" no log.
+	 */
+	riseus = 0;
+	for(n = 0; !busy(); n++){
+		riseus = usince(tupd);
+		if(riseus > 20000 || n > 2000000)
+			break;
+	}
+	updus = (ulong)(usince(tupd) - riseus);
+	/*
+	 * Triagem do SPI2: num painel vivo o BUSY sobe em <20 ms depois do
+	 * 0x20.  Se nao subiu, os comandos nao chegaram pelos pinos roteados
+	 * no GPIO matrix -- volta ao bit-bang e repete o refresh inteiro.
+	 */
+	if(spihw && riseus >= 20000){
+		epdinrefresh = 0;
+		spifail("BUSY nao subiu no 0x20");
+		return -1;
+	}
+	phase(PH_WAVE);
+	if(waitidleus(BUSYMAX*1000UL, "grey refresh") < 0){
+		epdinrefresh = 0;
+		if(spihw){
+			spifail("waveform sem fim");
+			return -1;
+		}
+		epdok = 0;
+		return 0;
+	}
+	twave = lwus;
+	if(spihw)
+		spiprovoked = 1;
+	/*
+	 * O 0xFC deixa a alta tensao ligada (bits 1/0 = 0); o fornecedor
+	 * desliga depois com 0x22 = 0x03.  Sem isso o vidro fica polarizado.
+	 */
+	lastoffus = 0;
+	phase(PH_OFF);
+	if(part){
+		cmd1(0x3c, 0x80);
+		cmd1(0x22, 0x03);
+		t1 = nowus();
+		cmd(0x20);
+		waitidleus(BUSYMAX*1000UL, "power-off");
+		lastoffus = usince(t1);
+	}
+	tend = usince(t0);
+	epdn++;
+	epdrefdone++;		/* o vidro esta' pintado: o lateinit pode acordar */
+	if(epdn == 1){
+		/* o "primeiro pixel no vidro" (perf.c): fecha a conta do boot e
+		 * solta o log do kernel que estava adiado (klogconsole) */
+		perfmark("ref1");
+		klogconsole(1);
+		perfdump();
+	}
+	beatrefresh();		/* instrumentacao (beat.c): refreshes */
+	/*
+	 * `coalesced=M' (round 83): quantos flushes a mais foram fundidos
+	 * nesta imagem.  Um flush = um commit do cliente (a Mesa), e a
+	 * politica de throttle dela manda no maximo um por janela -- este
+	 * numero e' a prova no log do kernel de que a coalescencia
+	 * aconteceu (M>0) e de que nao houve uma fila de refreshes.
+	 * `dirty=D+I' continua sendo os flushes dentro e fora do refresh.
+	 */
+	print("epd: r#%d gen=%d dirty=%d+%d coalesced=%d [%d %d %d %d] draw=%ludus wait=%ludus quiet=%ludus it=%d gap=%ludus gmax=%ludus g150=%d g400=%d blast=%ludus qt=%d part=%d nchg=%d off=%ludus\n",
+		epdn, gen, dcount, dinref,
+		(dcount + dinref) > 0 ? dcount + dinref - 1 : 0,
+		dr[0], dr[1], dr[2], dr[3],
+		drawus, waitus, quietus, quietit,
+		lastrefend ? (ulong)usince(lastrefend) : 0UL, gmax, g150, g400,
+		blastus, epdquiet, part, nchg, lastoffus);
+	print("epd: r#%d hash=%ludus init=%ludus(rst=%ludus sw=%ludus f1=%ludus f2=%ludus) "
+		"p0=%ludus(b=%ludus s=%ludus) p1=%ludus(b=%ludus s=%ludus) "
+		"upd=%ludus rise=%d wave=%ludus total=%ludus lev=%d/%d/%d/%d\n",
+		epdn, thash, tinit, resetus, swus, filloldus, fillnewus,
+		tp[0], tb[0], ts[0], tp[1], tb[1], ts[1],
+		updus, riseus, twave, tend,
+		nlev[0], nlev[1], nlev[2], nlev[3]);
+	print("epd: r#%d hi=%8.8ux lo=%8.8ux%s%s\n", epdn, hi, lo,
+		fills ? "" : " (sem fills)", spihw ? " spi=hw" : "");
+	lastfbfnv = fbhash;
+	hadfb = 1;
+#if EPDPARTIAL
+	if(prevfb != nil && snapfb != nil){
+		memmove(prevfb, snapfb, w*h);
+		prevok = 1;
+	}
+#endif
+	if(!part)
+		npartrun = 0;		/* o full de limpeza zerou a sequencia */
+	lastpart = part;
+	lastnchg = nchg;
+	phase(PH_LOG);
+	lastrefend = nowus();
+	epdinrefresh = 0;
+	phase(PH_IDLE);
+	return 0;
+}
+
+/*
+ * Um refresh com uma segunda chance: se o SPI2 falhar (roteamento, modulo),
+ * spifail() ja' devolveu CLK/MOSI ao GPIO; a segunda volta sai em bit-bang.
+ */
+static void
+refresh(void)
+{
+	int i;
+
+	epdabort = 0;
+	for(i = 0; i < 2; i++){
+		if(dorefresh() == 0)
+			return;
+		epdabort = 0;
+	}
+	/*
+	 * Nao recuperou: melhor perder o painel do que travar o sistema (o
+	 * wm/touch/shell continuam).  Um reboot rearma (o probe do boot).
+	 */
+	if(++epdnabort >= 2){
+		print("epd: painel desligado depois de %d refreshes abortados\n",
+			epdnabort);
+		epdok = 0;
+	}
+	phase(PH_IDLE);
+}
+
+/*
+ * Watchdog chamado pelo kproc "beat" (main.c): se um refresh esta' numa
+ * fase ha' mais de 6 s, aborta e registra onde.  Devolve o nome da fase.
+ */
+char*
+epdwatch(void)
+{
+	static ulong lastwarn, laststale;
+	static int nwarn, nstale;
+	ulong age;
+	int t;
+
+	/*
+	 * So' as fases DENTRO de um refresh interessam.  `sleep` (o kproc
+	 * parado esperando flushmemscreen), `silence` (espera de silencio,
+	 * que pode durar enquanto o cliente desenha) e `idle` podem ficar
+	 * legitimamente paradas por minutos -- na primeira versao o `sleep`
+	 * disparava "WATCHDOG ... ha 6003959 ms" a cada volta do laco do
+	 * console (falso positivo, 19 linhas/s, e ainda inundava o Log do
+	 * wm).  Ver docs/port-plan.md §61.11.
+	 */
+	if(epdphase <= PH_QUIET || epdphaseus == 0){
+		/*
+		 * Vigia de "flush sem refresh" (round 77): o kproc do painel
+		 * e' o unico que executa dorefresh.  Se chegaram flushes e
+		 * nenhum refresh comecou em 3 s, alguma coisa prendeu o kproc
+		 * (ou ele nao existe).  Reacorda e grita uma vez a cada 5 s;
+		 * o beat mostra `epdflush' crescendo e `ref' parado.
+		 */
+		if(!epdinrefresh && ndirty > 0 && tlastdirty != 0 &&
+		   (int)(nowus() - tlastdirty) > 3000000){
+			if(!laststale || usince(laststale) > 5000000){
+				laststale = nowus();
+				print("epd: %d flush(es) ha' %d ms sem refresh; reacordando o kproc (%d)\n",
+					ndirty, (int)(nowus() - tlastdirty)/1000, ++nstale);
+			}
+			wakeup(&epdr);
+		}
+		return phasename[epdphase];
+	}
+	age = usince(epdphaseus);
+	if(age <= 6000000)
+		return phasename[epdphase];
+	epdabort = 1;
+	if(lastwarn && usince(lastwarn) < 5000000)
+		return phasename[epdphase];	/* no maximo 1 linha a cada 5 s */
+	lastwarn = nowus();
+	t = epdn + 1;
+	print("epd: WATCHDOG fase=%s ha %lud ms; abortando o refresh #%d (%d)\n",
+		phasename[epdphase], age, t, ++nwarn);
+	return phasename[epdphase];
+}
+
+/*
+ * Chamado pelo flushmemscreen (processo do wm/dis): so' conta a geracao
+ * e acorda o kproc.  Nada de I/O de painel aqui -- quem desenha nao pode
+ * esperar 1,2 s de waveform.
+ *
+ * O retangulo sujo vira a uniao dos flushes desde o ultimo refresh (o
+ * log do round 63 mostra o tamanho real de cada acao); e' tambem o que
+ * um partial vai precisar.  Se um refresh esta' em curso, conta em
+ * ndirtyinref: com escalonamento cooperativo isso nao deveria acontecer
+ * (o refresh nao chama sched), e o numero prova ou refuta.
+ */
+void
+epdmarkdirty(int x0, int y0, int x1, int y1)
+{
+	epdflushcalls++;
+	if(!epdok){
+		epdflushnoepd++;
+		return;
+	}
+	if(x1 <= x0 || y1 <= y0)
+		return;			/* vazio: o wm manda isso no flush dele */
+	if(x0 < 0 || y0 < 0 || x1 > EPDFBW || y1 > EPDFBH){
+		if(nbadr++ < 5)
+			print("epd: dirty rect fora da tela (%d %d %d %d), clamp\n",
+				x0, y0, x1, y1);
+		if(x0 < 0)
+			x0 = 0;
+		if(y0 < 0)
+			y0 = 0;
+		if(x1 > EPDFBW)
+			x1 = EPDFBW;
+		if(y1 > EPDFBH)
+			y1 = EPDFBH;
+		if(x1 <= x0 || y1 <= y0)
+			return;
+	}
+	if(ndirty == 0){
+		if(epdn == 0)
+			perfmark("ink1");	/* primeiro pixel desenhado (perf) */
+		dirtyr[0] = x0;
+		dirtyr[1] = y0;
+		dirtyr[2] = x1;
+		dirtyr[3] = y1;
+		tfirstdirty = nowus();
+	}else{
+		if(x0 < dirtyr[0])
+			dirtyr[0] = x0;
+		if(y0 < dirtyr[1])
+			dirtyr[1] = y0;
+		if(x1 > dirtyr[2])
+			dirtyr[2] = x1;
+		if(y1 > dirtyr[3])
+			dirtyr[3] = y1;
+	}
+	/*
+	 * Aprendizado do silencio: se um refresh teve continuacao (marcas
+	 * durante ele ou logo depois), a acao foi partida em duas -- o alvo
+	 * sobe no proximo refresh.  Uma pausa longa entre acoes relaxa.
+	 */
+	if(epdinrefresh)
+		epdsplit = 1;
+	else if(lastrefend && usince(lastrefend) < 1500000)
+		epdsplit = 1;
+	if(prevdirtyus){
+		ulong g;
+
+		g = (ulong)(int)(nowus() - prevdirtyus);
+		if(ndirty == 0)
+			blastus = g;	/* primeira desta rajada */
+		else{
+			if(g > maxgapus)
+				maxgapus = g;
+			if(g >= 150000)
+				ngap150++;
+			if(g >= 400000)
+				ngap400++;
+		}
+	}
+	ndirty++;
+	if(epdinrefresh)
+		ndirtyinref++;
+	tlastdirty = nowus();
+	prevdirtyus = tlastdirty;
+	epdgen++;
+	wakeup(&epdr);
+}
+
+static int
+epdcond(void *a)
+{
+	USED(a);
+	return epdgen != epdlast;
+}
+
+/*
+ * Processo do painel.  Dorme no rendezvous ate' um flushmemscreen; quando
+ * acorda, espera EPDQUIET ms de silencio *medidos no relogio* (do ultimo
+ * `flushmemscreen` ate' agora) e manda uma imagem so'.  O wm desenha uma
+ * acao em varios draws; um refresh por draw, alem de lento, deixaria a
+ * imagem no meio do desenho.
+ *
+ * Duas versoes anteriores erraram aqui, e o log do round 63 mostra as
+ * duas: (a) polling de 20 ms mesmo parado atrasava o desenho do wm no
+ * silicio; (b) contar as proprias voltas de delay(2) em vez do relogio
+ * fazia o "silencio de 100 ms" virar 3,6-6,8 s quando o wm trabalhava
+ * entre dois flushes.  Agora: passo de 1 ms com sched(), e a saida e'
+ * `usince(tlastdirty) >= EPDQUIET*1000`.
+ */
+void
+epdkproc(void *arg)
+{
+	int gen, it;
+	ulong tq;
+
+	USED(arg);
+	for(;;){
+		phase(PH_SLEEP);
+		sleep(&epdr, epdcond, nil);
+		phase(PH_QUIET);
+		if(epdsplit){
+			/* a acao anterior precisou de 2 refreshes: segura mais */
+			epdquiet *= 2;
+			if(epdquiet > EPDQUIETMAX)
+				epdquiet = EPDQUIETMAX;
+			epdsplit = 0;
+		}else if(lastrefend && usince(lastrefend) > 1500000 &&
+		    epdquiet > epdquietbase){
+			/*
+			 * Acao nova depois de uma pausa: a anterior coube num
+			 * refresh so', entao o alvo pode descer -- e' o que faz
+			 * o silencio voltar rapido depois de uma acao que
+			 * precisou de mais (pedido do usuario: 63.4).
+			 */
+			epdquiet -= 100;
+			if(epdquiet < epdquietbase)
+				epdquiet = epdquietbase;
+		}
+		it = 0;
+		tq = nowus();
+		for(;;){
+			ulong base;
+
+			gen = epdgen;
+			epdms(1);
+			/*
+			 * Cede a CPU: o wm desenha em outro processo, e enquanto
+			 * ele roda o silencio tem que continuar contando no
+			 * relogio (era o bug da prof2: o laco contava so' as
+			 * *suas* voltas, entao "100 ms" viravam 3-7 s quando o
+			 * wm estava ocupado entre dois flushes).
+			 */
+			sched();
+			it++;
+			/*
+			 * A espera conta a partir do mais recente entre o ultimo
+			 * flush e o fim do refresh anterior: uma rajada que chega
+			 * *durante* o waveform nao dispara um refresh imediato
+			 * (era o par r#7/r#8 com it=1); ela espera o alvo de
+			 * silencio de novo, e o que o cliente desenhar nesse
+			 * meio entra na mesma imagem.
+			 */
+			base = tlastdirty;
+			if(lastrefend && (int)(lastrefend - base) > 0)
+				base = lastrefend;
+			if(base && usince(base) >= epdquiet*1000)
+				break;
+			if(epdabort)
+				break;
+			if(epdgen != gen && it > 50000)
+				break;		/* trava de seguranca */
+		}
+		quietit = it;
+		quietus = usince(tq);
+		epdlast = epdgen;
+		refresh();
+	}
+}
+
+/*
+ * Liga/verifica o SYSTIMER UNIT0 (16 MHz) e calibra quanto vale uma
+ * unidade de delay() neste silicio.  Sem isso o driver nao tem tempo real
+ * -- delay(1) e' um laco de 20.000 voltas, medido em ~3-10 ms no §57.9.1.
+ * Se o contador nao andar (QEMU sem o modelo, CONF zerado), epdclockok=0
+ * e o driver volta ao comportamento antigo: nada de espera por timestamp.
+ */
+static void
+buildmonotabs(void)
+{
+	int i, k, c, nb, ob, sh;
+
+	for(i = 0; i < 256; i++){
+		nb = ob = 0;
+		for(k = 0; k < 4; k++){
+			c = (i >> (6 - 2*k)) & 3;
+			sh = 6 - 2*k;
+			/*
+			 * c: 0 = nao mudou, 1 = virou preto, 2 = virou branco.
+			 * Plano novo (0x24): 1 = branco.  Plano velho (0x26):
+			 * 1 = branco.  Pixel que nao muda fica com velho ==
+			 * novo (branco) -> o LUT nao o aciona (e' o que evita
+			 * o flash da tela toda).  Mudou: velho = !novo, entao
+			 * o LUT aciona ate' o alvo.
+			 */
+			if(c != 1)
+				nb |= 3 << sh;
+			if(c != 2)
+				ob |= 3 << sh;
+		}
+		mnew[i] = nb;
+		mold[i] = ob;
+	}
+}
+
+static void
+clockprobe(void)
+{
+	volatile ulong *conf;
+	ulong a, b, d, t, conf0;
+
+	conf = (volatile ulong*)(SYSTIMER+STCONF);
+	conf0 = *conf;
+	*conf = conf0 | STCLKEN | STWORKEN;	/* clock + unidade 0 ligados */
+	a = stsamp() == 0 ? *(volatile ulong*)(SYSTIMER+STUNIT0_VALUE_LO) : 0;
+	delay(1);
+	b = stsamp() == 0 ? *(volatile ulong*)(SYSTIMER+STUNIT0_VALUE_LO) : 0;
+	epdclockok = a != b;
+	if(!epdclockok){
+		print("epd: systimer nao conta (conf=%8.8ux->%8.8ux lo=%lud/%lud); "
+			"tempos ficam em 0\n", conf0, *conf, a, b);
+		spius = 0;
+		return;
+	}
+	epdbootus = nowus();
+	spius = EPDUS;
+	t = nowus();
+	delay(100);
+	d = usince(t);
+	print("epd: clock ok: systimer conf=%8.8ux->%8.8ux; delay(100)=%ludus (~%ludus/unidade)\n",
+		conf0, *conf, d, d/100);
+}
+
+/*
+ * Chamado uma vez no boot (kdemoproc), antes do disinit.  Se o painel
+ * nao responder, imprime o motivo e devolve -1 sem criar o kproc: o
+ * resto do kernel nao depende dele.
+ */
+/*
+ * Ha' trabalho de painel pendente (dirty desde o ultimo refresh) ou um
+ * refresh em curso?  O roteiro de teste usa isto para sO' chamar fbdump()
+ * com o painel quieto: o dump e' uma rajada longa no UART e um "epd: r#"
+ * no meio corrompe o RLE.
+ */
+int
+epdbusy(void)
+{
+	return ndirty > 0 || epdinrefresh != 0;
+}
+
+int
+epdinit(void)
+{
+	int rev, idle;
+
+	epdok = 0;
+	epdlast = 0;
+
+	clockprobe();
+	buildtabs();
+	buildmonotabs();
+
+	/* trilhos: painel ligado, cartao SD alimentado e desselecionado */
+	gpioconf(PEPD_EN, 0, 0);
+	gpioout(PEPD_EN, 1);
+	gpioconf(PSD_EN, 0, 0);
+	gpioout(PSD_EN, 1);
+	gpioconf(PSD_CS, 0, 0);
+	gpioout(PSD_CS, 1);
+	delay(PWRMS);
+
+	/* pinos do painel; RST ja' em nivel alto e CS/DC baixos */
+	gpioconf(PSCK, 0, 0);
+	gpioout(PSCK, 0);
+	gpioconf(PMOSI, 0, 0);
+	gpioout(PMOSI, 0);
+	gpioconf(PCS, 0, 0);
+	gpioout(PCS, 1);
+	gpioconf(PDC, 0, 0);
+	gpioout(PDC, 0);
+	gpioconf(PRST, 0, 0);
+	gpioout(PRST, 1);
+	gpioconf(PBUSY, 1, 1);
+	delay(10);
+
+	print("epd: pinos sck=%d mosi=%d cs=%d dc=%d rst=%d busy=%d en=%d sd_en=%d sd_cs=%d\n",
+		PSCK, PMOSI, PCS, PDC, PRST, PBUSY, PEPD_EN, PSD_EN, PSD_CS);
+
+	rev = readrev();
+	idle = busyidle();
+	print("epd: probe REV(0x70)=%2.2ux busy_idle=%d\n", rev, idle);
+	if(rev == REV_SSD2677 || ((rev == 0x00 || rev == 0xff) && idle == 1)){
+		print("epd: controlador SSD2677 (sem driver) ou painel sem resposta; segue sem e-ink\n");
+		return -1;
+	}
+	if(softinit(1) < 0){
+		print("epd: init do SSD1677 falhou; segue sem e-ink\n");
+		return -1;
+	}
+	epdok = 1;
+	print("epd: SSD1677 800x480 4 tons, init ok (perf %s)\n", EPDVER);
+	/*
+	 * SPI2: autoteste sempre (mede o barramento com o painel desselecionado);
+	 * com EPDSPI=1 ele passa a valer nos refreshes, com fallback pelo BUSY.
+	 */
+	spiprobe();
+	return 0;
+}

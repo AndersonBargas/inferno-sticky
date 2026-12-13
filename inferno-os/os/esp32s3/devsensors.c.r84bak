@@ -1,0 +1,531 @@
+/*
+ * #S -- sensores do reTerminal Sticky e buzzer, como arquivos de texto.
+ *
+ * O kernel nao tem 9P para fora nem kproc por sensor: o caminho mais
+ * curto e' um device com um arquivo por sensor, lido/escrito pelo shell
+ * (ou por qualquer programa do Inferno) no formato mais simples
+ * possivel -- numeros separados por espaco, uma linha:
+ *
+ *   /dev/rtc      "2026-11-28 15:00:00\n"   le' a hora
+ *                 escrever "2026-11-28 15:00[:SS]" ajusta (PCF8563)
+ *   /dev/th       "23.5 48.2\n"             temperatura C, umidade %,
+ *                                           uma casa decimal cada (SHT40)
+ *   /dev/imu      "0.012 -0.003 0.998 -0.21 0.05 -0.12\n"
+ *                                           ax ay az em g, gx gy gz em
+ *                                           graus/s (LSM6DS3TR-C)
+ *   /dev/battery  "voltage=4120mV current=-120mA percent=78%
+ *                  capacity=1234/1500mAh design=1500mAh temp=25.4C
+ *                  status=discharging flags=0x0001\n"
+ *                                           gauge BQ27220 (0x55); uma
+ *                                           leitura completa, chave=valor
+ *                  (round 83: e' o que a ficha 09 "energia" da Mesa le)
+ *   /dev/power    "profile=equilibrado cpu=160 beat=5000 wake=5000
+ *                  quiet=150 uptime=123456ms\n"
+ *                                           perfil de energia corrente e
+ *                                           uptime do kernel; escrever
+ *                                           "eco|equilibrado|desempenho"
+ *                                           troca o perfil (CPU, beat,
+ *                                           wake do touch, silencio do
+ *                                           epd) -- ver profile.c
+ *   /dev/buzzer   escrever "440 200" apita 440 Hz por 200 ms (GPIO48);
+ *                 so' ms = 200 por omissao
+ *   /dev/scan     texto da varredura do barramento I2C dos sensores
+ *   /dev/i2cctl   controle do barramento (0666; ler = contadores):
+ *                   "stats"            imprime os contadores dos 2 barramentos
+ *                   "probe 0x51"       probe no barramento dos sensores
+ *                   "probe 1 0x5d"     probe no barramento do touch
+ *                   "rescan"           rearma o i2c e reproba rtc/th/imu
+ *                   "touch"            rearma o i2c e reproba o GT911
+ *                                      (acorda o kproc do touch se der ACK)
+ *   /dev/log      o console do kernel (anel de 16 KB, ver klog.c): ler e'
+ *                 acompanhar ao vivo (bloqueia quando nao ha' nada novo);
+ *                 escrever injeta uma linha.  /dev/logctl: "clear" zera,
+ *                 ler devolve total/oldest/bytes.
+ *
+ * Sensor ausente (sem ACK, como no QEMU) responde com erro 9P -- o
+ * `cat` mostra "cat: /dev/th: th ausente" -- e o boot nao depende de
+ * nenhum deles.  O device em si existe sempre: o bind e' fixo no
+ * kdemoproc e um sensor que apareca depois (ou um erro transitorio de
+ * I2C) pode ser lido sem remontar nada.
+ */
+
+#include "u.h"
+#include "../port/lib.h"
+#include "mem.h"
+#include "dat.h"
+#include "fns.h"
+#include "../port/error.h"
+
+enum {
+	Qdir,
+	Qrtc,
+	Qimu,
+	Qth,
+	Qbattery,
+	Qpower,
+	Qbuzzer,
+	Qscan,
+	Qlog,
+	Qlogctl,
+	Qi2cctl,
+};
+
+static Dirtab sensorstab[] = {
+	".",		{Qdir, 0, QTDIR},	0,	0555,
+	"rtc",		{Qrtc, 0},		0,	0666,
+	"imu",		{Qimu, 0},		0,	0444,
+	"th",		{Qth, 0},		0,	0444,
+	"battery",	{Qbattery, 0},		0,	0444,
+	"power",	{Qpower, 0},		0,	0666,
+	"buzzer",	{Qbuzzer, 0},		0,	0222,
+	"scan",		{Qscan, 0},		0,	0444,
+	"log",		{Qlog, 0},		0,	0666,
+	"logctl",	{Qlogctl, 0},		0,	0666,
+	"i2cctl",	{Qi2cctl, 0},		0,	0666,
+};
+
+/*
+ * Quebra o texto em inteiros aceitando os separadores usuais
+ * ("-", ":", "/", " ", "T").  Devolve quantos numeros leu, ou -1 se
+ * houver lixo no meio.
+ */
+static int
+getnums(char *s, int *v, int max)
+{
+	char *e;
+	int n;
+
+	n = 0;
+	for(;;){
+		while(*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+			s++;
+		if(*s == 0)
+			break;
+		if(n >= max)
+			return -1;
+		v[n] = strtoul(s, &e, 10);
+		if(e == s)
+			return -1;
+		n++;
+		s = e;
+		while(*s == '-' || *s == ':' || *s == '/' || *s == '.' || *s == 'T' || *s == 't')
+			s++;
+	}
+	return n;
+}
+
+static Chan*
+sensorsattach(char *spec)
+{
+	return devattach('S', spec);
+}
+
+static Walkqid*
+sensorswalk(Chan *c, Chan *nc, char **name, int nname)
+{
+	return devwalk(c, nc, name, nname, sensorstab, nelem(sensorstab), devgen);
+}
+
+static int
+sensorsstat(Chan *c, uchar *db, int n)
+{
+	return devstat(c, db, n, sensorstab, nelem(sensorstab), devgen);
+}
+
+static Chan*
+sensorsopen(Chan *c, int omode)
+{
+	c = devopen(c, omode, sensorstab, nelem(sensorstab), devgen);
+	/*
+	 * /dev/log comeca no byte mais antigo que ainda esta' no anel: um
+	 * leitor novo ve' o boot inteiro e depois acompanha.  (O c->offset
+	 * e' o cursor da leitura; klogread cuida do wrap.)
+	 */
+	if((ulong)c->qid.path == Qlog)
+		c->offset = klogstart();
+	return c;
+}
+
+static void
+sensorsclose(Chan *c)
+{
+	USED(c);
+}
+
+/*
+ * Erro 9P a partir do codigo do i2c, dizendo *o que* aconteceu (sem
+ * alocar: o buffer e' da pilha e o error() copia na hora).
+ */
+static void
+i2cerror(char *who, int r)
+{
+	char msg[96];
+
+	if(r == I2CTMO)
+		snprint(msg, sizeof msg, "%s: i2c travado (timeout); use /dev/i2cctl", who);
+	else if(r == I2CERR)
+		snprint(msg, sizeof msg, "%s: sem resposta no i2c", who);
+	else
+		snprint(msg, sizeof msg, "%s: leitura invalida (I2C/CRC)", who);
+	error(msg);
+}
+
+static long
+sensorsread(Chan *c, void *a, long n, vlong off)
+{
+	char buf[160];
+	char st[192];		/* I2CSTATMAX em i2c.c */
+	int f, m, r;
+
+	switch((ulong)c->qid.path){
+	case Qdir:
+		return devdirread(c, a, n, sensorstab, nelem(sensorstab), devgen);
+	case Qrtc:
+		if(!rtcok)
+			error("rtc ausente");
+		if((r = rtcstr(buf, sizeof buf)) < 0)
+			i2cerror("rtc", r);
+		break;
+	case Qth:
+		if(!thok)
+			error("th ausente");
+		if((r = thstr(buf, sizeof buf)) < 0)
+			i2cerror("th", r);
+		break;
+	case Qimu:
+		if(!imuok)
+			error("imu ausente");
+		if((r = imustr(buf, sizeof buf)) < 0)
+			i2cerror("imu", r);
+		break;
+	case Qbattery:
+		/*
+		 * Round 83: uma leitura do gauge entrega tudo o que a ficha
+		 * 09 precisa (tensao, corrente com sinal, %, capacidade,
+		 * design, temperatura, estado e as flags cruas).  O
+		 * `status' e' inferido da corrente -- o BQ27220 nao tem bit
+		 * de "carregando" (ver bq27220.c).
+		 */
+		if(!bqok)
+			error("battery ausente (BQ27220 0x55)");
+		if(bq27220fullstr(buf, sizeof buf) == nil)
+			error("battery: leitura invalida");
+		break;
+	case Qpower:
+		profstr(buf, sizeof buf);
+		break;
+	case Qbuzzer:
+		buzzerlast(&f, &m);
+		snprint(buf, sizeof buf, "%d %d\n", f, m);
+		break;
+	case Qscan:
+		return readstr(off, a, n, i2cscanstr());
+	case Qlog:
+		return klogread(c, a, n, off);
+	case Qlogctl:
+		klogstat(buf, sizeof buf);
+		return readstr(off, a, n, buf);
+	case Qi2cctl:
+		return readstr(off, a, n, i2cstatstr(st, sizeof st));
+	default:
+		return 0;
+	}
+	return readstr(off, a, n, buf);
+}
+
+/*
+ * Controle do barramento I2C (/dev/i2cctl).  Comandos:
+ *
+ *   stats            imprime os contadores dos dois barramentos
+ *   probe 0x51       probe no barramento dos sensores (ACK/NACK/timeout)
+ *   probe 1 0x5d     probe no barramento 1 (touch)
+ *   rescan           rearma o i2c e reproba rtc/th/imu
+ *   touch            rearma o i2c do touch e reproba o GT911; se der ACK
+ *                    o kproc do touch (que estava dormindo) acorda
+ *   touchwake        pulsa o INT do GT911 agora (wake de ocioso, §71)
+ *   touchwake on|off liga/desliga o wake automatico (knob do round 76)
+ *   touchrearm       forca o rearme do GT911 mesmo com touchok=1
+ *   touchstats       contadores do caminho do evento (down/up/stuck/wake)
+ *   lowpwr 0..15     troca o lowpwr do config do GT911 (teste do green mode)
+ *   power            estado do latch (PWR_HOLD/PWR_LOCK/Power)
+ *   poweroff         desliga de verdade (Q=0); nao cai com USB plugado
+ *   irq on|off|stats relogio do kernel: liga/desliga o `irq: N' no
+ *                    console e mostra ticks/irqs perdidos (ver §69)
+ *
+ * E' o caminho de recuperacao sem reboot: se um barramento travou e o
+ * i2c desativou o endereco, "rescan"/"touch" limpam a tabela e tentam de
+ * novo -- se o chip voltou, volta a funcionar; se nao, nada quebra.
+ */
+static void
+i2cctl(char *cmd)
+{
+	char *s, *e, st[192];
+	int busa, addr, r;
+
+	while(*cmd == ' ' || *cmd == '\t' || *cmd == '\n' || *cmd == '\r')
+		cmd++;
+	if(strncmp(cmd, "stats", 5) == 0){
+		print("i2cctl: %s", i2cstatstr(st, sizeof st));
+		return;
+	}
+	if(strncmp(cmd, "rescan", 6) == 0){
+		print("i2cctl: rescan do barramento dos sensores\n");
+		i2crevive(I2CSENS);
+		rtcok = rtcinit() == 0;
+		thok = thinit() == 0;
+		imuok = imuinit() == 0;
+		i2cscan();
+		print("i2cctl: rtc=%d th=%d imu=%d\n", rtcok, thok, imuok);
+		return;
+	}
+	if(strncmp(cmd, "touchwake", 9) == 0){
+		s = cmd + 9;
+		while(*s == ' ' || *s == '\t')
+			s++;
+		if(strncmp(s, "on", 2) == 0 || *s == '1')
+			touchsetwake(1);
+		else if(strncmp(s, "off", 3) == 0 || *s == '0')
+			touchsetwake(0);
+		else
+			touchwakecmd();
+		return;
+	}
+	if(strncmp(cmd, "touchrearm", 10) == 0){
+		touchforcedrearm();
+		return;
+	}
+	if(strncmp(cmd, "touchstats", 10) == 0){
+		touchstats();
+		return;
+	}
+	if(strncmp(cmd, "lowpwr", 6) == 0){
+		s = cmd + 6;
+		while(*s == ' ' || *s == '\t')
+			s++;
+		r = strtol(s, &e, 0);
+		touchlowpwr(r);
+		return;
+	}
+	if(strncmp(cmd, "touch", 5) == 0){
+		touchrevive();
+		return;
+	}
+	if(strncmp(cmd, "poweroff", 8) == 0){
+		/* desliga de verdade (latch Q=0); se o USB estiver plugado o
+		 * trilho nao cai e o comando volta com aviso */
+		if(powerdown() < 0)
+			print("i2cctl: poweroff nao cortou o trilho (USB?)\n");
+		return;
+	}
+	if(strncmp(cmd, "power", 5) == 0){
+		powerstatus();
+		return;
+	}
+	if(strncmp(cmd, "pads", 4) == 0){
+		powerdump();
+		return;
+	}
+	if(strncmp(cmd, "padtest", 7) == 0){
+		padtest();
+		return;
+	}
+	if(strncmp(cmd, "holdtest", 8) == 0){
+		holdtest();
+		return;
+	}
+	if(strncmp(cmd, "beepbeat", 8) == 0){
+		s = cmd + 8;
+		while(*s == ' ' || *s == '\t')
+			s++;
+		powerbeep(strncmp(s, "on", 2) == 0);
+		return;
+	}
+	if(strncmp(cmd, "arm", 3) == 0){
+		s = cmd + 3;
+		while(*s == ' ' || *s == '\t')
+			s++;
+		r = strtol(s, &e, 0);
+		if(r < 0 || r > 5){
+			print("i2cctl: arm 0..5 (ver docs/port-plan.md §71/§72)\n");
+			return;
+		}
+		print("i2cctl: armando o latch no modo %d\n", r);
+		powerarm(r);
+		powerstatus();
+		return;
+	}
+	if(strncmp(cmd, "irq", 3) == 0){
+		s = cmd + 3;
+		while(*s == ' ' || *s == '\t')
+			s++;
+		if(strncmp(s, "on", 2) == 0){
+			clocksettrace(1);
+			return;
+		}
+		if(strncmp(s, "off", 3) == 0){
+			clocksettrace(0);
+			return;
+		}
+		print("i2cctl: %s", clockstatstr(st, sizeof st));
+		return;
+	}
+	if(strncmp(cmd, "probe", 5) == 0){
+		s = cmd + 5;
+		addr = strtoul(s, &e, 0);
+		busa = I2CSENS;
+		while(*e == ' ' || *e == '\t')
+			e++;
+		if(*e != 0 && *e != '\n' && *e != '\r'){
+			busa = addr;
+			addr = strtoul(e, &e, 0);
+		}
+		if(busa < 0 || busa >= Ni2cbus || addr < 0 || addr > 0x7f)
+			error("i2cctl: use \"probe [bus] 0xNN\"");
+		r = i2cprobe(busa, addr);
+		print("i2cctl: probe bus%d 0x%.2ux: %s\n", busa, addr,
+			r == 0 ? "ack" : r == I2CTMO ? "timeout" : "sem ack");
+		return;
+	}
+	error("i2cctl: use stats, probe [bus] 0xNN, rescan, touch, touchwake [on|off], touchrearm, touchstats, lowpwr N, power, poweroff, pads, padtest, holdtest, beepbeat on|off, arm N ou irq on|off|stats");
+}
+
+static long
+sensorswrite(Chan *c, void *va, long n, vlong off)
+{
+	char buf[64];
+	char pbuf[128];
+	char *p, *e;
+	int v[6], nf, ms;
+
+	USED(off);
+	switch((ulong)c->qid.path){
+	case Qrtc:
+		if(!rtcok)
+			error("rtc ausente");
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		nf = getnums(buf, v, 6);
+		if(nf < 5)
+			error("rtc: use AAAA-MM-DD HH:MM[:SS]");
+		if(nf == 5)
+			v[5] = 0;
+		if((nf = rtcset(v[0], v[1], v[2], v[3], v[4], v[5])) < 0)
+			i2cerror("rtc: ajuste", nf);
+		break;
+	case Qbuzzer:
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		nf = getnums(buf, v, 2);
+		if(nf < 1)
+			error("buzzer: use \"freq [ms]\"");
+		ms = nf > 1 ? v[1] : 200;
+		if(beep(v[0], ms) < 0)
+			error("buzzer ocupado");
+		break;
+	case Qpower:
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		p = buf;
+		while(*p == ' ' || *p == '\t')
+			p++;
+		e = p;
+		while(*e && *e != '\n' && *e != '\r')
+			e++;
+		*e = 0;
+		while(e > p && (e[-1] == ' ' || e[-1] == '\t'))
+			*--e = 0;
+		if(*p == 0)
+			error("power: use eco|equilibrado|desempenho");
+		if(profset(p) < 0)
+			error("power: perfil desconhecido (eco|equilibrado|desempenho)");
+		profstr(pbuf, sizeof pbuf);
+		print("power: %s", pbuf);
+		break;
+	case Qi2cctl:
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		i2cctl(buf);
+		break;
+	case Qlog:
+		/* injeta no anel (teste/eco de programas) */
+		return klogwrite(va, n);
+	case Qlogctl:
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		if(strncmp(buf, "clear", 5) == 0){
+			klogclear();
+			break;
+		}
+		if(strncmp(buf, "sync", 4) == 0){
+			/* nada: o anel ja' e' sincrono; aceito por simetria */
+			break;
+		}
+		error("logctl: use clear");
+		break;
+	default:
+		error(Ebadusefd);
+	}
+	return n;
+}
+
+Dev sensorsdevtab = {
+	'S',
+	"sensors",
+
+	devreset,
+	devinit,
+	devshutdown,
+	sensorsattach,
+	sensorswalk,
+	sensorsstat,
+	sensorsopen,
+	devcreate,
+	sensorsclose,
+	sensorsread,
+	devbread,
+	sensorswrite,
+	devbwrite,
+	devremove,
+	devwstat,
+};
+
+/*
+ * Chamado uma vez no kdemoproc (main.c), depois do touch: liga os
+ * barramentos, varre o dos sensores e faz o probe de cada chip.
+ * Nenhum kproc e' criado -- as leituras acontecem no processo que abrir
+ * o arquivo.  Nunca falha: cada sensor ausente so' deixa o seu `*ok` 0.
+ */
+int
+sensorsinit(void)
+{
+	int n;
+
+	i2cinit();
+	i2crevive(I2CSENS);		/* probes comecam de uma tabela limpa */
+	rtcok = rtcinit() == 0;
+	thok = thinit() == 0;
+	imuok = imuinit() == 0;
+	/*
+	 * Round 83: o gauge BQ27220 (0x55) entra no mesmo barramento e na
+	 * mesma passada do boot.  Nao imprime nada quando existe (a linha
+	 * com os valores e' do proprio bq27220init, uma so') e quando falta
+	 * imprime UMA linha curta: cada print custa um handoff de ~0,3 s no
+	 * silicio e o boot ja' tem o que fazer.
+	 */
+	bq27220init();
+	buzzerinit();
+	n = rtcok + thok + imuok;
+	print("sensors: rtc=%d th=%d imu=%d bq=%d buzzer=1 (%d de 3 no barramento)\n",
+		rtcok, thok, imuok, bqok, n);
+	return 0;
+}

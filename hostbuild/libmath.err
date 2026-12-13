@@ -1,0 +1,67 @@
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Irix.c:3:10: fatal error: 'sigfpe.h' file not found
+    3 | #include <sigfpe.h>
+      |          ^~~~~~~~~~
+1 error generated.
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:8:13: error: use of undeclared identifier '_EM_INEXACT'
+    8 |         _controlfp(_EM_INEXACT,_MCW_EM);        // abort on underflow, etc.
+      |                    ^~~~~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:8:25: error: use of undeclared identifier '_MCW_EM'
+    8 |         _controlfp(_EM_INEXACT,_MCW_EM);        // abort on underflow, etc.
+      |                                ^~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:15:11: error: use of undeclared identifier '_SW_INEXACT'
+   15 |         if(fsr32&_SW_INEXACT) fsr |= INEX;
+      |                  ^~~~~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:16:11: error: use of undeclared identifier '_SW_OVERFLOW'
+   16 |         if(fsr32&_SW_OVERFLOW) fsr |= OVFL;
+      |                  ^~~~~~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:17:11: error: use of undeclared identifier '_SW_UNDERFLOW'
+   17 |         if(fsr32&_SW_UNDERFLOW) fsr |= UNFL;
+      |                  ^~~~~~~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:18:11: error: use of undeclared identifier '_SW_ZERODIVIDE'
+   18 |         if(fsr32&_SW_ZERODIVIDE) fsr |= ZDIV;
+      |                  ^~~~~~~~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:19:11: error: use of undeclared identifier '_SW_INVALID'
+   19 |         if(fsr32&_SW_INVALID) fsr |= INVAL;
+      |                  ^~~~~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:33:15: error: use of undeclared identifier '_MCW_EM'
+   33 |                         _controlfp(_MCW_EM,_MCW_EM);
+      |                                    ^~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:33:23: error: use of undeclared identifier '_MCW_EM'
+   33 |                         _controlfp(_MCW_EM,_MCW_EM);
+      |                                            ^~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:39:19: error: use of undeclared identifier '_MCW_EM'
+   39 |                         _controlfp(fcr,_MCW_EM);
+      |                                        ^~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:49:15: error: use of undeclared identifier '_MCW_RC'
+   49 |         switch(fcr32&_MCW_RC){
+      |                      ^~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:50:8: error: use of undeclared identifier '_RC_NEAR'
+   50 |                 case _RC_NEAR:  fcr = RND_NR; break;
+      |                      ^~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:51:8: error: use of undeclared identifier '_RC_DOWN'
+   51 |                 case _RC_DOWN:  fcr = RND_NINF; break;
+      |                      ^~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:52:8: error: use of undeclared identifier '_RC_UP'
+   52 |                 case _RC_UP:    fcr = RND_PINF; break;
+      |                      ^~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:53:8: error: use of undeclared identifier '_RC_CHOP'
+   53 |                 case _RC_CHOP:  fcr = RND_Z; break;
+      |                      ^~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:55:13: error: use of undeclared identifier '_EM_INEXACT'
+   55 |         if(!(fcr32&_EM_INEXACT)) fcr |= INEX;
+      |                    ^~~~~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:56:13: error: use of undeclared identifier '_EM_OVERFLOW'
+   56 |         if(!(fcr32&_EM_OVERFLOW)) fcr |= OVFL;
+      |                    ^~~~~~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:57:13: error: use of undeclared identifier '_EM_UNDERFLOW'
+   57 |         if(!(fcr32&_EM_UNDERFLOW)) fcr |= UNFL;
+      |                    ^~~~~~~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Nt.c:58:13: error: use of undeclared identifier '_EM_ZERODIVIDE'
+   58 |         if(!(fcr32&_EM_ZERODIVIDE)) fcr |= ZDIV;
+      |                    ^~~~~~~~~~~~~~
+fatal error: too many errors emitted, stopping now [-ferror-limit=]
+20 errors generated.
+/Users/anderson/repos/esp32/inferno-os/libmath/FPcontrol-Solaris.c:1:10: fatal error: 'ieeefp.h' file not found
+    1 | #include <ieeefp.h>
+      |          ^~~~~~~~~~
+1 error generated.

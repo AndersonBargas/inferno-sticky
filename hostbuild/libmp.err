@@ -1,0 +1,4 @@
+/Users/anderson/repos/esp32/inferno-os/libmp/port/crttest.c:13:18: error: use of undeclared identifier 'mpconv'
+   13 |         fmtinstall('B', mpconv);
+      |                         ^~~~~~
+1 error generated.

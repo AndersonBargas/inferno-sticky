@@ -1,0 +1,26 @@
+# Tabela de particoes do Inferno no ESP32-S3 (Seeed reTerminal Sticky).
+#
+#   ./hostbuild/genparts.py partitions.csv --bin <saida.bin>
+#   ./scripts/mkflash.sh        # usa esta tabela e grava em 0x8000
+#
+# O campo offset tambem pode ficar vazio (vem depois da anterior).
+# O tamanho do `rootfs' termina em 0xE10000: o cache do S3 mapeia a flash
+# DROM em paginas de 64 KB com endereco de 24 bits (< 16 MB) com o
+# bootloader atual -- ver docs/port-plan.md §67.
+#
+# `data' (round 78): particao de dados gravavel no fim dos 16 MB.  Ela
+# NAO entra na janela do root FS: o kernel a mapeia numa janela propria
+# (0x3DF00000, entradas 479..511 da MMU -- ver flashwr.c) e escreve nela
+# so' pela SPI1 (page program/erase do flashwr.c).  Para abrir espaco o
+# `rootfs' passou de 12 MB (0xBF0000) para 10 MB (0xA00000): a imagem do
+# FS tem ~425 KB, entao sobram ~9,6 MB de folga, e o offset (0x410000)
+# nao mudou.  O `factory' (4 MB em 0x10000) e o `nvs'/`phy_init' nao
+# mudaram.  A regiao da `data' sai 0xFF na imagem do mkflash.sh (sem
+# conteudo = apagada, que e' o estado que o log do datafs espera).
+#
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x9000,   0x6000,
+phy_init,   data, phy,     0xf000,   0x1000,
+factory,    app,  factory, 0x10000,  0x400000,
+rootfs,     data, 0x40,    0x410000, 0xa00000,
+data,       data, 0x41,    0xe10000, 0x1f0000,

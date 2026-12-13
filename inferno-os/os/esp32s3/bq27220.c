@@ -1,0 +1,270 @@
+/*
+ * Fuel gauge BQ27220 (TI) no barramento dos sensores do reTerminal
+ * Sticky: I2C0, SCL=GPIO0 SDA=GPIO1, endereco 0x55.
+ *
+ * O chip usa "standard commands" de 1 byte: escreve-se o codigo do
+ * comando e leem-se 2 bytes little-endian.  O i2c.c deste port ja' faz
+ * exatamente esse ciclo (START, addr+W, comando, START repetido,
+ * addr+R, 2 bytes, STOP) com teto de tempo e sem lock segurado, entao o
+ * driver e' uma tabela de comandos e a conta de unidade.
+ *
+ * Mapa (TI SLUUBD4A, secao 2.2; conferido com o bq27220_reg.h do
+ * Flipper e com o driver bq27220 do ESPHome):
+ *
+ *   0x00 CONTROL                  (subcomandos de 2 bytes; nao usamos)
+ *   0x06 TEMPERATURE              0,1 K
+ *   0x08 VOLTAGE                  mV
+ *   0x0A BATTERY_STATUS           flags (ver abaixo)
+ *   0x0C CURRENT                  mA, int16 COM SINAL (+ = carga)
+ *   0x10 REMAINING_CAPACITY       mAh
+ *   0x12 FULL_CHARGE_CAPACITY     mAh
+ *   0x2C STATE_OF_CHARGE          %
+ *   0x2E STATE_OF_HEALTH          %
+ *   0x3C DESIGN_CAPACITY          mAh
+ *
+ * BATTERY_STATUS (low byte primeiro):
+ *   bit 0 DSG, 1 SYSDWN, 2 TDA, 3 BATTPRES, 4 AUTH_GD, 5 OCVGD,
+ *   6 TCA, 7 RSVD; bit 8 CHGINH, 9 FC, 10 OTD, 11 OTC, 12 SLEEP,
+ *   13 OCVFAIL, 14 OCVCOMP, 15 FD.
+ *
+ * O BQ27220 **nao tem bit de "charging"**: o estado de carga e' inferido
+ * do sinal da corrente (|i| > 20 mA) e, no repouso, dos bits FC/DSG.
+ * Corrente positiva = entrando na bateria (carga), negativa =
+ * descarga; isso e' a convencao do datasheet e a que o /dev/battery
+ * mostra.
+ *
+ * ## Ausente / QEMU
+ *
+ * O QEMU nao emula o gauge e o barramento fica sem pull-up (scl=0),
+ * entao a leitura devolve I2CTMO/I2CERR.  `bq27220init()` trata como
+ * "ausente": `bqok=0`, uma linha no console e o boot segue.  O
+ * `/dev/battery` (devsensors.c, #S) responde erro 9P ("battery
+ * ausente").  Nada bloqueia: o i2c tem teto por transacao e, depois de 3
+ * timeouts, o endereco e' desativado -- as leituras seguintes voltam na
+ * hora (ate' o proximo retry/rescan).
+ *
+ * Uma leitura completa sao 8 transacoes (~3 ms a 100 kHz); cada arquivo
+ * le o gauge na hora, sem kproc e sem cache.  Se o gauge estiver
+ * presente mas devolver lixo (barramento com ruido), `bq27220read()`
+ * devolve I2CDATA e nada e' inventado.
+ *
+ * ## Integracao nesta arvore (round 83)
+ *
+ * Veio do `esp32-sys` (onde o driver nasceu junto do /mnt/sys): aqui o
+ * unico consumidor e' o `/dev/battery` do devsensors.c, e o formato
+ * completo (`bq27220fullstr`) e' o que a ficha 09 "energia" da Mesa le
+ * de uma vez -- tensao, corrente, %, capacidade, design, temperatura,
+ * estado e flags numa linha so', chave=valor.  O `BQTEST=1` da Makefile
+ * troca o I2C por valores plausiveis: serve para validar a ficha e o
+ * /dev/battery no QEMU, onde o gauge nao existe, e NAO vai no silicio.
+ */
+
+#include "u.h"
+#include "../port/lib.h"
+#include "mem.h"
+#include "dat.h"
+#include "fns.h"
+
+enum {
+	BQADDR		= 0x55,
+
+	REGTEMP		= 0x06,		/* 0,1 K */
+	REGVOLT		= 0x08,		/* mV */
+	REGFLAGS	= 0x0a,
+	REGCUR		= 0x0c,		/* mA com sinal */
+	REGREMAIN	= 0x10,		/* mAh */
+	REGFULL		= 0x12,		/* mAh */
+	REGSOC		= 0x2c,		/* % */
+	REGDESIGN	= 0x3c,		/* mAh */
+
+	/* BATTERY_STATUS */
+	FDSG		= 1<<0,
+	FFC		= 1<<9,
+	FSLEEP		= 1<<12,
+
+	/* plausibilidade (bateria Li-ion de 1 celula do Sticky) */
+	MINMV		= 2500,
+	MAXMV		= 5000,
+	MINTEMP10	= 1731,		/* -100,0 C */
+	MAXTEMP10	= 3731,		/* +100,0 C */
+
+	CHGMA		= 20,		/* |i| abaixo disto e' repouso */
+	NTRY		= 2,		/* tentativas no probe do boot */
+};
+
+int	bqok;				/* o gauge respondeu e faz sentido */
+
+/* Le um comando padrao de 2 bytes little-endian. */
+static int
+bqread16(int reg, int *v)
+{
+	uchar b[2];
+	int r;
+
+	if((r = i2cread(I2CSENS, BQADDR, reg, 1, b, sizeof b)) < 0)
+		return r;
+	*v = b[0] | b[1]<<8;
+	return 0;
+}
+
+/*
+ * Le tudo o que o /dev/battery e o /mnt/sys precisam.  Devolve 0 ou o
+ * codigo do i2c (I2CERR/I2CTMO) ou I2CDATA se os valores nao fizerem
+ * sentido -- o chamador escolhe a mensagem.
+ *
+ * BQTEST=1 (build de diagnostico, nao vai no silicio) troca a leitura do
+ * I2C por um valor plausivel fixo; serve para validar no QEMU o formato
+ * do /dev/battery, a inferencia de carga e o /mnt/sys/status sem o chip.
+ */
+#ifdef BQTEST
+static int
+bqtestread(Bq27220 *b)
+{
+	b->mv = 4120;
+	b->tempc10 = 254;		/* 25,4 C */
+	b->ma = -120;
+	b->pct = 78;
+	b->remmah = 1234;
+	b->fullmah = 1500;
+	b->designmah = 1500;
+	b->flags = 0x0001;		/* DSG */
+	b->charge = bqchargestr(b);
+	return 0;
+}
+#endif
+
+int
+bq27220read(Bq27220 *b)
+{
+	int v, t, cur, soc, rem, full, design, flags, r;
+
+	if(b == nil)
+		return I2CDATA;
+#ifdef BQTEST
+	return bqtestread(b);
+#else
+#define	RD(reg, x)	if((r = bqread16(reg, &(x))) < 0) return r
+	RD(REGVOLT, v);
+	RD(REGTEMP, t);
+	RD(REGCUR, cur);
+	RD(REGFLAGS, flags);
+	RD(REGSOC, soc);
+	RD(REGREMAIN, rem);
+	RD(REGFULL, full);
+	RD(REGDESIGN, design);
+#undef	RD
+
+	/* A capacidade nao entra na validacao: um gauge recem-configurado
+	 * pode devolver full=0 ate' aprender a bateria; tensao/SoC/temp
+	 * ja' separam um chip ausente (0xffff/0) de um valor plausivel. */
+	if(v < MINMV || v > MAXMV || t < MINTEMP10 || t > MAXTEMP10 || soc > 100)
+		return I2CDATA;
+
+	b->mv = v;
+	b->tempc10 = t - 2731;		/* 0,1 K -> 0,1 C */
+	b->ma = (short)cur;		/* int16 com sinal */
+	b->pct = soc;
+	b->remmah = rem;
+	b->fullmah = full;
+	b->designmah = design;
+	b->flags = flags;
+	b->charge = bqchargestr(b);
+	return 0;
+#endif
+}
+
+/* + = carregando (convencao do BQ27220); ver o comentario do topo */
+char*
+bqchargestr(Bq27220 *b)
+{
+	if(b->ma > CHGMA)
+		return "charging";
+	if(b->ma < -CHGMA)
+		return "discharging";
+	if(b->flags & FFC)
+		return "full";
+	if(b->flags & FDSG)
+		return "discharging";
+	return "idle";
+}
+
+/*
+ * Texto do /dev/battery, o formato curto documentado no §69:
+ *
+ *   voltage=4120mV percent=78 current=-120mA status=discharging
+ */
+char*
+bq27220str(char *buf, int n)
+{
+	Bq27220 b;
+	int r;
+
+	if(!bqok)
+		return nil;
+	if((r = bq27220read(&b)) < 0){
+		USED(r);
+		return nil;
+	}
+	snprint(buf, n, "voltage=%dmV percent=%d%% current=%dmA status=%s\n",
+		b.mv, b.pct, b.ma, b.charge);
+	return buf;
+}
+
+/*
+ * Texto "cru" do /mnt/sys/battery -- tudo o que o gauge entrega, no
+ * mesmo estilo chave=valor (facil de parsear no shell/Limbo).
+ */
+char*
+bq27220fullstr(char *buf, int n)
+{
+	Bq27220 b;
+	int c, r;
+
+	if(!bqok)
+		return nil;
+	if((r = bq27220read(&b)) < 0){
+		USED(r);
+		return nil;
+	}
+	c = b.tempc10;
+	snprint(buf, n, "voltage=%dmV current=%dmA percent=%d%% capacity=%d/%dmAh "
+		"design=%dmAh temp=%s%d.%dC status=%s flags=0x%.4ux\n",
+		b.mv, b.ma, b.pct, b.remmah, b.fullmah, b.designmah,
+		c < 0 ? "-" : "", (c < 0 ? -c : c)/10, (c < 0 ? -c : c)%10,
+		b.charge, b.flags);
+	return buf;
+}
+
+/*
+ * Diagnostico de uma linha para o boot e para o rescan:
+ *   "bq27220: BQ27220 0x55, 4120mV -120mA 78% 25,4C discharging"
+ * Devolve 0 se o chip respondeu e os valores fazem sentido.
+ */
+int
+bq27220init(void)
+{
+	Bq27220 b;
+	char msg[160];		/* a linha completa do fullstr tem ~120 */
+	int i, r;
+
+	bqok = 0;
+	for(i = 0; i < NTRY; i++){
+		if((r = bq27220read(&b)) == 0)
+			break;
+		if(r == I2CERR || r == I2CTMO)
+			delay(2);
+	}
+	if(i == NTRY){
+		if(r == I2CTMO)
+			print("bq27220: BQ27220 0x55 timeout no i2c (segue sem bateria)\n");
+		else if(r == I2CERR)
+			print("bq27220: BQ27220 0x55 sem ACK (segue sem bateria)\n");
+		else
+			print("bq27220: BQ27220 0x55 respondeu mas os valores nao fazem sentido (I2CDATA)\n");
+		return r < 0 ? r : I2CDATA;
+	}
+	bqok = 1;
+	bq27220fullstr(msg, sizeof msg);
+	print("bq27220: %s", msg);
+	return 0;
+}

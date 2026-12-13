@@ -1,0 +1,45 @@
+# toolchain e SDKs (não versionar)
+.espressif
+esp-idf
+.home
+
+# artefatos de build
+out/
+*.bin
+*.img
+*.elf
+*.map
+*.o
+*.a
+*.d
+*.dis.tmp
+
+# inferno-os: binários e artefatos gerados
+inferno-os/os/*/kernel.bin
+inferno-os/os/*/rootfs.img
+inferno-os/os/*/*.o
+inferno-os/os/*/*.d
+inferno-os/os/*/builtin.c
+inferno-os/os/*/osstub.h
+inferno-os/Linux/
+inferno-os/MacOSX/
+inferno-os/FreeBSD/
+inferno-os/Plan9/
+inferno-os/Nt/
+inferno-os/Solaris/
+inferno-os/dis/
+inferno-os/*.tgz
+
+# hostbuild: binários compilados (o fonte fica)
+hostbuild/limbo/limbo
+hostbuild/limbo/*.o
+hostbuild/mk/*.o
+hostbuild/*/builtin.c
+
+# backups e temporários
+.bak-*/
+*.bak
+*.orig
+*.rej
+.DS_Store
+*.swp

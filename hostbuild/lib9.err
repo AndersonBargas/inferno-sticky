@@ -1,0 +1,71 @@
+/Users/anderson/repos/esp32/inferno-os/lib9/dirstat-Nt.c:28:28: error: use of undeclared identifier '_S_IFDIR'
+   28 |         dir->qid.type = ISTYPE(s, _S_IFDIR)? QTDIR: QTFILE;
+      |                                   ^~~~~~~~
+/Users/anderson/repos/esp32/inferno-os/lib9/dirstat-Nt.c:36:24: error: use of undeclared identifier '_S_IFIFO'
+   36 |         dir->type = ISTYPE(s, _S_IFIFO)? '|': 'M';
+      |                               ^~~~~~~~
+2 errors generated.
+/Users/anderson/repos/esp32/inferno-os/lib9/errstr-Nt.c:2:10: fatal error: 'Windows.h' file not found
+    2 | #include <Windows.h>
+      |          ^~~~~~~~~~~
+1 error generated.
+/Users/anderson/repos/esp32/inferno-os/lib9/getwd-Nt.c:2:10: fatal error: 'windows.h' file not found
+    2 | #include <windows.h>
+      |          ^~~~~~~~~~~
+1 error generated.
+/Users/anderson/repos/esp32/inferno-os/lib9/lock-Nt-386.c:8:2: error: use of undeclared identifier '_asm'
+    8 |         _asm {
+      |         ^~~~
+1 error generated.
+/Users/anderson/repos/esp32/inferno-os/lib9/lock.c:1:10: fatal error: 'dat.h' file not found
+    1 | #include        "dat.h"
+      |                 ^~~~~~~
+1 error generated.
+/Users/anderson/repos/esp32/inferno-os/lib9/pread-Nt.c:4:1: error: conflicting types for 'pread'
+    4 | pread(int fd, void *buf, long n, vlong offset)
+      | ^
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/unistd.h:587:10: note: previous declaration is here
+  587 | ssize_t  pread(int __fd, void *_LIBC_SIZE(__nbyte) __buf, size_t __nbyte, off_t __offset) __DARWIN_ALIAS_C(pread);
+      |          ^
+1 error generated.
+/Users/anderson/repos/esp32/inferno-os/lib9/setbinmode-Nt.c:4:12: error: too many arguments provided to function-like macro invocation
+    4 | setbinmode(void)
+      |            ^
+/Users/anderson/repos/esp32/inferno-os/MacOSX/386/include/lib9.h:489:9: note: macro 'setbinmode' defined here
+  489 | #define setbinmode()
+      |         ^
+/Users/anderson/repos/esp32/inferno-os/lib9/setbinmode-Nt.c:4:1: error: variable has incomplete type 'void'
+    4 | setbinmode(void)
+      | ^
+/Users/anderson/repos/esp32/inferno-os/lib9/setbinmode-Nt.c:4:11: error: expected ';' after top level declarator
+    4 | setbinmode(void)
+      |           ^
+      |           ;
+3 errors generated.
+/Users/anderson/repos/esp32/inferno-os/lib9/setfcr-MacOSX-386.c:17:6: error: invalid input constraint 'al' in asm
+   17 |                         : "al" (fcr)
+      |                           ^
+/Users/anderson/repos/esp32/inferno-os/lib9/setfcr-MacOSX-386.c:31:6: error: invalid output constraint '=a' in asm
+   31 |                         : "=a"  (fcr)
+      |                           ^
+/Users/anderson/repos/esp32/inferno-os/lib9/setfcr-MacOSX-386.c:46:6: error: invalid output constraint '=a' in asm
+   46 |                         : "=a"  (fsr)
+      |                           ^
+3 errors generated.
+/Users/anderson/repos/esp32/inferno-os/lib9/setfcr-MacOSX-power.c:7:10: fatal error: 'architecture/ppc/fp_regs.h' file not found
+    7 | #include <architecture/ppc/fp_regs.h>
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+1 error generated.
+/Users/anderson/repos/esp32/inferno-os/lib9/setfcr-Solaris-sparc.c:21:20: error: use of undeclared identifier 'FPFCR'
+   21 |         vv = (getfcr() & ~FPFCR) | (v & FPFCR);
+      |                           ^~~~~
+/Users/anderson/repos/esp32/inferno-os/lib9/setfcr-Solaris-sparc.c:21:34: error: use of undeclared identifier 'FPFCR'
+   21 |         vv = (getfcr() & ~FPFCR) | (v & FPFCR);
+      |                                         ^~~~~
+/Users/anderson/repos/esp32/inferno-os/lib9/setfcr-Solaris-sparc.c:39:20: error: use of undeclared identifier 'FPFSR'
+   39 |         vv = (getfsr() & ~FPFSR) | (v & FPFSR);
+      |                           ^~~~~
+/Users/anderson/repos/esp32/inferno-os/lib9/setfcr-Solaris-sparc.c:39:34: error: use of undeclared identifier 'FPFSR'
+   39 |         vv = (getfsr() & ~FPFSR) | (v & FPFSR);
+      |                                         ^~~~~
+4 errors generated.

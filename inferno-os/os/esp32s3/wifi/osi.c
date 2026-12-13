@@ -1,0 +1,1502 @@
+/*
+ * Shim do WiFi (parte 1): a vtable `wifi_osi_funcs_t` e as primitivas que
+ * o blob da Espressif chama de volta.
+ *
+ * Contexto (docs/wifi-recon.md e docs/port-plan.md §69/§70): o blob de
+ * WiFi do IDF nao importa FreeRTOS; TODO o SO que ele usa passa por uma
+ * vtable de 120 slots (480 B) registrada por `wifi_osi_funcs_register()`,
+ * que vive dentro do blob.  Este arquivo implementa os slots.
+ *
+ * Regras que valem para tudo aqui:
+ *
+ *  1. Nada aqui pode bloquear.  As funcoes sao chamadas pelo blob de
+ *     dentro de uma janela de registrador rotacionada (o `callx8` do
+ *     blob -> o nosso trampolim em osi_stubs.S faz `entry`), e o
+ *     `setlabel/gotolabel` do Inferno nao salva WINDOWBASE: uma troca de
+ *     processo ali corromperia os registradores.  `_semphr_take` e
+ *     `_queue_recv` com espera devolvem falha e logam uma vez; o bloqueio
+ *     de verdade e' o item de Fase B (junto com o spill/restore de todas
+ *     as janelas no chaveamento, ver §70.8).
+ *  2. Nada aqui pode chamar print() de ISR (o `fmtl` do print e' um lock
+ *     que o processo interrompido pode estar segurando).  As mensagens
+ *     passam por `wlog`, que usa `intrputs` quando PS.INTLEVEL != 0.
+ *  3. Os ponteiros que o blob passa (semafaros, filas, timers) sao
+ *     nossos: validate-os por magic antes de usar, para que um ponteiro
+ *     errado vire uma linha de log em vez de um fault sem MMU.
+ */
+
+#include "u.h"
+#include "../port/lib.h"
+#include "mem.h"
+#include "dat.h"
+#include "fns.h"
+#include "ureg.h"
+#include "osi.h"
+
+/* ---- valores do IDF que o blob devolve/compara ---------------------- */
+enum {
+	ESP_OK			= 0,
+	ESP_FAIL		= -1,
+	ESP_ERR_INVALID_ARG	= 0x102,
+	ESP_ERR_INVALID_STATE	= 0x103,
+	ESP_ERR_NVS_NOT_FOUND	= 0x1102,
+	ESP_ERR_NVS_NO_FREE_PAGES = 0x110b,
+
+	MAXPRIO			= 25,		/* configMAX_PRIORITIES do IDF */
+	MS2TICK			= 10,		/* HZ=100: 1 tick = 10 ms */
+};
+
+/* ---- estruturas do nosso lado --------------------------------------- */
+enum {
+	SEMMAGIC	= 0x53454d31,	/* 'SEM1' */
+	QMAGIC		= 0x514d5347,	/* 'QMSG' */
+	EGMAGIC		= 0x45564752,	/* 'EVGR' */
+	TMMAGIC		= 0x54494d52,	/* 'TIMR' */
+	SLEEPMAGIC	= 0x534c4b31,	/* 'SLK1' */
+};
+
+typedef struct Sem Sem;
+struct Sem {
+	int	magic;
+	int	max;
+	int	cnt;
+	int	recursive;
+	Proc	*owner;
+	int	depth;
+	int	warned;
+};
+
+typedef struct Q Q;
+struct Q {
+	int	magic;
+	int	n;		/* capacidade */
+	int	isz;		/* tamanho do item */
+	int	cnt;
+	int	head;
+	int	tail;
+	uchar	*buf;
+	int	warned;
+};
+
+typedef struct EG EG;
+struct EG {
+	int	magic;
+	uint	bits;
+	int	warned;
+};
+
+typedef struct Tsem Tsem;
+struct Tsem {
+	Proc	*p;
+	void	*sem;
+	Tsem	*next;
+};
+
+/* NVS em RAM (volatil; a gravacao na particao e' Fase B) */
+typedef struct NvsEnt NvsEnt;
+struct NvsEnt {
+	int	used;
+	uint	handle;
+	char	key[20];
+	int	len;
+	void	*val;
+};
+
+enum {
+	NNVS		= 24,
+	NVSMAXBLOB	= 4096,
+	NVSBUDGET	= 24 * 1024,
+};
+
+static NvsEnt	nvstab[NNVS];
+static int	nvsbytes;
+static int	nvsnext = 1;
+
+static Tsem	*tsems;
+static int	osi_initdone;
+static uint	osi_stubseen[(WIFI_OSI_NSLOTS + 31) / 32];
+static int	osi_logwarn[(WIFI_OSI_NSLOTS + 31) / 32];
+
+int		wifi_osi_lastslot = -1;
+
+/* ---- log ------------------------------------------------------------ */
+static int
+inisr(void)
+{
+	return (intrgetps() & 0xf) != 0;
+}
+
+void
+wifi_osi_log(char *fmt, ...)
+{
+	char buf[220];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vseprint(buf, buf + sizeof buf - 2, fmt, ap);
+	va_end(ap);
+	if(inisr()){
+		intrputs("[wifi] ");
+		intrputs(buf);
+		intrputs("\n");
+	}else{
+		print("[wifi] %s\n", buf);
+	}
+}
+
+/* loga uma vez por slot */
+static void
+warnonce(int slot, char *msg)
+{
+	int w;
+	uint bit;
+
+	if(slot < 0 || slot >= WIFI_OSI_NSLOTS)
+		return;
+	bit = 1U << (slot & 31);
+	w = slot >> 5;
+	if(osi_logwarn[w] & bit)
+		return;
+	osi_logwarn[w] |= bit;
+	wifi_osi_log("slot %d %s: %s", slot, wifi_osi_name[slot], msg);
+}
+
+/* ---- ponte para a ROM (ABI windowed) -------------------------------- */
+extern ulong psram_romcall(void *fn, ulong *args, ulong *save);
+
+/*
+ * Chama uma funcao do blob/ROM (windowed) a partir do kernel (call0).
+ * psram_romcall monta o quadro: 6 argumentos em a10..a15, os demais em
+ * 0(a1).. e marca a janela do chamador viva (ver l.s e §69.4).
+ */
+ulong
+wifi_callw(void *fn, ulong *args)
+{
+	ulong save[4];
+
+	return psram_romcall(fn, args, save);
+}
+
+/* ---- heap ----------------------------------------------------------- */
+void*
+osi_malloc(ulong n)
+{
+	void *p;
+
+	if(n == 0)
+		n = 1;
+	p = malloc(n);
+	if(p == nil)
+		wifi_osi_log("heap: malloc(%lud) falhou", n);
+	return p;
+}
+
+void
+osi_free(void *p)
+{
+	if(p != nil)
+		free(p);
+}
+
+void*
+osi_calloc(ulong n, ulong sz)
+{
+	void *p;
+
+	if(n == 0 || sz == 0)
+		return osi_malloc(1);
+	p = mallocz(n * sz, 1);
+	if(p == nil)
+		wifi_osi_log("heap: calloc(%lud,%lud) falhou", n, sz);
+	return p;
+}
+
+void*
+osi_realloc(void *p, ulong n)
+{
+	void *q;
+
+	if(p == nil)
+		return osi_malloc(n);
+	if(n == 0){
+		osi_free(p);
+		return nil;
+	}
+	q = realloc(p, n);
+	if(q == nil)
+		wifi_osi_log("heap: realloc(%p,%lud) falhou", p, n);
+	return q;
+}
+
+void*
+osi_zalloc(ulong n)
+{
+	return osi_calloc(1, n);
+}
+
+uint
+osi_get_free_heap_size(void)
+{
+	/* o pool do Inferno nao publica um "livre" incremental; o numero
+	 * so' e' usado para log pelo blob (nunca chamado no caminho). */
+	return 64 * 1024;
+}
+
+/* ---- aleatorio ------------------------------------------------------ */
+uint
+osi_rand(void)
+{
+	uchar b[4];
+
+	randomread(b, sizeof b);
+	return b[0] | (b[1] << 8) | (b[2] << 16) | ((uint)b[3] << 24);
+}
+
+ulong
+osi_random(void)
+{
+	return osi_rand();
+}
+
+int
+osi_get_random(uchar *buf, ulong len)
+{
+	if(buf == nil)
+		return ESP_ERR_INVALID_ARG;
+	randomread(buf, len);
+	return ESP_OK;
+}
+
+/* ---- tempo ---------------------------------------------------------- */
+vlong
+osi_esp_timer_get_time(void)
+{
+	/* clockus() e' o SYSTIMER em us (32 bits, ~71 min de volta).  A
+	 * acumulacao de 64 bits no ISR do relogio e' Fase B. */
+	return (vlong)clockus();
+}
+
+uint
+osi_log_timestamp(void)
+{
+	return (uint)(clockus() / 1000);
+}
+
+uint
+osi_slowclk_cal_get(void)
+{
+	/* clk_ll_rtc_slow_load_cal() do IDF: Q16 de us por ciclo do RTC
+	 * lento.  436.906 = 6,6667 us/ciclo (RTC de 150 kHz). */
+	return 436906;
+}
+
+/*
+ * os_get_time: preenche struct timeval { long tv_sec, tv_usec } com o
+ * uptime (o relogio de parede do Inferno ainda nao chega ao blob).
+ */
+typedef struct Timeval Timeval;
+struct Timeval {
+	long	tv_sec;
+	long	tv_usec;
+};
+
+int
+osi_get_time(void *t)
+{
+	Timeval *tv = t;
+	uvlong us;
+
+	if(tv == nil)
+		return ESP_ERR_INVALID_ARG;
+	us = clockus();
+	tv->tv_sec = us / 1000000;
+	tv->tv_usec = us % 1000000;
+	return ESP_OK;
+}
+
+/* ---- interrupcao ---------------------------------------------------- */
+int
+osi_is_from_isr(void)
+{
+	return inisr();
+}
+
+ulong
+osi_wifi_int_disable(void *mux)
+{
+	USED(mux);
+	return splhi();
+}
+
+void
+osi_wifi_int_restore(void *mux, uint tmp)
+{
+	USED(mux);
+	splx(tmp);
+}
+
+void
+osi_set_intr(int cpu, uint source, uint num, int prio)
+{
+	USED(cpu);
+	if(intrroute((int)source, (int)num) < 0)
+		wifi_osi_log("set_intr: fonte %d -> linha %d falhou", source, num);
+	else if(num != 0 && num != 4)
+		wifi_osi_log("set_intr: fonte %d na linha %d (prio %d)", source, num, prio);
+	/* a prio nao e' configuravel no Xtensa: o nivel vem do core-isa.h.
+	 * O blob usa 1 para MAC/BB e e' o unico nivel que atendemos. */
+}
+
+void
+osi_clear_intr(uint source, uint num)
+{
+	USED(source);
+	intrclear((int)num, 0);
+}
+
+/*
+ * _set_isr(n, f, arg): o blob registra o handler da linha `n`.  Guardamos
+ * o par (f,arg) na tabela do intr.c SEM ligar a linha no INTENABLE (quem
+ * liga e' `_ints_on`, como no IDF).  O handler do blob e' windowed e tem
+ * assinatura void f(void *arg); o dispatcher do kernel chama
+ * void f(Ureg*, void*), entao a chamada passa por `wifi_isr_call`.
+ */
+void (*wifi_osi_isr[32])(void*);
+void *wifi_osi_israrg[32];
+
+static void wifi_osi_isr_line(Ureg*, void*);
+
+/* chamado pelo dispatcher de nivel 1 quando a linha tem handler do blob */
+void
+wifi_osi_isr_dispatch(int line)
+{
+	void (*f)(void*) = wifi_osi_isr[line];
+
+	if(f == nil)
+		return;
+	/* f e' windowed: call0 -> callx8 (o mesmo caminho do psram_romcall).
+	 * 1 argumento em a10. */
+	ulong a[6];
+
+	memset(a, 0, sizeof a);
+	a[0] = (ulong)wifi_osi_israrg[line];
+	wifi_callw((void*)f, a);
+}
+
+static void
+wifi_osi_isr_line(Ureg *ur, void *arg)
+{
+	USED(ur);
+	wifi_osi_isr_dispatch((int)(ulong)arg);
+}
+
+void
+osi_set_isr(int n, void *f, void *arg)
+{
+	if(n < 0 || n >= 32){
+		wifi_osi_log("set_isr: linha %d fora da tabela", n);
+		return;
+	}
+	wifi_osi_isr[n] = (void(*)(void*))f;
+	wifi_osi_israrg[n] = arg;
+	intrsethandler(n, wifi_osi_isr_line, (void*)(ulong)n);
+}
+
+void
+osi_ints_on(uint mask)
+{
+	int i;
+
+	for(i = 0; i < 32; i++)
+		if((mask & (1U << i)) != 0 && wifi_osi_isr[i] != nil)
+			intrclear(i, 0);
+	ints_on(mask);
+}
+
+void
+osi_ints_off(uint mask)
+{
+	ints_off(mask);
+}
+
+void
+osi_task_yield_from_isr(void)
+{
+	/* nao ha troca de contexto de ISR enquanto o blob roda numa janela
+	 * rotacionada (ver comentario do topo); so' anotamos. */
+	warnonce(12, "yield_from_isr: ignorado (sem preempcao em janela)");
+}
+
+/* ---- semaforos, mutexes -------------------------------------------- */
+static Sem*
+sem_new(int max, int init, int recursive)
+{
+	Sem *s;
+
+	s = osi_malloc(sizeof *s);
+	if(s == nil)
+		return nil;
+	memset(s, 0, sizeof *s);
+	s->magic = SEMMAGIC;
+	s->max = max;
+	s->cnt = init;
+	s->recursive = recursive;
+	return s;
+}
+
+void*
+osi_semphr_create(uint max, uint init)
+{
+	return sem_new((int)max, (int)init, 0);
+}
+
+void*
+osi_mutex_create(void)
+{
+	return sem_new(1, 1, 0);
+}
+
+void*
+osi_recursive_mutex_create(void)
+{
+	return sem_new(1, 1, 1);
+}
+
+void
+osi_semphr_delete(void *v)
+{
+	Sem *s = v;
+
+	if(s == nil)
+		return;
+	if(s->magic != SEMMAGIC){
+		wifi_osi_log("semphr_delete: %p nao e' um semaforo nosso", v);
+		return;
+	}
+	s->magic = 0;
+	osi_free(s);
+}
+
+void
+osi_mutex_delete(void *v)
+{
+	osi_semphr_delete(v);
+}
+
+int
+osi_semphr_take(void *v, uint ticks)
+{
+	Sem *s = v;
+
+	if(s == nil || s->magic != SEMMAGIC){
+		wifi_osi_log("semphr_take: %p invalido (slot %d)", v, wifi_osi_lastslot);
+		return 0;
+	}
+	if(s->cnt > 0){
+		s->cnt--;
+		return 1;
+	}
+	if(ticks == 0)
+		return 0;
+	if(!s->warned){
+		s->warned = 1;
+		wifi_osi_log("semphr_take(%p, %lud ticks): bloqueio ainda nao "
+			"implementado (Fase B); devolve 0", v, (ulong)ticks);
+	}
+	return 0;
+}
+
+int
+osi_semphr_give(void *v)
+{
+	Sem *s = v;
+
+	if(s == nil || s->magic != SEMMAGIC){
+		wifi_osi_log("semphr_give: %p invalido", v);
+		return 0;
+	}
+	if(s->cnt < s->max)
+		s->cnt++;
+	return 1;
+}
+
+int
+osi_mutex_lock(void *v)
+{
+	Sem *s = v;
+
+	if(s == nil || s->magic != SEMMAGIC){
+		wifi_osi_log("mutex_lock: %p invalido (slot %d)", v, wifi_osi_lastslot);
+		return 0;
+	}
+	if(s->recursive && s->owner == up){
+		s->depth++;
+		return 1;
+	}
+	if(s->cnt > 0){
+		s->cnt = 0;
+		s->owner = up;
+		s->depth = 1;
+		return 1;
+	}
+	if(!s->warned){
+		s->warned = 1;
+		wifi_osi_log("mutex_lock(%p): ja' tomado (owner %p); bloqueio "
+			"nao implementado (Fase B)", v, s->owner);
+	}
+	return 0;
+}
+
+int
+osi_mutex_unlock(void *v)
+{
+	Sem *s = v;
+
+	if(s == nil || s->magic != SEMMAGIC){
+		wifi_osi_log("mutex_unlock: %p invalido", v);
+		return 0;
+	}
+	if(s->recursive){
+		if(s->owner != up){
+			wifi_osi_log("mutex_unlock(%p): owner %p, chamador %p",
+				v, s->owner, up);
+			return 0;
+		}
+		if(--s->depth > 0)
+			return 1;
+	}
+	s->owner = nil;
+	s->cnt = 1;
+	return 1;
+}
+
+void*
+osi_spin_lock_create(void)
+{
+	int *p;
+
+	p = osi_malloc(sizeof *p);
+	if(p != nil)
+		*p = 0;
+	return p;
+}
+
+void
+osi_spin_lock_delete(void *p)
+{
+	osi_free(p);
+}
+
+/* semaforo por processo (o `_wifi_thread_semphr_get` do IDF usa TLS) */
+void*
+osi_wifi_thread_semphr_get(void)
+{
+	Tsem *t;
+	Sem *s;
+
+	for(t = tsems; t != nil; t = t->next)
+		if(t->p == up)
+			return t->sem;
+	s = sem_new(1, 0, 0);
+	if(s == nil)
+		return nil;
+	t = osi_malloc(sizeof *t);
+	if(t == nil){
+		osi_free(s);
+		return nil;
+	}
+	t->p = up;
+	t->sem = s;
+	t->next = tsems;
+	tsems = t;
+	return s;
+}
+
+/* ---- filas --------------------------------------------------------- */
+static Q*
+q_new(int n, int isz)
+{
+	Q *q;
+
+	if(n <= 0 || isz <= 0){
+		wifi_osi_log("queue_create: len=%d item=%d invalido", n, isz);
+		return nil;
+	}
+	q = osi_malloc(sizeof *q);
+	if(q == nil)
+		return nil;
+	q->buf = osi_malloc((ulong)n * isz);
+	if(q->buf == nil){
+		osi_free(q);
+		return nil;
+	}
+	memset(q, 0, sizeof *q);
+	q->magic = QMAGIC;
+	q->n = n;
+	q->isz = isz;
+	return q;
+}
+
+void*
+osi_queue_create(uint n, uint isz)
+{
+	return q_new((int)n, (int)isz);
+}
+
+void*
+osi_wifi_create_queue(int n, int isz)
+{
+	return q_new(n, isz);
+}
+
+void
+osi_queue_delete(void *v)
+{
+	Q *q = v;
+
+	if(q == nil)
+		return;
+	if(q->magic != QMAGIC){
+		wifi_osi_log("queue_delete: %p nao e' uma fila nossa", v);
+		return;
+	}
+	q->magic = 0;
+	osi_free(q->buf);
+	osi_free(q);
+}
+
+void
+osi_wifi_delete_queue(void *v)
+{
+	osi_queue_delete(v);
+}
+
+static int
+q_push(Q *q, void *item, int front)
+{
+	uchar *slot;
+
+	if(q->cnt >= q->n)
+		return 0;
+	if(front){
+		q->head = (q->head + q->n - 1) % q->n;
+		slot = q->buf + q->head * q->isz;
+	}else{
+		slot = q->buf + q->tail * q->isz;
+		q->tail = (q->tail + 1) % q->n;
+	}
+	memmove(slot, item, q->isz);
+	q->cnt++;
+	return 1;
+}
+
+static int
+q_pop(Q *q, void *item)
+{
+	uchar *slot;
+
+	if(q->cnt <= 0)
+		return 0;
+	slot = q->buf + q->head * q->isz;
+	memmove(item, slot, q->isz);
+	q->head = (q->head + 1) % q->n;
+	q->cnt--;
+	return 1;
+}
+
+int
+osi_queue_send(void *v, void *item, uint ticks)
+{
+	Q *q = v;
+
+	if(q == nil || q->magic != QMAGIC){
+		wifi_osi_log("queue_send: %p invalido", v);
+		return 0;
+	}
+	if(q_push(q, item, 0))
+		return 1;
+	if(ticks != 0 && !q->warned){
+		q->warned = 1;
+		wifi_osi_log("queue_send(%p): cheia (bloqueio nao implementado)",
+			v);
+	}
+	return 0;
+}
+
+int
+osi_queue_send_front(void *v, void *item, uint ticks)
+{
+	Q *q = v;
+
+	USED(ticks);
+	if(q == nil || q->magic != QMAGIC){
+		wifi_osi_log("queue_send_front: %p invalido", v);
+		return 0;
+	}
+	return q_push(q, item, 1);
+}
+
+int
+osi_queue_send_from_isr(void *v, void *item, void *hptw)
+{
+	Q *q = v;
+
+	if(hptw != nil)
+		*(int*)hptw = 0;		/* pdFALSE: nao precisa de yield */
+	if(q == nil || q->magic != QMAGIC)
+		return 0;
+	return q_push(q, item, 0);
+}
+
+int
+osi_queue_recv(void *v, void *item, uint ticks)
+{
+	Q *q = v;
+
+	if(q == nil || q->magic != QMAGIC){
+		wifi_osi_log("queue_recv: %p invalido", v);
+		return 0;
+	}
+	if(q_pop(q, item))
+		return 1;
+	if(ticks != 0 && !q->warned){
+		q->warned = 1;
+		wifi_osi_log("queue_recv(%p): vazia (bloqueio nao implementado)",
+			v);
+	}
+	return 0;
+}
+
+uint
+osi_queue_msg_waiting(void *v)
+{
+	Q *q = v;
+
+	if(q == nil || q->magic != QMAGIC)
+		return 0;
+	return q->cnt;
+}
+
+/* ---- event groups -------------------------------------------------- */
+void*
+osi_event_group_create(void)
+{
+	EG *e;
+
+	e = osi_malloc(sizeof *e);
+	if(e == nil)
+		return nil;
+	memset(e, 0, sizeof *e);
+	e->magic = EGMAGIC;
+	return e;
+}
+
+void
+osi_event_group_delete(void *v)
+{
+	EG *e = v;
+
+	if(e == nil)
+		return;
+	if(e->magic != EGMAGIC){
+		wifi_osi_log("event_group_delete: %p invalido", v);
+		return;
+	}
+	e->magic = 0;
+	osi_free(e);
+}
+
+uint
+osi_event_group_set_bits(void *v, uint bits)
+{
+	EG *e = v;
+
+	if(e == nil || e->magic != EGMAGIC){
+		wifi_osi_log("event_group_set_bits: %p invalido", v);
+		return 0;
+	}
+	e->bits |= bits;
+	return e->bits;
+}
+
+uint
+osi_event_group_clear_bits(void *v, uint bits)
+{
+	EG *e = v;
+
+	if(e == nil || e->magic != EGMAGIC){
+		wifi_osi_log("event_group_clear_bits: %p invalido", v);
+		return 0;
+	}
+	e->bits &= ~bits;
+	return e->bits;
+}
+
+uint
+osi_event_group_wait_bits(void *v, uint want, int clearonxit,
+			  int waitall, uint ticks)
+{
+	EG *e = v;
+	uint cur;
+
+	if(e == nil || e->magic != EGMAGIC){
+		wifi_osi_log("event_group_wait_bits: %p invalido", v);
+		return 0;
+	}
+	cur = e->bits;
+	if(waitall ? ((cur & want) == want) : ((cur & want) != 0)){
+		if(clearonxit)
+			e->bits &= ~want;
+		return cur;
+	}
+	if(ticks != 0 && !e->warned){
+		e->warned = 1;
+		wifi_osi_log("event_group_wait_bits(%p, %ux): espera nao "
+			"implementada (Fase B); devolve o estado atual", v, want);
+	}
+	return cur;
+}
+
+/* ---- tasks --------------------------------------------------------- */
+/*
+ * O blob cria UMA task (`ppTask`, via _task_create_pinned_to_core) e uma
+ * fila.  Criar a kproc de verdade exige que o chaveamento salve a janela
+ * de registrador (Fase B), entao por ora a criacao falha de forma limpa:
+ * `esp_wifi_init_internal` devolve erro e o kernel continua de pe'.
+ */
+int
+osi_task_create_pinned(void *fn, char *name, uint stack, void *param,
+		       uint prio, void *handle, uint core)
+{
+	if(handle != nil)
+		*(void**)handle = nil;
+	warnonce(36, "task_create_pinned: ainda nao cria kproc (Fase B)");
+	USED(fn, name, stack, param, prio, core);
+	return 0;			/* pdFAIL */
+}
+
+int
+osi_task_create(void *fn, char *name, uint stack, void *param, uint prio,
+		void *handle)
+{
+	if(handle != nil)
+		*(void**)handle = nil;
+	warnonce(37, "task_create: ainda nao cria kproc (Fase B)");
+	USED(fn, name, stack, param, prio);
+	return 0;
+}
+
+void
+osi_task_delete(void *handle)
+{
+	USED(handle);
+	warnonce(38, "task_delete: ignorado");
+}
+
+void
+osi_task_delay(uint ticks)
+{
+	/* chamado de dentro da janela rotacionada: dormir exigiria o
+	 * chaveamento com janela (Fase B).  Devolve na hora. */
+	warnonce(39, "task_delay: ignorado (sem chaveamento em janela)");
+	USED(ticks);
+}
+
+int
+osi_task_ms_to_tick(uint ms)
+{
+	int t;
+
+	t = (int)(ms / MS2TICK);
+	return t > 0 ? t : 1;
+}
+
+void*
+osi_task_get_current(void)
+{
+	return up;
+}
+
+int
+osi_task_get_max_priority(void)
+{
+	return MAXPRIO;
+}
+
+/* ---- event loop ---------------------------------------------------- */
+int
+osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
+{
+	USED(base, data, size, ticks);
+	warnonce(45, "event_post: nao ha event loop (Fase B); devolve OK");
+	USED(id);
+	return ESP_OK;
+}
+
+/* ---- NVS em RAM ---------------------------------------------------- */
+static NvsEnt*
+nvs_find(uint handle, char *key)
+{
+	int i;
+
+	for(i = 0; i < NNVS; i++)
+		if(nvstab[i].used && nvstab[i].handle == handle &&
+		   strncmp(nvstab[i].key, key, sizeof nvstab[i].key) == 0)
+			return &nvstab[i];
+	return nil;
+}
+
+static int
+nvs_put(uint handle, char *key, void *val, int len)
+{
+	NvsEnt *e;
+	void *copy;
+
+	if(key == nil || val == nil || len < 0)
+		return ESP_ERR_INVALID_ARG;
+	if(len > NVSMAXBLOB)
+		return ESP_ERR_INVALID_ARG;
+	e = nvs_find(handle, key);
+	if(e == nil){
+		int i;
+
+		for(i = 0; i < NNVS; i++)
+			if(!nvstab[i].used)
+				break;
+		if(i == NNVS){
+			wifi_osi_log("nvs: tabela cheia (%d chaves)", NNVS);
+			return ESP_ERR_NVS_NO_FREE_PAGES;
+		}
+		e = &nvstab[i];
+		memset(e, 0, sizeof *e);
+		e->used = 1;
+		e->handle = handle;
+		strncpy(e->key, key, sizeof e->key - 1);
+	}
+	if(nvsbytes - e->len + len > NVSBUDGET){
+		wifi_osi_log("nvs: orcamento de %d B estourado", NVSBUDGET);
+		return ESP_ERR_NVS_NO_FREE_PAGES;
+	}
+	copy = osi_malloc(len);
+	if(copy == nil)
+		return ESP_ERR_NVS_NO_FREE_PAGES;
+	if(e->val != nil)
+		osi_free(e->val);
+	memmove(copy, val, len);
+	nvsbytes += len - e->len;
+	e->val = copy;
+	e->len = len;
+	return ESP_OK;
+}
+
+static int
+nvs_get(uint handle, char *key, void *out, int *len)
+{
+	NvsEnt *e;
+	int n, want;
+
+	e = nvs_find(handle, key);
+	if(e == nil)
+		return ESP_ERR_NVS_NOT_FOUND;
+	n = e->len;
+	if(len != nil){
+		want = *len;
+		*len = n;
+		if(out == nil || want < n)
+			return ESP_ERR_INVALID_ARG;
+	}else if(out == nil)
+		return ESP_ERR_INVALID_ARG;
+	memmove(out, e->val, n);
+	return ESP_OK;
+}
+
+int
+osi_nvs_open(char *name, uint mode, uint *handle)
+{
+	USED(mode);
+	if(name == nil || handle == nil)
+		return ESP_ERR_INVALID_ARG;
+	*handle = (uint)nvsnext++;
+	/* o handle e' um contador: a "namespace" so' aparece no log */
+	wifi_osi_log("nvs: open \"%s\" -> handle %d (RAM, volatil)", name, *handle);
+	return ESP_OK;
+}
+
+void
+osi_nvs_close(uint handle)
+{
+	USED(handle);
+}
+
+int
+osi_nvs_commit(uint handle)
+{
+	USED(handle);
+	return ESP_OK;			/* nada a gravar: a NVS e' RAM */
+}
+
+int
+osi_nvs_erase_key(uint handle, char *key)
+{
+	NvsEnt *e;
+
+	e = nvs_find(handle, key);
+	if(e == nil)
+		return ESP_ERR_NVS_NOT_FOUND;
+	e->used = 0;
+	nvsbytes -= e->len;
+	if(e->val != nil)
+		osi_free(e->val);
+	e->val = nil;
+	e->len = 0;
+	return ESP_OK;
+}
+
+int
+osi_nvs_set_i8(uint h, char *k, char v)		{ return nvs_put(h, k, &v, 1); }
+int
+osi_nvs_set_u8(uint h, char *k, uchar v)	{ return nvs_put(h, k, &v, 1); }
+int
+osi_nvs_set_u16(uint h, char *k, ushort v)	{ return nvs_put(h, k, &v, 2); }
+
+int
+osi_nvs_get_i8(uint h, char *k, char *out)
+{
+	int n = 1;
+
+	return nvs_get(h, k, out, &n);
+}
+
+int
+osi_nvs_get_u8(uint h, char *k, uchar *out)
+{
+	int n = 1;
+
+	return nvs_get(h, k, out, &n);
+}
+
+int
+osi_nvs_get_u16(uint h, char *k, ushort *out)
+{
+	int n = 2;
+
+	return nvs_get(h, k, out, &n);
+}
+
+int
+osi_nvs_set_blob(uint h, char *k, void *val, ulong len)
+{
+	return nvs_put(h, k, val, (int)len);
+}
+
+int
+osi_nvs_get_blob(uint h, char *k, void *out, ulong *len)
+{
+	int n = 0;
+
+	if(len != nil)
+		n = (int)*len;
+	return nvs_get(h, k, out, len != nil ? &n : nil);
+}
+
+/* ---- timers (ets_timer) -------------------------------------------- */
+/*
+ * Layout do ETSTimer do IDF (esp_rom/esp32s3/include/.../ets_sys.h):
+ *   struct { ETSTimer *next; uint expire; uint period; void (*fn)(void*);
+ *            void *arg; }
+ * O blob aloca a struct; aqui so' guardamos os campos e mantemos uma
+ * lista dos armados.  Quem dispara e' wifi_timer_poll(), chamado de um
+ * kproc na Fase B (o callback e' windowed e roda fora de ISR).
+ */
+typedef struct ETSTimer ETSTimer;
+struct ETSTimer {
+	ETSTimer	*next;
+	uint		expire;		/* us (monotonico) */
+	uint		period;		/* us; 0 = one-shot */
+	void		(*fn)(void*);
+	void		*arg;
+};
+
+enum { NTIMER = 32 };
+
+typedef struct Wtimer Wtimer;
+struct Wtimer {
+	ETSTimer	*t;
+	uvlong		when;		/* us */
+	int		used;
+};
+
+static Wtimer	wtimers[NTIMER];
+
+static Wtimer*
+wt_find(ETSTimer *t)
+{
+	int i;
+
+	for(i = 0; i < NTIMER; i++)
+		if(wtimers[i].used && wtimers[i].t == t)
+			return &wtimers[i];
+	return nil;
+}
+
+static void
+wt_arm(ETSTimer *t, uvlong us, int repeat)
+{
+	Wtimer *w;
+	int i;
+
+	if(t == nil)
+		return;
+	w = wt_find(t);
+	if(w == nil){
+		for(i = 0; i < NTIMER; i++)
+			if(!wtimers[i].used)
+				break;
+		if(i == NTIMER){
+			warnonce(56, "timer: tabela de timers cheia");
+			return;
+		}
+		w = &wtimers[i];
+		w->used = 1;
+		w->t = t;
+	}
+	w->when = (uvlong)clockus() + us;
+	t->expire = (uint)w->when;
+	t->period = repeat ? (uint)us : 0;
+}
+
+void
+osi_timer_setfn(void *ptimer, void *fn, void *arg)
+{
+	ETSTimer *t = ptimer;
+
+	if(t == nil)
+		return;
+	t->fn = (void(*)(void*))fn;
+	t->arg = arg;
+	t->period = 0;
+}
+
+void
+osi_timer_arm(void *ptimer, uint ms, int repeat)
+{
+	wt_arm(ptimer, (uvlong)ms * 1000, repeat);
+}
+
+void
+osi_timer_arm_us(void *ptimer, uint us, int repeat)
+{
+	wt_arm(ptimer, us, repeat);
+}
+
+void
+osi_timer_disarm(void *ptimer)
+{
+	Wtimer *w;
+
+	w = wt_find(ptimer);
+	if(w != nil){
+		w->used = 0;
+		w->t = nil;
+	}
+	if(ptimer != nil)
+		((ETSTimer*)ptimer)->period = 0;
+}
+
+void
+osi_timer_done(void *ptimer)
+{
+	osi_timer_disarm(ptimer);
+}
+
+/*
+ * Fase B: chamado de um kproc (nunca de ISR).  Dispara os vencidos
+ * chamando o callback do blob pelo caminho windowed.
+ */
+void
+wifi_timer_poll(void)
+{
+	int i;
+	uvlong now;
+	ulong a[6];
+
+	now = clockus();
+	for(i = 0; i < NTIMER; i++){
+		Wtimer *w = &wtimers[i];
+
+		if(!w->used || w->when > now)
+			continue;
+		if(w->t->period != 0)
+			w->when = now + w->t->period;
+		else
+			w->used = 0;
+		if(w->t->fn != nil){
+			memset(a, 0, sizeof a);
+			a[0] = (ulong)w->t->arg;
+			wifi_callw((void*)w->t->fn, a);
+		}
+	}
+}
+
+/* ---- PHY / clock / MAC (stubs de Fase A) --------------------------- */
+void
+osi_phy_enable(void)
+{
+	warnonce(53, "phy_enable: PHY ainda nao e' ligada aqui (Fase B)");
+}
+
+void
+osi_phy_disable(void)
+{
+	warnonce(52, "phy_disable: idem");
+}
+
+int
+osi_phy_update_country_info(char *country)
+{
+	USED(country);
+	warnonce(54, "phy_update_country_info: sem tabela regulatoria (Fase B)");
+	return ESP_OK;
+}
+
+void
+osi_wifi_reset_mac(void)
+{
+	warnonce(61, "wifi_reset_mac: nao implementado (Fase B)");
+}
+
+void
+osi_wifi_clock_enable(void)
+{
+	warnonce(62, "wifi_clock_enable: nao implementado (Fase B)");
+}
+
+void
+osi_wifi_clock_disable(void)
+{
+	warnonce(63, "wifi_clock_disable: nao implementado (Fase B)");
+}
+
+/*
+ * MAC de fabrica do S3: efuse BLK1 (RD_MAC_SPI_SYS_0/1), como
+ * esp_efuse_mac_get_default().  Tipo: 0=STA (base), 1=AP (base+1),
+ * 2=BT (base+2), como esp_read_mac().
+ */
+enum {
+	EFUSE_BASE	= 0x60007000,
+	EFUSE_MAC0	= 0x44,
+	EFUSE_MAC1	= 0x48,
+};
+
+int
+osi_read_mac(uchar *mac, uint type)
+{
+	uint lo, hi;
+
+	if(mac == nil)
+		return ESP_ERR_INVALID_ARG;
+	lo = *(volatile uint*)(EFUSE_BASE + EFUSE_MAC0);
+	hi = *(volatile uint*)(EFUSE_BASE + EFUSE_MAC1);
+	mac[0] = lo;
+	mac[1] = lo >> 8;
+	mac[2] = lo >> 16;
+	mac[3] = lo >> 24;
+	mac[4] = hi;
+	mac[5] = hi >> 8;
+	if(lo == 0 && (hi & 0xffff) == 0){
+		/* efuse ilegivel/vazia: MAC localmente administrada */
+		mac[0] = 0x02; mac[1] = 0x00; mac[2] = 0x00;
+		mac[3] = 0x00; mac[4] = 0x00; mac[5] = 0x01;
+		wifi_osi_log("read_mac: efuse vazia, uso MAC local");
+	}
+	if(type == 1)
+		mac[5] += 1;
+	else if(type == 2)
+		mac[5] += 2;
+	return ESP_OK;
+}
+
+/* ---- misc ---------------------------------------------------------- */
+int
+osi_env_is_chip(void)
+{
+	return 1;
+}
+
+void
+osi_noop(void)
+{
+}
+
+/*
+ * Slots ainda nao implementados.  O primeiro uso de cada um vira uma
+ * linha de log (com o nome do slot) -- assim um caminho novo do blob se
+ * identifica sozinho.
+ */
+void*
+osi_stub_null(void)
+{
+	int slot = wifi_osi_lastslot;
+
+	if(slot >= 0 && slot < WIFI_OSI_NSLOTS){
+		uint bit = 1U << (slot & 31);
+		int w = slot >> 5;
+
+		if((osi_stubseen[w] & bit) == 0){
+			osi_stubseen[w] |= bit;
+			wifi_osi_log("slot %d %s: stub (devolve 0)", slot,
+				wifi_osi_name[slot]);
+		}
+	}
+	return nil;
+}
+
+void*
+osi_stub_zero(void)
+{
+	return nil;
+}
+
+uint
+osi_coex_flexible_period_get(void)
+{
+	return 1;		/* o valor que o IDF devolve sem coex */
+}
+
+/* ---- log do blob --------------------------------------------------- */
+/*
+ * net80211_printf/pp_printf/phy_printf e _log_write caem aqui.  O blob
+ * chama com a ABI windowed e o texto vem do rodata dele; formatamos com
+ * o vseprint do Inferno (verbos %d %x %s %p %u %c e largura/precisao).
+ * Verbos que o vseprint nao conhece saem literais -- aceitavel para log.
+ */
+static void
+vlog(char *fmt, va_list ap)
+{
+	char buf[300];
+
+	if(fmt == nil)
+		return;
+	vseprint(buf, buf + sizeof buf - 2, fmt, ap);
+	if(inisr()){
+		intrputs("[wifi] ");
+		intrputs(buf);
+	}else
+		print("[wifi] %s", buf);
+}
+
+void
+osi_log_writev(uint level, char *tag, char *fmt, va_list ap)
+{
+	char buf[300];
+	char *p;
+	int n;
+
+	USED(level);
+	if(fmt == nil)
+		return;
+	/* o tag do IDF vem antes da mensagem, no MESMO prefixo do vlog */
+	n = 0;
+	if(tag != nil && tag[0] != 0){
+		p = buf;
+		while(*tag != 0 && p < buf + sizeof buf - 8)
+			*p++ = *tag++;
+		*p++ = ':';
+		*p++ = ' ';
+		n = p - buf;
+	}
+	if(n == 0){
+		n = sizeof buf - 2;
+		n = 0;
+	}
+	if(n + 2 >= sizeof buf)
+		n = 0;
+	vseprint(buf + n, buf + sizeof buf - 2, fmt, ap);
+	if(inisr()){
+		intrputs("[wifi] ");
+		intrputs(buf);
+	}else
+		print("[wifi] %s", buf);
+}
+
+void
+osi_log_write(uint level, char *tag, char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	(void)level;
+	(void)tag;
+	vlog(fmt, ap);
+	va_end(ap);
+}
+
+/* ---- registro ------------------------------------------------------ */
+/*
+ * `wifi_osi_funcs_register` e' do BLOB (ieee80211_api.o): ele confere a
+ * versao em [0] e o magic em [0x1dc], guarda o ponteiro em g_osi_funcs_p
+ * (dado da ROM, 0x3fcef940) e devolve 0 ou 0x102.  O nosso wrapper valida
+ * o NOSSO struct antes (para o log ser claro) e chama o do blob pelo
+ * caminho windowed.
+ */
+extern int wifi_osi_funcs_register(wifi_osi_funcs_t*);
+
+int
+wifi_osi_check(wifi_osi_funcs_t *f)
+{
+	if(f == nil)
+		return ESP_ERR_INVALID_ARG;
+	if(f->_version != WIFI_OSI_VERSION){
+		wifi_osi_log("vtable: versao %d, esperada %d", f->_version,
+			WIFI_OSI_VERSION);
+		return ESP_ERR_INVALID_ARG;
+	}
+	if(f->_magic != WIFI_OSI_MAGIC){
+		wifi_osi_log("vtable: magic 0x%ux em +0x1dc, esperado 0x%ux",
+			(uint)f->_magic, (uint)WIFI_OSI_MAGIC);
+		return ESP_ERR_INVALID_ARG;
+	}
+	return ESP_OK;
+}
+
+int
+wifi_shim_register(wifi_osi_funcs_t *f)
+{
+	ulong a[6];
+	int r;
+
+	r = wifi_osi_check(f);
+	if(r != ESP_OK){
+		wifi_osi_log("registro recusado pelo shim (0x%ux)", (uint)r);
+		return r;
+	}
+	memset(a, 0, sizeof a);
+	a[0] = (ulong)f;
+	r = (int)wifi_callw((void*)wifi_osi_funcs_register, a);
+	if(r != ESP_OK)
+		wifi_osi_log("o blob recusou a vtable (0x%ux)", (uint)r);
+	return r;
+}
+
+/* quantos slots tem implementacao de verdade (para o relatorio) */
+int
+wifi_osi_implcount(void)
+{
+	extern char *wifi_osi_implname[];	/* gerado: nome ou nil */
+	int i, n;
+
+	n = 0;
+	for(i = 1; i < WIFI_OSI_NSLOTS - 1; i++)
+		if(wifi_osi_implname[i] != nil)
+			n++;
+	return n;
+}
+
+void
+wifi_osi_init(void)
+{
+	if(osi_initdone)
+		return;
+	osi_initdone = 1;
+	wifi_osi_lastslot = -1;
+}

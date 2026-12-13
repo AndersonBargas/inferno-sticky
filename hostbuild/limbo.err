@@ -1,0 +1,20 @@
+limbo.y:1803:14: error: use of undeclared identifier 'INCPATH'
+ 1803 |                 addinclude(INCPATH);
+      |                            ^~~~~~~
+limbo.y:1978:15: error: use of undeclared identifier 'INCPATH'
+ 1978 |                 l1 = strlen(INCPATH);
+      |                             ^~~~~~~
+limbo.y:1980:13: error: use of undeclared identifier 'INCPATH'
+ 1980 |                 strcpy(r, INCPATH);
+      |                           ^~~~~~~
+3 errors generated.
+limbo.y:1803:14: error: use of undeclared identifier 'INCPATH'
+ 1803 |                 addinclude(INCPATH);
+      |                            ^~~~~~~
+limbo.y:1978:15: error: use of undeclared identifier 'INCPATH'
+ 1978 |                 l1 = strlen(INCPATH);
+      |                             ^~~~~~~
+limbo.y:1980:13: error: use of undeclared identifier 'INCPATH'
+ 1980 |                 strcpy(r, INCPATH);
+      |                           ^~~~~~~
+3 errors generated.

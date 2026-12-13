@@ -1,0 +1,17 @@
+bbuffered
+bfildes
+bflush
+bgetc
+bgetd
+bgetrune
+binit
+boffset
+bprint
+bputc
+bputrune
+brdline
+brdstr
+bread
+bseek
+bvprint
+bwrite

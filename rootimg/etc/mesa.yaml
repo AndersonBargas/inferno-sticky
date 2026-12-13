@@ -1,0 +1,84 @@
+# /etc/mesa.yaml — a Mesa (fase 1).
+#
+# Subset YAML estrito: mapas, listas, strings, ints, bools e null;
+# indentacao por espacos; '#' comenta.  Sem anchors/aliases/tags/merge,
+# sem strings multilinha e sem flow ({...}/[...]).
+#
+# Regra da lingua: o YAML diz *o que* existe; o mesa.dis decide *como*
+# desenhar.  Nada de condicionais ou expressoes aqui.
+#
+# Convencao do `source` (dado estatico da fase 1):
+#   "valor|detalhe"   no metric: valor grande + detalhe pequeno
+#   "linha1|linha2"   no panel: duas linhas
+#   "a;b;c"           no log e no detalhe do metric: linhas separadas
+# Quando a fase 2 ligar os componentes a /dev e /dev/th, `source` vira
+# um caminho e o valor passa a ser lido em runtime.
+
+schema: 1
+
+mesa:
+  title: mesa
+  status:
+    clock: true
+    battery: true
+
+workspaces:
+  - id: "01"
+    name: ambiente
+    type: panel
+    tiles:
+      - type: metric
+        span: 2
+        source: "-"
+      - type: metric
+        span: 2
+        source: "-"
+
+  - id: "02"
+    name: log
+    type: panel
+    tiles:
+      - type: log
+        span: 2
+        source: "-"
+
+  - id: "03"
+    name: anotações
+    type: panel
+    tiles:
+      - type: panel
+        span: 2
+        source: "-"
+
+  - id: "06"
+    name: sistema
+    type: panel
+    tiles:
+      - type: metric
+        span: 2
+        source: "-"
+
+  - id: "04"
+    name: leitor
+    type: panel
+    app: /dis/reader.dis
+    tiles:
+      - type: reader
+        span: 2
+        source: "p. 12/90"
+
+  - id: "05"
+    name: calculadora
+    type: panel
+    tiles:
+      - type: panel
+        span: 2
+        source: "-"
+
+  - id: "07"
+    name: sobre
+    type: panel
+    tiles:
+      - type: panel
+        span: 2
+        source: "4e"
