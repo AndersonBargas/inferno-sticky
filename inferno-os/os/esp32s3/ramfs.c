@@ -59,6 +59,8 @@ enum {
 	Recmaxpay	= 3072,		/* cabe um registro por setor de 4 KB */
 	Sectorsize	= 4096,
 
+	Maxcfg		= 2048,		/* teto do /data/lib/ndb/local */
+
 	Logcreate	= 'c',
 	Logwrite	= 'w',
 	Logremove	= 'r',
@@ -104,6 +106,7 @@ static long	rread(Chan*, void*, long, vlong);
 static long	rwrite(Chan*, void*, long, vlong);
 static void	rcreate(Chan*, char*, int, ulong);
 static void	rremove(Chan*);
+static void	mkdefaults(Rfs*);
 
 /* ------------------------------------------------------------------ */
 /* utilidades                                                          */
@@ -359,22 +362,18 @@ logappend(Rfs *fs, int op, ulong id, ulong parent, ulong perm, ulong off,
 		if(fs->logused != 0)
 			break;
 		/*
-		 * Setor novo: tem que JA' estar apagado.  O erase no caminho
-		 * quente e' a operacao mais longa da flash (50-400 ms, com o
-		 * poll do WIP) e ja' segurou a pintura no silicio (round 84).  A
-		 * `data' tem 496 setores: acabou o espaco, o FS fica somente
-		 * leitura e o `compact' (explicito) e' quem apaga tudo e
-		 * reemite a arvore.  Nunca apagar durante o uso.
+		 * Setor novo.  NAO se apaga no caminho quente (round 84.2):
+		 * o erase e' a operacao mais longa e mais arriscada da
+		 * flash e travar o sistema por 50-400 ms no meio de um
+		 * toque nao se paga.  O log e' append-only e a `data' tem
+		 * 496 setores; se o setor nao estiver apagado (rabo de uma
+		 * queda, ou log que deu a volta), o FS fica somente
+		 * leitura e o `compact' (explicito) limpa tudo.
 		 */
-		if(flashwrread(fs->logsect, chk, 4) != 0){
+		if(flashwrread(fs->logsect, chk, 4) != 0 ||
+		   le32(chk) != 0xffffffff){
 			fs->readonly = 1;
-			print("datafs: leitura do setor 0x%ux falhou; somente leitura\n",
-				fs->logsect);
-			return -1;
-		}
-		if(le32(chk) != 0xffffffff){
-			fs->readonly = 1;
-			print("datafs: setor 0x%ux nao esta' apagado; `echo compact > /data/ctl'\n",
+			print("datafs: log cheio (setor 0x%ux nao apagado); `echo compact > /data/ctl'\n",
 				fs->logsect);
 			return -1;
 		}
@@ -413,7 +412,7 @@ logreplay(Rfs *fs)
 	uchar rec[Rechdr + Recmaxpay];
 	uchar chk[4];
 	ulong sect, used, size, sum, len, id, parent, perm, off;
-	ulong endsect, endused;		/* ultimo setor com registros */
+	ulong endsect, endused;
 	int op, empty;
 	Rnode *dir, *n;
 
@@ -511,18 +510,21 @@ logreplay(Rfs *fs)
 
 done:
 	/*
-	 * Onde continuar escrevendo.  O `sect'/`used' do fim do laco sao os
-	 * do primeiro setor VAZIO (o laco para nele) -- usar esses valores
-	 * fazia o append pular para o setor seguinte a cada boot (round 84:
-	 * 748 bytes no setor 0 e o append ia para 0x1000).  A decisao e' do
-	 * ULTIMO SETOR COM REGISTROS (`endsect'/`endused'):
-	 *   - log vazio: comeca no setor 0;
-	 *   - rabo apagado: continua nele;
-	 *   - rabo sujo (queda no meio): pula para o proximo -- nao se
-	 *     escreve em cima do que pode estar meio programado (o replay
-	 *     pararia antes).
+	 * Onde continuar escrevendo:
+	 *   - setor vazio (used == 0): o log acaba aqui, append neste setor;
+	 *   - setor com registros e rabo apagado: continua nele;
+	 *   - setor com registros e rabo sujo (queda no meio): pula para o
+	 *     proximo -- nao se escreve em cima do que pode estar meio
+	 *     programado (o replay pararia antes).
 	 */
-	if(endused == 0){
+	/*
+	 * O append vai no ULTIMO setor que tem registros, se o rabo dele
+	 * ainda estiver apagado; senao no setor seguinte.  (Antes usava-se
+	 * `sect', que o laco ja' tinha avancado para o primeiro setor
+	 * vazio: o log pulava o resto do setor a cada boot e gastava um
+	 * setor por boot -- e o "setor novo" era sempre testado.)
+	 */
+	if(endsect == 0 && endused == 0){
 		fs->logsect = 0;
 		fs->logused = 0;
 	}else if(endused + 4 <= Sectorsize &&
@@ -558,6 +560,10 @@ datacompact(void)
 	fs = &datafs;
 	if(!fs->persist || !flashwrok){
 		print("datafs: compact: particao indisponivel\n");
+		return;
+	}
+	if(fs->readonly){
+		print("datafs: compact: a particao esta' somente-leitura nesta imagem\n");
 		return;
 	}
 	qlock(&fs->QLock);
@@ -750,10 +756,271 @@ ctlread(Rfs *fs, void *va, long n, vlong off)
 	return n;
 }
 
+/*
+ * Configuracoes em /data/lib/ndb/local (round 84).
+ *
+ * O attrdb e' um arquivo como outro qualquer do #P, mas a escrita do log
+ * e' append-only: o replay so' AUMENTA o `length' de um arquivo (ver
+ * Logwrite em logreplay), entao reescrever o arquivo com um texto mais
+ * curto deixaria o rabo antigo valido e o leitor veria os dois valores.
+ * A escrita da configuracao passa entao por aqui: um unico registro de
+ * write no offset 0 e o resto completado com linhas `#' (o attrdb trata
+ * '#' como comentario ate' o fim da linha -- appl/lib/attrdb.b), o que
+ * mantem o `length' exato e nao deixa valor velho para tras.
+ *
+ * Chaves e valores canonicos (ASCII, sem acento: a Mesa compara strings):
+ *   som=ligado|desligado
+ *   orientacao=retrato|paisagem
+ *   escala=<numero 0.4..3.1>
+ *   carimbo=ligado|desligado
+ *   perfil=economico|equilibrado|desempenho
+ *   ficha=01..09                 (estado da Mesa: 08 terminal, 09 energia)
+ *
+ * Quem grava: `echo 'config som=ligado' > /data/ctl' (shell/terminal) e
+ * a Mesa quando o usuario muda a ficha 06/09.  Quem le': a Mesa no boot
+ * (o /etc/mesa.yaml do rootfs continua sendo o default de layout).
+ */
+static char	cfgbuf[Maxcfg];		/* .bss; a escrita do log copia p/ DRAM */
+
+static char *cfgkeys[] = {
+	"som",
+	"orientacao",
+	"escala",
+	"carimbo",
+	"perfil",
+	"ficha",
+};
+
+static int
+cfgiskey(char *k)
+{
+	int i;
+
+	for(i = 0; i < nelem(cfgkeys); i++)
+		if(strcmp(cfgkeys[i], k) == 0)
+			return 1;
+	return 0;
+}
+
+/* valor canonico da chave, ou nil se o valor nao serve */
+static char*
+cfgnorm(char *k, char *v)
+{
+	if(strcmp(k, "som") == 0 || strcmp(k, "carimbo") == 0){
+		if(strcmp(v, "ligado") == 0 || strcmp(v, "on") == 0 ||
+		   strcmp(v, "1") == 0)
+			return "ligado";
+		if(strcmp(v, "desligado") == 0 || strcmp(v, "off") == 0 ||
+		   strcmp(v, "0") == 0)
+			return "desligado";
+		return nil;
+	}
+	if(strcmp(k, "orientacao") == 0){
+		if(strcmp(v, "retrato") == 0)
+			return "retrato";
+		if(strcmp(v, "paisagem") == 0)
+			return "paisagem";
+		return nil;
+	}
+	if(strcmp(k, "perfil") == 0){
+		if(strcmp(v, "eco") == 0 || strcmp(v, "economico") == 0)
+			return "economico";
+		if(strcmp(v, "bal") == 0 || strcmp(v, "equilibrado") == 0)
+			return "equilibrado";
+		if(strcmp(v, "perf") == 0 || strcmp(v, "desempenho") == 0)
+			return "desempenho";
+		return nil;
+	}
+	if(strcmp(k, "ficha") == 0){
+		/*
+		 * Estado da Mesa (ficha aberta), persistido junto com as
+		 * configuracoes: quem escreve e' o mesa.b (wsid() = "%.2d",
+		 * Ntab=9: 08 = terminal, 09 = energia).  O kernel so' guarda.
+		 */
+		if(strlen(v) != 2 || v[0] != '0' || v[1] < '1' || v[1] > '9')
+			return nil;
+		return v;
+	}
+	if(strcmp(k, "escala") == 0){
+		/*
+		 * Nada de strtod: o charstod do libkern usa `double' e a FPU
+		 * do S3 nao esta' ligada neste port -- a instrucao de float
+		 * levanta "coprocessor disabled" e, sem handler, vira double
+		 * exception (aconteceu no QEMU com o primeiro `config
+		 * escala=1.5').  Aqui e' so' x.yy em centesimos, faixa
+		 * 0.40..3.10 (escala de fonte/tela).
+		 */
+		long ip, fp, val;
+		int i, nf, dot;
+
+		ip = 0;
+		fp = 0;
+		nf = 0;
+		dot = 0;
+		if(v[0] == 0)
+			return nil;
+		for(i = 0; v[i] != 0; i++){
+			if(v[i] == '.'){
+				if(dot)
+					return nil;
+				dot = 1;
+				continue;
+			}
+			if(v[i] < '0' || v[i] > '9' || ip > 9)
+				return nil;
+			if(dot){
+				if(nf < 2){
+					fp = fp*10 + (v[i] - '0');
+					nf++;
+				}
+			}else
+				ip = ip*10 + (v[i] - '0');
+		}
+		while(nf++ < 2)
+			fp *= 10;
+		val = ip*100 + fp;
+		if(val < 40 || val > 310)
+			return nil;
+		return v;		/* guarda como veio (1.0, 1.5, ...) */
+	}
+	return nil;
+}
+
+static Rnode*
+cfgnode(Rfs *fs)
+{
+	Rnode *lib, *ndb, *n;
+
+	lib = findchild(fs, &fs->node[0], "lib");
+	if(lib == nil || !lib->isdir)
+		return nil;
+	ndb = findchild(fs, lib, "ndb");
+	if(ndb == nil || !ndb->isdir)
+		return nil;
+	n = findchild(fs, ndb, "local");
+	if(n == nil || n->isdir)
+		return nil;
+	return n;
+}
+
+/*
+ * Texto novo do attrdb: troca a tupla `k=v' (ou acrescenta no fim).
+ * Devolve o tamanho em `out' ou -1.
+ */
+static int
+cfgtext(Rfs *fs, Rnode *n, char *k, char *v, char *out)
+{
+	int len, i, j, p, kl, vl, ol, found;
+	uchar *d;
+
+	USED(fs);
+	len = n->length;
+	if(len > Maxcfg-64)
+		return -1;
+	d = n->data;
+	kl = strlen(k);
+	vl = strlen(v);
+	ol = 0;
+	found = 0;
+	for(i = 0; i < len; ){
+		for(j = i; j < len && d[j] != '\n'; j++)
+			;
+		p = i;
+		while(p < j && (d[p] == ' ' || d[p] == '\t'))
+			p++;
+		if(p + kl < j && d[p+kl] == '=' &&
+		   memcmp(d+p, k, kl) == 0){
+			if(!found){
+				/* prefixo (indentacao + chave + '=') + valor novo */
+				memmove(out+ol, d+i, p+kl+1-i);
+				ol += p+kl+1-i;
+				memmove(out+ol, v, vl);
+				ol += vl;
+				found = 1;
+			}
+			/*
+			 * Repeticao da mesma chave e' descartada: um write
+			 * direto por cima do arquivo (o do round 83, antes
+			 * do merge) pode deixar uma linha velha depois da
+			 * nova, e o leitor pegaria o valor errado.
+			 */
+		}else{
+			memmove(out+ol, d+i, j-i);
+			ol += j-i;
+		}
+		if(j < len)
+			out[ol++] = '\n';
+		i = j+1;
+		if(ol > Maxcfg-64)
+			return -1;
+	}
+	if(!found){
+		out[ol++] = '\t';
+		memmove(out+ol, k, kl);
+		ol += kl;
+		out[ol++] = '=';
+		memmove(out+ol, v, vl);
+		ol += vl;
+		out[ol++] = '\n';
+	}
+	/* o replay nao encurta: completa com um comentario ate' o tamanho velho */
+	if(ol < len){
+		if(out[ol-1] != '\n')
+			out[ol++] = '\n';
+		while(ol < len-1)
+			out[ol++] = '#';
+		out[ol++] = '\n';
+	}
+	return ol;
+}
+
+/* Grava o texto novo: log primeiro (pode falhar), depois a RAM. */
+static int
+cfgset(char *k, char *v)
+{
+	Rfs *fs;
+	Rnode *n;
+	ulong grown;
+	int len;
+
+	fs = &datafs;
+	if(!fs->persist || fs->readonly)
+		return -1;
+	qlock(&fs->QLock);
+	if(waserror()){
+		qunlock(&fs->QLock);
+		nexterror();
+	}
+	n = cfgnode(fs);
+	if(n == nil){
+		/* usuario apagou o arquivo: recria a arvore padrao agora */
+		mkdefaults(fs);
+		n = cfgnode(fs);
+	}
+	if(n == nil)
+		error("sem /data/lib/ndb/local");
+	len = cfgtext(fs, n, k, v, cfgbuf);
+	if(len < 0)
+		error("configuracao grande demais");
+	grown = len > n->length ? len - n->length : 0;
+	if(fs->nbytes + grown > Maxtotal)
+		error("sem espaco (RAM)");
+	grow(fs, n, len);
+	if(logappend(fs, Logwrite, n->id, 0, 0, 0, nil, cfgbuf, len) != 0)
+		error("log da flash cheio ou com erro (ver /data/ctl)");
+	memmove(n->data, cfgbuf, len);
+	n->length = len;
+	fs->nbytes += grown;
+	poperror();
+	qunlock(&fs->QLock);
+	return 0;
+}
+
 static long
 ctlwrite(Rfs *fs, void *va, long n)
 {
 	char buf[64];
+	char *p, *k, *v, *e, *cv;
 
 	if(n >= (long)sizeof buf)
 		n = sizeof buf - 1;
@@ -772,7 +1039,33 @@ ctlwrite(Rfs *fs, void *va, long n)
 	}
 	if(strncmp(buf, "sync", 4) == 0)
 		return n;
-	error("datafs ctl: use compact, status ou sync");
+	if(strncmp(buf, "config", 6) == 0 || strncmp(buf, "set", 3) == 0){
+		p = buf + (buf[0] == 'c' ? 6 : 3);
+		while(*p == ' ' || *p == '\t')
+			p++;
+		k = p;
+		while(*p != 0 && *p != '=' && *p != ' ' && *p != '\t')
+			p++;
+		if(*p == 0)
+			error("datafs ctl: use config chave=valor");
+		*p++ = 0;
+		while(*p == ' ' || *p == '\t')
+			p++;
+		v = p;
+		e = v + strlen(v);
+		while(e > v && (e[-1] == '\n' || e[-1] == ' ' || e[-1] == '\t'))
+			*--e = 0;
+		if(*v == 0 || !cfgiskey(k))
+			error("datafs ctl: chaves: som orientacao escala carimbo perfil");
+		cv = cfgnorm(k, v);
+		if(cv == nil)
+			error("datafs ctl: valor invalido para a chave");
+		if(cfgset(k, cv) != 0)
+			error("datafs ctl: /data somente leitura (log cheio: echo compact > /data/ctl)");
+		print("datafs: config %s=%s\n", k, cv);
+		return n;
+	}
+	error("datafs ctl: use compact, status, sync ou config chave=valor");
 	return 0;
 }
 
@@ -853,7 +1146,8 @@ rwrite(Chan *c, void *va, long n, vlong off)
 	grow(fs, node, off + n);
 	if(fs->persist && logappend(fs, Logwrite, node->id, 0, 0, off, nil,
 	    va, n) != 0)
-		error("log da flash cheio ou com erro (ver /data/ctl)");
+		error(fs->readonly ? "somente leitura (imagem sem escrita)" :
+			"log da flash cheio ou com erro (ver /data/ctl)");
 
 	if(off > node->length)
 		memset(node->data + node->length, 0, off - node->length);
@@ -898,7 +1192,8 @@ rcreate(Chan *c, char *name, int omode, ulong perm)
 			error("sem nos livres");
 		if(logappend(fs, Logcreate, fs->nextid + 1, dir->id,
 		    perm & (DMDIR|0777), 0, name, nil, 0) != 0)
-			error("log da flash cheio ou com erro (ver /data/ctl)");
+			error(fs->readonly ? "somente leitura (imagem sem escrita)" :
+				"log da flash cheio ou com erro (ver /data/ctl)");
 	}
 	n = newnode(fs, dir, name, isdir, perm & 0777, 0);
 
@@ -1039,16 +1334,18 @@ mkdefaults(Rfs *fs)
 {
 	Rnode *root, *lib, *ndb, *n;
 	char *cfg =
-		"# /data/lib/ndb/local -- configuracoes do Inferno no Sticky\n"
-		"# Formato attrdb (appl/lib/attrdb.c): tuplas chave=valor; uma\n"
-		"# linha que comeca com espaco continua a tupla anterior.\n"
+		"# /data/lib/ndb/local -- configuracoes (attrdb; '#' comenta)\n"
+		"# lidas pela Mesa no boot; /etc/mesa.yaml = default de layout.\n"
+		"# gravar: echo 'config som=ligado' > /data/ctl\n"
 		"sistema=inferno-esp32s3\n"
-		"\tversao=round78\n"
+		"\tversao=round84\n"
 		"\tdata=/data\n"
 		"\ttmp=/tmp\n"
 		"\tsom=desligado\n"
 		"\torientacao=retrato\n"
 		"\tescala=1.0\n"
+		"\tcarimbo=desligado\n"
+		"\tperfil=equilibrado\n"
 		"\twifi-ssid=\n"
 		"\twifi-senha=\n"
 		"\tnotas=/data/notas\n";
@@ -1138,5 +1435,15 @@ datafsinit(void)
 	logreplay(fs);
 	print("datafs: defaults...\n");
 	mkdefaults(fs);
+#if DATARO
+	/*
+	 * Imagem somente-leitura (round 84.2): a arvore padrao ja' vem
+	 * pre-gravada na imagem do mkflash.sh; em runtime nenhum comando
+	 * de escrita/erase da SPI1 e' emitido (o caminho seguro do PP/SE
+	 * ainda nao esta' confirmado no silicio).
+	 */
+	fs->readonly = 1;
+	print("datafs: /data SOMENTE LEITURA (imagem sem escrita)\n");
+#endif
 	print("datafs: /data pronto (%d nos, %lud bytes)\n", countnodes(fs), fs->nbytes);
 }

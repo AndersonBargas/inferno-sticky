@@ -143,6 +143,14 @@ ifdef FLASHSAFE
 CFLAGS += -DFLASHSAFE=$(FLASHSAFE)
 endif
 
+# DATARO=1 (round 84.12): mount the `data' partition read-only at runtime.
+# It is the safe image while the PP/SE write path is not confirmed on
+# silicon: the default tree is expected to be pre-programmed in the flash
+# image and no SPI1 write/erase command is issued.
+ifdef DATARO
+CFLAGS += -DDATARO=$(DATARO)
+endif
+
 # Instrumentacao do travamento em runtime (beat.c): linha `beat: ...' a
 # cada 5 s no console, alerta de inatividade e contadores de touch/refresh.
 #   make image BEAT=0     # desliga (so' deixa de imprimir)
@@ -274,7 +282,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(BQTEST)|$(PROFILE)|$(TODTEST)
+IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -291,6 +299,8 @@ clock.o intr.o: $(IMGSTAMP)
 # de forma rastreavel pelo make: sem esta dependencia um `FLASHSAFE=0'
 # deixava o flashwr.o antigo na imagem seguinte (aconteceu no round 81).
 flashwr.o: flashwr.c $(IMGSTAMP)
+# ramfs.o: DATARO enters CFLAGS (read-only /data).
+ramfs.o: ramfs.c $(IMGSTAMP)
 # WIFI entra no CFLAGS (o teste do wifi.c tem um #if WIFI>=2): sem esta
 # dependencia um `make image WIFI=1` depois de WIFI=2 reusa o wifi.o
 # errado -- aconteceu na primeira rodada.
