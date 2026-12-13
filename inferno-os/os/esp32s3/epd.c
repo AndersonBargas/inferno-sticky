@@ -352,6 +352,27 @@ static ulong lastoffus;		/* custo do power-off do partial */
 static int lastnchg;		/* pixels que mudaram no ultimo partial */
 
 /*
+ * Low-battery guard (BATGUARD=1, baseline session).
+ *
+ * The grey full waveform is the expensive one on the battery: 1.22 s of
+ * high voltage vs ~0.3 s for the mono partial.  On a weak battery that
+ * current spike is exactly when the rail collapses (the owner saw
+ * rst:0x1 POWERON with a low pack).  The guard reads the *cached* state of
+ * charge (bqpct, updated by whoever reads /dev/battery -- the Mesa
+ * contentproc -- so there is no I2C here) and, below BATLOW, keeps the
+ * partial instead of forcing the periodic grey cleaning.  A change that
+ * really needs grey (a pixel going to a mid tone) still gets its full
+ * refresh: painting it partially would leave the wrong tone on the glass.
+ */
+#if BATGUARD
+#ifndef BATLOW
+#define BATLOW	15
+#endif
+static int batlowrun;		/* partial kept while low (cleanup deferred) */
+static int batlowfull;		/* full refreshes that were unavoidable */
+#endif
+
+/*
  * Fase do refresh + abort: o kproc do epd avisa em que passo esta' e o
  * watchdog (kproc "beat", main.c) aborta um refresh que passe de 6 s.
  * Sem isso, um BUSY que nunca desce (ou um SPI2 travado) congela o
@@ -1291,6 +1312,20 @@ dorefresh(void)
 			else
 				npartrun++;
 			if(nparttext >= EPDPARTTEXT || npartrun >= EPDPARTMAX){
+#if BATGUARD
+				if(bqpct >= 0 && bqpct < BATLOW){
+					/*
+					 * Keep the partial and defer the grey
+					 * cleaning: the next refresh that needs
+					 * grey will clean the glass anyway.
+					 */
+					if(batlowrun < 3 || (batlowrun % 16) == 0)
+						print("power: bateria baixa (%d%%) -> parcial (limpeza adiada)\n",
+							bqpct);
+					batlowrun++;
+					goto nolowclean;
+				}
+#endif
 				if(nparttext >= EPDPARTTEXT)
 					print("epd: limpando o vidro (%d parciais de texto, nchg=%d)\n",
 						nparttext, nchg);
@@ -1302,11 +1337,21 @@ dorefresh(void)
 				nparttext = 0;
 				npartrun = 0;
 			}
+nolowclean:
+			;
 		}
 		if(!part){
 			/* um grey full tambem limpa: zera as duas corridas */
 			nparttext = 0;
 			npartrun = 0;
+#if BATGUARD
+			if(hadfb && bqpct >= 0 && bqpct < BATLOW){
+				if(batlowfull < 3 || (batlowfull % 32) == 0)
+					print("power: bateria baixa (%d%%) -> full inevitavel (cinza)\n",
+						bqpct);
+				batlowfull++;
+			}
+#endif
 		}
 	}
 #endif

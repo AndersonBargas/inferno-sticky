@@ -94,6 +94,15 @@ enum {
 
 int	bqok;				/* o gauge respondeu e faz sentido */
 
+/*
+ * Last STATE_OF_CHARGE read (percent, -1 = unknown).  It is a cache, not a
+ * second I2C path: every bq27220read() updates it, so the consumers that
+ * matter (devsensors' /dev/battery read by Mesa's contentproc) refresh it
+ * every data batch.  The epd low-battery guard (BATGUARD) reads this cache
+ * and therefore never touches I2C on the refresh/UI path.
+ */
+int	bqpct = -1;
+
 /* Le um comando padrao de 2 bytes little-endian. */
 static int
 bqread16(int reg, int *v)
@@ -123,12 +132,18 @@ bqtestread(Bq27220 *b)
 	b->mv = 4120;
 	b->tempc10 = 254;		/* 25,4 C */
 	b->ma = -120;
-	b->pct = 78;
+	/*
+	 * BQTEST=1 is the original 78% probe; BQTEST=<n> (2..100) simulates
+	 * that charge, which is what the low-battery guard test uses
+	 * (BQTEST=12 BATGUARD=1) without the gauge.
+	 */
+	b->pct = BQTEST > 1 && BQTEST <= 100 ? BQTEST : 78;
 	b->remmah = 1234;
 	b->fullmah = 1500;
 	b->designmah = 1500;
 	b->flags = 0x0001;		/* DSG */
 	b->charge = bqchargestr(b);
+	bqpct = b->pct;
 	return 0;
 }
 #endif
@@ -169,6 +184,7 @@ bq27220read(Bq27220 *b)
 	b->designmah = design;
 	b->flags = flags;
 	b->charge = bqchargestr(b);
+	bqpct = b->pct;
 	return 0;
 #endif
 }
