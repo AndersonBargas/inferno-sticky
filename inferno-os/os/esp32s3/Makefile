@@ -183,6 +183,29 @@ ifdef LATEINIT
 CFLAGS += -DLATEINIT=$(LATEINIT)
 endif
 
+# Sessao de baseline (2026-12-13), todas OFF por default:
+#   IDLEGC=1        idle GC only when the heap changed (G3, docs/gc-options.md)
+#   HOTDEC=1        specialize the 8 hot decode modes in the xec() loop (P3)
+#   BATGUARD=1      low-battery guard: below BATLOW avoid the full grey refresh
+#   BATLOW=n        threshold in % (default 15)
+#   TOUCHWAKERETRY=n  auto-rearm after n idle wakes (default 24; 1 forces the
+#                     suspect path in QEMU for the stall tests)
+ifdef IDLEGC
+CFLAGS += -DIDLEGC=$(IDLEGC)
+endif
+ifdef HOTDEC
+CFLAGS += -DHOTDEC=$(HOTDEC)
+endif
+ifdef BATGUARD
+CFLAGS += -DBATGUARD=$(BATGUARD)
+endif
+ifdef BATLOW
+CFLAGS += -DBATLOW=$(BATLOW)
+endif
+ifdef TOUCHWAKERETRY
+CFLAGS += -DTOUCHWAKERETRY=$(TOUCHWAKERETRY)
+endif
+
 # Traces do caminho de fonte/string (libdraw/font.c, libdraw/string.c):
 # quem chama cachechars, com que Font e que ponteiro de string.  Foi o
 # que localizou o bug do Tk (ver docs/port-plan.md, round 60).
@@ -333,7 +356,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)
+IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
