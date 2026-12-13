@@ -1,28 +1,28 @@
 #!/bin/sh
-# Constroi o QEMU da Espressif com o painel SSD1677 e o touch GT911 (Sticky).
+# Build Espressif's QEMU with the SSD1677 panel and GT911 touch (Sticky).
 #
-#   ./qemu/build.sh                 # clona, aplica os patches e compila -> qemu/build/
-#   ./qemu/build.sh /tmp/qemu-work  # arvore de trabalho em outro lugar
+#   ./qemu/build.sh                 # clone, apply patches and build -> qemu/build/
+#   ./qemu/build.sh /tmp/qemu-work  # work tree elsewhere
 #
-# Os patches em qemu/patches/ (nesta ordem) adicionam:
+# The patches in qemu/patches/ (in this order) add:
 #   0001-esp32s3-ssd1677-panel.patch
-#   - hw/display/ssd1677.c   painel e-paper 800x480 4 tons + bloco GPSPI2
-#   - hw/gpio/esp32_gpio.c   GPIO_OUT/W1TS/W1TC/GPIO_IN de verdade (o modelo
-#                            original era um stub que ignorava tudo)
-#   - hw/xtensa/esp32s3.c    instancia o painel em 0x60024000 e desliga o
-#                            esp_rgb (duas consoles graficas nao convivem)
+#   - hw/display/ssd1677.c   800x480 4-tone e-paper panel + GPSPI2 block
+#   - hw/gpio/esp32_gpio.c   real GPIO_OUT/W1TS/W1TC/GPIO_IN (the original
+#                            model was a stub that ignored everything)
+#   - hw/xtensa/esp32s3.c    instantiates the panel at 0x60024000 and disables
+#                            esp_rgb (two graphical consoles do not coexist)
 #   0002-esp32s3-gt911-touch.patch
-#   - hw/input/gt911.c       escravo I2C no nivel do GPIO (SCL=GPIO2,
-#                            SDA=GPIO3) + mapa do GT911 + input do QEMU
-#   - hw/gpio/esp32_gpio.c   enable/pull-up e wired-AND no GPIO_IN, com o
-#                            line handler que o escravo observa
-#   - hw/xtensa/esp32s3.c    instancia o gt911
+#   - hw/input/gt911.c       I2C slave at the GPIO level (SCL=GPIO2,
+#                            SDA=GPIO3) + GT911 map + QEMU input
+#   - hw/gpio/esp32_gpio.c   enable/pull-up and wired-AND on GPIO_IN, with the
+#                            line handler the slave observes
+#   - hw/xtensa/esp32s3.c    instantiates the gt911
 #
-# Requisitos (macOS/Homebrew): glib, pixman, sdl2, libgcrypt, ninja, meson.
+# Requirements (macOS/Homebrew): glib, pixman, sdl2, libgcrypt, ninja, meson.
 #   brew install glib pixman sdl2 libgcrypt ninja meson pkg-config
 #
-# O pin e' o mesmo binario que esta em .espressif/tools/qemu-xtensa
-# (esp_develop_9.2.2_20260417).  O SHA do commit e' verificado.
+# The pin is the same binary as in .espressif/tools/qemu-xtensa
+# (esp_develop_9.2.2_20260417).  The commit SHA is verified.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -54,10 +54,10 @@ if [ "$HAVE" != "$COMMIT" ]; then
 fi
 echo "build.sh: QEMU $TAG ($HAVE)"
 
-# A arvore de trabalho e' descartavel: volta ao pin e aplica os patches do
-# zero.  Testar "ja' aplicado" com dois patches sobrepostos nao funciona (o
-# reverse-check do 0001 falha depois que o 0002 mexeu nos mesmos arquivos),
-# e um reset tambem conserta uma aplicacao parcial de uma rodada anterior.
+# The work tree is disposable: reset to the pin and apply the patches from
+# scratch.  Testing "already applied" with two overlapping patches does not
+# work (0001's reverse-check fails after 0002 has touched the same files),
+# and a reset also repairs a partial application from a previous run.
 if [ -n "$(git -C "$SRC" status --porcelain)" ]; then
 	echo "build.sh: restaurando $SRC no pin $COMMIT"
 	git -C "$SRC" reset --hard "$COMMIT" >/dev/null
@@ -93,8 +93,8 @@ if [ ! -f "$BUILD/build.ninja" ]; then
 fi
 
 PATH=$(dirname "$NINJA"):$PATH "$NINJA" -C "$BUILD" -j"$(sysctl -n hw.ncpu 2>/dev/null || nproc)"
-# install (e nao cp): o QEMU procura as ROMs em <prefix>/share/qemu
-# (esp32s3_rev0_rom.bin, esp32-v3-rom.bin) e recusa subir sem elas.
+# install (not cp): QEMU looks for the ROMs in <prefix>/share/qemu
+# (esp32s3_rev0_rom.bin, esp32-v3-rom.bin) and refuses to start without them.
 PATH=$(dirname "$NINJA"):$PATH "$NINJA" -C "$BUILD" install
 
 test -x "$OUT/bin/qemu-system-xtensa" || {

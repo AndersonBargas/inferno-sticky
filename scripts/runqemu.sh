@@ -1,16 +1,16 @@
 #!/bin/sh
-# Roda uma imagem de flash no QEMU da Espressif (machine esp32s3).
+# Run a flash image in the Espressif QEMU (esp32s3 machine).
 #
-#   ./scripts/runqemu.sh /tmp/flash.bin        # fica rodando (Ctrl-A x para sair)
-#   ./scripts/runqemu.sh /tmp/flash.bin 10     # encerra depois de 10s
+#   ./scripts/runqemu.sh /tmp/flash.bin        # keeps running (Ctrl-A x to quit)
+#   ./scripts/runqemu.sh /tmp/flash.bin 10     # stops after 10 s
 #
-# O stdin e' repassado para o UART do guest, entao da' para testar o shell:
+# stdin is forwarded to the guest UART, so the shell can be tested:
 #   (sleep 8; echo 'echo ok') | ./scripts/runqemu.sh /tmp/flash.bin 20
 #
-# PSRAM: por padrao o QEMU sobe com 8 MB de PSRAM octal (-m 8M; o tamanho
-# do -m e' o da PSRAM nesta machine -- ver esp32s3_machine_init_psram no
-# QEMU) e com o WDT do TIMG desligado, senao um hang do guest reinicia a
-# maquina.  PSRAM=0 desliga a PSRAM, para testar o fallback na DRAM:
+# PSRAM: by default QEMU boots with 8 MB of octal PSRAM (-m 8M; the -m size is
+# the PSRAM size in this machine -- see esp32s3_machine_init_psram in QEMU)
+# and with the TIMG WDT disabled, otherwise a guest hang resets the machine.
+# PSRAM=0 disables PSRAM, to test the DRAM fallback:
 #   PSRAM=0 ./scripts/runqemu.sh /tmp/flash.bin 20
 set -e
 
@@ -24,12 +24,12 @@ PSRAM=${PSRAM:-8}
 test -f "$IMG" || { echo "uso: $0 <imagem.bin> [segundos]" >&2; exit 1; }
 
 if [ -n "$SECS" ]; then
-	# depois do exec, $$ e' o PID do qemu
+	# after exec, $$ is the QEMU pid
 	( sleep "$SECS"; kill -TERM $$ 2>/dev/null ) &
 fi
 
-# exec (e nao "&") para o qemu herdar o stdin: com "cmd &" num script o
-# stdin vira /dev/null e o shell do guest nunca recebe teclas.
+# exec (not "&") so QEMU inherits stdin: with "cmd &" in a script,
+# stdin becomes /dev/null and the guest shell never receives keys.
 if [ "$PSRAM" != 0 ]; then
 	exec "$Q" -nographic -machine esp32s3 -m "${PSRAM}M" \
 		-drive "file=$IMG,if=mtd,format=raw" \

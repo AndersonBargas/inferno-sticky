@@ -1,9 +1,10 @@
 #!/bin/sh
-# Ambiente do ESP-IDF inteiro dentro do workspace (nada em ~/.espressif).
+# Full ESP-IDF environment inside the workspace (nothing in ~/.espressif).
 #
-#   cd <raiz do workspace> && . ./scripts/env.sh
+#   cd <workspace root> && . ./scripts/env.sh
 #
-# Depois: idf.py, esptool, qemu-system-xtensa e xtensa-esp32s3-elf-gcc no PATH.
+# Afterwards idf.py, esptool, qemu-system-xtensa and xtensa-esp32s3-elf-gcc
+# are on PATH.
 
 if [ ! -d "$PWD/esp-idf" ] || [ ! -d "$PWD/.espressif" ]; then
 	echo "env.sh: rode a partir da raiz do workspace (onde ficam esp-idf/ e .espressif/)" >&2

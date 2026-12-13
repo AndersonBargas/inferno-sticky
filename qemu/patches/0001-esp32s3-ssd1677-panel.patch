@@ -164,7 +164,7 @@ index 0000000..b2095c0
 +	bool yflip;
 +} Ssd1677State;
 +
-+/* 4 tones: L0 preto, L1 cinza, L2 cinza claro, L3 papel. */
++/* 4 tones: L0 black, L1 grey, L2 light grey, L3 paper. */
 +static const uint32_t level_color[4] = {
 +	0x00141414, 0x005a5a5a, 0x00aaaaaa, 0x00ececec,
 +};

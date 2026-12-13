@@ -1,26 +1,26 @@
 #!/bin/sh
-# Monta a imagem de flash completa:
+# Assemble the complete flash image:
 #
-#   bootloader (0x0) + tabela de particoes (0x8000) + app (0x10000) +
-#   imagem do root FS (offset da particao `rootfs', 0x410000)
+#   bootloader (0x0) + partition table (0x8000) + app (0x10000) +
+#   root FS image (offset of the `rootfs' partition, 0x410000)
 #
-#   ./scripts/mkflash.sh [app.bin] [saida.bin] [rootfs.img]
+#   ./scripts/mkflash.sh [app.bin] [output.bin] [rootfs.img]
 #
 # Defaults: inferno-os/os/esp32s3/{kernel.bin,rootfs.img} ->
 #           out/flash-inferno-rootfs.bin (16 MB)
 #
-# A tabela vem de partitions.csv (hostbuild/genparts.py): o kernel NAO tem
-# os offsets compilados, ele le' a tabela da flash no boot e acha a
-# particao pelo rotulo `rootfs' (ver os/esp32s3/flash.c/rootsel.c).
+# The table comes from partitions.csv (hostbuild/genparts.py): the kernel does
+# NOT have the offsets compiled in, it reads the table from flash at boot and
+# finds the partition by the `rootfs' label (see os/esp32s3/flash.c/rootsel.c).
 #
-# O bootloader e' o do build da IDF do workspace; se ele nao existir (a
-# copia isolada do repo nao tem esp-idf/), usa hostbuild/bootloader/
-# bootloader.bin, que e' uma copia do mesmo (config de fabrica: DIO,
-# 80 MHz; o merge_bin reescreve o campo de tamanho para 16 MB).
+# The bootloader is the one from the workspace IDF build; if it does not exist
+# (an isolated copy of the repo has no esp-idf/), it uses
+# hostbuild/bootloader/bootloader.bin, a copy of the same one (factory config:
+# DIO, 80 MHz; merge_bin rewrites the size field to 16 MB).
 #
-# O QEMU (e o chip) trabalham com a imagem preenchida ate' 16 MB: o
-# `--fill-flash-size` garante que a particao rootfs inteira (ate'
-# 0x1000000) va' como 0xFF onde o FS nao chega -- e' o estado "apagado".
+# QEMU (and the chip) work with the image filled to 16 MB:
+# `--fill-flash-size` makes the whole rootfs partition (up to 0x1000000) go as
+# 0xFF where the FS does not reach -- that is the "erased" state.
 set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -62,7 +62,7 @@ APP_OFF=$("$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --get factory --field offse
 FS_OFF=$("$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --get rootfs --field offset)
 FS_SIZE=$("$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --get rootfs --field size)
 
-# confere app (ELF) + tabela + imagem do FS antes de montar
+# check app (ELF) + table + FS image before assembling
 if test -f "$ELF"; then
 	"$PY" "$ROOT/scripts/ckimage.py" "$APP" "$ELF" \
 		--part "$TMP/partitions.bin" --fs "$FS"
@@ -75,7 +75,7 @@ echo "mkflash: app    $APP em $APP_OFF"
 echo "mkflash: rootfs $FS em $FS_OFF (particao $FS_SIZE)"
 echo "mkflash: boot   $BOOT em 0x0"
 
-# sem exec: o trap apaga o diretorio temporario (com exec o trap nao roda)
+# no exec: the trap removes the temporary directory (with exec the trap does not run)
 "$PY" -m esptool --chip esp32s3 merge_bin \
 	--flash_mode dio --flash_size 16MB --fill-flash-size 16MB \
 	-o "$OUT" \

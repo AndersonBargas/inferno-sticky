@@ -1,36 +1,37 @@
 #!/bin/sh
-# Roda o kernel do Sticky no QEMU com o painel SSD1677 e o touch GT911
-# emulados.
+# Run the Sticky kernel in QEMU with the SSD1677 panel and GT911 touch
+# emulated.
 #
-#   ./scripts/run-qemu-display.sh                     # janela + shell na UART
-#   ./scripts/run-qemu-display.sh out/flash.bin 30    # encerra depois de 30 s
+#   ./scripts/run-qemu-display.sh                     # window + shell on UART
+#   ./scripts/run-qemu-display.sh out/flash.bin 30    # stop after 30 s
 #   HEADLESS=1 SHOT=/tmp/mesa.png ./scripts/run-qemu-display.sh
-#                                                     # sem janela, salva PNG
+#                                                     # no window, save PNG
 #   CLICK=234,47 HEADLESS=1 SHOT=/tmp/ficha.png ./scripts/run-qemu-display.sh
-#                                     # tap sintetico na Mesa, depois o dump
+#                                     # synthetic tap on Mesa, then the dump
 #
-# Variaveis:
-#   QEMU=...     binario com os devices ssd1677/gt911 (default qemu/build/bin/qemu-system-xtensa)
-#   PSRAM=0      sobe sem PSRAM (testa o fallback na DRAM)
-#   HEADLESS=1   -display none; UART vai para $LOGF e o monitor para o stdio
-#   SHOT=arq     com HEADLESS: screendump em SHOTAT s (default 15) e sai
-#   SHOTAT=N     segundos ate' o screendump (sem CLICK)
-#   CLICK=x,y    com SHOT: tap sintetico em (x,y) da Mesa (400x240; o painel
-#                tem 2x) antes do screendump.  Sai pelo monitor como
-#                mouse_move/mouse_button, o mesmo caminho do mouse da janela;
-#                o device GT911 transforma em report de toque.
-#   CLICKAT=N    segundos ate' o tap (default 22: a Mesa ja' desenhou e o
-#                GT911 ja' foi probado)
-#   CLICKHOLD=S  tempo com o botao apertado (default 0.3 s; a Mesa trata
-#                pressao >= 700 ms como long-press, que nao abre ficha)
-#   POSTCLICK=N  segundos entre o tap e o screendump (default 15: composicao
-#                da Mesa + refresh do painel)
-#   LOGF=arq     log da UART no modo headless (default /tmp/qemu-display-uart.log)
+# Variables:
+#   QEMU=...     binary with the ssd1677/gt911 devices (default qemu/build/bin/qemu-system-xtensa)
+#   PSRAM=0      boot without PSRAM (tests the DRAM fallback)
+#   HEADLESS=1   -display none; UART goes to $LOGF and the monitor to stdio
+#   SHOT=file    with HEADLESS: screendump after SHOTAT s (default 15) and quit
+#   SHOTAT=N     seconds until the screendump (without CLICK)
+#   CLICK=x,y    with SHOT: synthetic tap at Mesa (x,y) (400x240; the panel is
+#                2x) before the screendump.  Sent through the monitor as
+#                mouse_move/mouse_button, the same path as the window mouse;
+#                the GT911 device turns it into a touch report.
+#   CLICKAT=N    seconds until the tap (default 22: Mesa has drawn and the
+#                GT911 has been probed)
+#   CLICKHOLD=S  time the button is held (default 0.3 s; Mesa treats a press
+#                >= 700 ms as a long-press, which does not open a card)
+#   POSTCLICK=N  seconds between the tap and the screendump (default 15: Mesa
+#                composition + panel refresh)
+#   LOGF=file    UART log in headless mode (default /tmp/qemu-display-uart.log)
 #
-# Na janela: o kernel desenha no painel 800x480 (4 tons) e o mouse do host e'
-# o dedo no GT911 (a janela fica em modo absoluto: o cursor do QEMU aponta
-# direto na coordenada, como num touch).  A UART/shell fica no terminal
-# (Ctrl-A c abre o monitor, Ctrl-A x sai; no monitor `quit`).
+# In the window: the kernel draws on the 800x480 panel (4 tones) and the host
+# mouse is the finger on the GT911 (the window is in absolute mode: the QEMU
+# cursor points straight at the coordinate, as on a touch).  The UART/shell
+# stays in the terminal (Ctrl-A c opens the monitor, Ctrl-A x quits; `quit` in
+# the monitor).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -53,7 +54,7 @@ CLICKHOLD=${CLICKHOLD:-0.3}
 POSTCLICK=${POSTCLICK:-15}
 LOGF=${LOGF:-/tmp/qemu-display-uart.log}
 
-# A imagem de flash completa (bootloader + particoes + kernel + rootfs).
+# The complete flash image (bootloader + partitions + kernel + rootfs).
 if [ -z "${IMG:-}" ]; then
 	IMG=$ROOT/out/flash-inferno-rootfs.bin
 	if [ ! -f "$IMG" ] || [ "$ROOT/inferno-os/os/esp32s3/kernel.bin" -nt "$IMG" ]; then
@@ -71,24 +72,24 @@ set -- "$@" \
 [ "$PSRAM" != 0 ] && set -- "$@" -global driver=ssi_psram,property=is_octal,value=true
 
 if [ "$HEADLESS" != 1 ]; then
-	# Janela SDL + UART no terminal.  exec para o qemu herdar o stdin.
+	# SDL window + UART in the terminal.  exec so QEMU inherits stdin.
 	if [ -n "$SECS" ]; then
 		( sleep "$SECS"; kill -TERM $$ 2>/dev/null ) &
 	fi
 	exec "$QEMU" "$@" -serial mon:stdio
 fi
 
-# Headless: UART em arquivo, monitor no stdio.  Serve para CI e screenshots.
+# Headless: UART to a file, monitor on stdio.  Useful for CI and screenshots.
 rm -f "$LOGF"
 echo "$0: headless, UART em $LOGF" >&2
 if [ -n "${SHOT:-}" ]; then
 	PPM=$(mktemp /tmp/qemu-shot-XXXXXX.ppm)
 	trap 'rm -f "$PPM"' EXIT
 	if [ -n "$CLICK" ]; then
-		# Coordenadas da Mesa (400x240) -> pixel do painel (800x480).
-		# O ponteiro do device comeca no centro do painel (400,240);
-		# mouse_move e' relativo, entao o delta sai daqui.  O hold curto
-		# e' o que separa um tap de um long-press na Mesa.
+		# Mesa coordinates (400x240) -> panel pixel (800x480).
+		# The device pointer starts at the panel centre (400,240);
+		# mouse_move is relative, so the delta comes from here.  The short
+		# hold is what separates a tap from a long-press in Mesa.
 		XL=${CLICK%,*}
 		YL=${CLICK#*,}
 		DX=$((XL * 2 - 400))

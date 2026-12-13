@@ -1,71 +1,70 @@
-# QEMU com o painel SSD1677 e o touch GT911 do Sticky
+# QEMU with the Sticky SSD1677 panel and GT911 touch
 
-Este diretório guarda **só os patches** e o script de build. O binário e a árvore
-de trabalho ficam em `qemu/build/` e `qemu/build-src/`, ambos no `.gitignore`.
+This directory holds **only the patches** and the build script. The binary and
+the work tree live in `qemu/build/` and `qemu/build-src/`, both git-ignored.
 
-## Proveniência
+## Provenance
 
-| item | valor |
+| item | value |
 |---|---|
-| fonte | `https://github.com/espressif/qemu` |
+| source | `https://github.com/espressif/qemu` |
 | tag | `esp-develop-9.2.2-20260417` |
 | commit | `40edccac415693c5130f91c01d84176ae6008566` |
 | patch 1 | `patches/0001-esp32s3-ssd1677-panel.patch` |
-| sha256 do patch 1 | `2ce8e1f2f746a89997a8bb18026fe372f97c8835fe5abb311e0fcbe19897ac3c` |
+| patch 1 sha256 | `94d161870c4075207db1d4498dfaf69a9a5d308bb33e4362663978385869daeb` |
 | patch 2 | `patches/0002-esp32s3-gt911-touch.patch` |
-| sha256 do patch 2 | `f80717572e6ded87f4e223831a764314f47ab5615a6aab61f11ec72fda06f64d` |
+| patch 2 sha256 | `f80717572e6ded87f4e223831a764314f47ab5615a6aab61f11ec72fda06f64d` |
 
-É o mesmo pin do QEMU já instalado em
-`.espressif/tools/qemu-xtensa/esp_develop_9.2.2_20260417` — mas aquele
-binário **não** tem os devices `ssd1677`/`gt911`, por isso o build local.
+It is the same QEMU pin already installed in
+`.espressif/tools/qemu-xtensa/esp_develop_9.2.2_20260417` — but that binary does
+**not** have the `ssd1677`/`gt911` devices, hence the local build.
 
-## O que os patches fazem
+## What the patches do
 
-1. `hw/display/ssd1677.c` (novo) — controlador e-paper SSD1677 800x480 com
-   dois planos de 1bpp e 4 tons, **mais** o bloco GPSPI2 (`0x60024000`) que
-   o alimenta, porque o machine `esp32s3` não modela SPI2.
-2. `hw/gpio/esp32_gpio.c` / `include/hw/gpio/esp32_gpio.h` — o modelo
-   original só lia `GPIO_STRAP`; agora `GPIO_OUT`, `W1TS/W1TC`, `OUT1*` e
-   `GPIO_IN/IN1` funcionam, com
-   `esp32_gpio_get_output_level()` (CS/DC/RST para o painel) e
-   `esp32_gpio_set_input_level()` (BUSY de volta para o guest).
-3. `hw/xtensa/esp32s3.c` — instancia o painel em `DR_REG_SPI2_BASE` e
-   desliga o `esp_rgb` (duas consoles gráficas: o frontend e o `screendump`
-   escolhem a errada). O bloco do `esp_rgb` está sob `#if 0` comentado.
-4. `hw/display/meson.build` — compila o novo arquivo.
+1. `hw/display/ssd1677.c` (new) — 800x480 SSD1677 e-paper controller with two
+   1-bpp planes and 4 tones, **plus** the GPSPI2 block (`0x60024000`) that feeds
+   it, because the `esp32s3` machine does not model SPI2.
+2. `hw/gpio/esp32_gpio.c` / `include/hw/gpio/esp32_gpio.h` — the original model
+   only read `GPIO_STRAP`; now `GPIO_OUT`, `W1TS/W1TC`, `OUT1*` and
+   `GPIO_IN/IN1` work, with `esp32_gpio_get_output_level()` (CS/DC/RST for the
+   panel) and `esp32_gpio_set_input_level()` (BUSY back to the guest).
+3. `hw/xtensa/esp32s3.c` — instantiates the panel at `DR_REG_SPI2_BASE` and
+   disables `esp_rgb` (two graphical consoles: the frontend and `screendump`
+   pick the wrong one). The `esp_rgb` block sits under a commented-out `#if 0`.
+4. `hw/display/meson.build` — builds the new file.
 
-O patch 2 acrescenta o toque, no nível do GPIO:
+Patch 2 adds the touch, at the GPIO level:
 
-5. `hw/input/gt911.c` (novo) — escravo I2C que segue SCL=GPIO2/SDA=GPIO3
-   (START/STOP, endereço, ACK, dados), o mapa de registradores do GT911
-   (0x814E status, 0x814F ponto, config 0x8047) e o handler de input do
-   QEMU; o ponteiro da janela vira report de toque.
-6. `hw/gpio/esp32_gpio.c` / `include/hw/gpio/esp32_gpio.h` — modela
-   `GPIO_ENABLE(_W1TS/_W1TC)` e os pull-ups, faz o `GPIO_IN` ser o
-   wired-AND do dreno aberto e expõe
-   `esp32_gpio_set_line_handler()` (só transições do guest).
-7. `hw/xtensa/esp32s3.c` — instancia o `gt911` com o link para o GPIO e
+5. `hw/input/gt911.c` (new) — I2C slave following SCL=GPIO2/SDA=GPIO3
+   (START/STOP, address, ACK, data), the GT911 register map (0x814E status,
+   0x814F point, config 0x8047) and the QEMU input handler; the window pointer
+   becomes a touch report.
+6. `hw/gpio/esp32_gpio.c` / `include/hw/gpio/esp32_gpio.h` — models
+   `GPIO_ENABLE(_W1TS/_W1TC)` and pull-ups, makes `GPIO_IN` the wired-AND of the
+   open drain, and exposes `esp32_gpio_set_line_handler()` (guest transitions
+   only).
+7. `hw/xtensa/esp32s3.c` — instantiates `gt911` with the GPIO link and
    `pull_up=0x0c` (GPIO2/GPIO3).
-8. `hw/input/meson.build` — compila o novo arquivo.
+8. `hw/input/meson.build` — builds the new file.
 
-Nada disso toca o firmware: o kernel continua sendo o mesmo binário do
-Sticky, e o build de hardware não muda.
+None of this touches the firmware: the kernel is still the same Sticky binary,
+and the hardware build is unchanged.
 
 ## Build
 
-Requisitos (macOS/Homebrew): `glib`, `pixman`, `sdl2`, `libgcrypt`, `ninja`,
+Requirements (macOS/Homebrew): `glib`, `pixman`, `sdl2`, `libgcrypt`, `ninja`,
 `meson`, `pkg-config`.
 
 ```sh
 brew install glib pixman sdl2 libgcrypt ninja meson pkg-config
-./qemu/build.sh                 # ~10 min num Apple Silicon com -j10
+./qemu/build.sh                 # ~10 min on Apple Silicon with -j10
 ```
 
-Saída: `qemu/build/bin/qemu-system-xtensa` + `qemu/build/share/qemu/`
-(as ROMs `esp32s3_rev0_rom.bin`/`esp32-v3-rom.bin` são obrigatórias — por
-isso o `ninja install`, e não só copiar o binário).
+Output: `qemu/build/bin/qemu-system-xtensa` + `qemu/build/share/qemu/`
+(the ROMs `esp32s3_rev0_rom.bin`/`esp32-v3-rom.bin` are required — hence
+`ninja install`, not just copying the binary).
 
-Conferir o device:
+Check the device:
 
 ```sh
 qemu/build/bin/qemu-system-xtensa -machine esp32s3 -display none -S \
@@ -73,12 +72,12 @@ qemu/build/bin/qemu-system-xtensa -machine esp32s3 -display none -S \
 # 0000000060024000-0000000060024fff (prio 0, i/o): ssd1677
 ```
 
-## Rodar
+## Run
 
 ```sh
 ./scripts/run-qemu-display.sh
-# tap sintetico em (234,47) da Mesa + screenshot (headless)
+# synthetic tap at (234,47) of Mesa + screenshot (headless)
 CLICK=234,47 HEADLESS=1 SHOT=/tmp/ficha.png ./scripts/run-qemu-display.sh
 ```
 
-Detalhes de uso, resultados e limites: `docs/qemu-display.md`.
+Usage details, results and limits: `docs/qemu-display.md`.
