@@ -221,7 +221,7 @@ def main():
                          "data": d[data_off:data_off + length]})
         off = data_off + length
 
-    # ---- segmento 0: DROM com o app_desc -------------------------------
+    # ---- segment 0: DROM with the app_desc -----------------------------
     if not seg_list:
         err("nenhum segmento")
     else:
@@ -239,7 +239,7 @@ def main():
         print("  seg0 DROM load=%#010x len=%#06x app_desc=%#010x mmu_page_size_byte=%d"
               % (s0["load"], s0["len"], magic, mmu_byte))
 
-    # ---- um DROM e um IROM, alinhamento de pagina ----------------------
+    # ---- one DROM and one IROM, page alignment -------------------------
     droms = [s for s in seg_list if in_range(s["load"], DROM_LOW, DROM_HIGH)]
     iroms = [s for s in seg_list if in_range(s["load"], IROM_LOW, IROM_HIGH)]
     if len(droms) > 1:
@@ -261,7 +261,7 @@ def main():
             err("segmento %d: flash %#x %% 64K = %#x != load %#x %% 64K = %#x"
                 % (i, flash, flash % MMU_PAGE, s["load"], s["load"] % MMU_PAGE))
 
-    # ---- entry dentro de um segmento carregado ------------------------
+    # ---- entry inside a loaded segment --------------------------------
     seg = None
     for s in seg_list:
         if s["load"] <= entry < s["load"] + s["len"]:
@@ -272,8 +272,8 @@ def main():
     else:
         print("  entry %#x dentro do segmento load=%#010x (+%#x)"
               % (entry, seg["load"], entry - seg["load"]))
-    # No ESP32-S3 o entry tem que estar na IRAM (o bootloader nao configura
-    # o cache de instrucoes; o primeiro fetch de 0x42000020 volta zero).
+    # On the ESP32-S3 the entry must be in IRAM (the bootloader does not set up
+    # the instruction cache; the first fetch from 0x42000020 returns zero).
     if seg is not None and iroms and seg is iroms[0]:
         err("entry %#x esta' no IROM: no S3 o app tem que comecar na IRAM "
             "(ver .iram.text no linker.ld e docs/port-plan.md §46)" % entry)
@@ -283,11 +283,11 @@ def main():
             err("entry no inicio do segmento IROM, mas o 1o byte nao e' um "
                 "`j` (op0=6): 0x%02x" % first)
 
-    # ---- checksum e digest --------------------------------------------
-    # align_file_position(size=16) do esptool anda (16-1)-(pos%16) bytes,
-    # ou seja: o checksum vai SEMPRE no ultimo byte do proximo bloco de 16
-    # (se o fim dos segmentos ja' estiver alinhado, entra um bloco inteiro
-    # de padding).  O SHA-256 comeca logo depois, alinhado em 16.
+    # ---- checksum and digest ------------------------------------------
+    # esptool's align_file_position(size=16) advances (16-1)-(pos%16) bytes,
+    # that is: the checksum ALWAYS goes in the last byte of the next 16-byte
+    # block (if the end of the segments is already aligned, a whole padding
+    # block is inserted).  The SHA-256 starts right after it, aligned to 16.
     cks_pos = (off // 16 + 1) * 16 - 1
     sha_off = cks_pos + 1
     if cks_pos < 0 or sha_off > len(d):
@@ -344,7 +344,7 @@ def main():
             if s["addr"] != iroms[0]["load"]:
                 err(".irom do ELF em %#x != load do segmento %#x"
                     % (s["addr"], iroms[0]["load"]))
-            # o elf2image arredonda o segmento para 4 bytes
+            # elf2image rounds the segment up to 4 bytes
             if iroms[0]["len"] != (s["size"] + 3) & ~3:
                 err(".irom do ELF tem %#x bytes; segmento tem %#x (esperado %#x)"
                     % (s["size"], iroms[0]["len"], (s["size"] + 3) & ~3))
