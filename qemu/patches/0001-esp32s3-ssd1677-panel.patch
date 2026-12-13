@@ -1,0 +1,807 @@
+diff --git a/hw/display/meson.build b/hw/display/meson.build
+index 36a9ace..1fd057b 100644
+--- a/hw/display/meson.build
++++ b/hw/display/meson.build
+@@ -33,6 +33,9 @@ system_ss.add(when: 'CONFIG_MACFB', if_true: files('macfb.c'))
+ system_ss.add(when: 'CONFIG_NEXTCUBE', if_true: files('next-fb.c'))
+ system_ss.add(when: 'CONFIG_ESP_RGB', if_true: files('esp_rgb.c'))
+ 
++# Sticky PoC: SSD1677 e-paper controller + GPSPI2 block for esp32s3
++system_ss.add(files('ssd1677.c'))
++
+ system_ss.add(when: 'CONFIG_VGA', if_true: files('vga.c'))
+ system_ss.add(when: 'CONFIG_VIRTIO', if_true: files('virtio-dmabuf.c'))
+ system_ss.add(when: 'CONFIG_DM163', if_true: files('dm163.c'))
+diff --git a/hw/display/ssd1677.c b/hw/display/ssd1677.c
+new file mode 100644
+index 0000000..b2095c0
+--- /dev/null
++++ b/hw/display/ssd1677.c
+@@ -0,0 +1,572 @@
++/*
++ * SSD1677 4-level e-paper controller emulation for the ESP32-S3 machine.
++ *
++ * The Sticky port of Inferno drives the panel over GPSPI2 (SPI2 at
++ * 0x60024000) with CS/DC/RST/BUSY on plain GPIOs.  QEMU's esp32s3 machine
++ * models neither GPSPI2 nor a usable GPIO port, so this device provides
++ * both halves in one place:
++ *
++ *   - a GPSPI2 register block (SPI_CMD/MS_DLEN/W0..W15) that latches the
++ *     CPU FIFO the way the real peripheral does, so the unmodified guest
++ *     driver's hardware-SPI path works and its BUSY-based self test sees
++ *     a live panel;
++ *   - an SSD1677 state machine (command/data framing taken from the DC
++ *     GPIO) that keeps the two 1bpp RAM planes, honours the X/Y windows,
++ *     the address counter and the 0x11 data-entry direction, and paints
++ *     the 4-level image into a QEMU console on 0x20 (ACTIVATE).
++ *
++ * Pixel encoding follows inferno-os/os/esp32s3/epd.c:
++ *   level = ((!plane0_bit) << 1) | (!plane1_bit)
++ * with plane0 = 0x24 (B/W) and plane1 = 0x26 (RED).  In the mono/partial
++ * waveform (0x22 = 0xfc) both planes carry the same bit for a pixel that
++ * must not move, and differ for black (0/1) or white (1/0).
++ *
++ * BUSY is driven back into GPIO_IN so the driver's waits are real: a full
++ * grey update takes ~1.2 s and a mono partial ~0.3 s of emulated time.
++ *
++ * This file is part of the Sticky QEMU PoC, not upstream QEMU.
++ *
++ * Copyright (c) 2026 Inferno Sticky port.  GPL-2.0-only.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/module.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "hw/sysbus.h"
++#include "hw/qdev-properties.h"
++#include "hw/gpio/esp32_gpio.h"
++#include "ui/console.h"
++
++#define TYPE_SSD1677 "ssd1677"
++OBJECT_DECLARE_SIMPLE_TYPE(Ssd1677State, SSD1677)
++
++/* Panel geometry (Seeed reTerminal Sticky glass). */
++#define PANEL_W        800
++#define PANEL_H        480
++#define ROW_BYTES      (PANEL_W / 8)		/* 100 bytes per row, 1bpp */
++#define PLANE_SIZE     (ROW_BYTES * PANEL_H)	/* 48000 bytes per plane */
++
++/* GPIO wiring, from inferno-os/os/esp32s3/epd.c. */
++#define PIN_CS         15
++#define PIN_DC         16
++#define PIN_BUSY       18
++
++/* GPSPI2 register offsets, from epd.c. */
++#define SPI_CMD        0x00
++#define SPI_CTRL       0x08
++#define SPI_CLOCK      0x0c
++#define SPI_USER       0x10
++#define SPI_USER1      0x14
++#define SPI_USER2      0x18
++#define SPI_MS_DLEN    0x1c
++#define SPI_MISC       0x20
++#define SPI_W0         0x98
++#define SPI_REG_END    0xd8
++
++#define SPI_USR        (1u << 24)
++#define SPI_UPDATE     (1u << 23)
++
++#define SPI2_IO_SIZE   0x1000
++
++/* Waveform durations, in emulated milliseconds.  The real glass measures
++ * ~1.22 s for the grey waveform and ~0.3 s for the mono partial. */
++#define BUSY_GREY_MS   1200
++#define BUSY_PART_MS   300
++#define BUSY_POFF_MS   50
++#define BUSY_FILL_MS   16
++
++/* SSD1677 command set used by the driver. */
++enum {
++	CMD_SW_RESET    = 0x12,
++	CMD_DATA_ENTRY  = 0x11,
++	CMD_X_WINDOW    = 0x44,
++	CMD_Y_WINDOW    = 0x45,
++	CMD_X_ADDR      = 0x4e,
++	CMD_Y_ADDR      = 0x4f,
++	CMD_WRITE_BW    = 0x24,
++	CMD_WRITE_RED   = 0x26,
++	CMD_FILL_OLD    = 0x46,
++	CMD_FILL_NEW    = 0x47,
++	CMD_UPDATE_1    = 0x21,
++	CMD_UPDATE_2    = 0x22,
++	CMD_ACTIVATE    = 0x20,
++	CMD_BORDER      = 0x3c,
++	CMD_TEMP_WRITE  = 0x1a,
++	CMD_TEMP_SENSOR = 0x18,
++	CMD_POWER       = 0x01,
++	CMD_BOOSTER     = 0x0c,
++	CMD_DEEP_SLEEP  = 0x10,
++};
++
++typedef struct Ssd1677State {
++	SysBusDevice parent_obj;
++
++	MemoryRegion iomem;	/* GPSPI2 */
++	QemuConsole *con;
++	DisplaySurface *surface;
++	QEMUTimer *busy_timer;
++	Esp32GpioState *gpio;
++
++	/* GPSPI2 register file (only what the driver touches). */
++	uint32_t wreg[16];
++	uint32_t msdlen;
++	uint32_t cmd;
++
++	/* SSD1677 RAM and address state. */
++	uint8_t ram[2][PLANE_SIZE];
++	int plane;
++	int entry;		/* 0x11: bit0 = X increment, bit1 = Y increment */
++	int x0, x1, y0, y1;	/* windows, in pixels */
++	int xaddr, yaddr;	/* 0x4e/0x4f, in bytes / rows */
++	int col, row;		/* running address counter */
++
++	/* Current command and its arguments. */
++	int cur_cmd;
++	int argn;
++	uint8_t args[8];
++
++	/* Update control. */
++	uint8_t upd1;
++	uint8_t upd2;
++	bool busy;
++	bool pending_render;
++	bool partial;
++
++	/* Diagnostics. */
++	uint32_t n_cmds;
++	uint32_t n_bytes;
++	uint32_t n_updates;
++
++	/* Model the glass mounted with Y mirrored (the driver scans from
++	 * RAM row 479 downwards, so screen row 0 lands in RAM row 479). */
++	bool yflip;
++} Ssd1677State;
++
++/* 4 tones: L0 preto, L1 cinza, L2 cinza claro, L3 papel. */
++static const uint32_t level_color[4] = {
++	0x00141414, 0x005a5a5a, 0x00aaaaaa, 0x00ececec,
++};
++
++static int ssd1677_nargs(int c)
++{
++	switch (c) {
++	case CMD_DATA_ENTRY:
++	case CMD_UPDATE_2:
++	case CMD_UPDATE_1:
++	case CMD_BORDER:
++	case CMD_TEMP_SENSOR:
++	case CMD_FILL_OLD:
++	case CMD_FILL_NEW:
++		return 1;
++	case CMD_TEMP_WRITE:
++	case CMD_X_ADDR:
++	case CMD_Y_ADDR:
++		return 2;
++	case CMD_POWER:
++		return 3;
++	case CMD_X_WINDOW:
++	case CMD_Y_WINDOW:
++		return 4;
++	case CMD_BOOSTER:
++		return 5;
++	default:
++		return 0;
++	}
++}
++
++static void ssd1677_render(Ssd1677State *s)
++{
++	uint32_t *dst = (uint32_t *)surface_data(s->surface);
++	int x, y, lvl, p0, p1, bit, byte;
++
++	for (y = 0; y < PANEL_H; y++) {
++		int ry = s->yflip ? (PANEL_H - 1 - y) : y;
++		const uint8_t *bw = s->ram[0] + ry * ROW_BYTES;
++		const uint8_t *red = s->ram[1] + ry * ROW_BYTES;
++		uint32_t *out = dst + y * PANEL_W;
++
++		for (x = 0; x < PANEL_W; x++) {
++			byte = x >> 3;
++			bit = 7 - (x & 7);
++			p0 = (bw[byte] >> bit) & 1;
++			p1 = (red[byte] >> bit) & 1;
++			if (s->partial) {
++				/* Mono partial: identical planes mean "do not
++				 * drive this pixel"; the LUT moves it only
++				 * when black (0/1) or white (1/0) is asked. */
++				if (p0 == p1) {
++					continue;
++				}
++				lvl = p0 ? 3 : 0;
++			} else {
++				lvl = ((p0 ^ 1) << 1) | (p1 ^ 1);
++			}
++			out[x] = level_color[lvl];
++		}
++	}
++	dpy_gfx_update(s->con, 0, 0, PANEL_W, PANEL_H);
++}
++
++static void ssd1677_busy_timeout(void *opaque)
++{
++	Ssd1677State *s = opaque;
++
++	if (s->pending_render) {
++		ssd1677_render(s);
++		s->pending_render = false;
++	}
++	s->busy = false;
++	if (s->gpio) {
++		esp32_gpio_set_input_level(s->gpio, PIN_BUSY, false);
++	}
++}
++
++static void ssd1677_set_busy(Ssd1677State *s, int ms)
++{
++	s->busy = true;
++	if (s->gpio) {
++		esp32_gpio_set_input_level(s->gpio, PIN_BUSY, true);
++	}
++	timer_mod(s->busy_timer,
++		  qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + ms);
++}
++
++static void ssd1677_activate(Ssd1677State *s)
++{
++	s->n_updates++;
++	s->partial = (s->upd2 == 0xfc);
++
++	if (s->upd2 == 0x03) {
++		/* Power off after a partial: nothing to paint. */
++		s->pending_render = false;
++		ssd1677_set_busy(s, BUSY_POFF_MS);
++		return;
++	}
++	s->pending_render = true;
++	ssd1677_set_busy(s, s->partial ? BUSY_PART_MS : BUSY_GREY_MS);
++}
++
++static void ssd1677_soft_reset(Ssd1677State *s)
++{
++	s->entry = 0x03;
++	s->x0 = 0;
++	s->x1 = PANEL_W - 1;
++	s->y0 = 0;
++	s->y1 = PANEL_H - 1;
++	s->xaddr = 0;
++	s->yaddr = 0;
++	s->col = 0;
++	s->row = 0;
++	s->plane = 0;
++	s->upd1 = 0;
++	s->upd2 = 0;
++	s->argn = 0;
++	s->cur_cmd = -1;
++}
++
++static void ssd1677_fill(Ssd1677State *s, int plane, uint8_t v)
++{
++	memset(s->ram[plane], v, PLANE_SIZE);
++	s->pending_render = false;
++	ssd1677_set_busy(s, BUSY_FILL_MS);
++}
++
++static void ssd1677_ram_byte(Ssd1677State *s, uint8_t v)
++{
++	int win_bytes = ((s->x1 - s->x0 + 1) + 7) / 8;
++
++	if (win_bytes <= 0) {
++		win_bytes = ROW_BYTES;
++	}
++	if (s->row >= 0 && s->row < PANEL_H &&
++	    s->col >= 0 && s->col < ROW_BYTES) {
++		s->ram[s->plane][s->row * ROW_BYTES + s->col] = v;
++	}
++	s->n_bytes++;
++	s->col++;
++	if (s->col >= win_bytes) {
++		s->col = s->xaddr;
++		s->row += (s->entry & 0x02) ? 1 : -1;
++	}
++}
++
++static void ssd1677_apply_args(Ssd1677State *s)
++{
++	int c = s->cur_cmd;
++
++	switch (c) {
++	case CMD_DATA_ENTRY:
++		s->entry = s->args[0];
++		break;
++	case CMD_X_WINDOW:
++		s->x0 = s->args[0] | (s->args[1] << 8);
++		s->x1 = s->args[2] | (s->args[3] << 8);
++		break;
++	case CMD_Y_WINDOW:
++		s->y0 = s->args[0] | (s->args[1] << 8);
++		s->y1 = s->args[2] | (s->args[3] << 8);
++		break;
++	case CMD_X_ADDR:
++		s->xaddr = s->args[0] | (s->args[1] << 8);
++		break;
++	case CMD_Y_ADDR:
++		s->yaddr = s->args[0] | (s->args[1] << 8);
++		break;
++	case CMD_UPDATE_1:
++		s->upd1 = s->args[0];
++		break;
++	case CMD_UPDATE_2:
++		s->upd2 = s->args[0];
++		break;
++	case CMD_BORDER:
++	case CMD_TEMP_WRITE:
++	case CMD_TEMP_SENSOR:
++	case CMD_POWER:
++	case CMD_BOOSTER:
++		/* Accepted, no visual effect in the emulator. */
++		break;
++	case CMD_FILL_OLD:
++		ssd1677_fill(s, 0, s->args[0]);
++		break;
++	case CMD_FILL_NEW:
++		ssd1677_fill(s, 1, s->args[0]);
++		break;
++	default:
++		break;
++	}
++	s->argn = 0;
++}
++
++static void ssd1677_command(Ssd1677State *s, uint8_t c)
++{
++	s->n_cmds++;
++	s->cur_cmd = c;
++	s->argn = 0;
++
++	switch (c) {
++	case CMD_SW_RESET:
++		ssd1677_soft_reset(s);
++		break;
++	case CMD_WRITE_BW:
++		s->plane = 0;
++		s->col = s->xaddr;
++		s->row = s->yaddr;
++		break;
++	case CMD_WRITE_RED:
++		s->plane = 1;
++		s->col = s->xaddr;
++		s->row = s->yaddr;
++		break;
++	case CMD_ACTIVATE:
++		ssd1677_activate(s);
++		break;
++	default:
++		break;
++	}
++}
++
++static void ssd1677_data(Ssd1677State *s, uint8_t v)
++{
++	int n;
++
++	if (s->cur_cmd == CMD_WRITE_BW || s->cur_cmd == CMD_WRITE_RED) {
++		ssd1677_ram_byte(s, v);
++		return;
++	}
++
++	n = ssd1677_nargs(s->cur_cmd);
++	if (n <= 0) {
++		return;
++	}
++	if (s->argn < (int)sizeof(s->args)) {
++		s->args[s->argn++] = v;
++	}
++	if (s->argn >= n) {
++		ssd1677_apply_args(s);
++	}
++}
++
++/* Deliver one latched byte to the panel, framed by the guest's DC GPIO. */
++static void ssd1677_spi_byte(Ssd1677State *s, uint8_t b, bool dc)
++{
++	if (dc) {
++		ssd1677_data(s, b);
++	} else {
++		ssd1677_command(s, b);
++	}
++}
++
++/* GPSPI2 side: the driver writes W0..W15, MS_DLEN, then CMD=UPDATE and
++ * CMD=USR; both bits are self-clearing in hardware, which is what the
++ * guest's spiwait() polls.  On USR we drain ceil(MS_DLEN/8) bytes from the
++ * FIFO in the order the peripheral would shift them out (byte 0 = W0[7:0]). */
++static void ssd1677_spi_run(Ssd1677State *s)
++{
++	unsigned nbytes = (s->msdlen + 1) / 8;
++	bool dc, cs;
++	unsigned i;
++
++	if (nbytes > 64) {
++		nbytes = 64;
++	}
++	dc = s->gpio ? esp32_gpio_get_output_level(s->gpio, PIN_DC) : false;
++	cs = s->gpio ? esp32_gpio_get_output_level(s->gpio, PIN_CS) : true;
++
++	if (cs) {
++		/* CS high: the panel is off the bus and ignores the clocks. */
++		return;
++	}
++	for (i = 0; i < nbytes; i++) {
++		uint32_t w = s->wreg[(i / 4) & 15];
++		uint8_t b = (w >> (8 * (i & 3))) & 0xff;
++		ssd1677_spi_byte(s, b, dc);
++	}
++}
++
++static uint64_t ssd1677_read(void *opaque, hwaddr addr, unsigned size)
++{
++	Ssd1677State *s = opaque;
++
++	switch (addr) {
++	case SPI_CMD:
++		return s->cmd;
++	case SPI_MS_DLEN:
++		return s->msdlen;
++	default:
++		if (addr >= SPI_W0 && addr < SPI_W0 + 64) {
++			return s->wreg[(addr - SPI_W0) / 4];
++		}
++		return 0;
++	}
++}
++
++static void ssd1677_write(void *opaque, hwaddr addr, uint64_t value,
++			  unsigned size)
++{
++	Ssd1677State *s = opaque;
++
++	if (addr >= SPI_W0 && addr < SPI_W0 + 64) {
++		s->wreg[(addr - SPI_W0) / 4] = value;
++		return;
++	}
++
++	switch (addr) {
++	case SPI_CMD:
++		if (value & SPI_USR) {
++			ssd1677_spi_run(s);
++		}
++		/* UPDATE and USR are self-clearing. */
++		s->cmd = 0;
++		break;
++	case SPI_MS_DLEN:
++		s->msdlen = value & 0x3ff;
++		break;
++	default:
++		/* CTRL/USER/CLOCK/MISC/CLK_GATE: no effect on the panel. */
++		break;
++	}
++}
++
++static const MemoryRegionOps ssd1677_ops = {
++	.read = ssd1677_read,
++	.write = ssd1677_write,
++	.endianness = DEVICE_LITTLE_ENDIAN,
++};
++
++static void ssd1677_invalidate(void *opaque)
++{
++	Ssd1677State *s = opaque;
++
++	if (s->surface) {
++		memset(surface_data(s->surface), 0,
++		       PANEL_W * PANEL_H * 4);
++	}
++}
++
++static const GraphicHwOps ssd1677_gfx_ops = {
++	.invalidate = ssd1677_invalidate,
++	.gfx_update = NULL,
++};
++
++static void ssd1677_reset_hold(Object *obj, ResetType type)
++{
++	Ssd1677State *s = SSD1677(obj);
++
++	ssd1677_soft_reset(s);
++	memset(s->ram, 0, sizeof(s->ram));
++	memset(s->wreg, 0, sizeof(s->wreg));
++	s->msdlen = 0;
++	s->cmd = 0;
++	s->busy = false;
++	s->pending_render = false;
++	s->partial = false;
++	s->n_cmds = s->n_bytes = s->n_updates = 0;
++	if (s->gpio) {
++		esp32_gpio_set_input_level(s->gpio, PIN_BUSY, false);
++	}
++}
++
++static void ssd1677_realize(DeviceState *dev, Error **errp)
++{
++	Ssd1677State *s = SSD1677(dev);
++
++	s->con = graphic_console_init(dev, 0, &ssd1677_gfx_ops, s);
++	s->surface = qemu_create_displaysurface(PANEL_W, PANEL_H);
++	dpy_gfx_replace_surface(s->con, s->surface);
++	memset(surface_data(s->surface), 0, PANEL_W * PANEL_H * 4);
++
++	s->busy_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL,
++				     ssd1677_busy_timeout, s);
++	ssd1677_soft_reset(s);
++
++	qemu_log_mask(LOG_UNIMP,
++		      "ssd1677: %dx%d 4-level panel on GPSPI2 0x60024000 "
++		      "(cs=%d dc=%d busy=%d yflip=%d)\n",
++		      PANEL_W, PANEL_H, PIN_CS, PIN_DC, PIN_BUSY, s->yflip);
++}
++
++static Property ssd1677_properties[] = {
++	DEFINE_PROP_LINK("gpio", Ssd1677State, gpio, TYPE_ESP32_GPIO,
++			 Esp32GpioState *),
++	DEFINE_PROP_BOOL("yflip", Ssd1677State, yflip, true),
++	DEFINE_PROP_END_OF_LIST(),
++};
++
++static void ssd1677_class_init(ObjectClass *klass, void *data)
++{
++	DeviceClass *dc = DEVICE_CLASS(klass);
++	ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++	rc->phases.hold = ssd1677_reset_hold;
++	dc->realize = ssd1677_realize;
++	device_class_set_props(dc, ssd1677_properties);
++	/* The device is created by the esp32s3 machine, not from -device. */
++	dc->user_creatable = false;
++}
++
++static void ssd1677_init(Object *obj)
++{
++	Ssd1677State *s = SSD1677(obj);
++	SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++	memory_region_init_io(&s->iomem, obj, &ssd1677_ops, s,
++			      TYPE_SSD1677, SPI2_IO_SIZE);
++	sysbus_init_mmio(sbd, &s->iomem);
++}
++
++static const TypeInfo ssd1677_info = {
++	.name = TYPE_SSD1677,
++	.parent = TYPE_SYS_BUS_DEVICE,
++	.instance_size = sizeof(Ssd1677State),
++	.instance_init = ssd1677_init,
++	.class_init = ssd1677_class_init,
++};
++
++static void ssd1677_register_types(void)
++{
++	type_register_static(&ssd1677_info);
++}
++
++type_init(ssd1677_register_types)
+diff --git a/hw/gpio/esp32_gpio.c b/hw/gpio/esp32_gpio.c
+index 4fea1f5..67c1c21 100644
+--- a/hw/gpio/esp32_gpio.c
++++ b/hw/gpio/esp32_gpio.c
+@@ -30,6 +30,22 @@ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
+         r = s->strap_mode;
+         break;
+ 
++    case A_GPIO_OUT:
++        r = s->out;
++        break;
++
++    case A_GPIO_OUT1:
++        r = s->out1;
++        break;
++
++    case A_GPIO_IN:
++        r = s->in;
++        break;
++
++    case A_GPIO_IN1:
++        r = s->in1;
++        break;
++
+     default:
+         break;
+     }
+@@ -39,6 +55,63 @@ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
+ static void esp32_gpio_write(void *opaque, hwaddr addr,
+                        uint64_t value, unsigned int size)
+ {
++    Esp32GpioState *s = ESP32_GPIO(opaque);
++
++    switch (addr) {
++    case A_GPIO_OUT:
++        s->out = value;
++        break;
++
++    case A_GPIO_OUT_W1TS:
++        s->out |= value;
++        break;
++
++    case A_GPIO_OUT_W1TC:
++        s->out &= ~(uint32_t)value;
++        break;
++
++    case A_GPIO_OUT1:
++        s->out1 = value;
++        break;
++
++    case A_GPIO_OUT1_W1TS:
++        s->out1 |= value;
++        break;
++
++    case A_GPIO_OUT1_W1TC:
++        s->out1 &= ~(uint32_t)value;
++        break;
++
++    default:
++        /* GPIO matrix (OUT_SEL_CFG), enable, interrupt and IOMUX-adjacent
++         * registers are not modelled; writes are accepted and ignored. */
++        break;
++    }
++}
++
++bool esp32_gpio_get_output_level(Esp32GpioState *s, unsigned pin)
++{
++    if (pin < 32) {
++        return (s->out >> pin) & 1;
++    }
++    return (s->out1 >> (pin - 32)) & 1;
++}
++
++void esp32_gpio_set_input_level(Esp32GpioState *s, unsigned pin, bool level)
++{
++    if (pin < 32) {
++        if (level) {
++            s->in |= 1u << pin;
++        } else {
++            s->in &= ~(1u << pin);
++        }
++        return;
++    }
++    if (level) {
++        s->in1 |= 1u << (pin - 32);
++    } else {
++        s->in1 &= ~(1u << (pin - 32));
++    }
+ }
+ 
+ static const MemoryRegionOps uart_ops = {
+@@ -49,6 +122,12 @@ static const MemoryRegionOps uart_ops = {
+ 
+ static void esp32_gpio_reset_hold(Object *obj, ResetType type)
+ {
++    Esp32GpioState *s = ESP32_GPIO(obj);
++
++    s->out = 0;
++    s->out1 = 0;
++    s->in = 0;
++    s->in1 = 0;
+ }
+ 
+ static void esp32_gpio_realize(DeviceState *dev, Error **errp)
+diff --git a/hw/xtensa/esp32s3.c b/hw/xtensa/esp32s3.c
+index 4a24a04..5965fbe 100644
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -656,7 +656,11 @@ static void esp32s3_machine_init(MachineState *machine)
+     object_initialize_child(OBJECT(ss), "timg0", &ss->timg[0], TYPE_ESP32S3_TIMG);
+     object_initialize_child(OBJECT(ss), "timg1", &ss->timg[1], TYPE_ESP32S3_TIMG);
+     object_initialize_child(OBJECT(ss), "systimer", &ss->systimer, TYPE_ESP32S3_SYSTIMER);
++    /* Sticky fork: see the RGB display realization block below; the
++     * panel replaces esp_rgb, so its object is not even created. */
++#if 0
+     object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
++#endif
+ 
+     DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);
+     {
+@@ -775,6 +779,25 @@ static void esp32s3_machine_init(MachineState *machine)
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_GPIO_BASE, mr, 0);
+     }
+ 
++    /* Sticky PoC: SSD1677 e-paper panel behind a GPSPI2 block.
++     *
++     * The stock machine models neither GPSPI2 (0x60024000) nor the GPIO
++     * output register, so the Inferno driver would silently take its
++     * bit-bang fallback and nothing would ever reach a panel.  The device
++     * below supplies both: it decodes the CPU FIFO the driver fills and
++     * frames command/data from the guest's DC GPIO, then paints 800x480
++     * in four tones into a QEMU console.  Created here, after the GPIO
++     * device exists, and parented to the machine so it is reset with it. */
++    {
++        DeviceState *ssd = qdev_new("ssd1677");
++        object_property_add_child(OBJECT(ss), "ssd1677", OBJECT(ssd));
++        object_property_set_link(OBJECT(ssd), "gpio", OBJECT(&ss->gpio),
++                                 &error_fatal);
++        sysbus_realize_and_unref(SYS_BUS_DEVICE(ssd), &error_fatal);
++        MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(ssd), 0);
++        memory_region_add_subregion_overlap(sys_mem, DR_REG_SPI2_BASE, mr, 0);
++    }
++
+     {
+         qdev_realize(DEVICE(&ss->rng), &ss->periph_bus, &error_fatal);
+         esp32s3_soc_add_periph_device(sys_mem, &ss->rng, ESP32S3_RNG_BASE);
+@@ -859,7 +882,17 @@ static void esp32s3_machine_init(MachineState *machine)
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_AES_XTS_BASE, mr, 0);
+     }
+ 
+-    /* RGB display realization */
++    /* RGB display realization.
++     *
++     * Sticky fork: the Inferno port paints an e-paper panel, not the
++     * esp_rgb panel, and QEMU can only show one 2D console at a time in
++     * its window.  Instantiating esp_rgb as well would create a second,
++     * permanently black console that the SDL frontend selects by default
++     * (and that screendump captures instead of the panel).  The device is
++     * therefore left unrealized; it is still compiled and can be restored
++     * by deleting this comment.  The panel is created in the GPIO block
++     * above, on the GPSPI2 register window. */
++#if 0
+     {
+         /* Give the internal RAM memory region to the display */
+         ss->rgb.intram = dram;
+@@ -868,6 +901,7 @@ static void esp32s3_machine_init(MachineState *machine)
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_FRAMEBUF_BASE, mr, 0);
+         memory_region_add_subregion_overlap(sys_mem, esp32s3_memmap[ESP32S3_MEMREGION_FRAMEBUF].base, &ss->rgb.vram, 0);
+     }
++#endif
+ 
+     esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.rmt", DR_REG_RMT_BASE, 0x1000);
+     esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.iomux", DR_REG_IO_MUX_BASE, 0x2000);
+diff --git a/include/hw/gpio/esp32_gpio.h b/include/hw/gpio/esp32_gpio.h
+index 163b41a..247e83c 100644
+--- a/include/hw/gpio/esp32_gpio.h
++++ b/include/hw/gpio/esp32_gpio.h
+@@ -11,6 +11,16 @@
+ 
+ REG32(GPIO_STRAP, 0x0038)
+ 
++/* Output/input registers modelled by the Sticky patch (see esp32_gpio.c). */
++REG32(GPIO_OUT,        0x0004)
++REG32(GPIO_OUT_W1TS,   0x0008)
++REG32(GPIO_OUT_W1TC,   0x000c)
++REG32(GPIO_OUT1,       0x0010)
++REG32(GPIO_OUT1_W1TS,  0x0014)
++REG32(GPIO_OUT1_W1TC,  0x0018)
++REG32(GPIO_IN,         0x003c)
++REG32(GPIO_IN1,        0x0040)
++
+ #define ESP32_STRAP_MODE_FLASH_BOOT 0x12
+ #define ESP32_STRAP_MODE_UART_BOOT  0x0f
+ 
+@@ -20,8 +30,20 @@ typedef struct Esp32GpioState {
+     MemoryRegion iomem;
+     qemu_irq irq;
+     uint32_t strap_mode;
++    /* Sticky patch: pin level tracking so that external devices (the
++     * emulated SSD1677 e-paper panel on SPI2) can see the guest's CS/DC/RST
++     * GPIOs and drive BUSY back. */
++    uint32_t out;       /* GPIO_OUT_REG   (pins 0..31)  */
++    uint32_t out1;      /* GPIO_OUT1_REG  (pins 32..48) */
++    uint32_t in;        /* GPIO_IN_REG    (pins 0..31)  */
++    uint32_t in1;       /* GPIO_IN1_REG   (pins 32..48) */
+ } Esp32GpioState;
+ 
++/* Level of a pin as driven by the guest through GPIO_OUT / W1TS / W1TC. */
++bool esp32_gpio_get_output_level(Esp32GpioState *s, unsigned pin);
++/* Level forced on a pin by an external device (readable through GPIO_IN). */
++void esp32_gpio_set_input_level(Esp32GpioState *s, unsigned pin, bool level);
++
+ typedef struct Esp32GpioClass {
+     SysBusDeviceClass parent_class;
+ } Esp32GpioClass;
