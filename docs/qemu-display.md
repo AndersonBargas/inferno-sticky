@@ -6,7 +6,10 @@ que roda no Sticky.
 
 **Resultado:** o painel SSD1677 é emulado dentro do QEMU da Espressif e a Mesa
 aparece em 800x480 com os 4 tons, dirigida pelos comandos SPI reais do
-`epd.c` — sem nenhuma alteração no kernel.
+`epd.c` — sem nenhuma alteração no kernel. O **touch GT911** também: um
+escravo I2C no nível dos GPIOs SCL/SDA reconstrói as transações do bit-bang do
+`i2c.c` e o mouse da janela vira report de toque, então o **mesmo binário**
+abre uma ficha com um clique.
 
 ![Mesa no QEMU](img/qemu-mesa-800x480.png)
 
@@ -15,17 +18,22 @@ aparece em 800x480 com os 4 tons, dirigida pelos comandos SPI reais do
 ## 1. Como rodar
 
 ```sh
-./qemu/build.sh                       # clona o QEMU pinado, aplica o patch, compila
+./qemu/build.sh                       # clona o QEMU pinado, aplica os patches, compila
 ./scripts/run-qemu-display.sh         # janela + shell na UART do terminal
 
 HEADLESS=1 SHOT=/tmp/mesa.png ./scripts/run-qemu-display.sh   # sem janela, PNG
+
+# tap sintetico no canto da ficha 01 (coordenadas da Mesa, 400x240) + dump
+CLICK=234,47 HEADLESS=1 SHOT=/tmp/ficha.png ./scripts/run-qemu-display.sh
 ```
 
 O `run-qemu-display.sh` monta a imagem de flash se preciso
-(`scripts/mkflash.sh`) e usa `-M esp32s3` com o device `ssd1677`.
+(`scripts/mkflash.sh`) e usa `-M esp32s3` com os devices `ssd1677` (painel) e
+`gt911` (touch).
 
-Na janela: a Mesa desenha no painel; a UART/shell fica no terminal
-(`Ctrl-A c` = monitor, `Ctrl-A x` = sair).
+Na janela: a Mesa desenha no painel e o **mouse do host é o dedo** (o device
+declara ponteiro absoluto, então o QEMU não agarra o cursor); a UART/shell
+fica no terminal (`Ctrl-A c` = monitor, `Ctrl-A x` = sair).
 
 ## 2. O que existe hoje (pesquisa)
 
@@ -163,7 +171,9 @@ clock virtual:
 
 ## 5. Patch no QEMU
 
-`qemu/patches/0001-esp32s3-ssd1677-panel.patch` — 5 arquivos, 711 linhas:
+São dois patches, aplicados nesta ordem pelo `build.sh`.
+
+### 5.1 `0001-esp32s3-ssd1677-panel.patch` — 5 arquivos, 711 linhas
 
 | arquivo | mudança |
 |---|---|
@@ -172,6 +182,16 @@ clock virtual:
 | `include/hw/gpio/esp32_gpio.h` | os registradores e a API acima |
 | `hw/xtensa/esp32s3.c` | instancia o painel em `DR_REG_SPI2_BASE`; desliga o `esp_rgb` |
 | `hw/display/meson.build` | compila o novo arquivo |
+
+### 5.2 `0002-esp32s3-gt911-touch.patch` — 5 arquivos, 1035 linhas
+
+| arquivo | mudança |
+|---|---|
+| `hw/input/gt911.c` | **novo**: escravo I2C no nível do GPIO + modelo do GT911 + handler de input do QEMU |
+| `hw/gpio/esp32_gpio.c` | `GPIO_ENABLE(_W1TS/_W1TC)`, pull-ups, wired-AND no `GPIO_IN` e `esp32_gpio_set_line_handler()` |
+| `include/hw/gpio/esp32_gpio.h` | os registradores, os campos e a API acima |
+| `hw/xtensa/esp32s3.c` | instancia o `gt911` (link para o GPIO, pull-ups em GPIO2/3) |
+| `hw/input/meson.build` | compila o novo arquivo |
 
 O `esp_rgb` é desligado porque o QEMU mostra **uma** console 2D por janela e
 o frontend escolhe a primeira: com as duas, a janela abria no `esp_rgb`
@@ -206,35 +226,152 @@ epd: r#1 ... rise=0 wave=1204308us total=1637386us lev=32812/41208/0/309980
   imagem da Mesa;
 - boot até a Mesa na janela: ~15 s de tempo de host (TCG).
 
-## 7. Limites e o que falta
+Os números do toque (e a captura de um clique) estão na §7.6.
 
-### 7.1 Toque — não implementado
+## 7. Toque: GT911 emulado no nível do GPIO
 
 O toque do Sticky é um **GT911 em I2C bit-bang** (`i2c.c`: SCL=GPIO2,
-SDA=GPIO3, endereço `0x5D`, registrador de status `0x814E`). No QEMU o log
-mostra o driver desistindo com elegância:
+SDA=GPIO3, endereço `0x5D`, status `0x814E`, ponto `0x814F`), e o `touch.c`
+fala o protocolo de 16 bits do chip. O QEMU não instancia
+`hw/i2c/esp32_i2c.c` no machine `esp32s3` — e nem adiantaria: o kernel não usa
+o periférico I2C, ele alterna os GPIOs em dreno aberto (`i2cpinconf(1,1)`
+solta o pad, `i2cpinconf(0,0)` liga a saída).
+
+A emulação é **no nível do GPIO**: o device observa as transições que o guest
+impõe a SCL/SDA, reconstrói START/STOP, endereço, registrador e dados, e
+responde como escravo em `0x5D`. **Nenhuma linha do firmware mudou.**
 
 ```
-touch: endereco 0x5d sem ACK
-i2c: touch: timeout addr=0x14 fase=endereco espera=200us total=224us
+i2c.c (bit-bang)                            gt911.c (escravo)
+  START/STOP/bits  --GPIO_OUT/W1TS/W1TC/ENABLE-->  FSM por flanco
+  lê o ACK         <--GPIO_IN (wired-AND + pull-up)--  puxa SDA
 ```
 
-O QEMU até tem `hw/i2c/esp32_i2c.c`, mas o machine `esp32s3` **não o
-instancia** — e, pior, o kernel não usa o periférico I2C: ele faz bit-bang
-em GPIO. Para toque fiel há dois caminhos:
+### 7.1 O modelo de linha (`esp32_gpio.c`)
 
-1. **Slave I2C no nível do GPIO** (~400 linhas): o device observa
-   SCL/SDA, detecta START/STOP, responde ACK no `0x5D`, implementa o mapa de
-   registradores do GT911 e converte o ponteiro do SDL em coordenadas. Exige
-   modelar wired-AND no `GPIO_IN` (o kernel lê o SDA de volta para o ACK).
-2. **Device de input MMIO no estilo SolarOS** (`0x600ff000`, fila de
-   registradores) — muito mais barato, mas exige um backend de toque
-   `#ifdef` no kernel, ou seja, abre mão do "mesmo binário".
+O patch 1 já tinha `GPIO_OUT/W1TS/W1TC/OUT1*/GPIO_IN`; faltava o que o dreno
+aberto do I2C usa de verdade. O patch 2 acrescenta:
 
-O caminho 1 é o único compatível com a regra atual. Fica como próximo passo;
-o resto da infraestrutura (GPIO com entrada configurável) já está no patch.
+- `GPIO_ENABLE`/`_W1TS`/`_W1TC` (0x20/0x24/0x28, e o banco 1 em
+  0x2c/0x30/0x34): 1 = o pad dirige a linha, 0 = solto — é o que o
+  `i2cpinconf(ie=...)` do driver escreve a cada flanco;
+- `pull_up` (property; `0x0c` = GPIO2/GPIO3): linha solta lê 1, o pull-up
+  R73/R74 da placa;
+- `GPIO_IN` = `(pad dirigindo ? latch : 1) & nível externo`: o wired-AND que
+  o kernel lê para ver o ACK do escravo;
+- `esp32_gpio_set_line_handler()`: notifica **só** a transição do nível que o
+  guest impõe. O nível que o próprio escravo puxa não gera evento, então o
+  ACK/dado do GT911 nunca é confundido com START ou STOP.
 
-### 7.2 Outros limites
+### 7.2 O escravo I2C (`hw/input/gt911.c`)
+
+Máquina de estados dirigida por flanco:
+
+| evento | ação |
+|---|---|
+| SDA cai com SCL alto | START: estado = endereço, zera os bits |
+| SDA sobe com SCL alto | STOP: volta ao idle, solta o SDA |
+| SCL sobe | amostra o SDA (endereço/dados) ou põe o ACK no 9º clock |
+| SCL desce | fim do ACK: processa o byte; na leitura, põe o próximo bit |
+
+O ACK é puxado **dentro** do handler do flanco de SCL, antes de o guest ler o
+`GPIO_IN` — que é exatamente a janela em que o bit-bang amostra o ACK. O
+endereço `0x5D` recebe ACK; qualquer outro (o probe de `0x14`) recebe NACK. A
+leitura e a escrita compartilham o front pointer de 16 bits com
+auto-incremento, como no chip.
+
+### 7.3 O mapa do GT911
+
+| endereço | conteúdo |
+|---|---|
+| `0x8140` | product id `"911"` + NUL |
+| `0x8048` | `xmax=480`, `ymax=800` (LE) — é o que faz o driver escolher `TMSWAP180` |
+| `0x8047..0x8100` | config de 186 B: thresholds 80/60, low power 3, checksum e `fresh=1`; são os valores que o `touchrestorecfg()` espera, então ele não reescreve o chip |
+| `0x814E` | status: bit7 = pronto, bits3:0 = nº de pontos; escrever 0 libera o buffer |
+| `0x814F..` | ponto 0: id, x lo/hi, y lo/hi, size lo/hi, reservado |
+
+O resto do espaço de 64 KB é RAM: escritas de config ficam guardadas e voltam
+na leitura.
+
+### 7.4 Do ponteiro ao report
+
+O device registra um handler de input do QEMU (o mesmo caminho do SDL) com
+`BTN|ABS|REL`. O `abs` do SDL chega em 0..0x7fff e é convertido para o pixel
+do painel; `rel` (monitor `mouse_move`) acumula a partir do centro. O botão
+esquerdo apertado gera um report de 1 ponto; o release gera `0x80` com 0
+pontos.
+
+A conversão para o **mapa bruto** é o inverso do `touchmap()` do driver. Como
+`ymax > xmax`, o `touch.c` usa `TMSWAP180`:
+
+```
+px = 799 - rawy        py = 479 - rawx      (px,py no painel 800x480)
+rawx = 479 - py        rawy = 799 - px
+```
+
+Enquanto o dedo está apertado o device **re-arma** o report depois que o guest
+libera o buffer (é o que faz um arrasto virar uma sequência de pontos). Para
+um tap rápido não perder o release, o clear só apaga o report que o guest
+**leu**: um contador de geração marca cada report e, se um release chegou
+depois da leitura do status, o `0` do clear não o apaga. Sem isso o up podia
+cair entre a leitura e o clear, a Mesa ficava presa no down e o watchdog do
+`touch.c` sintetizava o release 2 s depois — o tap virava long-press.
+
+### 7.5 Entrada: janela, QMP e monitor
+
+- **Janela**: o mouse do host é o dedo. Como o handler aceita `ABS` o QEMU
+  entra em modo absoluto (o cursor aponta direto na coordenada, sem grab).
+- **QMP**: `input-send-event` com `abs`/`btn` funciona headless e foi o que
+  validou o caminho absoluto.
+- **Monitor**: `mouse_move dx dy` + `mouse_button 1/0`, usado pelo
+  `run-qemu-display.sh` no modo `CLICK=x,y` (coordenadas da Mesa 400x240;
+  o device converte para o painel).
+
+O tap do roteiro é curto (0,3 s) de propósito: a Mesa trata pressão
+>= 700 ms (`TapMs`) como long-press, que não abre ficha. Não é limite do
+device.
+
+### 7.6 Resultados medidos
+
+```
+touch: barramento ocioso scl=1 sda=1
+touch: GT911 em 0x5d, produto "911" (39 31 31 00)
+touch: GT911 0x5d pronto, bruto 480x800, mapa 3
+touch: raw=(385,331) max=480x800 ident=641,198 swap180=468,94 tela=234,47 b=1
+touch: down #1 x=234 y=47
+touch: up #1 x=234 y=47
+mesa: ficha 01 ambiente
+mesa: toque tap #1 tgt=1 dedo=350 hit=0 handler=50 compose=190 commit=40 total=630ms
+epd: r#3 ... nchg=17427 [0 0 400 240] ... wave=310519us total=459905us
+```
+
+- o probe acha o chip na primeira passada (nem tenta o `0x14`);
+- o clique sintético em `(234,47)` da Mesa — o canto da ficha 01 — abre a
+  ficha; `raw=(385,331)` é o inverso exato do `TMSWAP180`;
+- o `epd` fez um parcial de 17427 pixels: é a ficha na imagem de prova;
+- `dedo=350 ms` é a duração do tap como a Mesa a viu (0,3 s + folga do poll);
+- três execuções seguidas do roteiro abriram a ficha (o release não se perdeu
+  depois do ajuste da §7.4).
+
+![Ficha 01 aberta por um clique no QEMU](img/qemu-toque-ficha01.png)
+
+### 7.7 Limites do toque
+
+- **INT (GPIO21)** não é modelado: o `touchwake` pulsa o pino e o pulso não
+  chega ao device. O polling contínuo do `touch.c` resolve; no silício o wake
+  serve para sair do green mode.
+- **Sem clock stretching**: o escravo nunca segura o SCL (o driver tem teto de
+  200 µs por bit e abortaria se segurassem).
+- **Um ponto** (sem multi-touch) e **só o endereço `0x5D`** — o `0x14` leva
+  NACK, como no strapping desta placa.
+- **Config estática**: o mapa de 186 B é o de OTP; as escritas do diagnóstico
+  são aceitas e relidas, mas não mudam o comportamento.
+- **O refresh manda no tempo**: a ficha só aparece na imagem depois do parcial
+  do e-paper (~0,5 s emulados neste caso); a Mesa em si levou ~0,6 s.
+
+## 8. Limites e o que falta
+
+### 8.1 Outros limites
 
 - **LUT não simulada**: o parcial mono é aproximado (pixel que muda vira
   preto/branco; o que não muda fica). Não há ghosting nem resíduo.
@@ -246,24 +383,26 @@ o resto da infraestrutura (GPIO com entrada configurável) já está no patch.
 - **Zoom**: o `-display sdl,zoom=N` é extensão do SolarOS (patch em
   `ui/sdl2.c`); aqui a janela abre 1:1 em 800x480.
 
-### 7.3 Próximos passos sugeridos
+### 8.2 Próximos passos sugeridos
 
-1. Toque por I2C no nível do GPIO (§7.1) — maior ganho de usabilidade.
+1. Modelar o INT do GT911 (borda + green mode) para o wake ser fiel.
 2. Separar o device em `esp32s3_gpspi2` + `ssd1677` num barramento SSI, para
    ficar mais próximo do hardware e permitir outros periféricos SPI.
 3. Simular a LUT (tabela velho/novo) para reproduzir ghosting.
 4. Um alvo `make qemu` no `inferno-os/os/esp32s3` que chame o launcher.
 
-## 8. Arquivos desta entrega
+## 9. Arquivos desta entrega
 
 | arquivo | o que é |
 |---|---|
-| `qemu/patches/0001-esp32s3-ssd1677-panel.patch` | o patch do QEMU (5 arquivos) |
-| `qemu/build.sh` | clona no pin, aplica o patch, compila e instala em `qemu/build/` |
+| `qemu/patches/0001-esp32s3-ssd1677-panel.patch` | o patch do painel (5 arquivos) |
+| `qemu/patches/0002-esp32s3-gt911-touch.patch` | o patch do touch (5 arquivos) |
+| `qemu/build.sh` | clona no pin, aplica os dois patches, compila e instala em `qemu/build/` |
 | `qemu/README.md` | notas de build e proveniência |
-| `scripts/run-qemu-display.sh` | launcher (janela ou headless + screenshot) |
+| `scripts/run-qemu-display.sh` | launcher (janela ou headless + screenshot + `CLICK`) |
 | `scripts/ppm2png.py` | `screendump` PPM → PNG sem dependências |
 | `docs/img/qemu-mesa-800x480.png` | a Mesa renderizada pelo device |
+| `docs/img/qemu-toque-ficha01.png` | a ficha 01 aberta por um clique sintético |
 | `docs/qemu-display.md` | este documento |
 
 Nada foi gravado no hardware; o build do firmware não mudou.

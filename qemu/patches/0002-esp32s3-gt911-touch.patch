@@ -1,0 +1,1035 @@
+diff --git a/hw/gpio/esp32_gpio.c b/hw/gpio/esp32_gpio.c
+index 67c1c21..aff405f 100644
+--- a/hw/gpio/esp32_gpio.c
++++ b/hw/gpio/esp32_gpio.c
+@@ -19,7 +19,123 @@
+ #include "hw/qdev-properties.h"
+ #include "hw/gpio/esp32_gpio.h"
+ 
++#define ESP32_GPIO_NPINS    49
+ 
++/* Bit helpers over the two 32-bit banks (pins 0..31 and 32..48). */
++static inline bool bank_bit(uint32_t bank, unsigned pin)
++{
++    return (bank >> pin) & 1u;
++}
++
++static inline void bank_set(uint32_t *bank, unsigned pin, bool level)
++{
++    if (level) {
++        *bank |= 1u << pin;
++    } else {
++        *bank &= ~(1u << pin);
++    }
++}
++
++/* Low/high half of a pin number and the matching register bank. */
++static inline uint32_t *pin_bank(uint32_t *lo, uint32_t *hi, unsigned pin,
++                                 unsigned *bit)
++{
++    if (pin < 32) {
++        *bit = pin;
++        return lo;
++    }
++    *bit = pin - 32;
++    return hi;
++}
++
++static bool pin_latch(Esp32GpioState *s, unsigned pin)
++{
++    unsigned bit;
++    uint32_t *bank = pin_bank(&s->out, &s->out1, pin, &bit);
++
++    return bank_bit(*bank, bit);
++}
++
++static bool pin_driven(Esp32GpioState *s, unsigned pin)
++{
++    unsigned bit;
++    uint32_t *bank = pin_bank(&s->out_en, &s->out_en1, pin, &bit);
++
++    return bank_bit(*bank, bit);
++}
++
++static bool pin_external(Esp32GpioState *s, unsigned pin)
++{
++    unsigned bit;
++    uint32_t *bank = pin_bank(&s->in_ext, &s->in_ext1, pin, &bit);
++
++    return bank_bit(*bank, bit);
++}
++
++/*
++ * Level the guest puts on the line: with the pad released (input mode) the
++ * external pull-up wins, so the line reads high; with the pad driven, the
++ * GPIO_OUT latch decides.  This is the master half of the wired-AND.
++ */
++static bool pin_master_level(Esp32GpioState *s, unsigned pin)
++{
++    return !pin_driven(s, pin) || pin_latch(s, pin);
++}
++
++/* Effective line level, as seen through GPIO_IN: master AND external. */
++static bool pin_line_level(Esp32GpioState *s, unsigned pin)
++{
++    return pin_master_level(s, pin) && pin_external(s, pin);
++}
++
++static void pin_refresh_input(Esp32GpioState *s, unsigned pin)
++{
++    unsigned bit;
++    uint32_t *bank = pin_bank(&s->in, &s->in1, pin, &bit);
++
++    bank_set(bank, bit, pin_line_level(s, pin));
++}
++
++static void pin_refresh_mlast(Esp32GpioState *s, unsigned pin)
++{
++    unsigned bit;
++    uint32_t *bank = pin_bank(&s->mlast, &s->mlast1, pin, &bit);
++
++    bank_set(bank, bit, pin_master_level(s, pin));
++}
++
++static bool pin_mlast(Esp32GpioState *s, unsigned pin)
++{
++    unsigned bit;
++    uint32_t *bank = pin_bank(&s->mlast, &s->mlast1, pin, &bit);
++
++    return bank_bit(*bank, bit);
++}
++
++/*
++ * Recompute every pin after a write that can move a line (GPIO_OUT,
++ * its set/clear aliases, or GPIO_ENABLE).  GPIO_IN always follows the
++ * wired-AND; the line handler is notified only on real transitions of the
++ * guest-driven level, so a device decoding the bus never sees the edges it
++ * creates itself.
++ */
++static void esp32_gpio_sync_lines(Esp32GpioState *s)
++{
++    unsigned pin;
++
++    for (pin = 0; pin < ESP32_GPIO_NPINS; pin++) {
++        bool master = pin_master_level(s, pin);
++
++        pin_refresh_input(s, pin);
++        if (master == pin_mlast(s, pin)) {
++            continue;
++        }
++        pin_refresh_mlast(s, pin);
++        if (s->line_handler) {
++            s->line_handler(s->line_opaque, pin, master);
++        }
++    }
++}
+ 
+ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+@@ -38,6 +154,14 @@ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
+         r = s->out1;
+         break;
+ 
++    case A_GPIO_ENABLE:
++        r = s->out_en;
++        break;
++
++    case A_GPIO_ENABLE1:
++        r = s->out_en1;
++        break;
++
+     case A_GPIO_IN:
+         r = s->in;
+         break;
+@@ -82,36 +206,62 @@ static void esp32_gpio_write(void *opaque, hwaddr addr,
+         s->out1 &= ~(uint32_t)value;
+         break;
+ 
++    case A_GPIO_ENABLE:
++        s->out_en = value;
++        break;
++
++    case A_GPIO_ENABLE_W1TS:
++        s->out_en |= value;
++        break;
++
++    case A_GPIO_ENABLE_W1TC:
++        s->out_en &= ~(uint32_t)value;
++        break;
++
++    case A_GPIO_ENABLE1:
++        s->out_en1 = value;
++        break;
++
++    case A_GPIO_ENABLE1_W1TS:
++        s->out_en1 |= value;
++        break;
++
++    case A_GPIO_ENABLE1_W1TC:
++        s->out_en1 &= ~(uint32_t)value;
++        break;
++
+     default:
+-        /* GPIO matrix (OUT_SEL_CFG), enable, interrupt and IOMUX-adjacent
++        /* GPIO matrix (OUT_SEL_CFG), interrupt and IOMUX-adjacent
+          * registers are not modelled; writes are accepted and ignored. */
+-        break;
++        return;
+     }
++
++    esp32_gpio_sync_lines(s);
+ }
+ 
+ bool esp32_gpio_get_output_level(Esp32GpioState *s, unsigned pin)
+ {
+-    if (pin < 32) {
+-        return (s->out >> pin) & 1;
+-    }
+-    return (s->out1 >> (pin - 32)) & 1;
++    return pin_latch(s, pin);
+ }
+ 
+ void esp32_gpio_set_input_level(Esp32GpioState *s, unsigned pin, bool level)
+ {
+-    if (pin < 32) {
+-        if (level) {
+-            s->in |= 1u << pin;
+-        } else {
+-            s->in &= ~(1u << pin);
+-        }
+-        return;
+-    }
+-    if (level) {
+-        s->in1 |= 1u << (pin - 32);
+-    } else {
+-        s->in1 &= ~(1u << (pin - 32));
+-    }
++    unsigned bit;
++    uint32_t *bank = pin_bank(&s->in_ext, &s->in_ext1, pin, &bit);
++
++    bank_set(bank, bit, level);
++    /* An external device moving a line does not notify the line handler:
++     * only the guest can start or stop a bit-banged transaction. */
++    pin_refresh_input(s, pin);
++}
++
++void esp32_gpio_set_line_handler(Esp32GpioState *s,
++                                 void (*handler)(void *opaque, unsigned pin,
++                                                 int level),
++                                 void *opaque)
++{
++    s->line_handler = handler;
++    s->line_opaque = opaque;
+ }
+ 
+ static const MemoryRegionOps uart_ops = {
+@@ -126,8 +276,18 @@ static void esp32_gpio_reset_hold(Object *obj, ResetType type)
+ 
+     s->out = 0;
+     s->out1 = 0;
+-    s->in = 0;
+-    s->in1 = 0;
++    s->out_en = 0;
++    s->out_en1 = 0;
++    /* Pins with a board pull-up are released high until a device pulls
++     * them down; the rest read low, as before. */
++    s->in_ext = s->pull_up;
++    s->in_ext1 = s->pull_up1;
++    s->in = s->in_ext;
++    s->in1 = s->in_ext1;
++    /* All pads released: the pull-ups hold every line high.  Seeding the
++     * shadow this way keeps the first write from looking like 49 edges. */
++    s->mlast = 0xffffffffu;
++    s->mlast1 = 0x0001ffffu;
+ }
+ 
+ static void esp32_gpio_realize(DeviceState *dev, Error **errp)
+@@ -142,6 +302,9 @@ static void esp32_gpio_init(Object *obj)
+     /* Set the default value for the strap_mode property */
+     object_property_set_int(obj, "strap_mode", ESP32_STRAP_MODE_FLASH_BOOT, &error_fatal);
+ 
++    s->mlast = 0xffffffffu;
++    s->mlast1 = 0x0001ffffu;
++
+     memory_region_init_io(&s->iomem, obj, &uart_ops, s,
+                           TYPE_ESP32_GPIO, 0x1000);
+     sysbus_init_mmio(sbd, &s->iomem);
+@@ -152,6 +315,10 @@ static Property esp32_gpio_properties[] = {
+     /* The strap_mode needs to be explicitly set in the instance init, thus, set
+      * the default value to 0. */
+     DEFINE_PROP_UINT32("strap_mode", Esp32GpioState, strap_mode, 0),
++    /* Bitmask of pins with a board pull-up (released = high).  Set by the
++     * machine for the I2C bus of the GT911 (GPIO2/GPIO3). */
++    DEFINE_PROP_UINT32("pull_up", Esp32GpioState, pull_up, 0),
++    DEFINE_PROP_UINT32("pull_up1", Esp32GpioState, pull_up1, 0),
+     DEFINE_PROP_END_OF_LIST(),
+ };
+ 
+diff --git a/hw/input/gt911.c b/hw/input/gt911.c
+new file mode 100644
+index 0000000..a7c9f1c
+--- /dev/null
++++ b/hw/input/gt911.c
+@@ -0,0 +1,639 @@
++/*
++ * GT911 capacitive touch controller emulated at the GPIO (bit-bang) level.
++ *
++ * The Sticky port of Inferno has no I2C controller driver: it drives the
++ * GT911 with an open-drain bit-bang on SCL=GPIO2 / SDA=GPIO3 (i2c.c), with
++ * the GT911 at address 0x5d behind a 16-bit register space (touch.c).  The
++ * ESP32-S3 machine in QEMU neither instantiates hw/i2c/esp32_i2c.c nor has a
++ * usable GPIO port, so this device does not sit on a QEMU I2C bus: it hangs
++ * off the GPIO model, watches the level the guest puts on the two lines and
++ * reconstructs the transactions (START/STOP, address, register, data, ACK).
++ *
++ * The GPIO model gives us the wired-AND bus: the guest's pad is either
++ * driving GPIO_OUT or released to the pull-up, and this device can pull SDA
++ * low.  That is enough to ACK an address and to shift data bits back, with
++ * no change at all in the guest driver.
++ *
++ * What is modelled (the minimum the driver touches):
++ *
++ *   0x8140        product id "911"
++ *   0x8047..0x8100  the 186-byte config map: xmax=480, ymax=800 (the raw
++ *                 portrait map), touch/leave thresholds 80/60, low power 3
++ *                 and a valid checksum, so touch.c's touchrestorecfg() sees
++ *                 the values it expects and never rewrites the chip
++ *   0x814E        buffer status: bit7 = ready, bits 3:0 = points; writing 0
++ *                 releases the buffer
++ *   0x814F..      point 0: id, x lo/hi, y lo/hi, size lo/hi, reserved
++ *
++ * Pointer input comes from the normal QEMU input layer (SDL window, HMP
++ * mouse_move/mouse_button, QMP input-send-event).  A left-button press or a
++ * move while pressed becomes a report with one point; the release becomes a
++ * report with 0 points.  While the button is held the buffer is re-armed
++ * after the guest clears it, the way the real scan engine keeps reporting.
++ *
++ * Coordinates: the guest chooses touchmode TMSWAP180 because ymax > xmax
++ * (see touch.c touchmap()), i.e.
++ *
++ *     px = 799 - rawy        py = 479 - rawx
++ *
++ * so the inverse used here is rawx = 479 - py, rawy = 799 - px, with px/py
++ * in the 800x480 panel space.
++ *
++ * This file is part of the Sticky QEMU PoC, not upstream QEMU.
++ *
++ * Copyright (c) 2026 Inferno Sticky port.  GPL-2.0-only.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/module.h"
++#include "qapi/error.h"
++#include "hw/qdev-properties.h"
++#include "hw/gpio/esp32_gpio.h"
++#include "ui/input.h"
++
++#define TYPE_GT911 "gt911"
++OBJECT_DECLARE_SIMPLE_TYPE(Gt911State, GT911)
++
++/* Panel the guest draws on (ssd1677.c) and the GT911 raw map. */
++#define PANEL_W		800
++#define PANEL_H		480
++#define RAW_W		480	/* GT911 configured xmax */
++#define RAW_H		800	/* GT911 configured ymax */
++
++/* Bit-banged bus wiring, from inferno-os/os/esp32s3/i2c.c. */
++#define PIN_SCL		2
++#define PIN_SDA		3
++#define GT911_ADDR	0x5d
++
++/* Registers used by touch.c. */
++#define REG_CONFIG	0x8047
++#define REG_PRODUCT	0x8140
++#define REG_STATUS	0x814e
++#define REG_POINT	0x814f
++#define CONFIG_LEN	186
++
++/* 16-bit addressing over a 64 KiB window: an array is the simplest model. */
++#define REG_SPACE	0x10000
++
++/* I2C slave state machine. */
++enum {
++	I2C_IDLE,
++	I2C_ADDR,	/* receiving the address byte */
++	I2C_TX,		/* the guest writes: register address then data */
++	I2C_RX,		/* the guest reads: we shift data out */
++	I2C_RX_ACK,	/* 9th clock of a read byte: guest ACKs or NACKs */
++};
++
++typedef struct Gt911State {
++	SysBusDevice parent_obj;
++
++	Esp32GpioState *gpio;
++	QemuInputHandlerState *input;
++
++	uint8_t regs[REG_SPACE];
++	uint16_t ptr;		/* register front pointer */
++	int reg_phase;		/* 0 = high byte of the register, 1 = low, 2 = data */
++
++	int state;
++	int bit;		/* bit index of the byte on the line (RX) */
++	int nbits;		/* bits shifted in so far (ADDR/TX) */
++	uint8_t shift;
++	bool addressed;		/* the current transaction is for us */
++	bool ack_clock;		/* the 9th clock of the byte is over */
++	bool driving_sda;	/* we are pulling SDA low */
++	uint8_t rx_byte;
++	int rx_ack;
++	int scl;		/* guest-driven levels of the two lines */
++	int sda;
++
++	/* Pointer (SDL window / QMP / HMP), in panel pixels. */
++	int px;
++	int py;
++	bool btn;
++	bool held;
++
++	/* Report buffer generation.  The guest clears 0x814e to release
++	 * what it has read; a report produced after that read must survive
++	 * the clear, or the release of a quick tap is lost. */
++	uint32_t gen;
++	uint32_t seen;
++
++	/* Diagnostics. */
++	bool dbg;
++	uint64_t n_start;
++	uint64_t n_stop;
++	uint64_t n_tx;
++	uint64_t n_rx;
++	uint64_t n_nack;
++	uint64_t n_reports;
++} Gt911State;
++
++#define DBG(s, fmt, ...)						\
++	do {								\
++		if ((s)->dbg) {						\
++			fprintf(stderr, "gt911: " fmt "\n", ##__VA_ARGS__); \
++		}							\
++	} while (0)
++
++/* ------------------------------------------------------------------ */
++/* Register file                                                       */
++
++static void gt911_arm(Gt911State *s)
++{
++	int rawx, rawy;
++
++	/*
++	 * TMSWAP180 (touch.c): px = 799 - rawy, py = 479 - rawx.
++	 * Invert it and clamp to the raw map the config advertises.
++	 */
++	rawx = RAW_W - 1 - s->py;
++	rawy = RAW_H - 1 - s->px;
++	if (rawx < 0) {
++		rawx = 0;
++	}
++	if (rawx >= RAW_W) {
++		rawx = RAW_W - 1;
++	}
++	if (rawy < 0) {
++		rawy = 0;
++	}
++	if (rawy >= RAW_H) {
++		rawy = RAW_H - 1;
++	}
++
++	s->regs[REG_POINT + 0] = 1;		/* tracking id */
++	s->regs[REG_POINT + 1] = rawx & 0xff;
++	s->regs[REG_POINT + 2] = rawx >> 8;
++	s->regs[REG_POINT + 3] = rawy & 0xff;
++	s->regs[REG_POINT + 4] = rawy >> 8;
++	s->regs[REG_POINT + 5] = 0x0a;		/* size */
++	s->regs[REG_POINT + 6] = 0;
++	s->regs[REG_POINT + 7] = 0;
++	s->regs[REG_STATUS] = 0x80 | 1;
++	s->gen++;
++	s->n_reports++;
++	DBG(s, "report raw=(%d,%d) panel=(%d,%d)", rawx, rawy, s->px, s->py);
++}
++
++static void gt911_release(Gt911State *s)
++{
++	/* 0x80 with 0 points: the finger went up */
++	s->regs[REG_STATUS] = 0x80;
++	s->gen++;
++	s->n_reports++;
++	DBG(s, "release");
++}
++
++static void gt911_reg_write(Gt911State *s, uint16_t addr, uint8_t value)
++{
++	if (addr == REG_STATUS) {
++		/*
++		 * Writing 0 releases the buffer the host has read.  If a newer
++		 * report landed after that read (the usual race: the free is
++		 * issued while the finger is coming up), it is NOT discarded --
++		 * exactly like the chip's double-buffered scan output, and what
++		 * keeps a quick tap from losing its release.
++		 */
++		if (s->seen == s->gen) {
++			s->regs[REG_STATUS] = 0;
++		}
++		/* A finger that is still down produces the next report right
++		 * away; this is what makes a drag stream points at poll rate. */
++		if (s->held && (s->regs[REG_STATUS] & 0x80) == 0) {
++			gt911_arm(s);
++		}
++		return;
++	}
++	if (addr >= REG_CONFIG && addr < REG_CONFIG + CONFIG_LEN) {
++		DBG(s, "config[%d] <- 0x%02x", addr - REG_CONFIG, value);
++	}
++	s->regs[addr] = value;
++}
++
++static void gt911_build_config(Gt911State *s)
++{
++	uint8_t *c = &s->regs[REG_CONFIG];
++	unsigned i, sum;
++
++	memset(s->regs, 0, sizeof s->regs);
++
++	/* Product id, as read by gtprobe(): "911" then a NUL. */
++	s->regs[REG_PRODUCT + 0] = '9';
++	s->regs[REG_PRODUCT + 1] = '1';
++	s->regs[REG_PRODUCT + 2] = '1';
++	s->regs[REG_PRODUCT + 3] = 0;
++
++	/* Config map.  touch.c reads 0x8048.. as two little-endian 16-bit
++	 * maxima; the raw panel is mounted portrait (480x800) and the driver
++	 * then selects TMSWAP180.  c[12]/c[13]/c[14] are the OTP defaults the
++	 * driver expects to find (80/60/lowpow 3): with them in place
++	 * touchrestorecfg() returns without writing the chip. */
++	c[0] = 0x5a;				/* config version */
++	c[1] = RAW_W & 0xff;
++	c[2] = RAW_W >> 8;
++	c[3] = RAW_H & 0xff;
++	c[4] = RAW_H >> 8;
++	c[5] = 10;				/* touch points */
++	c[6] = 0x30;				/* module switch 1 */
++	c[7] = 0x01;				/* module switch 2 */
++	c[12] = 80;				/* touch threshold */
++	c[13] = 60;				/* leave threshold */
++	c[14] = 3;				/* low power scan (green mode) */
++
++	/* Same checksum the driver recomputes before writing the map. */
++	sum = 0;
++	for (i = 0; i < CONFIG_LEN - 2; i++) {
++		sum += c[i];
++	}
++	c[CONFIG_LEN - 2] = (-sum) & 0xff;
++	c[CONFIG_LEN - 1] = 1;			/* config fresh */
++}
++
++/* ------------------------------------------------------------------ */
++/* I2C slave                                                           */
++
++static void gt911_sda_pull(Gt911State *s, int level)
++{
++	/* 1 = release to the pull-up, 0 = hold the line low */
++	s->driving_sda = level == 0;
++	esp32_gpio_set_input_level(s->gpio, PIN_SDA, level != 0);
++}
++
++static void gt911_sda_release(Gt911State *s)
++{
++	if (s->driving_sda) {
++		gt911_sda_pull(s, 1);
++	}
++}
++
++static void gt911_rx_load(Gt911State *s)
++{
++	if (s->ptr == REG_STATUS) {
++		/* remember which report this read is acknowledging */
++		s->seen = s->gen;
++	}
++	s->rx_byte = s->regs[s->ptr++];
++	s->bit = 0;
++	gt911_sda_pull(s, (s->rx_byte >> 7) & 1);
++}
++
++static void gt911_process_addr(Gt911State *s)
++{
++	unsigned addr = s->shift >> 1;
++
++	if (addr != GT911_ADDR) {
++		s->addressed = false;
++		s->state = I2C_IDLE;
++		s->n_nack++;
++		DBG(s, "nack address 0x%02x", addr);
++		return;
++	}
++	s->addressed = true;
++	if (s->shift & 1) {
++		s->state = I2C_RX;
++		gt911_rx_load(s);
++	} else {
++		s->state = I2C_TX;
++		s->reg_phase = 0;
++	}
++}
++
++static void gt911_process_tx(Gt911State *s)
++{
++	uint8_t v = s->shift;
++
++	s->n_tx++;
++	if (s->reg_phase == 0) {
++		s->ptr = (uint16_t)(v << 8);
++		s->reg_phase = 1;
++	} else if (s->reg_phase == 1) {
++		s->ptr = (uint16_t)((s->ptr & 0xff00) | v);
++		s->reg_phase = 2;
++		DBG(s, "register 0x%04x", s->ptr);
++	} else {
++		gt911_reg_write(s, s->ptr, v);
++		s->ptr++;
++	}
++}
++
++static void gt911_start(Gt911State *s)
++{
++	s->n_start++;
++	s->state = I2C_ADDR;
++	s->nbits = 0;
++	s->shift = 0;
++	s->addressed = false;
++	s->ack_clock = false;
++	s->bit = 0;
++	gt911_sda_release(s);
++	DBG(s, "start");
++}
++
++static void gt911_stop(Gt911State *s)
++{
++	s->n_stop++;
++	s->state = I2C_IDLE;
++	s->nbits = 0;
++	s->shift = 0;
++	s->ack_clock = false;
++	s->bit = 0;
++	gt911_sda_release(s);
++	DBG(s, "stop");
++}
++
++static void gt911_scl_rise(Gt911State *s)
++{
++	switch (s->state) {
++	case I2C_ADDR:
++	case I2C_TX:
++		if (s->nbits < 8) {
++			s->shift = (s->shift << 1) | (s->sda & 1);
++			s->nbits++;
++		} else if ((s->state == I2C_ADDR && (s->shift >> 1) == GT911_ADDR) ||
++			   (s->state == I2C_TX && s->addressed)) {
++			gt911_sda_pull(s, 0);	/* ACK */
++			s->ack_clock = true;
++		} else {
++			gt911_sda_pull(s, 1);	/* NACK */
++			s->ack_clock = true;
++		}
++		break;
++
++	case I2C_RX:
++		/* our bit is already on the line */
++		break;
++
++	case I2C_RX_ACK:
++		s->rx_ack = s->sda & 1;
++		break;
++
++	default:
++		break;
++	}
++}
++
++static void gt911_scl_fall(Gt911State *s)
++{
++	switch (s->state) {
++	case I2C_ADDR:
++	case I2C_TX:
++		if (!s->ack_clock) {
++			/* still inside the 8 data bits */
++			break;
++		}
++		/* End of the ACK clock: release SDA and act on the byte. */
++		s->ack_clock = false;
++		gt911_sda_release(s);
++		if (s->state == I2C_ADDR) {
++			gt911_process_addr(s);
++		} else {
++			gt911_process_tx(s);
++		}
++		s->nbits = 0;
++		s->shift = 0;
++		break;
++
++	case I2C_RX:
++		if (s->bit < 7) {
++			s->bit++;
++			gt911_sda_pull(s, (s->rx_byte >> (7 - s->bit)) & 1);
++		} else {
++			/* 8 bits out: let the guest drive ACK/NACK */
++			gt911_sda_release(s);
++			s->state = I2C_RX_ACK;
++		}
++		break;
++
++	case I2C_RX_ACK:
++		if (s->rx_ack) {
++			s->state = I2C_IDLE;	/* NACK: end of the read */
++			gt911_sda_release(s);
++		} else {
++			gt911_rx_load(s);	/* ACK: next byte */
++			s->state = I2C_RX;
++		}
++		break;
++
++	default:
++		break;
++	}
++}
++
++/*
++ * Called by the GPIO model whenever the guest moves SCL or SDA.  The value
++ * is the level the guest drives (1 = released to the pull-up), never the
++ * level this device itself is holding, so our own ACK/data edges cannot look
++ * like START or STOP conditions.
++ */
++static void gt911_line(void *opaque, unsigned pin, int level)
++{
++	Gt911State *s = opaque;
++
++	if (pin == PIN_SCL) {
++		int old = s->scl;
++
++		s->scl = level;
++		if (!old && level) {
++			gt911_scl_rise(s);
++		} else if (old && !level) {
++			gt911_scl_fall(s);
++		}
++		return;
++	}
++	if (pin == PIN_SDA) {
++		int old = s->sda;
++
++		s->sda = level;
++		if (s->scl && old && !level) {
++			gt911_start(s);
++		} else if (s->scl && !old && level) {
++			gt911_stop(s);
++		}
++	}
++}
++
++/* ------------------------------------------------------------------ */
++/* Pointer input                                                       */
++
++static int gt911_abs_to_px(int value, int size)
++{
++	if (value < 0) {
++		value = 0;
++	}
++	if (value > INPUT_EVENT_ABS_MAX) {
++		value = INPUT_EVENT_ABS_MAX;
++	}
++	return MIN((int)(((int64_t)value * size + (INPUT_EVENT_ABS_MAX + 1) / 2) /
++		     (INPUT_EVENT_ABS_MAX + 1)), size - 1);
++}
++
++static void gt911_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
++{
++	Gt911State *s = GT911(dev);
++	InputMoveEvent *move;
++	InputBtnEvent *btn;
++
++	switch (evt->type) {
++	case INPUT_EVENT_KIND_BTN:
++		btn = evt->u.btn.data;
++		if (btn->button != INPUT_BUTTON_LEFT) {
++			break;
++		}
++		if (btn->down && !s->btn) {
++			s->btn = true;
++			s->held = true;
++			gt911_arm(s);
++		} else if (!btn->down && s->btn) {
++			s->btn = false;
++			s->held = false;
++			gt911_release(s);
++		}
++		break;
++
++	case INPUT_EVENT_KIND_ABS:
++		move = evt->u.abs.data;
++		if (move->axis == INPUT_AXIS_X) {
++			s->px = gt911_abs_to_px(move->value, PANEL_W);
++		} else {
++			s->py = gt911_abs_to_px(move->value, PANEL_H);
++		}
++		if (s->btn) {
++			gt911_arm(s);
++		}
++		break;
++
++	case INPUT_EVENT_KIND_REL:
++		move = evt->u.rel.data;
++		if (move->axis == INPUT_AXIS_X) {
++			s->px += move->value;
++		} else {
++			s->py += move->value;
++		}
++		if (s->px < 0) {
++			s->px = 0;
++		}
++		if (s->px >= PANEL_W) {
++			s->px = PANEL_W - 1;
++		}
++		if (s->py < 0) {
++			s->py = 0;
++		}
++		if (s->py >= PANEL_H) {
++			s->py = PANEL_H - 1;
++		}
++		if (s->btn) {
++			gt911_arm(s);
++		}
++		break;
++
++	default:
++		break;
++	}
++}
++
++static const QemuInputHandler gt911_input_handler = {
++	.name = "gt911 touch",
++	.mask = INPUT_EVENT_MASK_BTN | INPUT_EVENT_MASK_ABS | INPUT_EVENT_MASK_REL,
++	.event = gt911_event,
++};
++
++/* ------------------------------------------------------------------ */
++/* Device                                                              */
++
++static void gt911_reset_enter(Object *obj, ResetType type)
++{
++	Gt911State *s = GT911(obj);
++
++	gt911_build_config(s);
++
++	s->ptr = 0;
++	s->gen = 0;
++	s->seen = 0;
++	s->reg_phase = 0;
++	s->state = I2C_IDLE;
++	s->bit = 0;
++	s->nbits = 0;
++	s->shift = 0;
++	s->addressed = false;
++	s->ack_clock = false;
++	s->driving_sda = false;
++	s->rx_byte = 0;
++	s->rx_ack = 0;
++
++	/* Idle bus: both lines released to their pull-ups. */
++	s->scl = 1;
++	s->sda = 1;
++	if (s->gpio) {
++		esp32_gpio_set_input_level(s->gpio, PIN_SCL, true);
++		esp32_gpio_set_input_level(s->gpio, PIN_SDA, true);
++	}
++
++	s->px = PANEL_W / 2;
++	s->py = PANEL_H / 2;
++	s->btn = false;
++	s->held = false;
++}
++
++static void gt911_realize(DeviceState *dev, Error **errp)
++{
++	Gt911State *s = GT911(dev);
++
++	if (!s->gpio) {
++		error_setg(errp, "gt911: the 'gpio' link must be set");
++		return;
++	}
++
++	esp32_gpio_set_line_handler(s->gpio, gt911_line, s);
++	s->input = qemu_input_handler_register(dev, &gt911_input_handler);
++
++	qemu_log_mask(LOG_UNIMP,
++		      "gt911: touch controller on GPIO%d/GPIO%d (addr 0x%02x), "
++		      "raw %dx%d\n", PIN_SCL, PIN_SDA, GT911_ADDR, RAW_W, RAW_H);
++}
++
++static void gt911_unrealize(DeviceState *dev)
++{
++	Gt911State *s = GT911(dev);
++
++	if (s->input) {
++		qemu_input_handler_unregister(s->input);
++		s->input = NULL;
++	}
++	if (s->gpio) {
++		esp32_gpio_set_line_handler(s->gpio, NULL, NULL);
++	}
++}
++
++static Property gt911_properties[] = {
++	DEFINE_PROP_LINK("gpio", Gt911State, gpio, TYPE_ESP32_GPIO,
++			 Esp32GpioState *),
++	DEFINE_PROP_BOOL("debug", Gt911State, dbg, false),
++	DEFINE_PROP_END_OF_LIST(),
++};
++
++static void gt911_class_init(ObjectClass *klass, void *data)
++{
++	DeviceClass *dc = DEVICE_CLASS(klass);
++	ResettableClass *rc = RESETTABLE_CLASS(klass);
++
++	rc->phases.enter = gt911_reset_enter;
++	dc->realize = gt911_realize;
++	dc->unrealize = gt911_unrealize;
++	dc->desc = "GT911 capacitive touch controller (GPIO bit-bang slave)";
++	device_class_set_props(dc, gt911_properties);
++}
++
++static const TypeInfo gt911_info = {
++	.name = TYPE_GT911,
++	.parent = TYPE_SYS_BUS_DEVICE,
++	.instance_size = sizeof(Gt911State),
++	.class_init = gt911_class_init,
++};
++
++static void gt911_register_types(void)
++{
++	type_register_static(&gt911_info);
++}
++
++type_init(gt911_register_types)
+diff --git a/hw/input/meson.build b/hw/input/meson.build
+index 90a2149..d7c8a2e 100644
+--- a/hw/input/meson.build
++++ b/hw/input/meson.build
+@@ -10,3 +10,6 @@ system_ss.add(when: 'CONFIG_VIRTIO_INPUT', if_true: files('virtio-input-hid.c'))
+ system_ss.add(when: 'CONFIG_VIRTIO_INPUT_HOST', if_true: files('virtio-input-host.c'))
+ 
+ system_ss.add(when: 'CONFIG_LASIPS2', if_true: files('lasips2.c'))
++
++# Sticky PoC: GT911 touch controller decoded at the GPIO (bit-bang) level
++system_ss.add(files('gt911.c'))
+diff --git a/hw/xtensa/esp32s3.c b/hw/xtensa/esp32s3.c
+index 5965fbe..7a9553c 100644
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -772,8 +772,12 @@ static void esp32s3_machine_init(MachineState *machine)
+     }
+ 
+ 
+-    /* GPIO realization */
++    /* GPIO realization: GPIO2/GPIO3 carry the GT911 I2C bus, whose
++     * pull-ups (R73/R74 on the Sticky) are what make the lines read high
++     * when the firmware releases the pads. */
+     {
++        object_property_set_uint(OBJECT(&ss->gpio), "pull_up",
++                                 (1u << 2) | (1u << 3), &error_fatal);
+         sysbus_realize(SYS_BUS_DEVICE(&ss->gpio), &error_fatal);
+         MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->gpio), 0);
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_GPIO_BASE, mr, 0);
+@@ -798,6 +802,23 @@ static void esp32s3_machine_init(MachineState *machine)
+         memory_region_add_subregion_overlap(sys_mem, DR_REG_SPI2_BASE, mr, 0);
+     }
+ 
++    /* Sticky PoC: GT911 touch controller.
++     *
++     * The Inferno touch driver talks I2C with a GPIO bit-bang (SCL=GPIO2,
++     * SDA=GPIO3) and the stock machine has no I2C controller at all.  The
++     * device below is a slave on the two GPIO lines: it decodes the
++     * transactions the guest shifts out and answers as a GT911 at 0x5d,
++     * so the unmodified driver probes it at boot and the pointer events
++     * from the QEMU window become touch reports.  It must be created after
++     * the GPIO device (the link is required) and before the guest starts. */
++    {
++        DeviceState *gt = qdev_new("gt911");
++        object_property_add_child(OBJECT(ss), "gt911", OBJECT(gt));
++        object_property_set_link(OBJECT(gt), "gpio", OBJECT(&ss->gpio),
++                                 &error_fatal);
++        sysbus_realize_and_unref(SYS_BUS_DEVICE(gt), &error_fatal);
++    }
++
+     {
+         qdev_realize(DEVICE(&ss->rng), &ss->periph_bus, &error_fatal);
+         esp32s3_soc_add_periph_device(sys_mem, &ss->rng, ESP32S3_RNG_BASE);
+diff --git a/include/hw/gpio/esp32_gpio.h b/include/hw/gpio/esp32_gpio.h
+index 247e83c..5e73120 100644
+--- a/include/hw/gpio/esp32_gpio.h
++++ b/include/hw/gpio/esp32_gpio.h
+@@ -18,6 +18,12 @@ REG32(GPIO_OUT_W1TC,   0x000c)
+ REG32(GPIO_OUT1,       0x0010)
+ REG32(GPIO_OUT1_W1TS,  0x0014)
+ REG32(GPIO_OUT1_W1TC,  0x0018)
++REG32(GPIO_ENABLE,     0x0020)
++REG32(GPIO_ENABLE_W1TS, 0x0024)
++REG32(GPIO_ENABLE_W1TC, 0x0028)
++REG32(GPIO_ENABLE1,     0x002c)
++REG32(GPIO_ENABLE1_W1TS, 0x0030)
++REG32(GPIO_ENABLE1_W1TC, 0x0034)
+ REG32(GPIO_IN,         0x003c)
+ REG32(GPIO_IN1,        0x0040)
+ 
+@@ -31,18 +37,44 @@ typedef struct Esp32GpioState {
+     qemu_irq irq;
+     uint32_t strap_mode;
+     /* Sticky patch: pin level tracking so that external devices (the
+-     * emulated SSD1677 e-paper panel on SPI2) can see the guest's CS/DC/RST
+-     * GPIOs and drive BUSY back. */
+-    uint32_t out;       /* GPIO_OUT_REG   (pins 0..31)  */
+-    uint32_t out1;      /* GPIO_OUT1_REG  (pins 32..48) */
+-    uint32_t in;        /* GPIO_IN_REG    (pins 0..31)  */
+-    uint32_t in1;       /* GPIO_IN1_REG   (pins 32..48) */
++     * emulated SSD1677 e-paper panel on SPI2, the GT911 touch controller
++     * on the bit-banged I2C bus) can see the guest's GPIOs and drive the
++     * lines back. */
++    uint32_t out;       /* GPIO_OUT_REG        (pins 0..31)  */
++    uint32_t out1;      /* GPIO_OUT1_REG       (pins 32..48) */
++    uint32_t out_en;    /* GPIO_ENABLE_REG     (1 = pad drives the line) */
++    uint32_t out_en1;
++    uint32_t pull_up;   /* pins held high by a board pull-up */
++    uint32_t pull_up1;
++    uint32_t in_ext;    /* level forced by an external device: 0 = pulled low */
++    uint32_t in_ext1;
++    uint32_t in;        /* GPIO_IN_REG  = (pad driven ? OUT : 1) & in_ext */
++    uint32_t in1;       /* GPIO_IN1_REG */
++    /* Last level notified to the line handler, per pin (0..48).  Kept in
++     * two words so the comparison is a simple XOR. */
++    uint32_t mlast;
++    uint32_t mlast1;
++
++    /* Optional observer of the guest-driven (master) level of every pin.
++     * Used by the I2C slave to reconstruct the bit-bang transactions. */
++    void (*line_handler)(void *opaque, unsigned pin, int level);
++    void *line_opaque;
+ } Esp32GpioState;
+ 
+-/* Level of a pin as driven by the guest through GPIO_OUT / W1TS / W1TC. */
++/* Level of a pin as driven by the guest through GPIO_OUT / W1TS / W1TC
++ * (the latch, regardless of the output-enable state). */
+ bool esp32_gpio_get_output_level(Esp32GpioState *s, unsigned pin);
+-/* Level forced on a pin by an external device (readable through GPIO_IN). */
++/* Level forced on a pin by an external device (readable through GPIO_IN
++ * when the guest is not driving the pad). */
+ void esp32_gpio_set_input_level(Esp32GpioState *s, unsigned pin, bool level);
++/* Register an observer for changes of the level the guest puts on a pin:
++ * `level` is 1 when the pad is released (input, external pull-up) and the
++ * latched value when the pad is driven.  The handler is called for every
++ * transition, which lets a device decode a bit-banged I2C bus. */
++void esp32_gpio_set_line_handler(Esp32GpioState *s,
++                                 void (*handler)(void *opaque, unsigned pin,
++                                                 int level),
++                                 void *opaque);
+ 
+ typedef struct Esp32GpioClass {
+     SysBusDeviceClass parent_class;
