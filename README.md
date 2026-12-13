@@ -1,93 +1,260 @@
-# ESP32-S3: ambiente + primeira fatia do port do Inferno
+# Inferno on the Seeed reTerminal Sticky
 
-Este repositório é o workspace de um experimento: **rodar o Inferno OS num
-ESP32-S3** (o SoC do Seeed reTerminal Sticky e do M5Stack PaperMono — 512 KB
-de SRAM + 8 MB de PSRAM octal, display e-ink).
+A port of [Inferno OS](https://inferno-os.org/) 4e to the **Seeed reTerminal
+Sticky**, a pocket e-paper terminal built around the **ESP32-S3**.
 
-O que já está pronto e verificado:
+The Inferno kernel runs **bare-metal** on the SoC: no ESP-IDF and no FreeRTOS at
+runtime. ESP-IDF supplies only the second-stage bootloader and the Xtensa
+toolchain. On top of the kernel run the Dis virtual machine, the Inferno shell,
+and *Mesa* — a four-tone e-ink interface written in Limbo, with a physical-card
+metaphor instead of overlapping windows.
 
-1. Toolchain Xtensa + QEMU da Espressif rodando nativamente em macOS arm64.
-2. Build da ESP-IDF (só para pegar o bootloader de 2º estágio).
-3. **Um kernel bare-metal próprio**, linkado à mão, empacotado como imagem de
-   app da IDF e bootando no QEMU com saída em UART — sem ESP-IDF, sem
-   FreeRTOS, sem libc.
-4. **O shell do Inferno rodando**: o `sh` carrega, lê do console e executa
-   comandos (`echo oi` → `oi`), com Dis, `Sys`, namespace e `root` embutido.
-5. **O kernel do Inferno** (`os/port` + `libkern` compilados com GCC Xtensa)
-   bootando e imprimindo pelo formatador do próprio Inferno:
+The same `kernel.bin` boots on the device and in QEMU, where the SSD1677 panel
+and the GT911 touch controller are emulated at the register/GPIO level.
 
-   ```
-   Inferno
-   esp32s3: 476 KB livres, 119 paginas
-   hello mundo 42 x
-   ```
+![Mesa in QEMU](docs/img/qemu-mesa-800x480.png)
 
-   Ainda sem devices, scheduler nem interrupções — ver
-   [`docs/port-plan.md`](docs/port-plan.md) §10.
+*Mesa rendered by the emulated SSD1677 in QEMU — 800×480, four tones, driven by
+the kernel's real SPI command stream.*
 
-```
-I (29) esp_image: segment 0: paddr=00010020 vaddr=3c010020 size=00150h ( 336) map
-I (37) esp_image: segment 2: paddr=00020020 vaddr=42000020 size=00078h ( 120) map
-I (38) boot: Loaded app from partition at offset 0x10000
-inferno-esp32s3: hello from bare metal
-inferno-esp32s3: uart0 ok, stopping
-```
+## What it is
 
-## Layout
-
-| caminho | o que é |
+| | |
 |---|---|
-| `hello/` | kernel bare-metal mínimo (startup em GNU as, linker script, UART) |
-| `inferno-os/os/esp32s3/` | o port do Inferno: startup, UART, linker, Makefile |
-| `scripts/env.sh` | põe IDF, esptool, QEMU e GCC no PATH (tudo dentro do workspace) |
-| `scripts/mkflash.sh` | bootloader + partition table + seu app → imagem de flash |
-| `scripts/runqemu.sh` | roda a imagem no QEMU |
-| `inferno-os/` | upstream do Inferno (sem port para Xtensa) |
-| `esp-idf/` | ESP-IDF v5.5.6 (usado como "BIOS": bootloader + toolchain) |
-| `.espressif/` | toolchains, QEMU e venv (≈4 GB, descartável) |
+| SoC | ESP32-S3 (dual-core Xtensa LX7), 160 MHz by default, 240 MHz capable |
+| Memory | 512 KB SRAM + 8 MB octal PSRAM; 32 MB flash (16 MB used by the image) |
+| Display | 800×480 4-tone e-ink, **SSD1677** controller (some units ship an SSD2677), SPI2 |
+| Touch | **GT911** capacitive controller, bit-banged I²C (SCL=GPIO2, SDA=GPIO3) |
+| Sensors | **SHT40** temperature/humidity, **LSM6DS3TR-C** IMU, **PCF8563** RTC |
+| Power | **BQ27220** fuel gauge, `74AHC1G79` power-latch flip-flop (GPIO45/46) |
+| Input | three physical buttons (Power/AI GPIO4, Up GPIO5, Down GPIO6), passive buzzer (GPIO48) |
+| Wireless | ESP32-S3 WiFi/BLE radio (Espressif blobs; work in progress) |
 
-## Como reproduzir
+Inferno itself is a distributed operating system from Bell Labs: everything is a
+file, namespaces are per-process, and programs are written in Limbo and compiled
+to Dis bytecode. This repository contains the whole Inferno 4e source tree plus
+the `os/esp32s3` port, the Mesa UI, the host-side build tools, and the QEMU
+device models.
+
+## Status
+
+The port is usable on hardware today: it boots, runs the shell, and drives the
+e-ink panel and touch screen well enough to use Mesa as a daily pocket terminal.
+It is not finished — the list below is deliberately blunt.
+
+### Working
+
+| Area | What works |
+|---|---|
+| Kernel | boots from flash (entry in IRAM), 100 Hz SYSTIMER tick, level-1 interrupts, windowed-ABI spill/fill, kproc scheduler, alarms, `sleep` |
+| Memory | 8 MB octal PSRAM initialised by the kernel itself; 268 KB DRAM + 8064 KB PSRAM pool; boots on DRAM alone if PSRAM fails |
+| Display | SSD1677 800×480, 4 tones, init + grey-full + partial mono updates; SPI2 hardware path with bit-bang fallback |
+| Touch | GT911 probe, config, polling and wake; portrait→landscape mapping; verified with a real finger on glass |
+| Sensors | `/dev/rtc`, `/dev/th`, `/dev/imu`, `/dev/battery`, `/dev/buzzer`, `/dev/scan`, `/dev/i2cctl` (text interface) |
+| Power | U3 power latch armed on battery, three energy profiles (`eco`, `balanced`, `performance`), 160 MHz default |
+| Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
+| Mesa | eight workspaces (01–08) plus the energy card, reactive panels, pt-BR virtual keyboard, terminal running `sh`, one panel refresh per tap |
+| QEMU | full-fidelity SSD1677 panel and GT911 touch emulation; **the same `kernel.bin`** as the hardware, plus scripted taps and screenshots |
+
+### Not working yet
+
+| Area | State |
+|---|---|
+| WiFi | the RTOS shim (120-slot OS vtable, blob link, PHY calibration, `ppTask`, blocking slots) is in progress; the radio does not associate — it stalls at the MAC handshake. No scan, no connect. |
+| BLE | not started (same blob family, no controller integration yet) |
+| SD card | not driven (the e-ink panel shares the SPI bus with the SD slot) |
+| Rotation / scale | fixed 800×480; DPI scale and runtime rotation are not implemented |
+| Power robustness | no brownout detector or safe-shutdown path; light sleep is not implemented |
+| Performance | compose of a full card is still ~1.5 s on hardware; caching the card chrome is the next structural win |
+
+The development log with measurements for every round is in
+[`docs/port-plan.md`](docs/port-plan.md); the phases still open are in
+[`docs/roadmap.md`](docs/roadmap.md).
+
+## Build (host)
+
+The build needs the ESP-IDF v5.5.6 tree and its Xtensa toolchain **inside the
+workspace** (both are git-ignored, ~4 GB). Only the bootloader comes from
+ESP-IDF; the kernel is linked by its own Makefile.
+
+Host prerequisites: macOS arm64 or Linux x86-64, Python 3, `make`, and ESP-IDF
+v5.5.6. The QEMU build additionally needs `glib`, `pixman`, `sdl2`, `libgcrypt`,
+`ninja`, `meson` and `pkg-config`.
 
 ```sh
+# one-time: ESP-IDF and its tools inside the workspace
+git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git esp-idf
+IDF_TOOLS_PATH=$PWD/.espressif ./esp-idf/install.sh esp32s3
+
+# every shell that builds or flashes
 . ./scripts/env.sh
 
-# 1) o "hello" bare-metal
-make -C hello image
-
-# 2) imagem de flash completa (precisa do bootloader já compilado)
-./scripts/mkflash.sh hello/hello.bin /tmp/flash.bin
-
-# 3) roda 10 s no QEMU
-./scripts/runqemu.sh /tmp/flash.bin 10
-```
-
-O bootloader vem de uma app IDF de exemplo já compilada:
-
-```sh
+# one-time: the second-stage bootloader (reused by the port)
 cd esp-idf/examples/get-started/hello_world
 idf.py set-target esp32s3 && idf.py build
+cd -
 ```
 
-## O que aprendemos na marra (importante para o port)
+Build the kernel:
 
-1. **Dois segmentos mapeados, sempre.** O ESP32-S3 compartilha o espaço de
-   endereços D/I (`SOC_MMU_DI_VADDR_SHARED`); o bootloader dá `assert(rom_index
-   == 2)`. A imagem precisa de exatamente um segmento DROM (`.rodata`) e um
-   IROM (`.text`).
-2. **Endereços flash terminam em `0x20`.** `esptool elf2image` alinha cada
-   segmento mapeado a 64 KB e soma o cabeçalho de 32 bytes; por isso a IDF usa
-   `0x3C010020` (DROM) e `0x42000020` (IROM). Fora disso o esptool insere
-   blocos de padding e a imagem quebra.
-3. **`esp_app_desc_t` no offset 0 do segmento 0** (256 bytes, magic
-   `0xABCD5432`), senão o bootloader diz "not bootable".
-4. **PSRAM não é executável** e a imagem não tem como ser maior que a partição;
-   código tem que morar em IROM (flash) e dados em DRAM/PSRAM.
-5. **A imagem de flash precisa ser preenchida até 4 MB** (`--fill-flash-size`);
-   o QEMU só aceita 2/4/8/16 MB.
+```sh
+cd inferno-os/os/esp32s3
+make rootfs      # regenerate the root FS tables (after changing rootimg/ or a .dis)
+make image       # -> kernel.bin, checked by scripts/ckimage.py
+cd -
+```
 
-## Próximos passos do port
+`make image` alone is enough after a clean checkout: the root FS tables are
+already in the tree. Run `make rootfs` whenever `rootimg/` or a Limbo program
+changes. `hostbuild/limbo` (the host Limbo compiler) is not vendored; see
+[`docs/limbo-host.md`](docs/limbo-host.md) if you need to rebuild it.
 
-Ver [`docs/port-plan.md`](docs/port-plan.md). Em resumo: escrever
-`inferno-os/os/esp32s3` (startup, UART, timer, pools em PSRAM) compilando o
-kernel `os/port` com o GCC Xtensa, e ir do `main()` até o `sh` do Inferno no
-console — antes de qualquer display.
+Build the flash image and write it to the device:
+
+```sh
+./scripts/mkflash.sh    # bootloader + partition table + app + rootfs -> 16 MB image
+./scripts/flash.sh out/flash-inferno-rootfs.bin /dev/cu.usbmodemXXXX
+```
+
+`scripts/flash.sh` writes from offset `0x0` and therefore erases `/data`. To
+update only the kernel and the read-only root FS, keep the device's data
+partition and write the two pieces directly (offsets from `partitions.csv`):
+
+```sh
+esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX --baud 921600 write_flash \
+    0x10000  inferno-os/os/esp32s3/kernel.bin \
+    0x410000 inferno-os/os/esp32s3/rootfs.img
+```
+
+### Build flags
+
+The default image boots the shell (`INITMOD=/dis/sh.dis`). The Mesa image is:
+
+```sh
+cd inferno-os/os/esp32s3
+make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1
+```
+
+| Flag | Effect |
+|---|---|
+| `INITMOD=/dis/mesa.dis` | first Dis module to run (default `/dis/sh.dis`) |
+| `EPDPARTIAL=1` | enable partial mono refreshes (one refresh per tap) |
+| `WIFI=1` / `WIFI=2` | link the WiFi shim and run its boot test / also call `esp_wifi_init_internal` |
+| `BEAT=1` | kernel heartbeat and stall warnings on the console |
+| `LATEINIT=1` | initialise touch and sensors after the first frame, off the pixel-critical path |
+| `CPUMHZ=160` | CPU clock override (the default profile is already 160 MHz) |
+
+The Makefile also has knobs for display tuning (`EPDSPI`, `EPDUS`,
+`EPDQUIET`, `EPDPARTMAX`), sensors and power (`BQTEST`, `TODTEST`,
+`POWERMODE`, `PROFILE`), flash (`FLASHSAFE`, `FLASHWRTEST`), touch
+(`TOUCHTEST`, `TOUCHDIAG`), buttons (`BUTTONSTEST`), interrupt and register
+window tests (`IRQTEST`, `WINTEST`), and scripted Mesa interactions
+(`MESATEST`). Each one is documented next to its definition in
+[`inferno-os/os/esp32s3/Makefile`](inferno-os/os/esp32s3/Makefile).
+
+## Run in QEMU
+
+The QEMU in `.espressif` does not model the panel or the touch controller, so
+the repository carries two small patches against the pinned Espressif QEMU.
+Build them once (~10 minutes on Apple Silicon):
+
+```sh
+brew install glib pixman sdl2 libgcrypt ninja meson pkg-config   # macOS
+./qemu/build.sh                    # clone the pinned tag, apply patches, build, install
+```
+
+Then boot the same flash image as the hardware:
+
+```sh
+./scripts/run-qemu-display.sh                                    # window + UART
+HEADLESS=1 SHOT=out/mesa.png ./scripts/run-qemu-display.sh       # no window, PNG
+CLICK=234,47 HEADLESS=1 SHOT=out/ficha01.png ./scripts/run-qemu-display.sh
+```
+
+`CLICK=x,y` injects a tap in Mesa coordinates (400×240; the panel is 2×); the
+GT911 model turns the host mouse into a real touch report. The launcher rebuilds
+the flash image when `kernel.bin` is newer than it. For a UART-only boot with
+the stock QEMU, use `./scripts/runqemu.sh <flash.bin>`.
+
+See [`docs/qemu-display.md`](docs/qemu-display.md) for the emulation details and
+the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `inferno-os/` | Inferno 4e source tree (Vita Nuova), with the ESP32-S3 port integrated |
+| `inferno-os/os/esp32s3/` | the port: startup, linker script, PSRAM/MMU, drivers, WiFi shim, Makefile |
+| `inferno-os/appl/mesa/` | Mesa, the e-ink UI, in Limbo (`mesa.b`) |
+| `inferno-os/libdraw/`, `libinterp/` | Inferno libraries patched for this target (font packs, Dis VM) |
+| `rootimg/`, `rootimg-console/` | root FS contents: full image and small console fallback |
+| `hostbuild/` | host tools: Limbo compiler, `mkroot.py`, `mkfontpack.py`, image helpers |
+| `qemu/` | SSD1677/GT911 device patches and the QEMU build script |
+| `scripts/` | environment, flash, QEMU launcher, image checker |
+| `docs/` | engineering log, design documents, QEMU notes (see below) |
+| `partitions.csv` | flash partition table (`nvs`, `phy_init`, `factory`, `rootfs`, `data`) |
+| `out/` | build artifacts (git-ignored) |
+
+## Documentation
+
+Start at [`docs/README.md`](docs/README.md). The main documents:
+
+| Document | Covers |
+|---|---|
+| [`docs/port-plan.md`](docs/port-plan.md) | the complete engineering log: every bring-up round, measurements, dead ends and fixes |
+| [`docs/qemu-display.md`](docs/qemu-display.md) | SSD1677 and GT911 emulation, how to run, measured results, limits |
+| [`docs/design-language.md`](docs/design-language.md) | Mesa's visual language: four tones, cards, typography, navigation |
+| [`docs/ux-design.md`](docs/ux-design.md) | UX decisions, e-ink latency budget, layout, interaction model |
+| [`docs/wifi-recon.md`](docs/wifi-recon.md) | feasibility study of running the Espressif WiFi/BLE blobs inside the kernel |
+| [`docs/roadmap.md`](docs/roadmap.md) | phases, open items and the principles behind them |
+| [`docs/limbo-host.md`](docs/limbo-host.md) | building Limbo on the host and compiling Dis for the target |
+| [`docs/UPSTREAM.md`](docs/UPSTREAM.md) | the exact Inferno 4e base commit |
+
+## Roadmap
+
+- **WiFi** — get past the MAC handshake, bring up scan/connect, then export the
+  network as a 9P service. BLE afterwards, reusing the same blob shim.
+- **Rotation and scale** — runtime portrait/landscape and integer scale for the
+  UI, so Mesa is not tied to one panel geometry.
+- **Brownout and battery safety** — brownout detector, safe `/data` shutdown,
+  and light sleep where it does not hurt the touch latency.
+- **Performance** — cache each card's chrome (the ~1.5 s compose), improve the
+  partial waveform LUT to cut ghosting without a full grey flush.
+- **Storage** — SD card on the shared SPI bus, and a flash-friendly `/data`
+  compaction policy.
+- **Network without radio** — 9P over UART/USB as the cheap path, independent
+  of the WiFi work.
+
+Longer-term ideas live in [`docs/roadmap.md`](docs/roadmap.md).
+
+## Credits and license
+
+This is a **derived work**, not an official Inferno or Seeed product.
+
+- **Inferno OS 4e** — originally developed at Bell Labs; copyright Lucent
+  Technologies, Vita Nuova Limited and Vita Nuova Holdings Limited. The tree is
+  distributed under the **MIT license**; see
+  [`inferno-os/NOTICE`](inferno-os/NOTICE). Inferno and Limbo are registered
+  trademarks of Vita Nuova Holdings Limited.
+- **Seeed Studio** — reTerminal Sticky hardware and documentation:
+  [hardware overview](https://www.seeedstudio.com/sticky/docs/en/device-guide/hardware-overview/).
+  The e-ink init sequence follows the
+  [MicroPython driver for the Sticky](https://github.com/carlosperate/micropython-reterminal-sticky).
+- **SolarOS** ([nilseuropa/solar_os](https://github.com/nilseuropa/solar_os)) —
+  board manifest, touch mapping and power-latch behaviour used as hardware
+  references.
+- **InferNode** ([infernode-os/infernode](https://github.com/infernode-os/infernode))
+  and the Inferno-on-microcontrollers work by David Boddie
+  ([ports](https://dboddie.github.io/inferno-ports/),
+  [paper](https://github.com/dboddie/inferno-cortex-m-paper)) — prior art for
+  running Inferno on small targets.
+- **QEMU** — the Espressif fork
+  ([espressif/qemu](https://github.com/espressif/qemu)), patched here to model
+  the panel and touch controller.
+- The ESP32-S3 port, Mesa, the drivers and these documents are original work for
+  this project. They are released under the same MIT terms as Inferno unless a
+  file says otherwise.
+
+The Inferno tree keeps its upstream license and copyright notices. If you
+redistribute the firmware or a derived image, keep
+[`inferno-os/NOTICE`](inferno-os/NOTICE) and the per-file notices with it.
