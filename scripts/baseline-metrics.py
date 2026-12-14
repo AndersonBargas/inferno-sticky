@@ -566,8 +566,14 @@ def print_markdown(out):
             vals = [v for _, v, _ in entries]
             if all(isinstance(v, (int, float)) for v in vals):
                 s = stats(vals)
-                med = numfmt(s["median"])
-                lo, hi = numfmt(s["min"]), numfmt(s["max"])
+                if unit == "instr/s":
+                    # a rate this large reads badly with a fractional part
+                    med = "{:,}".format(int(round(s["median"])))
+                    lo = "{:,}".format(int(round(s["min"])))
+                    hi = "{:,}".format(int(round(s["max"])))
+                else:
+                    med = numfmt(s["median"])
+                    lo, hi = numfmt(s["min"]), numfmt(s["max"])
                 n = s["n"]
                 rng = "" if n == 1 else (med if lo == hi else
                                          "%s-%s" % (lo, hi))
