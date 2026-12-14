@@ -339,15 +339,24 @@ def typing_metrics(m, path, rep):
     totals = [t for _, _, t in keys if t >= 0]
     if totals:
         m.add("type_total_ms", statistics.median(totals), "ms", rep)
-    # the field partial right after the keys: the epd half of the latency
-    epd = EPD_TIME.findall(text)
+    # The field partial right after the keys: the epd half of the latency.
+    # Both patterns are ^-anchored, so they have to be matched line by line
+    # (a findall over the whole log only sees the first line).
+    epd, nchg = [], []
+    for line in text.splitlines():
+        mm = EPD_TIME.match(line)
+        if mm:
+            epd.append(mm.groups())
+            continue
+        mm = EPD_SUM.match(line)
+        if mm:
+            nchg.append(int(mm.group(3)))
     field = [e for e in epd if int(e[4]) < 800000]
     if field:
         m.add("type_epd_total_ms",
               statistics.median([int(e[4]) for e in field]) / 1000.0, "ms", rep)
         m.add("type_epd_wave_ms",
               statistics.median([int(e[3]) for e in field]) / 1000.0, "ms", rep)
-    nchg = [int(n) for _, _, n in EPD_SUM.findall(text)]
     if nchg:
         m.add("type_nchg", statistics.median(nchg), "px", rep)
 
@@ -583,7 +592,9 @@ def collect(out):
                 "rootfs_files", "kernel_bench_bytes", "bootloader",
                 "qemu", "started", "host"):
         if key in info:
-            m.add("build_%s" % key, info[key], "text")
+            unit = ("bytes" if key.endswith("_bytes") else
+                    "files" if key.endswith("_files") else "text")
+            m.add("build_%s" % key, info[key], unit)
 
     seqs = sorted(glob.glob(os.path.join(out, "rep*", "seq.log")))
     for i, path in enumerate(seqs):
