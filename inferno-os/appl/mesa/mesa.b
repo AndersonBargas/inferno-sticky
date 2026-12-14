@@ -384,6 +384,7 @@ State: adt {
 	kbdshift: int;		# maiusculas (letras)
 	kbdack:	int;		# tecla invertida no down (-1 = nenhuma)
 	kbdmark: int;		# ultima tecla (marca de 10x2 na base)
+	kbd0:	int;		# ms the rune reached Mesa (TapTrace)
 	note:	string;		# campo da ficha 03 (UTF-8)
 	noten:	int;		# runas no campo (limite KbMax)
 	gestch:	chan of int;	# ticker do gesto 5+6
@@ -473,6 +474,12 @@ BenchDraw:	con 0;
 # Verbose: os `sys->print' de fase do compose/commit.  Em 0 (entrega) so'
 # as linhas de resumo saem; em 1 volta o detalhe por fase.
 Verbose:	con 0;
+# TapTrace: one `mesa: tecla ...' line per typed rune (baseline probe
+# build; scripts/baseline.sh flips this con).  Measures the key from the
+# finger to the end of the field commit; the `epd: r#N ... total=' line
+# that follows is the panel half.  Off in the delivery image: each print
+# costs ~0.16-0.33 s on silicon.
+TapTrace:	con 0;
 
 
 # Nivel da ESTRUTURA (banda de rotulo e campo de identidade), round 82.
@@ -2342,6 +2349,7 @@ noteback(s: string): string
 # cursor); qualquer outra runa e' ignorada.
 kbdapply(st: ref State, r: int)
 {
+	st.kbd0 = nowms();	# TapTrace: the rune reached Mesa
 	# O terminal aceita a runa com o teclado virtual fechado tambem: no
 	# UART (o mesmo kbdq) a pessoa digita olhando a saida, sem abrir a
 	# grade -- o campo de 32 px continua mostrando o comando.  Na ficha
@@ -2888,12 +2896,35 @@ drawtermfield(st: ref State)
 		st.black, nil, (0, 0));
 }
 
+# TapTrace (baseline probe): the key latency the delivery image keeps
+# quiet.  kbd0 is stamped in kbdapply() (the rune reached Mesa); tdown is
+# the finger, so `dedo' includes the touch round trip and `campo' is the
+# Mesa apply+draw.  The epd line that follows closes the panel half.
+keyreport(st: ref State, where: string)
+{
+	dedo, total: int;
+
+	if(!TapTrace || st.kbd0 <= 0)
+		return;
+	dedo = -1;
+	total = -1;
+	if(st.tdown > 0 && st.kbd0 >= st.tdown){
+		dedo = st.kbd0 - st.tdown;
+		if(dedo <= 5000)
+			total = nowms() - st.tdown;
+	}
+	sys->print("mesa: tecla %s dedo=%d campo=%d total=%dms\n",
+		where, dedo, nowms() - st.kbd0, total);
+	st.kbd0 = 0;
+}
+
 redrawtermfield(st: ref State)
 {
 	r := termfieldrect();
 	st.frame.draw(r, st.paper, nil, (0, 0));
 	drawtermfield(st);
 	commitrect(st, r, "term");
+	keyreport(st, "term");
 }
 
 drawterminal(st: ref State, r: Rect, ws: ref Workspace)
@@ -4707,6 +4738,7 @@ redrawnotefield(st: ref State)
 	st.frame.draw(r, st.paper, nil, (0, 0));
 	drawfield(st);
 	commitrect(st, r, "nota");
+	keyreport(st, "nota");
 }
 
 drawfield(st: ref State)
