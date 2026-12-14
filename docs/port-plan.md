@@ -11949,10 +11949,13 @@ vt: console em 2240ms (pipes+sh=120ms; sh -i, 0 fontes)
   o da máquina ociosa.
 
 No silício os números do dono dão `app=191 psram=129 clock=49 rootfs=72
-epd=911` ms até o fim do epd; com o corte do 90.5 (‑0,7 s), o init do VT
-(~60 ms) e as ~10 aberturas do `sh` (medidas em ~0,16–0,33 s cada em
-rodadas anteriores), a **estimativa é 1,5–2,0 s** até o prompt; medir no
-vidro.
+epd=911` ms (≈1,35 s até o fim do epd).  Com o corte do 90.5 (‑0,3 a
+‑0,55 s no default conservador), o init do VT (~0,1–0,3 s, sem abrir
+fonte) e o start do `sh` (pipes + 3 `dup` + `load` do `sh.dis` + os ~6
+syscalls do init do `sh`, a ~0,16 s por handoff a 160 MHz), a **estimativa
+é 2 a 3 s** até o prompt -- e o start do `sh` já é a maior fatia.  É o
+próximo degrau: carregar o `sh` durante o primeiro frame ou um builtin
+mínimo no lugar dele no boot; medir no vidro.
 
 ### 90.5 O `epd init` medido e cortado
 
