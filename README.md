@@ -132,7 +132,8 @@ The default image boots the shell (`INITMOD=/dis/sh.dis`). The Mesa image is:
 
 ```sh
 cd inferno-os/os/esp32s3
-make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1
+make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
+    BATGUARD=1 BATLOW=15 IDLEGC=1 HOTDEC=1
 ```
 
 | Flag | Effect |
@@ -145,6 +146,10 @@ make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1
 | `BEAT=1` | kernel heartbeat and stall warnings on the console |
 | `LATEINIT=1` | initialise touch and sensors after the first frame, off the pixel-critical path |
 | `CPUMHZ=160` | CPU clock override (the default profile is already 160 MHz) |
+| `BATGUARD=1` / `BATLOW=n` | low-battery guard: below `n`% (default 15) keep the mono partial and defer the periodic grey full refresh; the state of charge comes from the BQ27220 cache, never from I2C in the refresh path |
+| `IDLEGC=1` | idle GC only when the heap changed and at most once a minute (G3 of [`docs/gc-options.md`](docs/gc-options.md)); on in the delivery image |
+| `HOTDEC=1` | inline the eight hot Dis address modes in the `xec()` loop (P3 of [`docs/dis-performance.md`](docs/dis-performance.md)); on in the delivery image |
+| `TOUCHWAKERETRY=n` | auto-rearm after `n` idle wakes (default 24); `1` forces the rearm path in QEMU for the stall tests |
 
 The Makefile also has knobs for display tuning (`EPDSPI`, `EPDUS`,
 `EPDQUIET`, `EPDPARTMAX`), sensors and power (`BQTEST`, `TODTEST`,
@@ -153,6 +158,11 @@ The Makefile also has knobs for display tuning (`EPDSPI`, `EPDUS`,
 window tests (`IRQTEST`, `WINTEST`), and scripted Mesa interactions
 (`MESATEST`). Each one is documented next to its definition in
 [`inferno-os/os/esp32s3/Makefile`](inferno-os/os/esp32s3/Makefile).
+
+The measured baseline of the delivery image (boot stages, CPU, memory,
+latency, refresh counts) and the A/B of `IDLEGC`/`HOTDEC` live in
+[`docs/baseline.md`](docs/baseline.md); it is reproduced by
+`./scripts/baseline.sh` (QEMU, headless).
 
 ## Run in QEMU
 
@@ -209,6 +219,7 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 | [`docs/ux-design.md`](docs/ux-design.md) | UX decisions, e-ink latency budget, layout, interaction model |
 | [`docs/wifi-recon.md`](docs/wifi-recon.md) | feasibility study of running the Espressif WiFi/BLE blobs inside the kernel |
 | [`docs/dis-performance.md`](docs/dis-performance.md) | Dis interpreter cost model, `bench.dis` and the `DISPROF` measurements |
+| [`docs/baseline.md`](docs/baseline.md) | the measured baseline: boot stages, CPU/RAM/PSRAM, latency, e-paper, stability and the A/B wins |
 | [`docs/gc-options.md`](docs/gc-options.md) | how the Dis collector works here and which GC options are worth it |
 | [`docs/infernode-notes.md`](docs/infernode-notes.md) | what the InferNode fork did (JIT, GC, allocator) and what transfers |
 | [`docs/roadmap.md`](docs/roadmap.md) | phases, open items and the principles behind them |
