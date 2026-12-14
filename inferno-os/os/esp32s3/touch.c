@@ -114,8 +114,15 @@ enum {
 	 * existindo; o wake de 5 s em 5 s (barato) e o watchdog do gesto
 	 * (STUCKMS) seguem sendo as defesas rapidas.  Ver docs/port-plan.md
 	 * §82.
+	 *
+	 * TOUCHWAKERETRY (baseline session) overrides the count from the
+	 * Makefile so the stall tests can force a rearm on every idle wake
+	 * (TOUCHWAKERETRY=1) and measure what the user sees during it.
 	 */
-	WAKERETRY	= 24,	/* 24 wakes (~2 min) sem toque -> rearme */
+#ifndef TOUCHWAKERETRY
+#define TOUCHWAKERETRY	24
+#endif
+	WAKERETRY	= TOUCHWAKERETRY,	/* 24 wakes (~2 min) sem toque -> rearme */
 	POLLMS		= 20,	/* relogio falso: 1 poll = 20 ms */
 };
 
