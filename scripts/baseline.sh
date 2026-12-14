@@ -54,7 +54,7 @@ usage() {
 
 REPS=3
 IDLE=120
-BENCH_REPS=1
+BENCH_REPS=2
 BENCH_SECS=45
 BENCH=1
 TYPING=1
@@ -93,6 +93,7 @@ fi
 if [ "$QUICK" = 1 ]; then
 	REPS=1
 	IDLE=20
+	BENCH_REPS=1
 	BENCH_SECS=20
 fi
 
@@ -165,6 +166,12 @@ build_bench() {
 		"$ROOT/inferno-os/os/esp32s3/kernel.bin" \
 		"$OUTDIR/flash-bench.bin" \
 		"$ROOT/inferno-os/os/esp32s3/rootfs.img" >>"$BUILDLOG" 2>&1
+	# The scale-10 probe above overwrote the tracked rootimg/dis/bench.dis.
+	# Restore the tree copy from the source (scale 1) so the run does not
+	# leave a modified binary behind and the final rootfs is the normal one.
+	"$ROOT/hostbuild/limbo" -I "$ROOT/inferno-os/module" \
+		-o "$ROOT/rootimg/dis/bench.dis" \
+		"$ROOT/inferno-os/appl/bench/bench.b" >>"$BUILDLOG" 2>&1
 }
 
 build_trace() {
@@ -223,7 +230,7 @@ run_seq() {
 	timeout "$CFG" "$ROOT/scripts/run-qemu-display.sh" \
 		"$OUTDIR/flash-mesa.bin" >/dev/null 2>&1 || true
 	test -f "$OUTDIR/rep$n/seq.png" &&
-		[ "$(grep -c 'mesa: toque' "$OUTDIR/rep$n/seq.log" 2>/dev/null || echo 0)" -ge 8 ]
+		[ "$(grep -c 'mesa: toque' "$OUTDIR/rep$n/seq.log" 2>/dev/null)" -ge 8 ] 2>/dev/null
 }
 
 run_idle() {
@@ -234,7 +241,7 @@ run_idle() {
 	timeout $((IDLE + 80)) "$ROOT/scripts/run-qemu-display.sh" \
 		"$OUTDIR/flash-mesa.bin" >/dev/null 2>&1 || true
 	test -f "$OUTDIR/rep$n/idle.png" &&
-		[ "$(grep -c '^beat:' "$OUTDIR/rep$n/idle.log" 2>/dev/null || echo 0)" -ge 3 ]
+		[ "$(grep -c '^beat:' "$OUTDIR/rep$n/idle.log" 2>/dev/null)" -ge 3 ] 2>/dev/null
 }
 
 run_click() {
@@ -258,6 +265,8 @@ run_bench() {
 	n=$1
 	PSRAM=8 "$ROOT/scripts/runqemu.sh" "$OUTDIR/flash-bench.bin" \
 		"$BENCH_SECS" > "$OUTDIR/bench-$n.log" 2>&1 || true
+	# all 12 tests, not a cut-off run: the last line is the sentinel
+	grep -q '^bench: fim' "$OUTDIR/bench-$n.log" 2>/dev/null
 }
 
 # --------------------------------------------------------------------------
@@ -311,7 +320,7 @@ if [ "$BENCH" = 1 ]; then
 	i=1
 	while [ "$i" -le "$BENCH_REPS" ]; do
 		echo "baseline: bench $i/$BENCH_REPS (${BENCH_SECS}s)" >&2
-		run_bench "$i"
+		attempt "$OUTDIR/bench-$i.log" run_bench "$i" || true
 		i=$((i + 1))
 	done
 fi

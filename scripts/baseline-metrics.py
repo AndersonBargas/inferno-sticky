@@ -422,19 +422,161 @@ def compare(a, b):
                                            d, pct))
 
 
-def main():
-    if len(sys.argv) == 4 and sys.argv[1] == "--compare":
-        compare(sys.argv[2], sys.argv[3])
-        return
-    if len(sys.argv) != 2:
-        print("usage: %s <baseline-run-dir> | --compare DIR_A DIR_B"
-              % sys.argv[0], file=sys.stderr)
-        sys.exit(2)
-    out = sys.argv[1]
-    if not os.path.isdir(out):
-        print("%s: %s is not a directory" % (sys.argv[0], out), file=sys.stderr)
-        sys.exit(2)
+# --------------------------------------------------------------------------
+# reference table for docs/baseline.md
 
+# Curated, in reading order.  --markdown prints just these; the complete set
+# of parsed metrics is always in metrics.tsv.  Each entry is
+# (metric, label); a metric missing from the run is skipped.
+TABLE = [
+    ("Boot -- absolute marks (ms since reset)", [
+        ("boot_reset_app_ms", "reset -> app"),
+        ("boot_dis0_ms", "dis0 (Dis VM up)"),
+        ("boot_ink1_ms", "ink1 (first pixel)"),
+        ("boot_ref1_ms", "ref1 (first full refresh done)"),
+        ("boot_late0_ms", "late0 (touch and sensors up)"),
+    ]),
+    ("Boot -- stage deltas (ms)", [
+        ("df_app_psram_ms", "app -> psram"),
+        ("df_psram_mem_ms", "psram -> mem"),
+        ("df_mem_clock_ms", "mem -> clock"),
+        ("df_clock_rootfs_ms", "clock -> rootfs"),
+        ("df_rootfs_proc_ms", "rootfs -> proc"),
+        ("df_proc_epd0_ms", "proc -> epd0"),
+        ("df_epd0_epd_ms", "epd0 -> epd (controller up)"),
+        ("df_epd_btn_ms", "epd -> btn"),
+        ("df_btn_dis0_ms", "btn -> dis0"),
+        ("df_dis0_ink1_ms", "dis0 -> ink1"),
+        ("df_ink1_ref1_ms", "ink1 -> ref1 (panel full)"),
+        ("df_ref1_late0_ms", "ref1 -> late0"),
+    ]),
+    ("CPU -- Dis benchmark (scale 10)", [
+        ("bench_instr_total", "Dis instructions executed"),
+        ("bench_instr_per_s_median", "Dis instructions/s"),
+        ("bench_arith_ms", "arith"),
+        ("bench_call_ms", "call"),
+        ("bench_index_ms", "index"),
+        ("bench_bytes_ms", "bytes"),
+        ("bench_obj_ms", "obj"),
+        ("bench_alloc_ms", "alloc"),
+        ("bench_bigalloc_ms", "bigalloc"),
+        ("bench_str_ms", "str"),
+        ("bench_gc_ms", "gc"),
+        ("bench_syscall_ms", "syscall"),
+        ("bench_print_ms", "print"),
+        ("bench_spawn_ms", "spawn"),
+    ]),
+    ("Memory", [
+        ("dram_total_kb", "DRAM total"),
+        ("dram_free_kb", "DRAM free"),
+        ("dram_used_kb", "DRAM used"),
+        ("psram_total_kb", "PSRAM total"),
+        ("psram_free_kb", "PSRAM free"),
+        ("psram_used_kb", "PSRAM used"),
+        ("dis_pool_kb", "Dis heap pool"),
+        ("dis_heap_blocks", "live Dis blocks"),
+        ("last_procs", "procs"),
+        ("last_nproc", "max procs"),
+    ]),
+    ("Latency -- tap (ms)", [
+        ("tap_dedo_ms", "dedo (finger to event)"),
+        ("tap_hit_ms", "hit (hit test)"),
+        ("tap_handler_ms", "handler"),
+        ("tap_compose_ms", "compose"),
+        ("tap_commit_ms", "commit"),
+        ("tap_total_ms", "total (median)"),
+        ("tap_total_max_ms", "total (max)"),
+        ("tap_count", "taps in the sequence"),
+    ]),
+    ("Latency -- typing (TapTrace build)", [
+        ("type_key_count", "keys traced"),
+        ("type_campo_ms", "campo (apply + draw)"),
+        ("type_total_ms", "total (finger to field)"),
+        ("type_epd_wave_ms", "panel wave"),
+        ("type_epd_total_ms", "panel total"),
+        ("type_nchg", "panel pixels changed"),
+    ]),
+    ("E-paper", [
+        ("epd_refresh_seq", "refreshes after the boot frame"),
+        ("epd_per_tap", "refreshes per tap"),
+        ("epd_part_seq", "partial refreshes"),
+        ("epd_full_seq", "full refreshes"),
+        ("epd_nchg_seq", "pixels changed per refresh"),
+        ("epd_wave_seq_ms", "wave per refresh"),
+        ("epd_total_seq_ms", "refresh total"),
+        ("epd_boot_wave_ms", "boot frame wave"),
+        ("epd_boot_total_ms", "boot frame total"),
+        ("frame_lev_L0", "boot frame L0 (black)"),
+        ("frame_lev_L1", "boot frame L1 (dark)"),
+        ("frame_lev_L2", "boot frame L2 (light)"),
+        ("frame_lev_L3", "boot frame L3 (white)"),
+    ]),
+    ("Idle", [
+        ("idle_window_s", "window"),
+        ("idle_delta_ref", "refreshes during the window"),
+        ("idle_delta_draw", "draw calls during the window"),
+        ("idle_vm_pct", "VM blocked share of uptime"),
+        ("idle_delta_gcsweeps", "idle GC sweeps"),
+        ("idle_delta_gcepochs", "idle GC epochs"),
+        ("idle_delta_gcidle", "idle GC rounds"),
+        ("last_procs", "procs at the end"),
+    ]),
+    ("Build", [
+        ("build_kernel_mesa_bytes", "kernel"),
+        ("build_rootfs_bytes", "rootfs"),
+        ("build_rootfs_files", "rootfs files"),
+        ("build_git", "git"),
+        ("build_flags", "flags"),
+    ]),
+]
+
+
+def numfmt(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    if f == int(f) and abs(f) >= 10000:
+        return "{:,}".format(int(f))
+    return fmt(v)
+
+
+def print_markdown(out):
+    m, info = collect(out)
+    run = os.path.basename(os.path.abspath(out))
+    print("_Run `%s` -- git `%s`, flags `%s`._" % (
+        run, info.get("git", "?"), info.get("flags", "?").strip()))
+    print()
+    for title, items in TABLE:
+        rows = []
+        for name, label in items:
+            entries = m.raw.get(name)
+            if not entries:
+                continue
+            unit = entries[0][2]
+            vals = [v for _, v, _ in entries]
+            if all(isinstance(v, (int, float)) for v in vals):
+                s = stats(vals)
+                med = numfmt(s["median"])
+                lo, hi = numfmt(s["min"]), numfmt(s["max"])
+                n = s["n"]
+                rng = "" if n == 1 else (med if lo == hi else
+                                         "%s-%s" % (lo, hi))
+            else:
+                med, rng, n = str(vals[-1]), "", len(vals)
+            rows.append((label, med, rng, unit, n))
+        if not rows:
+            continue
+        print("### %s" % title)
+        print()
+        print("| metric | median | min-max | unit | n |")
+        print("|---|---|---|---|---|")
+        for label, med, rng, unit, n in rows:
+            print("| %s | %s | %s | %s | %d |" % (label, med, rng, unit, n))
+        print()
+
+
+def collect(out):
     m = Metrics()
     info = parse_build_info(os.path.join(out, "build-info"))
     for key in ("git", "flags", "kernel_mesa_bytes", "rootfs_bytes",
@@ -460,7 +602,30 @@ def main():
         want = info.get("frame_expected", "")
         if want:
             m.add("frame_ok", 1 if digest == want else 0, "bool")
+    return m, info
 
+
+def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--compare":
+        compare(sys.argv[2], sys.argv[3])
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--markdown":
+        if not os.path.isdir(sys.argv[2]):
+            print("%s: %s is not a directory" % (sys.argv[0], sys.argv[2]),
+                  file=sys.stderr)
+            sys.exit(2)
+        print_markdown(sys.argv[2])
+        return
+    if len(sys.argv) != 2:
+        print("usage: %s <baseline-run-dir> | --compare DIR_A DIR_B | "
+              "--markdown DIR" % sys.argv[0], file=sys.stderr)
+        sys.exit(2)
+    out = sys.argv[1]
+    if not os.path.isdir(out):
+        print("%s: %s is not a directory" % (sys.argv[0], out), file=sys.stderr)
+        sys.exit(2)
+
+    m, info = collect(out)
     table = m.table()
     # deterministic order: boot first, then cpu, memory, latency, epaper
     pref = ["frame_", "build_", "boot_", "df_", "bench_", "tap_", "type_",
