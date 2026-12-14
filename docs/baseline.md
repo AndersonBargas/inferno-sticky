@@ -230,6 +230,13 @@ _Run `20261213-2119` -- git `15fd74b`, flags `EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINI
 | flags | EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 BATGUARD=1 BATLOW=15 IDLEGC=1 HOTDEC=1 |  | text | 1 |
 <!-- END REFERENCE TABLE -->
 
+The table above is the pre-fix delivery image (git `15fd74b`).  The A/B
+in *Efficiency A/B* was measured after the report/guard and timeout lines:
+the same image grows to **767,568 bytes of kernel** and **603,472 bytes
+of rootfs** (the `timeoutlog` helper and the extra log fields), the Dis
+instruction total stays `53,852,222` and the documented frame hash is
+unchanged.  The next full baseline regenerates the numbers above.
+
 ## No-regression gates
 
 1. **The documented frame must stay identical.** `click.png` is hashed and
@@ -256,15 +263,21 @@ took ~4 minutes to reach card 06.  The sequence is reproduced in QEMU by
 `baseline.sh` runs it once per repetition.
 
 Result: the palm tap on the table is a no-op (no refresh, no line), and
-each card switch completes in **0.35-0.94 s of QEMU time** (median
-0.53 s; the largest `total=` in the reference run is 940 ms, card 06 --
-the "som" toggle, whose handler alone is 350-420 ms), one partial refresh
-each.  The full refreshes that show up in a sequence are not a card: they
-are no-change repaints requested by the content worker (`part=0 nchg=0`,
-1-2 per run, each still paying the ~1.2 s grey waveform); card 07 is a
-partial like the others.  The 4-minute stall did **not** reproduce in ~33
-sequence runs.  What the session found instead, and fixed, is a class of
-silent wedge:
+each card switch completes in **0.35-1.1 s of QEMU time** (median
+0.65 s; the largest `total=` in the 20261213 runs is 1.1 s, opening card
+06, whose handler alone is 510 ms in that run), each card switch served
+by a partial refresh except card 07.  Card 07 "sobre" is the one full of
+the sequence: `drawabout()` fills the top 64 px with L1 and the mono
+partial cannot paint grey, so `monoable()` refuses and the ~1.2 s grey
+waveform is the correct outcome (measured in the targeted test:
+`nchg=18516 grey=10394 why=grey`).  The `part=0 nchg=0` in the older logs
+was a reporting bug, not an empty refresh: `monoable()` returned before
+storing the count when the change needed grey, so every legitimate grey
+full printed zero.  The count is now always stored, the grey pixels are
+counted separately, and a real zero-pixel diff is skipped (`epd: sem
+mudanca (nchg=0), refresh evitado`) instead of becoming a full.  The
+4-minute stall did **not** reproduce in ~40 sequence runs.  What the
+session found, and fixed, is a class of silent wedge:
 
 * **a kproc function returning** used to end in `j 1b` in `kproctramp`: a
   full-CPU spin with no preemption, no console and no watchdog.  It is now
@@ -299,6 +312,26 @@ the natural sequence does not hit them in QEMU:
    `df_ref1_late0_ms` is 0.3-17 ms (median 0.5 ms), so the 45 s cap is
    never reached; the knob to force it would be an artificial delay, and
    the cap is already the safety net.
+
+### Named timeouts
+
+Every capped wait now names itself when it hits the cap: one line with the
+wait, the measured duration and how many times it fired (first hit, then
+every 100th -- a stuck poll cannot flood the UART).  Before this session a
+cap could expire in silence, and the only symptom was the delay.
+
+| line | wait | cap |
+|---|---|---|
+| `timeout: epdrefdone apos 45000 ms (esperas=1)` | `lateinit` waits for the first panel refresh (`main.c`) | 45 s |
+| `timeout: cfgproc apos N ms (esperas=N)` | `cfgproc` sleeps 3 s before the `/data` write (`mesa.b`); a longer sleep is a stall | 3 s + 2 s slack |
+| `timeout: touchwake apos 5000 ms (esperas=N)` | idle wake (5 s in the balanced profile, 1 s/10 s in the others) could not read the GT911 | the wake threshold |
+| `timeout: flashwip apos N us (esperas=N)` | WIP poll after PP/SE in `l.s` (`flashwr.c` logs it, with the command duration) | 400,000 RDSR ≈ 0.5 s |
+
+The pre-existing `epd: timeout no BUSY ...` and `i2c: ... timeout ...`
+lines already named their waits and stay as they are.  No `timeout:` line
+fired in the QEMU runs (the measured waits are far below every cap); on
+the next silicon report, the first `timeout:` line in the UART pins the
+stall to that wait.
 
 ### Low battery
 
@@ -399,6 +432,62 @@ the allocator (P5), not the decoder.
 heap.  The boot still gets one round (the gate allows the first one
 immediately), and the CPU-path gate is untouched.
 
+### Empty-diff reporting and the zero-pixel guard (20261213)
+
+A = `1320605` (the reference build), B = the same tree after the truthful
+diff counters, the `nchg == 0` guard and the timeout lines.  Both runs are
+`./scripts/baseline.sh` (3 reps, 120 s idle, two 45 s bench runs) on the
+same host, back to back.
+
+| metric | A: before | B: after | delta |
+|---|---|---|---|
+| `epd_refresh_seq` (after the boot frame) | 10 | 10 | 0 |
+| `epd_per_tap` | 1.25 | 1.25 | 0 |
+| `epd_part_seq` / `epd_full_seq` | 9 / 1 | 9 / 1 | 0 |
+| `epd_wave_seq_ms` (median) | 305.63 | 306.44 | +0.3 % |
+| `epd_total_seq_ms` (median) | 530.36 | 461.95 | -12.9 % (1) |
+| `epd_nchg_seq` (median) | 7,372.5 | 9,094 | +23.4 % (2) |
+| `tap_total_ms` (median) | 645 | 580 | -10.1 % (1) |
+| `tap_total_max_ms` | 1,100 | 930 | -15.5 % (1) |
+| `frame_ok` / `frame_sha256` | 1 / `5b1a4a...` | 1 / same | identical |
+| `bench_instr_total` | 53,852,222 | 53,852,222 | identical |
+| non-boot `part=0 nchg=0` lines | 1 per sequence | **0** | -100 % |
+| card 07 full reported as | `nchg=0` (bug) | `nchg=28447 grey=23479 why=grey` | truthful |
+
+(1) The host was faster during B: `bench_instr_per_s_median` rose 8.5 %
+(4.49M -> 4.87M instr/s).  The panel waveform (the signal the change could
+touch) is flat, and the paint path (`compose`/`commit`) is unchanged; do
+not read the `total`/tap deltas as a win of this session.
+
+(2) The median now includes the real count of the grey full (28,447
+pixels instead of 0).  The partial-only median is ~8.8k in both runs; no
+partial refresh changed its pixel count.
+
+The panel work is unchanged: 9 partials + 1 grey full for the sequence,
+1.25 refreshes per tap, same waveform.  The session's result is that the
+log and the metric can be trusted, and that a frame which really is
+identical is skipped by an explicit rule (`epd: sem mudanca (nchg=0),
+refresh evitado`) instead of falling through to a full; the byte hash
+already caught it, the rule makes it intentional and covers a no-hash
+diff path.  **No empty full existed to remove**: card 07 (and the return
+to the mesa) changes pixels to grey, and the SSD1677 mono LUT cannot
+render grey.
+
+Targeted reproducer (open card 06, toggle "som", tap the palm to close):
+
+```sh
+CLICKS="295,228;200,52;16,16" TAPGAP=4 CLICKAT=10 POSTCLICK=8 \
+  HEADLESS=1 SHOT=/tmp/foco06.png LOGF=/tmp/foco06.log \
+  ./scripts/run-qemu-display.sh out/flash-inferno-rootfs.bin
+```
+
+Measured: open 06 `part=1 nchg=19515`; som `part=1 nchg=571`; close
+`mesa: mesa (foco 06)` -> `part=0 nchg=18516 grey=10394 why=grey`.
+No non-boot `part=0 nchg=0` and no `timeout:` line.  `datafs: config
+som=ligado` arrives after the refresh with the flash markers
+(`w<12364>Wp<12364>P...`), so the cfgproc/flash path still works with the
+new WIP counter.
+
 ### Idle GC (G3, `IDLEGC=1`)
 
 `execatidle()` used to run up to three GC epochs every time the VM had
@@ -475,12 +564,16 @@ measured.
   (`qemu/patches/`), where the main loop stops processing the monitor
   after a synthetic touch while the vCPU keeps running.  Not diagnosed to
   the line yet.
-* **No-change full refreshes**: a content-worker repaint whose diff is
-  empty still goes through the grey full (`part=0 nchg=0`, 1-2 per tap
-  sequence; ~1.2 s of high voltage each).  Skipping a refresh with an
-  empty diff is the obvious battery win, but it changes the panel state
-  machine and the residue behaviour on glass, so it needs the board and is
-  not in this baseline.
+* **Grey fulls, not empty fulls**: after the fix the only fulls in a
+  sequence are the boot frame, card 07's L1 header and the periodic
+  cleaning.  A truly identical frame is skipped by the byte-level hash
+  (`skip=1`) and, as an explicit rule, by the `nchg=0` guard in
+  `dorefresh()`; a no-change repaint no longer becomes a full.  Card 07
+  and the return to the mesa still pay a grey full because the mono
+  partial cannot write L1: the SSD1677 vendor LUT has no partial grey
+  mode, so removing that one needs the panel (a new LUT experiment), not a
+  policy change.  Measured on the targeted test: returning to the mesa
+  with focus 06 changes 18,516 pixels, 10,394 of them to grey.
 * **Idle heap growth**: with the delivery image idle, the live Dis block
   count keeps growing -- 3277 after 2 min, 3524 after 5 min, PSRAM free
   6431 -> 6367 KB -- while `ref` and `draw` stay flat and the idle GC runs
