@@ -1,0 +1,1775 @@
+implement Vt;
+
+#
+# vt.b — the Inferno console on the Sticky's glass.
+#
+# Boot reaches this module with INITMOD=/dis/vt.dis and lands on a
+# terminal: a 66x17 grid of 6x13 cells in the 400x240 logical screen (the
+# panel doubles every pixel), a thin ruler with the wall clock and the
+# battery, a pt-BR virtual keyboard and a scrollback ring.
+#
+# Roots, no font files.  The character set is a 6x13 monospaced bitmap
+# EMBEDDED in this module (latin-1 subset, 124 glyphs).  There is no
+# Font.open, no .font/.pack read and no font parse on the boot path: the
+# glyphs are expanded once into 6x13 black/paper pixels and every row is
+# composed in Limbo and written straight to /dev/draw with writepixels.
+# That is the whole renderer: no layers, no bands, no compose.
+#
+# The shell is the real /dis/sh.dis, started interactive (`-i') with its
+# stdin on a pipe and stdout/stderr on a second pipe (sys->pipe; the #|
+# device is in the kernel's devtab).  The VT owns the console side, which
+# the kernel's console device would normally do:
+#
+#   - it echoes and edits the line locally (stdin here is a pipe, not
+#     /dev/cons, and a pipe has no line discipline);
+#   - on Enter it writes the cooked line to the shell's stdin;
+#   - it reads the output pipe and drives the text grid.
+#
+# fd 0/1/2 of this Prog are re-pointed to the pipes; the VT keeps its own
+# copy of the console on `dbgfd' for diagnostics.  This is the same
+# one-VM/kprocs model the Mesa terminal already proved on silicon.
+#
+# Refresh: every writepixels lands on the screen image; devdraw's flush
+# marks the epd dirty and the panel kproc decides partial vs full.  All
+# the ink here is L0 on L3, so text changes become mono partials; a frame
+# with nchg=0 is skipped by the epd.  The VT draws only when something
+# changed, and shell output is committed at most once per WinOut window
+# (keys are committed immediately: they are the user's feedback).
+#
+# Two tones, 1 px hairline under the ruler, targets >= 32 logical px
+# (6.9 mm).  UI strings are pt-BR; comments are English.
+#
+
+include "sys.m";
+	sys: Sys;
+
+include "draw.m";
+	draw: Draw;
+	Display, Image, Point, Rect, Pointer: import draw;
+
+include "sh.m";
+
+Vt: module
+{
+	init:	fn(ctxt: ref Draw->Context, argv: list of string);
+};
+
+# Any Inferno graphical program with this init (mesa.dis, wm.dis, ...).
+# The module name is local; the loader matches the interface signature.
+App: module
+{
+	init:	fn(ctxt: ref Draw->Context, argv: list of string);
+};
+
+# --- geometry (logical 400x240; the panel doubles every pixel) ----------
+W:		con 400;
+H:		con 240;
+RulerH:		con 16;		# the ruler band: clock, battery, kbd icon
+BodyY:		con 17;		# first text row (1 px gap under the rule)
+CellW:		con 6;		# monospaced cell (embedded bitmap)
+CellH:		con 13;
+TextX:		con 2;		# text margin
+MaxCol:		con 66;		# 66 * 6 = 396 usable columns
+RowsFull:	con 17;		# 17 * 13 = 221 -> 17..237
+RowsKbd:	con 7;		# with the keyboard up: 7 * 13 = 91 -> 17..107
+MaxRows:	con 512;	# scrollback ring, in visual rows
+MaxCmd:		con 512;	# runes in the input line
+MaxPart:	con 8192;	# runes in one output line (cat guard)
+MaxWrap:	con 128;	# rows a single logical line may wrap to
+
+# --- virtual keyboard (pt-BR, two layers) ------------------------------
+KbX:		con 8;
+KbY:		con 112;
+KbCols:		con 12;
+KbRows:		con 4;
+KbKeyW:		con 32;		# 32 logical = 6.9 mm: the design's target
+KbKeyH:		con 32;
+KbW:		con 384;	# 12 * 32
+KbH:		con 128;	# 4 * 32
+
+# key codes outside printable runes
+Kshift:		con -1;
+Kmode:		con -2;
+Kup:		con -3;
+Kdown:		con -4;
+Kdel:		con 8;		# same as the control rune we accept from sh
+Kenter:		con 10;
+Kspace:		con 32;
+
+# hit targets
+TgtNone:	con 0;
+TgtRuler:	con 1;
+TgtBody:	con 2;
+TgtKey:		con 3;
+
+# timing (ms)
+TickMs:		con 250;	# loop granularity
+WinOut:		con 400;	# min gap between output commits
+ClockTicks:	con 80;		# 80 * 250 ms = 20 s: clock poll
+BattTicks:	con 240;	# 240 * 250 ms = 60 s: battery poll
+TapPx:		con 12;		# finger slop of a tap
+SwipePx:	con 24;		# vertical swipe threshold (design §5.3)
+TapMs:		con 700;	# longer than this is a long press (no action)
+ScrollLines:	con 6;		# one swipe == one page of scrollback
+
+# wall clock validity: below 2020-01-01 there is no wall time (same rule
+# as the Mesa ruler)
+ClockMin:	con 1577836800;
+
+# Diagnostics on the saved console fd.  Each print is a Dis handoff
+# (~0.16-0.33 s on silicon), so the delivery image keeps Trace at 0.
+Trace:		con 0;
+
+# L0 / L3 as GREY8 byte values: the pixel writer needs the raw value.
+Ink:		con 0;
+Paper:		con 250;
+
+State: adt {
+	display:	ref Display;
+	img:		ref Image;	# the screen
+	paper:		ref Image;
+	dbgfd:		ref Sys->FD;	# saved #c/cons, never the shell pipe
+
+	# text model: complete visual rows in a ring, plus the output line
+	# under construction (no '\n' yet) and the local echo of the input.
+	lines:		array of string;
+	head:		int;
+	n:		int;
+	part:		string;
+	echo:		string;
+	scroll:		int;		# visual rows back from the tail (0 = live)
+	esc:		int;		# ANSI escape state (0 = none)
+
+	# the glyph bitmap, expanded to black/paper bytes (6 per glyph row)
+	glyphpx:	array of byte;
+	rowbuf:		array of byte;	# one 400x13 text row
+	rulerbuf:	array of byte;	# 400x16 ruler
+	kbbuf:		array of byte;	# 384x128 keyboard
+
+	# keyboard
+	keyboard:	int;
+	layer:		int;		# 0 letters, 1 digits/symbols/accents
+	shift:		int;
+	kbdstate:	int;		# built variant (layer*2+shift), -1 = none
+
+	# ruler
+	clk:		string;
+	batt:		string;
+	tickn:		int;
+
+	# I/O
+	outch:		chan of string;	# output reader -> loop (runes)
+	inch:		chan of string;	# loop -> shell writer (UTF-8)
+	ptrch:		chan of ref Pointer;
+	btnch:		chan of string;
+	kbdch:		chan of int;	# /dev/keyboard (UART fallback)
+	tickch:		chan of int;
+	shellok:	int;
+	gotprompt:	int;		# first output chunk seen (boot probe)
+	shellms:	int;		# cost of pipes + sh.dis load, before sh runs
+
+	# pointer state
+	downb:		int;
+	down:		Point;
+	downms:		int;
+	downkind:	int;
+	downi:		int;
+	moved:		int;
+
+	# repaint bookkeeping
+	dirty:		int;		# output not yet committed
+	drawnrows:	int;		# current-line rows in the last body draw
+	lastdraw:	int;
+	dead:		int;		# handed over to mesa/wm
+};
+
+#
+# Entry point.  The kernel calls init(nil, nil) for the INITMOD program.
+# The boot path is only: load Sys, load Draw, allocate the screen and
+# build three pixel buffers.  No file is opened for the terminal text.
+#
+init(ctxt: ref Draw->Context, argv: list of string)
+{
+	sys = load Sys Sys->PATH;
+	if(sys == nil)
+		return;
+	draw = load Draw Draw->PATH;
+	if(draw == nil)
+		return;
+
+	st := ref State;
+	st.display = Display.allocate(nil);
+	if(st.display == nil)
+		return;
+	st.img = st.display.image;
+	st.paper = st.display.rgb(Paper, Paper, Paper);
+
+	st.glyphpx = glyphpixels();
+	st.rowbuf = array[W*CellH] of byte;
+	st.rulerbuf = array[W*RulerH] of byte;
+	st.kbbuf = array[KbW*KbH] of byte;
+
+	# Keep a private handle on the console before fd 0/1/2 become pipes.
+	st.dbgfd = sys->open("/dev/cons", Sys->OWRITE);
+
+	st.lines = array[MaxRows] of string;
+	st.head = 0;
+	st.n = 0;
+	st.part = "";
+	st.echo = "";
+	st.scroll = 0;
+	st.esc = 0;
+	st.keyboard = 0;
+	st.layer = 0;
+	st.shift = 0;
+	st.kbdstate = -1;
+	st.dirty = 0;
+	st.drawnrows = 1;
+	st.lastdraw = nowms();
+	st.tickn = 0;
+	st.shellok = 0;
+	st.dead = 0;
+	st.downb = 0;
+	st.downkind = TgtNone;
+	st.downi = 0;
+	st.moved = 0;
+	st.clk = nowclock();
+	st.batt = battstr();
+
+	st.outch = chan[64] of string;
+	st.inch = chan[32] of string;
+	st.ptrch = chan[32] of ref Pointer;
+	st.btnch = chan[16] of string;
+	st.kbdch = chan[16] of int;
+	st.tickch = chan[1] of int;
+	st.gotprompt = 0;
+
+	# Welcome rows: the shell prompt (printed by sh to stderr) appends
+	# right after them.
+	addtext(st, "Inferno 4e · console no vidro");
+	addtext(st, "toque no texto: teclado pt-BR · ↑↓: histórico");
+	addtext(st, "mesa: abre a interface · wm: janelas");
+
+	# First frame before the slow I/O: the user sees the console while
+	# sh loads, and the panel's first refresh is this screen.
+	drawruler(st);
+	drawbody(st);
+	t0 := nowms();
+	startshell(st);
+	st.shellms = nowms() - t0;
+	drawbody(st);
+
+	# Input and housekeeping kprocs, after the first pixel (each open is
+	# a syscall that blocks; pointers queue in the kernel meanwhile).
+	setupio(st);
+	if(Trace)
+		dbg(st, sys->sprint("init: %d linhas, shell=%d", st.n, st.shellok));
+	mainloop(st);
+}
+
+#
+# The event loop.  Everything the VT owns arrives here on a channel: the
+# pointer, the physical buttons, the UART keyboard (fallback), the shell
+# output and the 250 ms tick.
+#
+mainloop(st: ref State)
+{
+	for(;;){
+		alt {
+		p := <-st.ptrch =>
+			ptrhandle(st, p);
+		s := <-st.btnch =>
+			btnhandle(st, s);
+		r := <-st.kbdch =>
+			runehandle(st, r);
+		s := <-st.outch =>
+			feed(st, s);
+		<-st.tickch =>
+			tickhandle(st);
+		}
+		if(st.dead){
+			# Handed the glass to mesa/wm: stop drawing and stop
+			# consuming.  The readers block on their channel sends
+			# after one more event, the shell waits on its pipe.
+			for(;;)
+				sys->sleep(60000);
+		}
+	}
+}
+
+#
+# -- shell over two pipes -------------------------------------------------
+#
+# fd 0 <- read end of the input pipe; fd 1 and fd 2 <- write end of the
+# output pipe.  sh -i reads fd 0 as an interactive script, prints its
+# prompt ("; ") and diagnostics on fd 2, and every command it runs
+# inherits the same three fds.  The VT never uses fd 0/1/2 after this
+# point: diagnostics go to dbgfd.
+#
+startshell(st: ref State): int
+{
+	pin := array[2] of ref Sys->FD;
+	pout := array[2] of ref Sys->FD;
+
+	if(sys->pipe(pin) < 0){
+		addtext(st, "vt: pipe de entrada: " + errstr());
+		return 0;
+	}
+	if(sys->pipe(pout) < 0){
+		addtext(st, "vt: pipe de saida: " + errstr());
+		return 0;
+	}
+	if(sys->dup(pin[0].fd, 0) < 0 || sys->dup(pout[1].fd, 1) < 0
+	   || sys->dup(pout[1].fd, 2) < 0){
+		addtext(st, "vt: dup dos pipes: " + errstr());
+		return 0;
+	}
+
+	# Readers/writers own the VT ends; the shell owns the dup'ed 0/1/2.
+	spawn outread(pout[0], st.outch);
+	spawn inwrite(pin[1], st.inch);
+
+	sh := load Sh Sh->PATH;
+	if(sh == nil){
+		addtext(st, "vt: nao carrega " + Sh->PATH + ": " + errstr());
+		return 0;
+	}
+	spawn shellrun(st, sh);
+	st.shellok = 1;
+	if(Trace)
+		dbg(st, "sh: " + Sh->PATH + " -i sobre pipes (fd 0/1/2)");
+	return 1;
+}
+
+# sh runs in a kproc of this Prog (the Mesa terminal model): it blocks on
+# its stdin read, the VT loop keeps running.
+shellrun(st: ref State, sh: Sh)
+{
+	{
+		# argv[0] is the program name: sh consumes it before option
+		# parsing (any leading '-' there sets the login flag).  `-i'
+		# then forces interactive mode even though fd 0 is a pipe.
+		sh->init(nil, "sh" :: "-i" :: nil);
+		st.shellok = 0;
+		st.outch <-= "\nvt: sh terminou (exit); use mesa para sair do console\n";
+	} exception e {
+	"*" =>
+		st.shellok = 0;
+		st.outch <-= "vt: sh: " + e + "\n";
+	}
+}
+
+# Output reader: bytes -> runes (UTF-8 is decoded here, so a sequence split
+# across two reads does not become a replacement character), chunks to the
+# loop.  A short chunk is normal: pipes return what is available.
+outread(fd: ref Sys->FD, ch: chan of string)
+{
+	buf := array[1024] of byte;
+	acc := array[2048] of byte;
+	accn := 0;
+	for(;;){
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0)
+			break;
+		if(accn + n > len acc)
+			accn = 0;	# never in practice: only a broken sequence
+		for(i := 0; i < n; i++)
+			acc[accn+i] = buf[i];
+		accn += n;
+		x := 0;
+		s: string;
+		while(x < accn){
+			(r, l) := utf8byte(acc, x, accn);
+			if(l == 0)
+				break;		# incomplete sequence: wait for more
+			x += l;
+			if(r > 0)
+				s[len s] = r;
+		}
+		if(x > 0){
+			for(i = 0; i < accn-x; i++)
+				acc[i] = acc[x+i];
+			accn -= x;
+		}
+		if(accn >= len acc)
+			accn = 0;
+		if(len s > 0)
+			ch <-= s;
+	}
+}
+
+# Input writer: cooked lines to the shell's stdin.  A pipe write can block
+# while a command is not reading stdin; that blocks this kproc only, and
+# the loop's channel buffers the lines the user typed.
+inwrite(fd: ref Sys->FD, ch: chan of string)
+{
+	for(;;){
+		s := <-ch;
+		b := array of byte s;
+		for(off := 0; off < len b;){
+			w := sys->write(fd, b[off:], len b - off);
+			if(w <= 0)
+				break;
+			off += w;
+		}
+	}
+}
+
+# /dev/keyboard: the kernel console queue (the UART).  The device's own
+# line discipline is bypassed (it belongs to /dev/cons); the VT applies the
+# rune to its editor, which is exactly what the virtual keyboard does.
+kbdread(fd: ref Sys->FD, ch: chan of int)
+{
+	buf := array[64] of byte;
+	acc := array[300] of byte;
+	accn := 0;
+	for(;;){
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++)
+			acc[accn++] = buf[i];
+		x := 0;
+		while(x < accn){
+			(r, l) := utf8byte(acc, x, accn);
+			if(l == 0)
+				break;
+			x += l;
+			if(r > 0)
+				ch <-= r;
+		}
+		if(x > 0){
+			for(i := 0; i < accn-x; i++)
+				acc[i] = acc[x+i];
+			accn -= x;
+		}
+		if(accn >= len acc)
+			accn = 0;
+	}
+}
+
+# --- input devices ------------------------------------------------------
+
+setupio(st: ref State)
+{
+	pfd := sys->open("/dev/pointer", Sys->OREAD);
+	if(pfd != nil)
+		spawn ptrread(pfd, st.ptrch);
+	else if(Trace)
+		dbg(st, "sem /dev/pointer: " + errstr());
+
+	if(buttonspresent()){
+		bfd := sys->open("/dev/buttons", Sys->OREAD);
+		if(bfd != nil)
+			spawn btnread(bfd, st.btnch);
+	}
+
+	kfd := sys->open("/dev/keyboard", Sys->OREAD);
+	if(kfd != nil)
+		spawn kbdread(kfd, st.kbdch);
+
+	spawn tick(st);
+}
+
+ptrread(fd: ref Sys->FD, ch: chan of ref Pointer)
+{
+	b := array[64] of byte;
+	for(;;){
+		n := sys->read(fd, b, len b);
+		if(n <= 0)
+			break;
+		p := bytes2ptr(b, n);
+		if(p != nil)
+			ch <-= p;
+	}
+}
+
+# The kernel's pointer record: "m" + x(12) + y(12) + buttons(12) + msec(12).
+bytes2ptr(b: array of byte, n: int): ref Pointer
+{
+	if(n < 49 || int b[0] != 'm')
+		return nil;
+	x := int string b[1:13];
+	y := int string b[13:25];
+	but := int string b[25:37];
+	msec := int string b[37:49];
+	return ref Pointer(but, (x, y), msec);
+}
+
+btnread(fd: ref Sys->FD, ch: chan of string)
+{
+	buf := array[256] of byte;
+	part := "";
+	for(;;){
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0)
+			break;
+		part += string buf[0:n];
+		for(;;){
+			i := indexof(part, '\n');
+			if(i < 0)
+				break;
+			line := trim(part[0:i]);
+			part = part[i+1:];
+			if(line != "")
+				ch <-= line;
+		}
+		if(len part > 4096)
+			part = part[len part-4096:];
+	}
+}
+
+buttonspresent(): int
+{
+	fd := sys->open("/dev/buttonsinfo", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	buf := array[256] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 0;
+	f := fields(string buf[0:n]);
+	if(len f >= 2 && f[0] == "ok" && f[1] == "1")
+		return 1;
+	return 0;
+}
+
+# 250 ms heartbeat.  One slot: if the loop is busy the tick is dropped and
+# the next one comes -- no queue of stale ticks.
+tick(st: ref State)
+{
+	for(;;){
+		sys->sleep(TickMs);
+		alt {
+		st.tickch <-= 1 =>
+			;
+		* =>
+			;
+		}
+	}
+}
+
+# --- pointer, swipe and tap --------------------------------------------
+
+ptrhandle(st: ref State, p: ref Pointer)
+{
+	if(p == nil)
+		return;
+	b := p.buttons & 1;
+	if(b && !st.downb){
+		st.downb = 1;
+		st.down = p.xy;
+		st.downms = p.msec;
+		st.moved = 0;
+		(k, i) := hittarget(st, p.xy);
+		st.downkind = k;
+		st.downi = i;
+		return;
+	}
+	if(b && st.downb){
+		if(abs(p.xy.x - st.down.x) > TapPx || abs(p.xy.y - st.down.y) > TapPx)
+			st.moved = 1;
+		return;
+	}
+	if(!b && st.downb){
+		st.downb = 0;
+		release(st, p);
+	}
+}
+
+release(st: ref State, p: ref Pointer)
+{
+	dx := p.xy.x - st.down.x;
+	dy := p.xy.y - st.down.y;
+	dur := p.msec - st.downms;
+
+	# Vertical swipe on the text body: down = older, up = newer.  A swipe
+	# that starts on the keyboard is not a scroll (the keys own it).
+	onkbd := st.keyboard && st.down.y >= KbY && st.down.y < H
+		&& st.down.x >= KbX && st.down.x < KbX+KbW;
+	if(abs(dy) >= SwipePx && abs(dy) > abs(dx) && !onkbd){
+		if(dy < 0)
+			scrollby(st, -ScrollLines);
+		else
+			scrollby(st, ScrollLines);
+		return;
+	}
+	if(st.moved || dur > TapMs)
+		return;
+	case st.downkind {
+	TgtKey =>
+		keypress(st, st.downi);
+	TgtRuler or TgtBody =>
+		togglekbd(st);
+	}
+}
+
+hittarget(st: ref State, p: Point): (int, int)
+{
+	if(p.y < RulerH)
+		return (TgtRuler, 0);
+	if(st.keyboard && p.y >= KbY && p.y < KbY+KbH
+	   && p.x >= KbX && p.x < KbX+KbW){
+		for(r := 0; r < KbRows; r++)
+			for(c := 0; c < KbCols; c++){
+				(code, span) := kbdcell(st.layer, r, c);
+				if(span > 0 && keyrect(r, c, span).contains(p))
+					return (TgtKey, r*KbCols + c);
+			}
+		return (TgtBody, 0);
+	}
+	return (TgtBody, 0);
+}
+
+# Physical buttons: Up/Down scroll, Power toggles the keyboard.  A long or
+# repeat event is accepted for Up/Down (the driver repeats while held).
+btnhandle(st: ref State, s: string)
+{
+	f := fields(s);
+	if(len f < 2)
+		return;
+	gpio := atoi(f[0]);
+	ev := f[1];
+	case gpio {
+	4 =>
+		if(ev == "down")
+			togglekbd(st);
+	5 =>
+		if(ev == "down" || ev == "repeat")
+			scrollby(st, ScrollLines);
+	6 =>
+		if(ev == "down" || ev == "repeat")
+			scrollby(st, -ScrollLines);
+	}
+}
+
+# --- terminal state machine --------------------------------------------
+
+# One chunk of shell output (already decoded to runes).  The parser is
+# deliberately small: newline, CR (ignored), BS, TAB, and ANSI escapes are
+# skipped so a colourised program cannot paint control garbage on the
+# glass.  Everything else is appended to the line under construction.
+feed(st: ref State, s: string)
+{
+	if(len s == 0)
+		return;
+	if(!st.gotprompt){
+		st.gotprompt = 1;
+		# One boot line: the shell's first output is "the prompt is on
+		# the glass" (the VT does not draw anything before it).
+		dbg(st, sys->sprint("console em %dms (pipes+sh=%dms; sh -i, 0 fontes)",
+			nowms(), st.shellms));
+	}
+	for(i := 0; i < len s; i++){
+		r := s[i];
+		if(st.esc != 0){
+			# 1 = after ESC, 2 = CSI (ends 0x40..0x7e),
+			# 3 = OSC (ends BEL)
+			if(st.esc == 1){
+				if(r == '[')
+					st.esc = 2;
+				else if(r == ']')
+					st.esc = 3;
+				else
+					st.esc = 0;
+			}else if(st.esc == 2){
+				if(r >= 16r40 && r <= 16r7e)
+					st.esc = 0;
+			}else if(st.esc == 3){
+				if(r == 7)
+					st.esc = 0;
+			}
+			continue;
+		}
+		case r {
+		16r1B =>
+			st.esc = 1;
+		10 =>
+			commitline(st);
+		13 =>
+			;	# a bare CR is progress-bar noise here
+		8 =>
+			backpart(st);
+		9 =>
+			# tab stops every 8 columns of the output line
+			col := len st.part;
+			k := 8 - (col % 8);
+			for(j := 0; j < k; j++)
+				partadd(st, ' ');
+		* =>
+			if(r >= 32)
+				partadd(st, r);
+		}
+	}
+	st.scroll = 0;
+	st.dirty = 1;
+}
+
+# The line under construction becomes one or more visual rows.
+commitline(st: ref State)
+{
+	addtext(st, st.part);
+	st.part = "";
+}
+
+partadd(st: ref State, r: int)
+{
+	if(len st.part >= MaxPart)
+		return;
+	st.part[len st.part] = r;
+}
+
+backpart(st: ref State)
+{
+	if(len st.part > 0)
+		st.part = st.part[0:len st.part-1];
+}
+
+# A rune typed on the UART keyboard: same editor as the virtual one.
+runehandle(st: ref State, r: int)
+{
+	case r {
+	10 or 13 =>
+		submit(st);
+	8 or 127 =>
+		echoerase(st);
+	* =>
+		if(r >= 32)
+			echoappend(st, r);
+	}
+}
+
+# --- editing line and the shell handoff ---------------------------------
+
+# Local echo: the user sees every rune immediately (the shell does not
+# echo: its stdin is a pipe, not a terminal).
+echoappend(st: ref State, r: int)
+{
+	if(len st.echo >= MaxCmd)
+		return;
+	st.echo[len st.echo] = r;
+	st.scroll = 0;
+	redrawinput(st);
+}
+
+echoerase(st: ref State)
+{
+	if(len st.echo == 0)
+		return;
+	st.echo = st.echo[0:len st.echo-1];
+	st.scroll = 0;
+	redrawinput(st);
+}
+
+# Enter: the display line is completed and the shell gets the cooked line.
+# `mesa` and `wm` are VT builtins: they hand the glass to another UI (the
+# way out of the console on a device with no UART keyboard).
+submit(st: ref State)
+{
+	line := st.echo;
+	addtext(st, st.part + line);
+	st.part = "";
+	st.echo = "";
+	st.scroll = 0;
+	drawbody(st);
+	st.dirty = 0;
+
+	cmd := trim(line);
+	if(cmd == "mesa" || cmd == "wm"){
+		launch(st, cmd);
+		return;
+	}
+	if(st.shellok)
+		st.inch <-= line + "\n";
+	else
+		addtext(st, "vt: shell nao esta' rodando (reinicio necessario)");
+}
+
+# Hand the screen to a real Inferno UI.  The VT stops drawing and stops
+# consuming input; the other program keeps running in this Prog (the same
+# model the Mesa terminal uses for the shell, in reverse).
+launch(st: ref State, cmd: string)
+{
+	path := "/dis/mesa.dis";
+	if(cmd == "wm")
+		path = "/dis/wm/wm.dis";
+	app := load App path;
+	if(app == nil){
+		addtext(st, "vt: nao carrega " + path + ": " + errstr());
+		drawbody(st);
+		return;
+	}
+	addtext(st, "vt: subindo " + path);
+	drawbody(st);
+	if(Trace)
+		dbg(st, "handoff: " + path);
+	# The app gets the console back on fd 1/2 (diagnostics on the UART,
+	# where the field can see them); the shell keeps its pipes in its own
+	# Prog and the VT never writes to them again.
+	if(st.dbgfd != nil){
+		sys->dup(st.dbgfd.fd, 1);
+		sys->dup(st.dbgfd.fd, 2);
+	}
+	st.dead = 1;
+	spawn apprun(st, app, path);
+}
+
+apprun(st: ref State, app: App, path: string)
+{
+	{
+		app->init(nil, path :: nil);
+	} exception e {
+	"*" =>
+		# It failed after we parked: there is no UI and no console.
+		# Say it on the UART; the glass keeps the last frame.
+		dbg(st, "handoff falhou: " + path + ": " + e);
+	}
+}
+
+# --- scrollback ---------------------------------------------------------
+
+visrows(st: ref State): int
+{
+	if(st.keyboard)
+		return RowsKbd;
+	return RowsFull;
+}
+
+currows(st: ref State): int
+{
+	return len wrap(st, st.part + st.echo);
+}
+
+# Scroll `d' rows further back (positive) or towards the tail (negative).
+scrollby(st: ref State, d: int)
+{
+	total := st.n + currows(st);
+	max := total - visrows(st);
+	if(max < 0)
+		max = 0;
+	n := st.scroll + d;
+	if(n < 0)
+		n = 0;
+	if(n > max)
+		n = max;
+	if(n == st.scroll)
+		return;
+	st.scroll = n;
+	drawbody(st);
+	# The ruler carries the "↑N" mark: how far back from the tail we are.
+	# It is a 16 px band, and the epd coalesces it with the body in the
+	# same refresh window.
+	drawruler(st);
+}
+
+addtext(st: ref State, s: string)
+{
+	rows := wrap(st, s);
+	for(i := 0; i < len rows; i++)
+		addrow(st, rows[i]);
+}
+
+addrow(st: ref State, s: string)
+{
+	if(st.n < MaxRows){
+		st.lines[(st.head + st.n) % MaxRows] = s;
+		st.n++;
+	}else{
+		st.lines[st.head] = s;
+		st.head = (st.head + 1) % MaxRows;
+	}
+}
+
+rowat(st: ref State, i: int): string
+{
+	if(i < 0 || i >= st.n)
+		return "";
+	return st.lines[(st.head + i) % MaxRows];
+}
+
+# Split a logical line into visual rows of 66 runes.  The cell is fixed:
+# the embedded bitmap gives every glyph the same 6 px advance.
+wrap(st: ref State, s: string): array of string
+{
+	out := array[MaxWrap] of string;
+	n := 0;
+	while(len s > MaxCol && n < MaxWrap-1){
+		out[n++] = s[0:MaxCol];
+		s = s[MaxCol:];
+	}
+	out[n++] = s;
+	return out[0:n];
+}
+
+# --- drawing ------------------------------------------------------------
+#
+# Every surface is composed in a Limbo byte buffer and written with one
+# writepixels.  GREY8: 0 = ink (L0), 250 = paper (L3).
+#
+
+drawruler(st: ref State)
+{
+	b := st.rulerbuf;
+	fillbuf(b, Paper);
+	# The keyboard icon doubles as the target: tapping the ruler toggles
+	# the keyboard (the design requires controls not to depend on a glyph).
+	putbox(b, W, RulerH, 4, 3, 18, 12, Ink);
+	putrect(b, W, RulerH, 7, 5, 15, 6, Ink);
+	putrect(b, W, RulerH, 7, 8, 8, 9, Ink);
+	putrect(b, W, RulerH, 10, 8, 11, 9, Ink);
+	putrect(b, W, RulerH, 13, 8, 14, 9, Ink);
+	x := puttext(b, W, RulerH, 24, 1, st.glyphpx, "vt", Ink);
+	if(st.scroll > 0)
+		x = puttext(b, W, RulerH, x+8, 1, st.glyphpx, "↑" + string st.scroll, Ink);
+	if(st.clk != nil && st.clk != ""){
+		cx := W - 6 - txtw(st.clk);
+		if(st.batt != nil && st.batt != "")
+			puttext(b, W, RulerH, cx - 8 - txtw(st.batt), 1, st.glyphpx, st.batt, Ink);
+		puttext(b, W, RulerH, cx, 1, st.glyphpx, st.clk, Ink);
+	}else if(st.batt != nil && st.batt != ""){
+		puttext(b, W, RulerH, W - 6 - txtw(st.batt), 1, st.glyphpx, st.batt, Ink);
+	}
+	# 1 px rule under the ruler (the design's hairline)
+	putrect(b, W, RulerH, 0, RulerH-1, W, RulerH, Ink);
+	st.img.writepixels(Rect((0, 0), (W, RulerH)), b);
+}
+
+# The whole text area (and the keyboard, when up).  Called when the layout
+# changed: new output, a scroll, the keyboard opening/closing, a long echo
+# that wrapped.
+drawbody(st: ref State)
+{
+	rows := visrows(st);
+	cur := wrap(st, st.part + st.echo);
+	total := st.n + len cur;
+	max := total - rows;
+	if(max < 0)
+		max = 0;
+	if(st.scroll > max)
+		st.scroll = max;
+	if(st.scroll < 0)
+		st.scroll = 0;
+	top := total - rows - st.scroll;
+	if(top < 0)
+		top = 0;
+
+	# Paper over everything below the ruler: the 1-2 px margins the rows
+	# do not cover and the keyboard area.
+	st.img.draw(Rect((0, BodyY), (W, H)), st.paper, nil, (0, 0));
+	for(i := 0; i < rows; i++)
+		drawrow(st, i, top, cur);
+	if(st.keyboard)
+		showkbd(st);
+
+	st.drawnrows = len cur;
+	st.lastdraw = nowms();
+}
+
+# One visible row, composed in rowbuf and written in one writepixels.
+drawrow(st: ref State, i, top: int, cur: array of string)
+{
+	b := st.rowbuf;
+	fillbuf(b, Paper);
+	idx := top + i;
+	if(idx >= 0 && idx < st.n){
+		puttext(b, W, CellH, TextX, 0, st.glyphpx, rowat(st, idx), Ink);
+	}else if(idx >= st.n && idx < st.n+len cur){
+		k := idx - st.n;
+		if(k >= 0 && k < len cur)
+			puttext(b, W, CellH, TextX, 0, st.glyphpx, cur[k], Ink);
+		if(k == len cur - 1 && st.scroll == 0){
+			# static cursor: a 2 px bar after the echo.  No blink: on
+			# e-ink a blinking cursor is a refresh per blink.
+			pos := len st.part + len st.echo;
+			off := 0;
+			for(j := 0; j < k; j++)
+				off += len cur[j];
+			col := pos - off;
+			if(col < 0)
+				col = 0;
+			if(col > MaxCol)
+				col = MaxCol;
+			cx := TextX + col*CellW;
+			if(cx > W-4)
+				cx = W-4;
+			putrect(b, W, CellH, cx, 1, cx+2, CellH, Ink);
+		}
+	}
+	st.img.writepixels(Rect((0, BodyY + i*CellH), (W, BodyY + (i+1)*CellH)), b);
+}
+
+# Immediate repaint after a key.  If new output is pending the layout may
+# have moved (history rows shifted): do a full body draw then.  Otherwise
+# only the rows of the line under construction change, which is the small
+# partial the e-ink wants.
+redrawinput(st: ref State)
+{
+	if(st.dirty){
+		drawbody(st);
+		st.dirty = 0;
+		return;
+	}
+	rows := visrows(st);
+	cur := wrap(st, st.part + st.echo);
+	if(len cur != st.drawnrows){
+		drawbody(st);
+		return;
+	}
+	total := st.n + len cur;
+	top := total - rows - st.scroll;
+	if(top < 0)
+		top = 0;
+	for(k := 0; k < len cur; k++){
+		i := st.n + k - top;
+		if(i >= 0 && i < rows)
+			drawrow(st, i, top, cur);
+	}
+	st.lastdraw = nowms();
+}
+
+# --- virtual keyboard ---------------------------------------------------
+
+togglekbd(st: ref State)
+{
+	st.keyboard = 1 - st.keyboard;
+	# Opening the keyboard brings the live line back: the user is about to
+	# type, so a scrollback position would hide the echo.  Closing keeps
+	# the current position (which is the tail unless a swipe moved it).
+	if(st.keyboard)
+		st.scroll = 0;
+	drawbody(st);
+}
+
+# The 384x128 keyboard band, built from pixels in kbbuf.  The variant is
+# cached by (layer, shift): a key that changes a modifier rebuilds it,
+# which is ~50k byte writes, and every show is one writepixels.
+showkbd(st: ref State)
+{
+	state := st.layer*2 + st.shift;
+	if(state != st.kbdstate){
+		buildkbd(st);
+		st.kbdstate = state;
+	}
+	st.img.writepixels(Rect((KbX, KbY), (KbX+KbW, KbY+KbH)), st.kbbuf);
+}
+
+buildkbd(st: ref State)
+{
+	b := st.kbbuf;
+	fillbuf(b, Paper);
+	for(r := 0; r < KbRows; r++)
+		for(c := 0; c < KbCols; c++){
+			(code, span) := kbdcell(st.layer, r, c);
+			if(span <= 0)
+				continue;
+			x0 := c*KbKeyW;
+			y0 := r*KbKeyH;
+			x1 := (c+span)*KbKeyW;
+			y1 := (r+1)*KbKeyH;
+			putbox(b, KbW, KbH, x0, y0, x1, y1, Ink);
+			drawkey(st, b, x0, y0, x1, y1, code);
+		}
+}
+
+drawkey(st: ref State, b: array of byte, x0, y0, x1, y1: int, code: int)
+{
+	cx := x0 + (x1-x0)/2;
+	cy := y0 + (y1-y0)/2;
+	ty := y0 + 9;		# (32 - 13) / 2
+	case code {
+	Kshift =>
+		col := Ink;
+		if(st.shift){
+			putrect(b, KbW, KbH, x0+1, y0+1, x1-1, y1-1, Ink);
+			col = Paper;
+		}
+		putline(b, KbW, KbH, cx-4, cy+2, cx, cy-4, col);
+		putline(b, KbW, KbH, cx, cy-4, cx+4, cy+2, col);
+		putline(b, KbW, KbH, cx, cy-4, cx, cy+7, col);
+	Kmode =>
+		s := "123";
+		if(st.layer == 1)
+			s = "abc";
+		puttext(b, KbW, KbH, cx - txtw(s)/2, ty, st.glyphpx, s, Ink);
+	Kdel =>
+		puttext(b, KbW, KbH, cx - txtw("del")/2, ty, st.glyphpx, "del", Ink);
+	Kspace =>
+		puttext(b, KbW, KbH, cx - txtw("espaço")/2, ty, st.glyphpx, "espaço", Ink);
+	Kenter =>
+		# return arrow: down on the right, left along the foot,
+		# arrowhead pointing left
+		putline(b, KbW, KbH, cx+5, cy-5, cx+5, cy+4, Ink);
+		putline(b, KbW, KbH, cx+5, cy+4, cx-6, cy+4, Ink);
+		putline(b, KbW, KbH, cx-6, cy+4, cx-1, cy, Ink);
+		putline(b, KbW, KbH, cx-6, cy+4, cx-1, cy+8, Ink);
+	Kup =>
+		putline(b, KbW, KbH, cx, cy+6, cx, cy-5, Ink);
+		putline(b, KbW, KbH, cx-4, cy+1, cx, cy-5, Ink);
+		putline(b, KbW, KbH, cx, cy-5, cx+4, cy+1, Ink);
+	Kdown =>
+		putline(b, KbW, KbH, cx, cy-6, cx, cy+5, Ink);
+		putline(b, KbW, KbH, cx-4, cy-1, cx, cy+5, Ink);
+		putline(b, KbW, KbH, cx, cy+5, cx+4, cy-1, Ink);
+	* =>
+		r := code;
+		if(st.shift)
+			r = shiftrune(r);
+		s := runestr(r);
+		puttext(b, KbW, KbH, cx - txtw(s)/2, ty, st.glyphpx, s, Ink);
+	}
+}
+
+# Tap on a key: apply the rune as if it had been typed on the console.
+keypress(st: ref State, idx: int)
+{
+	r := idx / KbCols;
+	c := idx % KbCols;
+	(code, span) := kbdcell(st.layer, r, c);
+	if(span <= 0)
+		return;
+	case code {
+	Kshift =>
+		st.shift = 1 - st.shift;
+		showkbdonly(st);
+	Kmode =>
+		st.layer = 1 - st.layer;
+		showkbdonly(st);
+	Kdel =>
+		echoerase(st);
+	Kenter =>
+		submit(st);
+	Kup =>
+		scrollby(st, ScrollLines);
+	Kdown =>
+		scrollby(st, -ScrollLines);
+	* =>
+		if(st.shift)
+			code = shiftrune(code);
+		echoappend(st, code);
+	}
+}
+
+# A modifier changed: only the keyboard band is repainted.
+showkbdonly(st: ref State)
+{
+	if(!st.keyboard)
+		return;
+	showkbd(st);
+	st.lastdraw = nowms();
+}
+
+# Layout.  Returns (code, span); span 0 = the cell is covered by a wide
+# key that starts earlier in the row.
+kbdcell(layer: int, r: int, c: int): (int, int)
+{
+	if(layer == 0){
+		case r {
+		0 =>
+			case c {
+			0 => return ('q', 1);
+			1 => return ('w', 1);
+			2 => return ('e', 1);
+			3 => return ('r', 1);
+			4 => return ('t', 1);
+			5 => return ('y', 1);
+			6 => return ('u', 1);
+			7 => return ('i', 1);
+			8 => return ('o', 1);
+			9 => return ('p', 1);
+			10 => return (16rE1, 1);	# á
+			11 => return (16rE7, 1);	# ç
+			}
+		1 =>
+			case c {
+			0 => return ('a', 1);
+			1 => return ('s', 1);
+			2 => return ('d', 1);
+			3 => return ('f', 1);
+			4 => return ('g', 1);
+			5 => return ('h', 1);
+			6 => return ('j', 1);
+			7 => return ('k', 1);
+			8 => return ('l', 1);
+			9 => return (16rE3, 1);	# ã
+			10 => return (16rF5, 1);	# õ
+			11 => return (16rE9, 1);	# é
+			}
+		2 =>
+			case c {
+			0 => return (Kshift, 1);
+			1 => return ('z', 1);
+			2 => return ('x', 1);
+			3 => return ('c', 1);
+			4 => return ('v', 1);
+			5 => return ('b', 1);
+			6 => return ('n', 1);
+			7 => return ('m', 1);
+			8 => return ('/', 1);
+			9 => return ('-', 1);
+			10 => return ('.', 1);
+			11 => return (Kdel, 1);
+			}
+		3 =>
+			case c {
+			0 => return (Kmode, 2);
+			2 => return (Kspace, 4);
+			6 => return ('|', 1);
+			7 => return ('>', 1);
+			8 => return (Kenter, 2);
+			10 => return (Kup, 1);
+			11 => return (Kdown, 1);
+			}
+		}
+	}else{
+		# layer 1: digits, punctuation and the remaining accents
+		case r {
+		0 =>
+			if(c >= 0 && c <= 9)
+				return ('1' + c, 1);
+			case c {
+			10 => return ('-', 1);
+			11 => return ('=', 1);
+			}
+		1 =>
+			case c {
+			0 => return ('/', 1);
+			1 => return (':', 1);
+			2 => return (';', 1);
+			3 => return ('(', 1);
+			4 => return (')', 1);
+			5 => return ('@', 1);
+			6 => return (16r22, 1);	# "
+			7 => return (16r27, 1);	# '
+			8 => return ('!', 1);
+			9 => return ('?', 1);
+			10 => return ('_', 1);
+			11 => return ('+', 1);
+			}
+		2 =>
+			case c {
+			0 => return (Kshift, 1);
+			1 => return (16rE1, 1);	# á
+			2 => return (16rE9, 1);	# é
+			3 => return (16rED, 1);	# í
+			4 => return (16rF3, 1);	# ó
+			5 => return (16rFA, 1);	# ú
+			6 => return (16rE2, 1);	# â
+			7 => return (16rEA, 1);	# ê
+			8 => return (16rF4, 1);	# ô
+			9 => return (16rE0, 1);	# à
+			10 => return (16rFC, 1);	# ü
+			11 => return (Kdel, 1);
+			}
+		3 =>
+			case c {
+			0 => return (Kmode, 2);
+			2 => return (Kspace, 4);
+			6 => return ('<', 1);
+			7 => return ('~', 1);
+			8 => return (Kenter, 2);
+			10 => return (Kup, 1);
+			11 => return (Kdown, 1);
+			}
+		}
+	}
+	return (0, 0);
+}
+
+keyrect(r, c, span: int): Rect
+{
+	return Rect((KbX + c*KbKeyW, KbY + r*KbKeyH),
+		(KbX + (c+span)*KbKeyW, KbY + (r+1)*KbKeyH));
+}
+
+#
+# -- clock and battery ----------------------------------------------------
+#
+# The minute is polled every 20 s (a /dev/time read is cheap); a change
+# repaints only the 16 px ruler band, which the epd sends as a small mono
+# partial.  The battery is read every 60 s; without the gauge the slot
+# stays empty (honest, same rule as the Mesa ruler).
+#
+tickhandle(st: ref State)
+{
+	st.tickn++;
+	if(st.dirty && nowms() - st.lastdraw >= WinOut){
+		drawbody(st);
+		st.dirty = 0;
+	}
+	if((st.tickn % ClockTicks) == 0){
+		s := nowclock();
+		if(s != st.clk){
+			st.clk = s;
+			drawruler(st);
+			st.lastdraw = nowms();
+		}
+	}
+	if((st.tickn % BattTicks) == 0){
+		s := battstr();
+		if(s != st.batt){
+			st.batt = s;
+			drawruler(st);
+			st.lastdraw = nowms();
+		}
+	}
+}
+
+nowclock(): string
+{
+	fd := sys->open("/dev/time", Sys->OREAD);
+	if(fd == nil)
+		return "--:--";
+	buf := array[64] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "--:--";
+	v := big 0;
+	d := 0;
+	for(i := 0; i < n && i < len buf; i++){
+		c := int buf[i];
+		if(c < '0' || c > '9')
+			break;
+		v = v*big 10 + big (c - '0');
+		d++;
+	}
+	if(d == 0)
+		return "--:--";
+	sec := int (v / big 1000000);
+	if(sec < ClockMin)
+		return "--:--";
+	return sys->sprint("%.2d:%.2d", (sec/3600)%24, (sec/60)%60);
+}
+
+battstr(): string
+{
+	fd := sys->open("/dev/battery", Sys->OREAD);
+	if(fd == nil)
+		return "";
+	buf := array[512] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "";
+	s := string buf[0:n];
+	i := indexof(s, 'p');
+	if(i < 0)
+		return "";
+	j := i + len "percent=";
+	if(j > len s || s[i:j] != "percent=")
+		return "";
+	k := j;
+	while(k < len s && s[k] >= '0' && s[k] <= '9')
+		k++;
+	if(k == j)
+		return "";
+	return s[j:k] + "%";
+}
+
+#
+# -- pixel helpers --------------------------------------------------------
+#
+# Buffers are plain GREY8 rows: 400 bytes per text row, 400 per ruler row,
+# 384 per keyboard row.  Every helper clips; nothing here can write past
+# the end of a buffer.
+#
+fillbuf(b: array of byte, v: int)
+{
+	for(i := 0; i < len b; i++)
+		b[i] = byte v;
+}
+
+putrect(b: array of byte, w, h, x0, y0, x1, y1, v: int)
+{
+	if(x0 < 0)
+		x0 = 0;
+	if(y0 < 0)
+		y0 = 0;
+	if(x1 > w)
+		x1 = w;
+	if(y1 > h)
+		y1 = h;
+	for(y := y0; y < y1; y++)
+		for(x := x0; x < x1; x++)
+			b[y*w+x] = byte v;
+}
+
+putpix(b: array of byte, w, h, x, y, v: int)
+{
+	if(x < 0 || y < 0 || x >= w || y >= h)
+		return;
+	b[y*w+x] = byte v;
+}
+
+# 1 px line.  Every segment drawn here is horizontal, vertical or at 45
+# degrees, so a single step loop is exact.
+putline(b: array of byte, w, h, x0, y0, x1, y1, v: int)
+{
+	dx := x1-x0;
+	dy := y1-y0;
+	steps := abs(dx);
+	if(abs(dy) > steps)
+		steps = abs(dy);
+	if(steps == 0){
+		putpix(b, w, h, x0, y0, v);
+		return;
+	}
+	for(i := 0; i <= steps; i++)
+		putpix(b, w, h, x0 + dx*i/steps, y0 + dy*i/steps, v);
+}
+
+# 1 px outline of a rectangle (x1, y1 exclusive).
+putbox(b: array of byte, w, h, x0, y0, x1, y1, v: int)
+{
+	putrect(b, w, h, x0, y0, x1, y0+1, v);
+	putrect(b, w, h, x0, y1-1, x1, y1, v);
+	putrect(b, w, h, x0, y0, x0+1, y1, v);
+	putrect(b, w, h, x1-1, y0, x1, y1, v);
+}
+
+# Draw a run of 6x13 cells.  Returns the advance in pixels.
+puttext(b: array of byte, w, h, x, y: int, px: array of byte, s: string, v: int): int
+{
+	n := len s;
+	if(n <= 0)
+		return 0;
+	for(i := 0; i < n; i++){
+		gx := x + i*CellW;
+		if(gx >= w || gx+CellW <= 0)
+			continue;
+		base := glyphslot(s[i])*CellH*CellW;
+		for(r := 0; r < CellH; r++){
+			yy := y + r;
+			if(yy < 0 || yy >= h)
+				continue;
+			off := yy*w + gx;
+			src := base + r*CellW;
+			for(c := 0; c < CellW; c++){
+				if(gx+c < 0 || gx+c >= w)
+					continue;
+				if(px[src+c] == byte 0)
+					b[off+c] = byte v;
+			}
+		}
+	}
+	return x + n*CellW;
+}
+
+# Width of a run in pixels (fixed cell).
+txtw(s: string): int
+{
+	return len s * CellW;
+}
+
+# --- the embedded monospaced glyph set -----------------------------------
+#
+# 124 cells of 6x13, bit 0 = leftmost pixel, one int per cell row.
+# 32..126 ASCII; then the Latin-1 lowercase/uppercase accents the pt-BR UI
+# and file names use; then the middle dot and two arrow glyphs.  The order
+# is the contract with glyphslot().
+#
+glyphpixels(): array of byte
+{
+	glyphs := array[] of {
+		0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+		0,4,4,4,4,4,4,4,0,4,0,0,0,0,
+		10,10,10,0,0,0,0,0,0,0,0,0,0,0,
+		10,10,31,10,31,10,10,0,0,0,0,4,14,5,
+		5,14,20,20,14,4,0,0,0,0,0,18,21,10,
+		8,4,2,10,21,9,0,0,0,0,2,5,5,2,
+		5,25,9,22,0,0,0,0,0,12,4,2,0,0,
+		0,0,0,0,0,0,0,0,8,4,4,2,2,2,
+		4,4,8,0,0,0,0,2,4,4,8,8,8,4,
+		4,2,0,0,0,0,0,4,21,31,14,31,21,4,
+		0,0,0,0,0,0,0,4,4,31,4,4,0,0,
+		0,0,0,0,0,0,0,0,0,0,0,12,4,2,
+		0,0,0,0,0,0,0,31,0,0,0,0,0,0,
+		0,0,0,0,0,0,0,0,0,4,14,4,0,0,
+		0,16,16,8,8,4,2,2,1,1,0,0,0,0,
+		4,10,17,17,17,17,17,10,4,0,0,0,0,4,
+		6,5,4,4,4,4,4,31,0,0,0,0,14,17,
+		17,16,8,4,2,1,31,0,0,0,0,31,16,8,
+		4,14,16,16,17,14,0,0,0,0,8,8,12,10,
+		10,9,31,8,8,0,0,0,0,31,1,1,13,19,
+		16,16,17,14,0,0,0,0,14,17,1,1,15,17,
+		17,17,14,0,0,0,0,31,16,8,8,4,4,2,
+		2,2,0,0,0,0,14,17,17,17,14,17,17,17,
+		14,0,0,0,0,14,17,17,17,30,16,16,17,14,
+		0,0,0,0,0,0,4,14,4,0,0,4,14,4,
+		0,0,0,0,0,4,14,4,0,0,12,4,2,0,
+		0,0,16,8,4,2,1,2,4,8,16,0,0,0,
+		0,0,0,0,31,0,0,31,0,0,0,0,0,0,
+		1,2,4,8,16,8,4,2,1,0,0,0,0,14,
+		17,17,16,8,4,4,0,4,0,0,0,0,14,17,
+		17,25,21,21,13,1,30,0,0,0,0,4,10,17,
+		17,17,31,17,17,17,0,0,0,0,15,18,18,18,
+		14,18,18,18,15,0,0,0,0,14,17,1,1,1,
+		1,1,17,14,0,0,0,0,15,18,18,18,18,18,
+		18,18,15,0,0,0,0,31,1,1,1,15,1,1,
+		1,31,0,0,0,0,31,1,1,1,15,1,1,1,
+		1,0,0,0,0,14,17,1,1,1,25,17,17,14,
+		0,0,0,0,17,17,17,17,31,17,17,17,17,0,
+		0,0,0,14,4,4,4,4,4,4,4,14,0,0,
+		0,0,28,8,8,8,8,8,8,9,6,0,0,0,
+		0,17,17,9,5,3,5,9,17,17,0,0,0,0,
+		1,1,1,1,1,1,1,1,31,0,0,0,0,17,
+		17,27,21,21,17,17,17,17,0,0,0,0,17,19,
+		19,21,21,25,25,17,17,0,0,0,0,14,17,17,
+		17,17,17,17,17,14,0,0,0,0,15,17,17,17,
+		15,1,1,1,1,0,0,0,0,14,17,17,17,17,
+		17,17,21,14,16,0,0,0,15,17,17,17,15,5,
+		9,17,17,0,0,0,0,14,17,1,1,14,16,16,
+		17,14,0,0,0,0,31,4,4,4,4,4,4,4,
+		4,0,0,0,0,17,17,17,17,17,17,17,17,14,
+		0,0,0,0,17,17,17,17,10,10,10,4,4,0,
+		0,0,0,17,17,17,17,21,21,21,27,17,0,0,
+		0,0,17,17,10,10,4,10,10,17,17,0,0,0,
+		0,17,17,10,10,4,4,4,4,4,0,0,0,0,
+		31,16,8,8,4,2,2,1,31,0,0,0,0,14,
+		2,2,2,2,2,2,2,14,0,0,0,0,1,1,
+		2,2,4,8,8,16,16,0,0,0,0,14,8,8,
+		8,8,8,8,8,14,0,0,0,0,4,10,17,0,
+		0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+		0,0,0,0,31,0,0,0,12,8,16,0,0,0,
+		0,0,0,0,0,0,0,0,0,0,14,16,30,17,
+		17,30,0,0,0,0,1,1,1,15,17,17,17,17,
+		15,0,0,0,0,0,0,0,14,17,1,1,17,14,
+		0,0,0,0,16,16,16,30,17,17,17,17,30,0,
+		0,0,0,0,0,0,14,17,31,1,17,14,0,0,
+		0,0,12,18,2,2,15,2,2,2,2,0,0,0,
+		0,0,0,0,14,17,17,17,30,16,17,14,0,0,
+		1,1,1,13,19,17,17,17,17,0,0,0,0,0,
+		4,0,6,4,4,4,4,14,0,0,0,0,0,8,
+		0,12,8,8,8,8,9,9,6,0,0,1,1,1,
+		9,5,3,5,9,17,0,0,0,0,6,4,4,4,
+		4,4,4,4,14,0,0,0,0,0,0,0,11,21,
+		21,21,21,17,0,0,0,0,0,0,0,13,19,17,
+		17,17,17,0,0,0,0,0,0,0,14,17,17,17,
+		17,14,0,0,0,0,0,0,0,15,17,17,17,15,
+		1,1,1,0,0,0,0,0,30,17,17,17,30,16,
+		16,16,0,0,0,0,0,13,19,1,1,1,1,0,
+		0,0,0,0,0,0,14,17,6,8,17,14,0,0,
+		0,0,0,2,2,15,2,2,2,18,12,0,0,0,
+		0,0,0,0,17,17,17,17,25,22,0,0,0,0,
+		0,0,0,17,17,17,10,10,4,0,0,0,0,0,
+		0,0,17,17,21,21,21,10,0,0,0,0,0,0,
+		0,17,10,4,4,10,17,0,0,0,0,0,0,0,
+		17,17,17,25,22,16,17,14,0,0,0,0,0,31,
+		8,4,2,1,31,0,0,0,0,24,4,4,4,3,
+		4,4,4,24,0,0,0,0,4,4,4,4,4,4,
+		4,4,4,0,0,0,0,3,4,4,4,24,4,4,
+		4,3,0,0,0,0,18,21,9,0,0,0,0,0,
+		0,0,0,0,0,12,6,0,14,16,30,17,17,30,
+		0,0,0,0,6,12,0,14,16,30,17,17,30,0,
+		0,0,4,10,17,0,14,16,30,17,17,30,0,0,
+		0,0,20,10,0,14,16,30,17,17,30,0,0,0,
+		0,0,0,0,14,17,1,1,17,14,8,14,0,0,
+		12,6,0,14,17,31,1,17,14,0,0,0,4,10,
+		17,0,14,17,31,1,17,14,0,0,0,0,12,6,
+		0,6,4,4,4,4,14,0,0,0,0,12,6,0,
+		14,17,17,17,17,14,0,0,0,4,10,17,0,14,
+		17,17,17,17,14,0,0,0,0,10,5,0,14,17,
+		17,17,17,14,0,0,0,0,12,6,0,17,17,17,
+		17,25,22,0,0,0,0,0,10,0,17,17,17,17,
+		25,22,0,0,12,6,0,14,17,17,17,31,17,17,
+		17,0,0,6,12,0,14,17,17,17,31,17,17,17,
+		0,0,4,10,17,14,17,17,17,31,17,17,17,0,
+		0,20,10,0,14,17,17,17,31,17,17,17,0,0,
+		0,0,14,17,1,1,1,1,1,17,14,8,14,12,
+		6,0,31,1,1,15,1,1,1,31,0,0,4,10,
+		0,31,1,1,15,1,1,1,31,0,0,12,6,0,
+		14,4,4,4,4,4,4,14,0,0,12,6,0,14,
+		17,17,17,17,17,17,14,0,0,4,10,17,14,17,
+		17,17,17,17,17,14,0,0,20,10,0,14,17,17,
+		17,17,17,17,14,0,0,12,6,0,17,17,17,17,
+		17,17,17,14,0,0,0,10,0,17,17,17,17,17,
+		17,17,14,0,0,0,0,0,0,0,0,12,12,0,
+		0,0,0,0,0,4,14,21,4,4,4,4,4,4,
+		4,0,0,0,0,4,4,4,4,4,4,21,14,4,
+		0,0,
+	};
+	px := array[len glyphs * CellW] of byte;
+	for(i := 0; i < len glyphs; i++){
+		bits := glyphs[i];
+		base := i*CellW;
+		for(c := 0; c < CellW; c++)
+			if((bits & (1 << c)) != 0)
+				px[base+c] = byte Ink;
+			else
+				px[base+c] = byte Paper;
+	}
+	return px;
+}
+
+# Rune -> cell index.  Anything not in the table draws as '?' (0x3F).
+glyphslot(r: int): int
+{
+	if(r >= 32 && r < 127)
+		return r - 32;
+	case r {
+	16rE1 => return 95;	# á
+	16rE0 => return 96;	# à
+	16rE2 => return 97;	# â
+	16rE3 => return 98;	# ã
+	16rE7 => return 99;	# ç
+	16rE9 => return 100;	# é
+	16rEA => return 101;	# ê
+	16rED => return 102;	# í
+	16rF3 => return 103;	# ó
+	16rF4 => return 104;	# ô
+	16rF5 => return 105;	# õ
+	16rFA => return 106;	# ú
+	16rFC => return 107;	# ü
+	16rC1 => return 108;	# Á
+	16rC0 => return 109;	# À
+	16rC2 => return 110;	# Â
+	16rC3 => return 111;	# Ã
+	16rC7 => return 112;	# Ç
+	16rC9 => return 113;	# É
+	16rCA => return 114;	# Ê
+	16rCD => return 115;	# Í
+	16rD3 => return 116;	# Ó
+	16rD4 => return 117;	# Ô
+	16rD5 => return 118;	# Õ
+	16rDA => return 119;	# Ú
+	16rDC => return 120;	# Ü
+	16rB7 => return 121;	# ·
+	16r2191 => return 122;	# ↑
+	16r2193 => return 123;	# ↓
+	}
+	return '?' - 32;
+}
+
+#
+# -- small helpers --------------------------------------------------------
+#
+
+# Case shift for the keyboard.  Latin-1 lowercase accented runes are 32
+# below their uppercase forms; ÷ (0xF7) is the one non-letter in the range.
+shiftrune(r: int): int
+{
+	if(r >= 'a' && r <= 'z')
+		return r - 32;
+	if(r >= 16rE0 && r <= 16rFE && r != 16rF7)
+		return r - 32;
+	return r;
+}
+
+# UTF-8 decoder for byte streams.  Returns (rune, bytes) or (0, 0) when
+# the sequence is incomplete; (-1, 1) for an invalid byte, which the
+# caller drops.
+utf8byte(a: array of byte, i: int, n: int): (int, int)
+{
+	c := int a[i];
+	if(c < 16r80)
+		return (c, 1);
+	need := 0;
+	r := 0;
+	if((c & 16rE0) == 16rC0){
+		need = 2;
+		r = c & 16r1F;
+	}else if((c & 16rF0) == 16rE0){
+		need = 3;
+		r = c & 16r0F;
+	}else if((c & 16rF8) == 16rF0){
+		need = 4;
+		r = c & 16r07;
+	}else
+		return (-1, 1);
+	if(n-i < need)
+		return (0, 0);
+	for(k := 1; k < need; k++){
+		b := int a[i+k];
+		if((b & 16rC0) != 16r80)
+			return (-1, 1);
+		r = (r << 6) | (b & 16r3F);
+	}
+	return (r, need);
+}
+
+runestr(c: int): string
+{
+	s := "";
+	s[len s] = c;
+	return s;
+}
+
+indexof(s: string, c: int): int
+{
+	for(i := 0; i < len s; i++)
+		if(int s[i] == c)
+			return i;
+	return -1;
+}
+
+trim(s: string): string
+{
+	i := 0;
+	while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r'))
+		i++;
+	n := len s;
+	while(n > i && (s[n-1] == ' ' || s[n-1] == '\t' || s[n-1] == '\r'))
+		n--;
+	return s[i:n];
+}
+
+fields(s: string): array of string
+{
+	out := array[8] of string;
+	n := 0;
+	i := 0;
+	while(i < len s && n < len out){
+		while(i < len s && (s[i] == ' ' || s[i] == '\t'))
+			i++;
+		if(i >= len s)
+			break;
+		j := i;
+		while(j < len s && s[j] != ' ' && s[j] != '\t')
+			j++;
+		out[n++] = s[i:j];
+		i = j;
+	}
+	return out[0:n];
+}
+
+atoi(s: string): int
+{
+	v := 0;
+	i := 0;
+	neg := 0;
+	if(i < len s && s[i] == '-'){
+		neg = 1;
+		i++;
+	}
+	while(i < len s && s[i] >= '0' && s[i] <= '9'){
+		v = v*10 + int (s[i] - '0');
+		i++;
+	}
+	if(neg)
+		return -v;
+	return v;
+}
+
+abs(v: int): int
+{
+	if(v < 0)
+		return -v;
+	return v;
+}
+
+nowms(): int
+{
+	if(sys == nil)
+		return 0;
+	return sys->millisec();
+}
+
+errstr(): string
+{
+	return sys->sprint("%r");
+}
+
+dbg(st: ref State, s: string)
+{
+	if(st.dbgfd == nil)
+		return;
+	sys->fprint(st.dbgfd, "vt: %s\n", s);
+}

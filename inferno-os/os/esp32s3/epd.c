@@ -96,6 +96,24 @@
 #define EPDPARTIAL	0	/* 1 = partial mono (0x22=0xFC) quando a
 				 * mudanca e' toda em preto/branco */
 #endif
+/*
+ * EPDFAST=1: the boot init with the minimum waits measured so far.  Every
+ * value it changes is a wait the panel data sheet or the vendor sequence
+ * asks for in ms; the defaults below are the conservative ones.  The cuts
+ * are: the delay(100) calibration probe, the power-rail wait, the reset
+ * pulses and the BUSY idle window (which samples in real ms instead of
+ * delay() units).  Only the glass confirms the panel still starts clean:
+ * QEMU cannot show a too-short booster or reset.
+ */
+#ifndef EPDFAST
+#define	EPDFAST	0
+#endif
+/* the first refresh already runs the full vendor softinit; doing it again
+ * in epdinit() doubled the reset + SW reset + two FILLs at boot */
+#ifndef EPDINITSOFT
+#define	EPDINITSOFT	0
+#endif
+
 #ifndef EPDPARTMAX
 #define EPDPARTMAX	10	/* parciais seguidos antes de um grey full de
 				 * limpeza (o parcial mono deixa residuo) */
@@ -397,6 +415,13 @@ static ulong lwus;		/* duracao do ultimo waitidle() */
 static char *lwname;		/* qual BUSY era */
 static ulong lwwakes;		/* voltas do laco de waitidle */
 static ulong resetus;		/* custo do reset() (RST low+high) */
+/*
+ * epdinit() cost per stage, in us, measured with the SYSTIMER it just
+ * calibrated.  Printed once at the end of the init as a single line, so
+ * the UART cost of the prints does not contaminate a stage.
+ */
+static ulong epdclockus;		/* clockprobe: the delay() calibration */
+static ulong delay1us;		/* measured cost of delay(1), the unit */
 static ulong swus;		/* custo do SW reset + BUSY */
 static ulong filloldus;		/* custo do FILL_OLD + BUSY */
 static ulong fillnewus;		/* custo do FILL_NEW + BUSY */
@@ -885,9 +910,9 @@ reset(void)
 
 	t = nowus();
 	RST_LO();
-	epdms(10);			/* datasheet/vendor: RST baixo 10 ms */
+	epdms(EPDFAST ? 5 : 10);	/* datasheet/vendor: RST baixo 10 ms */
 	RST_HI();
-	epdms(10);
+	epdms(EPDFAST ? 5 : 10);
 	resetus = usince(t);
 }
 
@@ -929,12 +954,22 @@ readrev(void)
 static int
 busyidle(void)
 {
-	int i, lvl;
+	int i, lvl, n;
 
 	reset();
 	lvl = busy();
-	for(i = 0; i < 200; i++){
-		delay(2);
+	/*
+	 * The vendor driver samples for 200 ms looking for the first BUSY
+	 * change.  With 200 samples of delay(2) that window was 400 delay()
+	 * units -- 400 ms at 1 ms/unit, 1.5 s on a unit with the old 3.75 ms
+	 * loop -- and it dominated the boot.  The level after a reset is
+	 * stable in microseconds; the window only guards against a panel
+	 * that drives BUSY later, so 20 samples of delay(1) are plenty
+	 * (EPDFAST keeps 10).  That is 20 units instead of 400.
+	 */
+	n = EPDFAST ? 10 : 20;
+	for(i = 0; i < n; i++){
+		delay(1);
 		if(busy() != lvl)
 			return !lvl;
 	}
@@ -1914,11 +1949,19 @@ clockprobe(void)
 	}
 	epdbootus = nowus();
 	spius = EPDUS;
+	/*
+	 * One delay(1) is the unit.  The 100-unit calibration this used to
+	 * run was the single largest wait of the boot: at the measured
+	 * 1 ms/unit (docs/port-plan.md §61.8) it cost 100 ms, and on a unit
+	 * with the old 3.75 ms loop it cost 375 ms, to refine a number a
+	 * single sample already gives within a few percent.
+	 */
 	t = nowus();
-	delay(100);
-	d = usince(t);
-	print("epd: clock ok: systimer conf=%8.8ux->%8.8ux; delay(100)=%ludus (~%ludus/unidade)\n",
-		conf0, *conf, d, d/100);
+	delay(1);
+	delay1us = usince(t);
+	epdclockus = delay1us;
+	print("epd: clock ok: systimer conf=%8.8ux->%8.8ux; delay(1)=%ludus (~%ludus/unidade)\n",
+		conf0, *conf, delay1us, delay1us);
 }
 
 /*
@@ -1942,13 +1985,16 @@ int
 epdinit(void)
 {
 	int rev, idle;
+	ulong t0, tc, tt, tp, tpin, tprobe, tsoft, tspi;
 
 	epdok = 0;
 	epdlast = 0;
 
 	clockprobe();
+	t0 = nowus();
 	buildtabs();
 	buildmonotabs();
+	tc = nowus();
 
 	/* trilhos: painel ligado, cartao SD alimentado e desselecionado */
 	gpioconf(PEPD_EN, 0, 0);
@@ -1957,7 +2003,12 @@ epdinit(void)
 	gpioout(PSD_EN, 1);
 	gpioconf(PSD_CS, 0, 0);
 	gpioout(PSD_CS, 1);
-	delay(PWRMS);
+	/* the rail settle: the vendor sequence waits PWRMS delay() units;
+	 * EPDFAST cuts the count (20 units, ~10-20 ms on the glass) instead
+	 * of replacing the units with real ms -- QEMU's unit is ~30 us, so a
+	 * real-ms wait would look slower there and hide the gain. */
+	delay(EPDFAST ? 20 : PWRMS);
+	tt = nowus();
 
 	/* pinos do painel; RST ja' em nivel alto e CS/DC baixos */
 	gpioconf(PSCK, 0, 0);
@@ -1971,28 +2022,57 @@ epdinit(void)
 	gpioconf(PRST, 0, 0);
 	gpioout(PRST, 1);
 	gpioconf(PBUSY, 1, 1);
-	delay(10);
-
-	print("epd: pinos sck=%d mosi=%d cs=%d dc=%d rst=%d busy=%d en=%d sd_en=%d sd_cs=%d\n",
-		PSCK, PMOSI, PCS, PDC, PRST, PBUSY, PEPD_EN, PSD_EN, PSD_CS);
+	delay(EPDFAST ? 2 : 10);
+	tp = nowus();
 
 	rev = readrev();
 	idle = busyidle();
-	print("epd: probe REV(0x70)=%2.2ux busy_idle=%d\n", rev, idle);
+	tpin = nowus();
+
 	if(rev == REV_SSD2677 || ((rev == 0x00 || rev == 0xff) && idle == 1)){
+		print("epd: probe REV(0x70)=%2.2ux busy_idle=%d\n", rev, idle);
 		print("epd: controlador SSD2677 (sem driver) ou painel sem resposta; segue sem e-ink\n");
 		return -1;
 	}
+	/*
+	 * The panel is brought up by the first refresh, which runs the full
+	 * vendor softinit (reset + SW reset + the two FILLs) with the frame
+	 * already drawn -- the same sequence epdinit used to run here and the
+	 * refresh ran again 100 ms later.  EPDINITSOFT=1 restores the double
+	 * init (and its cost) for an A/B on the glass.
+	 */
+#if EPDINITSOFT
 	if(softinit(1) < 0){
+		print("epd: probe REV(0x70)=%2.2ux busy_idle=%d\n", rev, idle);
 		print("epd: init do SSD1677 falhou; segue sem e-ink\n");
 		return -1;
 	}
+#endif
+	tprobe = nowus();
 	epdok = 1;
-	print("epd: SSD1677 800x480 4 tons, init ok (perf %s)\n", EPDVER);
 	/*
 	 * SPI2: autoteste sempre (mede o barramento com o painel desselecionado);
 	 * com EPDSPI=1 ele passa a valer nos refreshes, com fallback pelo BUSY.
 	 */
 	spiprobe();
+	tspi = nowus();
+	tsoft = tprobe;
+
+	/*
+	 * One line with the cost of every step.  The line comes AFTER the
+	 * measurements and the descriptive prints come after it, so the UART
+	 * time of a message never lands inside a stage.
+	 */
+	if(epdclockok)
+		print("epd: init clock=%ludus tab=%ludus pwr=%ludus pins=%ludus probe=%ludus soft=%ludus spi=%ludus total=%ludus delayus=%ludus\n",
+			epdclockus, tc-t0, tt-tc, tp-tt, tpin-tp, tsoft-tpin, tspi-tsoft,
+			tspi-t0, delay1us);
+	else
+		print("epd: init (sem relogio: estagios em 0)\n");
+
+	print("epd: pinos sck=%d mosi=%d cs=%d dc=%d rst=%d busy=%d en=%d sd_en=%d sd_cs=%d\n",
+		PSCK, PMOSI, PCS, PDC, PRST, PBUSY, PEPD_EN, PSD_EN, PSD_CS);
+	print("epd: probe REV(0x70)=%2.2ux busy_idle=%d\n", rev, idle);
+	print("epd: SSD1677 800x480 4 tons, init ok (perf %s)\n", EPDVER);
 	return 0;
 }

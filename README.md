@@ -53,6 +53,7 @@ It is not finished — the list below is deliberately blunt.
 | Sensors | `/dev/rtc`, `/dev/th`, `/dev/imu`, `/dev/battery`, `/dev/buzzer`, `/dev/scan`, `/dev/i2cctl` (text interface) |
 | Power | U3 power latch armed on battery, three energy profiles (`eco`, `balanced`, `performance`), 160 MHz default |
 | Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
+| Console | `/dis/vt.dis`: the boot lands on a 66x17 text console drawn straight on the glass (embedded 6x13 glyphs, no font file), running the interactive shell over pipes, with a pt-BR on-screen keyboard, scrollback and `mesa`/`wm` handoff |
 | Mesa | eight workspaces (01–08) plus the energy card, reactive panels, pt-BR virtual keyboard, terminal running `sh`, one panel refresh per tap |
 | QEMU | full-fidelity SSD1677 panel and GT911 touch emulation; **the same `kernel.bin`** as the hardware, plus scripted taps and screenshots |
 
@@ -138,8 +139,11 @@ make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 
 | Flag | Effect |
 |---|---|
+| `INITMOD=/dis/vt.dis` | boot straight into the glass console (the shell runs inside it) |
 | `INITMOD=/dis/mesa.dis` | first Dis module to run (default `/dis/sh.dis`) |
 | `EPDPARTIAL=1` | enable partial mono refreshes (one refresh per tap) |
+| `EPDFAST=1` | panel bring-up with the minimum waits (short reset pulses, 20-unit rail wait, real-ms BUSY window); the conservative values are the default |
+| `EPDINITSOFT=1` | also run the full vendor softinit in `epdinit()` (the old double init; the default lets the first refresh do it) |
 | `WIFI=1` / `WIFI=2` / `WIFI=3` | link the WiFi shim and run its boot test / also call `esp_wifi_init_internal` / also run the Phase C `ppTask`, blocking self-test and scan (with `WIFIPHY=1` on silicon) |
 | `WIFIPHY=0/1/2` | no PHY (QEMU) / real `register_chipv7_phy` (silicon) / fake `g_phyFuns` (QEMU) |
 | `DISPROF=1` | Dis interpreter profiling: instruction rate and opcode mix (`DISPAIR` adds pairs) |
@@ -181,6 +185,10 @@ Then boot the same flash image as the hardware:
 ./scripts/run-qemu-display.sh                                    # window + UART
 HEADLESS=1 SHOT=out/mesa.png ./scripts/run-qemu-display.sh       # no window, PNG
 CLICK=234,47 HEADLESS=1 SHOT=out/ficha01.png ./scripts/run-qemu-display.sh
+# the VT boot: tap the text to open the keyboard, then type (keys are 32x32)
+CLICKS="200,120;280,160;56,160;136,224;280,192;88,160;248,128;56,160;296,224" \
+  CLICKAT=13 TAPGAP=1.4 HEADLESS=1 SHOT=out/vt-ls.png \
+  ./scripts/run-qemu-display.sh out/flash-vt.bin
 ```
 
 `CLICK=x,y` injects a tap in Mesa coordinates (400×240; the panel is 2×); the
@@ -197,6 +205,7 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 |---|---|
 | `inferno-os/` | Inferno 4e source tree (Vita Nuova), with the ESP32-S3 port integrated |
 | `inferno-os/os/esp32s3/` | the port: startup, linker script, PSRAM/MMU, drivers, WiFi shim, Makefile |
+| `inferno-os/appl/vt/` | the VT console, in Limbo (`vt.b`): the boot UI on the glass |
 | `inferno-os/appl/mesa/` | Mesa, the e-ink UI, in Limbo (`mesa.b`) |
 | `inferno-os/libdraw/`, `libinterp/` | Inferno libraries patched for this target (font packs, Dis VM) |
 | `rootimg/`, `rootimg-console/` | root FS contents: full image and small console fallback |

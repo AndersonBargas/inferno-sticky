@@ -11867,3 +11867,215 @@ com **janelas do bloco do MAC** no despejo (`0x60033d08`, `0x60033d1c`,
 `0x60033c2c`, `0x60033000`, `0x60033400`) e **dois despejos** (5 s e 10 s).
 Se todas as janelas lerem 0 no silencio, o bloco esta' morto (clock/power
 do modem); se lerem valores, o problema e' so' o 0xd14.
+
+## 90. Round 86: o console no vidro (`/dis/vt.dis`) — o VT como modo principal
+
+Diretriz do dono: "UART não serve (é só leitura para mim). Quero boot →
+terminal no vidro".  A Mesa deixa de ser o padrão e vira um comando; o
+primeiro pixel é um console de texto que roda o `sh` de verdade.
+
+### 90.1 O que é
+
+`/dis/vt.dis` (fonte em `inferno-os/appl/vt/vt.b`, ~1.6 KB de fonte, 34 KB
+de `.dis`).  Com `INITMOD=/dis/vt.dis` o boot cai num VT de 66x17 células
+de 6x13 px lógicos (12x26 físicos), com:
+
+- **régua de 16 px**: ícone de teclado (alvo), `vt`, marcador de rolagem
+  `↑N`, relógio de parede (HH:MM) e bateria (`percent=`) quando existem;
+- **corpo de texto** L0/L3, sem cinza, com cursor estático de 2 px;
+- **teclado virtual pt-BR** 12x4 de 32x32 px lógicos (6,9 mm, alvo do
+  design): letras + acentos, camada 123/abc, ⇧, del, espaço, retorno, ↑/↓
+  (rolagem), `|`, `>`, `/`, `-`, `.`;
+- **scrollback** de 512 linhas visuais, por swipe vertical (24 px), pelos
+  botões físicos GPIO5/6 e pelas setas do teclado; a régua mostra quanto se
+  voltou;
+- **`sh -i` sobre dois pipes** (ver 90.2); `mesa` e `wm` digitados no
+  prompt entregam o vidro a `/dis/mesa.dis` / `/dis/wm/wm.dis`.
+
+### 90.2 O shell e o bug do `argv[0]`
+
+O `sh` roda num kproc deste Prog, com fd 0 no cano de leitura e fd 1/2 no
+de escrita (`sys->pipe`, depois `sys->dup`), o mesmo modelo de um VM/kprocs
+que o terminal da Mesa já provou.  O VT guarda uma cópia de `/dev/cons`
+antes do `dup` e nunca mais usa 0/1/2.
+
+`sh->init(nil, "-i" :: nil)` **não** é interativo: o `sh` consome o
+primeiro argv como nome do programa, então `-i` virava a flag de *login* e
+o modo interativo era decidido por `isconsole(fd 0)` — falso num pipe.  O
+prompt não aparecia e o shell respondia com um `system()` por linha.  A
+chamada correta é `"sh" :: "-i" :: nil`: o nome do programa é `sh`, o `-i`
+entra no laço de opções e força `Context.INTERACTIVE` mesmo com fd 0 num
+cano.  Daí em diante o `sh` imprime `; ` no fd 2 (que é a saída) e o VT
+faz eco e edição de linha localmente.
+
+Detalhe: o `pctl(FORKFD/FORKNS)` que o `sh` faz é por Prog (cada `spawn`
+cria um Prog com Osenv copiado), então os pipes do VT não são afetados.
+
+### 90.3 Fontes: zero arquivos, glifos embutidos
+
+O renderer não usa `Font.open`, `.font` nem `.pack`.  O `vt.dis` carrega
+124 células de 6x13 (ASCII 32..126, acentos latinos maiúsculos e
+minúsculos do pt-BR, `·`, ↑ e ↓) — extraídas de `fonts/misc/latin1.6x13`
+no build e embutidas como 1612 inteiros, uma linha de 6 bits por célula.
+No init elas viram 6 bytes por linha (0 = tinta, 250 = papel); cada linha
+de texto é composta num buffer de 400x13 em Limbo e escrita com **um**
+`writepixels` (GREY8).  A régua é um buffer de 400x16 e o teclado um de
+384x128.  Nada de compose, camadas ou bandas: o desenho vai direto para a
+imagem da tela.
+
+Custo no boot: **zero aberturas de fonte**.  Aberturas de arquivo do VT no
+boot: 3 do `Display.allocate` (`/dev/draw/new`, `data`, `refresh`), 1
+`/dev/cons`, 1 `/dev/time`, 1 `/dev/battery`, 1 `/dis/sh.dis`, 1
+`/dev/pointer`, 1 `/dev/buttonsinfo`, 1 `/dev/buttons` (se houver
+botoeira) e 1 `/dev/keyboard` → **10–11** (mais o que o próprio `sh` abre:
+o seu arquivo de wait e `$Env`).
+
+### 90.4 Boot até o prompt
+
+QEMU (máquina ociosa, flags de entrega), relógio do kernel:
+
+```
+perf: boot/2 proc=467182 (+19484) epd0=591616 (+124434) epd=693837 (+102221) ...
+perf: boot/3 ink1=788316 (+56511) ink1=2663310 ... ref1=2795925
+vt: console em 2210ms (pipes+sh=130ms; sh -i, 0 fontes)
+```
+
+- `dis0` = 732 ms; primeiro pixel do VT = 788 ms (+56 ms de init: buffers
+  de pixel + primeira régua/corpo); **prompt = 2,21 s**.
+- Dos 1,42 s entre o primeiro pixel e o prompt: 130 ms são os pipes, os
+  `dup` e o `load` do `sh.dis`; o resto (~1,3 s) é o init do `sh` no QEMU
+  (carregar os módulos, o `waitfd`, o `runfile`).
+- Rodando 3 QEMUs juntos o prompt escorregou para 2,9 s — o número bom é
+  o da máquina ociosa.
+
+No silício os números do dono dão `app=191 psram=129 clock=49 rootfs=72
+epd=911` ms até o fim do epd; com o corte do 90.5 (‑0,7 s), o init do VT
+(~60 ms) e as ~10 aberturas do `sh` (medidas em ~0,16–0,33 s cada em
+rodadas anteriores), a **estimativa é 1,5–2,0 s** até o prompt; medir no
+vidro.
+
+### 90.5 O `epd init` medido e cortado
+
+`epdinit()` ganhou uma linha por etapa (medida com o próprio SYSTIMER que
+ele calibra), impressa no fim, depois de todas as medições:
+
+```
+epd: init clock=... tab=... pwr=... pins=... probe=... soft=... spi=... total=... delayus=...
+```
+
+QEMU, antes → default → `EPDFAST=1`:
+
+| etapa | antes | default | EPDFAST=1 |
+|---|---:|---:|---:|
+| clock (calibração) | 2 445 us | 31 us | 32 us |
+| tabelas | 99 | 102 | 116 |
+| trilhos (`PWRMS`) | 2 120 | 2 517 | 610 |
+| pinos | 341 | 347 | 152 |
+| probe (resets+BUSY) | 49 400 | 40 912 | 20 654 |
+| softinit | 30 748 | **20** | 21 |
+| spi2 (autoteste) | 18 182 | 18 183 | 19 554 |
+| **total** | **100 890** | **62 081** | **41 107** |
+
+O que mudou (default, sem knob):
+
+1. **Calibração**: `delay(100)` virou `delay(1)`.  A unidade já sai da
+   primeira amostra; 100 unidades de espera eram 100 ms no silício (375 ms
+   numa unidade com o laço antigo) para refinar um número que não precisa.
+2. **BUSY ocioso**: eram 200 amostras de `delay(2)` = **400 unidades** de
+   `delay()` (400 ms a 1 ms/unidade, 1,5 s na unidade antiga) e era o maior
+   custo do init inteiro.  Agora são 20 amostras de `delay(1)` = 20
+   unidades; o nível depois do reset é estável em microssegundos e a janela
+   só protege contra um painel que acorde o BUSY depois (a detecção do
+   SSD2677 continua: nível alto já na primeira leitura).
+3. **softinit duplicado**: o `epdinit` rodava reset + SW reset + dois FILLs
+   e o **primeiro refresh rodava a mesma sequência 100 ms depois**.  O
+   `epdinit` não roda mais o softinit (`EPDINITSOFT=1` restaura); o painel
+   sobe no primeiro refresh, com o frame já desenhado — é também o "subir o
+   painel o mais tarde possível".
+4. `EPDFAST=1` (knob, testar no vidro): trilhos 20 unidades em vez de
+   `PWRMS`=100, pinos 2 em vez de 10, resets 5+5 ms em vez de 10+10 ms,
+   janela do BUSY 10 amostras.
+
+Unidades de `delay()` no init: **612 antes, 132 no default, 34 com
+EPDFAST=1**.  A unidade medida é impressa (`delay(1)=...`), então a
+estimativa no silício é `unidades x unidade + os waits reais` (resets
+20 ms cada, SW reset 10 ms, FILLs do primeiro refresh): a 1 ms/unidade,
+~712 ms antes → ~180 ms default → ~55 ms com EPDFAST; a 0,5 ms/unidade,
+~406 → ~106 → ~37 ms.  O QEMU confirma a proporção (‑38% default, ‑59%
+com EPDFAST); o valor absoluto do silício só o vidro confirma.
+
+Não muda: níveis L0..L3 (o frame da Mesa continua com o mesmo hash
+`5b1a4a2c…`), o parcial mono e o `nchg=0` (o epd continua pulando o
+refresh sem mudança).
+
+### 90.6 Refresh
+
+Texto é L0 sobre L3: cada tecla compõe só a linha corrente (um
+`writepixels` de 400x13) e o epd manda um parcial mono de ~50 px mudados;
+abrir o teclado muda ~7 500 px e ainda cabe no parcial.  O `nchg=0` é
+pulado pelo epd (a VT só redesenha quando algo mudou; a saída do `sh` é
+coalescida numa janela de 400 ms).  A limpeza periódica (5 parciais de
+texto) continua sendo do `epd.c`.
+
+### 90.7 Handoff `mesa` / `wm`
+
+`mesa` ou `wm` digitados no prompt não vão para o `sh`: o VT carrega o
+módulo (`load App`), devolve fd 1/2 ao console (os prints do app vão para
+o UART, onde o campo os vê), para de desenhar e de consumir entrada e
+chama o `init` do app num kproc.  O `/dev/pointer` do kernel é uma fila de
+estado (todos os leitores acordam com o mesmo evento), então o handoff não
+rouba toques; os botões físicos são fila de consumo único e podem perder
+até um evento no handoff.  A Mesa sobe inteira no QEMU (screenshot
+`out/vt-mesa.png`).
+
+### 90.8 Testes (QEMU) e o frame da Mesa
+
+Roteiro do teclado virtual (coordenadas de 400x240; cada tecla 32x32,
+centro em `(24+32c, 128+32r)`, espaço em `(136,224)`, retorno em
+`(296,224)`):
+
+```
+CLICKS="200,120;280,160;56,160;136,224;280,192;88,160;248,128;56,160;296,224" \
+  CLICKAT=13 TAPGAP=1.4 CLICKHOLD=0.2 POSTCLICK=12 \
+  HEADLESS=1 SHOT=out/vt-ls.png ./scripts/run-qemu-display.sh out/flash-vt.bin
+```
+
+digita `ls /dis` e a listagem aparece no vidro.  `cat /dev/time`,
+`echo oi > /tmp/x` e `cat /tmp/x` foram validados no mesmo roteiro (o log
+`out/vt-scenario.log` tem os `vt: submit`/`out[...]` de uma build de
+sonda).  O `mesa` sobe a interface (ver 90.7).  O frame de referência da
+Mesa com o mesmo kernel/rootfs: `out/mesa-check.png` =
+`5b1a4a2c5ba209ba9df084acd14ef2614c025b05d9b3323c47a5301c93ceaf38`.
+
+Screenshots: `out/vt-prompt.png` (prompt inicial), `out/vt-ls.png` (saída
+do `ls`), `out/vt-kbd.png` (teclado aberto com `cat /dev/time` digitado),
+`out/vt-scroll.png` (rolagem com `↑12` na régua), `out/vt-mesa.png`.
+
+### 90.9 O bug dos mount points (clone limpo)
+
+Os diretórios vazios do rootimg (`dev`, `prog`, `chan`, `env`,
+`mnt/mesa`, `tmp`, `data`) não existem num clone (git não guarda
+diretório vazio).  `make rootfs` num clone limpo gerava um FS sem `/dev`:
+o boot logava `bind err: '/dev' file does not exist` e o
+`Display.allocate` falhava (`/dev/draw/new` não existia) — o console subia
+sem tela.  O alvo `rootfs` agora recria os mount points antes do
+`mkroot.py`; é o que permite `make rootfs && make image` num clone
+limpo, que é o caminho que o `vt.dis` (novo arquivo em `rootimg/dis`)
+exige.
+
+### 90.10 O que fica aberto
+
+- **Swipe de dedo real**: o código está lá (24 px, `scrollby`), mas o
+  QEMU só testou a rolagem pelas setas do teclado (o lançador só injeta
+  toque, não arrasto).  Testar no vidro.
+- **^C / matar comando**: o `sh` está sobre um cano, sem disciplina de
+  terminal; não há como mandar sinal.  Um `kill` do comando exigiria o pid
+  no `#p` e mataria o Prog inteiro (o `sh` divide o Prog com o VT).
+- **`wm` do VT**: a Mesa foi testada; o `wm` usa o mesmo caminho mas não
+  foi validado no QEMU.
+- **EPDFAST=1 e os resets de 5 ms**: só o vidro confirma que o painel
+  sobe limpo; o default conservador é o da imagem entregue.
+- **Fonte**: o conjunto embutido cobre ASCII + latim-1 acentuado + `·` +
+  setas; qualquer outro rune (emoji, cirílico, `…`) sai como `?`.  Para
+  ampliar, basta acrescentar células em `glyphpixels()` e no
+  `glyphslot()`.

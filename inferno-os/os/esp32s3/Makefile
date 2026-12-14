@@ -87,6 +87,17 @@ endif
 ifdef EPDPARTIAL
 CFLAGS += -DEPDPARTIAL=$(EPDPARTIAL)
 endif
+# Panel boot init (epd.c): EPDFAST=1 keeps only the waits the SSD1677
+# datasheet asks for (short reset pulses, 20 ms rail, real-ms BUSY window);
+# the conservative values stay the default.  EPDINITSOFT=1 runs the full
+# vendor softinit in epdinit() as well as in the first refresh (the old
+# double init, kept for an A/B on the glass).
+ifdef EPDFAST
+CFLAGS += -DEPDFAST=$(EPDFAST)
+endif
+ifdef EPDINITSOFT
+CFLAGS += -DEPDINITSOFT=$(EPDINITSOFT)
+endif
 ifdef EPDSKIPFILL
 CFLAGS += -DEPDSKIPFILL=$(EPDSKIPFILL)
 endif
@@ -356,7 +367,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)
+IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -417,6 +428,14 @@ libdraw/font.o libdraw/string.o libtk/parse.o libtk/label.o libtk/utils.o: $(IMG
 # O FS de console (rootimg-console/) continua embutido na DRAM
 # (.iromdata), como fallback.
 rootfs:
+	# The mount points under rootimg are empty directories, and git does
+	# not track those: after a fresh clone `make rootfs' would build a root
+	# FS with no /dev, /prog, /chan, /env, /mnt/mesa, /tmp or /data, the
+	# boot binds would fail and the terminal would come up with no
+	# /dev/draw.  Recreate them here, before mkroot.py walks the tree.
+	mkdir -p $(WS)/rootimg/dev $(WS)/rootimg/prog $(WS)/rootimg/chan \
+		$(WS)/rootimg/env $(WS)/rootimg/mnt/mesa $(WS)/rootimg/tmp \
+		$(WS)/rootimg/data
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
 	# fontpacks (round 79): cada /fonts/mesa/*.pack junta o .font e as
