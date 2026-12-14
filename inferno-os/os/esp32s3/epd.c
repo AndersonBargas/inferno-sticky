@@ -348,6 +348,7 @@ static int lastpart;		/* o ultimo refresh foi partial */
 static int npartrun;		/* parciais grandes seguidos (EPDPARTMAX) */
 static int nparttext;		/* parciais de texto seguidos (EPDPARTTEXT) */
 static ulong epdcleans;		/* limpezas de vidro forcadas (diagnostico) */
+static ulong epdskipempty;	/* refresh avoided: 2-bit diff of 0 pixels */
 static ulong lastoffus;		/* custo do power-off do partial */
 static int lastnchg;		/* pixels que mudaram no ultimo partial */
 
@@ -1115,29 +1116,38 @@ buildmonorow(uchar *src, uchar *prev, int plane, uchar *row)
 }
 
 /*
- * Diz se a mudanca cabe num partial mono: todo pixel que mudou tem que ir
- * para preto (nivel 0) ou branco (nivel 3).  Cinza no *destino* de um pixel
- * que muda desqualifica (mono nao escreve cinza); cinza que nao muda fica
- * (o LUT nao aciona o pixel).  Devolve 1 e o numero de pixels mudados.
+ * Decide whether the change fits a mono partial: every changed pixel must
+ * go to black (level 0) or white (level 3).  Grey at the *destination* of a
+ * changed pixel disqualifies it (mono cannot write grey); grey that does
+ * not change stays (the LUT does not drive that pixel).
+ *
+ * *nchg counts EVERY pixel whose 2-bit level changed, even when the answer
+ * is 0: the log needs the real number.  Before, the count was only stored
+ * on the mono path, so a grey full printed `nchg=0' and looked like a
+ * refresh with zero pixels changed -- the false "empty full" the field log
+ * showed.  *ngrey counts the pixels that changed *to* grey; that is the
+ * reason a full is needed.
  */
 static int
-monoable(uchar *fb, int n, int *nchg)
+monoable(uchar *fb, int n, int *nchg, int *ngrey)
 {
-	int i, c;
+	int i, c, g;
 	uchar l, p;
 
 	c = 0;
+	g = 0;
 	for(i = 0; i < n; i++){
 		l = fb[i] >> 6;
 		p = prevfb[i] >> 6;
 		if(l == p)
 			continue;
-		if(l != 0 && l != 3)
-			return 0;
 		c++;
+		if(l != 0 && l != 3)
+			g++;
 	}
 	*nchg = c;
-	return 1;
+	*ngrey = g;
+	return g == 0;
 }
 
 /*
@@ -1193,7 +1203,8 @@ dorefresh(void)
 	static uchar homey[] = { 0xdf, 0x01 };
 	static uchar tempset[] = { 0x67, 0x00 };	/* waveform grey do OTP */
 	int w, h, pass, y, nlev[4];
-	int fast, countlev, part, nchg;
+	int fast, countlev, part, nchg, ngrey;
+	char *why;
 	uchar *fb, *src, *ref, row[ROWBYTES];
 	ulong hi, lo, hash, fbhash;
 	ulong t0, t1, thash, tinit, tp[2], tb[2], ts[2], tupd, twave, tend;
@@ -1268,6 +1279,8 @@ dorefresh(void)
 	 */
 	part = 0;
 	nchg = 0;
+	ngrey = 0;
+	why = epdn == 0 ? "boot" : "full";
 #if EPDPARTIAL
 	/*
 	 * A sombra (prevfb) e a copia do frame corrente (snapfb) existem
@@ -1282,9 +1295,40 @@ dorefresh(void)
 	if(snapfb == nil)
 		snapfb = malloc(w*h);
 	if(hadfb && prevfb != nil && prevok){
-		part = monoable(fb, w*h, &nchg);
-		if(part && (nchg == 0 || nchg > (w*h*2)/5))
-			part = 0;	/* nada mudou, ou mudanca grande */
+		part = monoable(fb, w*h, &nchg, &ngrey);
+		/*
+		 * nchg == 0: the 2-bit content is the same as the last frame
+		 * sent.  This used to turn into `part = 0' and pay the 1.2 s
+		 * grey full with no pixel to change.  There is nothing to
+		 * send: the shadow is already this frame.  The hash above
+		 * covers the same case (`skip=1'); this guard is the explicit
+		 * rule from the field report and also protects a future diff
+		 * path that does not hash.  EPDNOSKIP=1 keeps forcing the
+		 * refresh, as its name promises.
+		 */
+		if(nchg == 0){
+#if EPDNOSKIP
+			part = 0;
+			why = "noskip";
+#else
+			epdskipempty++;
+			if(epdskipempty <= 3 || (epdskipempty % 100) == 0)
+				print("epd: sem mudanca (nchg=0), refresh evitado (motivo=diff; gen=%d dirty=%d skip=%lud)\n",
+					gen, dcount, epdskipempty);
+			epdinrefresh = 0;
+			phase(PH_IDLE);
+			return 0;
+#endif
+		}else{
+			if(part)
+				why = "mono";
+			else
+				why = "grey";
+			if(part && nchg > (w*h*2)/5){
+				part = 0;	/* mudanca grande */
+				why = "area";
+			}
+		}
 		/*
 		 * A regra de area (recusar o parcial quando o retangulo sujo
 		 * passava de 90% da tela) SAIU -- sessao de performance, §77.
@@ -1333,6 +1377,7 @@ dorefresh(void)
 					print("epd: limpando o vidro (%d parciais, nchg=%d)\n",
 						npartrun, nchg);
 				epdcleans++;
+				why = "clean";
 				part = 0;
 				nparttext = 0;
 				npartrun = 0;
@@ -1353,7 +1398,8 @@ nolowclean:
 			}
 #endif
 		}
-	}
+	}else if(prevfb == nil || snapfb == nil)
+		why = "noshadow";
 #endif
 	/*
 	 * Congela o frame que este refresh vai mandar.  Sem EPDPARTIAL
@@ -1374,8 +1420,8 @@ nolowclean:
 	 */
 	epdrefstart++;
 	if(epdn < 3 || (epdn % 32) == 0)
-		print("epd: r#%d inicio gen=%d dirty=%d+%d part=%d nchg=%d [%d %d %d %d] flush=%lud\n",
-			epdn + 1, gen, dcount, dinref, part, nchg,
+		print("epd: r#%d inicio gen=%d dirty=%d+%d part=%d nchg=%d grey=%d why=%s [%d %d %d %d] flush=%lud\n",
+			epdn + 1, gen, dcount, dinref, part, nchg, ngrey, why,
 			dr[0], dr[1], dr[2], dr[3], epdflushcalls);
 	phase(PH_INIT);
 	t1 = nowus();
@@ -1519,13 +1565,13 @@ nolowclean:
 	 * aconteceu (M>0) e de que nao houve uma fila de refreshes.
 	 * `dirty=D+I' continua sendo os flushes dentro e fora do refresh.
 	 */
-	print("epd: r#%d gen=%d dirty=%d+%d coalesced=%d [%d %d %d %d] draw=%ludus wait=%ludus quiet=%ludus it=%d gap=%ludus gmax=%ludus g150=%d g400=%d blast=%ludus qt=%d part=%d nchg=%d off=%ludus\n",
+	print("epd: r#%d gen=%d dirty=%d+%d coalesced=%d [%d %d %d %d] draw=%ludus wait=%ludus quiet=%ludus it=%d gap=%ludus gmax=%ludus g150=%d g400=%d blast=%ludus qt=%d part=%d nchg=%d off=%ludus grey=%d why=%s\n",
 		epdn, gen, dcount, dinref,
 		(dcount + dinref) > 0 ? dcount + dinref - 1 : 0,
 		dr[0], dr[1], dr[2], dr[3],
 		drawus, waitus, quietus, quietit,
 		lastrefend ? (ulong)usince(lastrefend) : 0UL, gmax, g150, g400,
-		blastus, epdquiet, part, nchg, lastoffus);
+		blastus, epdquiet, part, nchg, lastoffus, ngrey, why);
 	print("epd: r#%d hash=%ludus init=%ludus(rst=%ludus sw=%ludus f1=%ludus f2=%ludus) "
 		"p0=%ludus(b=%ludus s=%ludus) p1=%ludus(b=%ludus s=%ludus) "
 		"upd=%ludus rise=%d wave=%ludus total=%ludus lev=%d/%d/%d/%d\n",
