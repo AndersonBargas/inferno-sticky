@@ -108,16 +108,27 @@ ulong	beatdraws;		/* escritas no /dev/draw */
 int	beatquiet;		/* 1 = sem linhas (o fbdump esta' despejando) */
 static int	beatok;		/* 1 depois do beatstart() */
 static int	beatseq;		/* numero de batidas */
-static ulong	beatlastus;	/* nowus() da ultima batida */
-static ulong	beatactivityus;	/* nowus() da ultima atividade */
-static ulong	beatalertus;	/* nowus() do ultimo ALERTA de inatividade */
+static uvlong	beatlastus;	/* nowus() da ultima batida */
+static uvlong	beatactivityus;	/* nowus() da ultima atividade */
+static uvlong	beatalertus;	/* nowus() do ultimo ALERTA de inatividade */
 static int	beatalerted;
 static ulong	beatfakeus;	/* base de tempo sem SYSTIMER */
 static int	beatsample;
 static ulong	beatev0, beatrd0, beatref0, beatdraw0;	/* ultima amostra */
 static ulong	beatrefline;	/* beatrefs na batida anterior (delta) */
 
-static ulong
+/*
+ * UNIT0 counts 16 MHz ticks in a 32-bit register, so the microsecond value
+ * read here wraps every 2^28 us (~268 s).  The beat keeps the absolute
+ * uptime by accumulating the full wraps: `vm' is a share of uptime, and a
+ * run longer than 4.5 min would otherwise read the wrapped value as if the
+ * clock had restarted.  The counter is only ever enabled (never reset) by
+ * the epd driver, so a decrease means a real wrap.
+ */
+static ulong	beatuslast;	/* ultima leitura crua (us, 2^28) */
+static uvlong	beatuswrap;	/* voltas completas do contador */
+
+static uvlong
 beatus(void)
 {
 	volatile ulong *op;
@@ -139,7 +150,10 @@ beatus(void)
 	if(i == 200)
 		return 0;
 	v = *(volatile ulong*)(SYSTIMER+STUNIT0_LO) / STTICKUS;
-	return v;
+	if(v < beatuslast)
+		beatuswrap += 1UL << 28;
+	beatuslast = v;
+	return beatuswrap + v;
 }
 
 /*
@@ -179,7 +193,9 @@ beattouch(int kind)
 ulong
 beatnowus(void)
 {
-	return beatus();
+	/* the callers (touch.c) only take differences shorter than the
+	 * 2^28 us wrap, and unsigned subtraction stays correct modulo 2^32 */
+	return (ulong)beatus();
 }
 
 void
@@ -196,7 +212,7 @@ beatdraw(void)
 
 /* ms desde a ultima atividade (beatus() e' em us) */
 static int
-beatidlems(ulong now)
+beatidlems(uvlong now)
 {
 	if(now == 0 || beatactivityus == 0 || now < beatactivityus)
 		return 0;
@@ -249,7 +265,7 @@ beatpools(ulong *kb, ulong *live)
 }
 
 static void
-beatprint(ulong now, int stallms)
+beatprint(uvlong now, int stallms)
 {
 	ulong mem, live, dramfree, psramfree;
 	int vmidle;
@@ -284,7 +300,7 @@ beatprint(ulong now, int stallms)
 void
 beatcheck(void)
 {
-	ulong now, dt;
+	uvlong now, dt;
 	int idle, stall;
 
 	if(!beatok || beatquiet)
@@ -355,7 +371,7 @@ beatcheck(void)
 void
 beatstart(void)
 {
-	ulong now;
+	uvlong now;
 
 	if(!BEAT)
 		return;

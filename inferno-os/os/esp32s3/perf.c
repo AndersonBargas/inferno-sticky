@@ -94,13 +94,24 @@ stsamp(void)
 	return -1;
 }
 
-ulong
+/*
+ * UNIT0 counts 16 MHz ticks in a 32-bit register, so the microsecond value
+ * wraps every 2^28 us (~268 s).  Everything here wants a monotonic clock
+ * (the drawing profile and the Dis idle share are differences; a wrapped
+ * read would turn a short interval into a huge one), so the full wraps are
+ * accumulated.  Only this driver and the epd enable UNIT0, and neither ever
+ * resets it, so a decrease is a real wrap.
+ */
+static uvlong	perfwrap;	/* voltas completas do contador (2^28 us) */
+
+uvlong
 perfnowus(void)
 {
 	static ulong last;
+	ulong v;
 
 	if(perfdead)
-		return last;
+		return perfwrap + last;
 	if(!perfok){
 		/*
 		 * Turn the clock on at the first call (idempotent and side-effect free:
@@ -110,9 +121,13 @@ perfnowus(void)
 		*(volatile ulong*)(SYSTIMER+STCONF) |= STCLKEN|STWORKEN;
 		perfok = 1;
 	}
-	if(stsamp() == 0)
-		last = *(volatile ulong*)(SYSTIMER+STUNIT0_VALUE_LO)/STTICKUS;
-	return last;
+	if(stsamp() == 0){
+		v = *(volatile ulong*)(SYSTIMER+STUNIT0_VALUE_LO)/STTICKUS;
+		if(v < last)
+			perfwrap += 1UL << 28;
+		last = v;
+	}
+	return perfwrap + last;
 }
 
 void

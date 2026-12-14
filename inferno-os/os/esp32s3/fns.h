@@ -161,7 +161,7 @@ ulong	beatnowus(void);
  * profile.  perfnowus() returns 0 if the SYSTIMER does not count (QEMU),
  * and nothing else changes behaviour.
  */
-ulong	perfnowus(void);
+uvlong	perfnowus(void);
 void	perfmark(char*);
 void	perfdump(void);
 void	perfdraw(int, ulong, ulong, long, int);
@@ -170,7 +170,7 @@ void	perfdraw(int, ulong, ulong, long, int);
 void	xbankfree(ulong*, ulong*);
 
 /* os/port/dis.c: time the Dis VM spent with no runnable prog (baseline) */
-extern ulong	disidleus;
+extern uvlong	disidleus;
 
 /* klog.c: kernel console ring (/dev/log, see devsensors.c) */
 void	klogputs(char*, int);

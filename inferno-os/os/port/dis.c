@@ -61,17 +61,23 @@ static Prog*	proghash[64];
  * SoC SYSTIMER through perfnowus(); when it does not count the two reads
  * return 0 and nothing is added, so the behaviour does not change.
  */
-ulong	disidleus;
+uvlong	disidleus;
 
 static void
 idlesleep(void)
 {
-	ulong t0, t1;
+	uvlong t0, t1;
 
 	t0 = perfnowus();
 	sleep(&isched.irend, tready, 0);
 	t1 = perfnowus();
-	if(t1 > t0)
+	/*
+	 * perfnowus() is monotonic (perf.c extends the 2^28 us wrap), so the
+	 * difference is the real time asleep.  Skip when the clock was not
+	 * counting (0) at one of the two ends -- the boot case, before the
+	 * epd turns the SYSTIMER on.
+	 */
+	if(t0 != 0 && t1 != 0)
 		disidleus += t1 - t0;
 }
 

@@ -1315,7 +1315,7 @@ void
 drawmesg(Client *client, void *av, int n)
 {
 	int c, op, repl, m, y, dstid, scrnid, ni, ci, j, nw, e0, e1, ox, oy, esize, oesize, doflush;
-	ulong t0, t1, t2;
+	uvlong t0, t1, t2;
 	int nchar;
 	uchar *u, *a, refresh;
 	char *fmt;
