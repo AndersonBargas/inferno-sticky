@@ -11937,12 +11937,12 @@ QEMU (máquina ociosa, flags de entrega), relógio do kernel:
 ```
 perf: boot/2 proc=467182 (+19484) epd0=591616 (+124434) epd=693837 (+102221) ...
 perf: boot/3 ink1=788316 (+56511) ink1=2663310 ... ref1=2795925
-vt: console em 2210ms (pipes+sh=130ms; sh -i, 0 fontes)
+vt: console em 2240ms (pipes+sh=120ms; sh -i, 0 fontes)
 ```
 
 - `dis0` = 732 ms; primeiro pixel do VT = 788 ms (+56 ms de init: buffers
   de pixel + primeira régua/corpo); **prompt = 2,21 s**.
-- Dos 1,42 s entre o primeiro pixel e o prompt: 130 ms são os pipes, os
+- Dos ~1,45 s entre o primeiro pixel e o prompt: ~120 ms são os pipes, os
   `dup` e o `load` do `sh.dis`; o resto (~1,3 s) é o init do `sh` no QEMU
   (carregar os módulos, o `waitfd`, o `runfile`).
 - Rodando 3 QEMUs juntos o prompt escorregou para 2,9 s — o número bom é
