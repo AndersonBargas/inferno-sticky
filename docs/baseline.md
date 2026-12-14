@@ -270,8 +270,8 @@ by a partial refresh except card 07.  Card 07 "sobre" is the one full of
 the sequence: `drawabout()` fills the top 64 px with L1 and the mono
 partial cannot paint grey, so `monoable()` refuses and the ~1.2 s grey
 waveform is the correct outcome (measured in the targeted test:
-`nchg=18516 grey=10394 why=grey`).  The `part=0 nchg=0` in the older logs
-was a reporting bug, not an empty refresh: `monoable()` returned before
+`nchg=18232/18516 (two runs), grey=10394, why=grey`).  The
+`part=0 nchg=0` in the older logs was a reporting bug, not an empty refresh: `monoable()` returned before
 storing the count when the change needed grey, so every legitimate grey
 full printed zero.  The count is now always stored, the grey pixels are
 counted separately, and a real zero-pixel diff is skipped (`epd: sem
@@ -482,7 +482,9 @@ CLICKS="295,228;200,52;16,16" TAPGAP=4 CLICKAT=10 POSTCLICK=8 \
 ```
 
 Measured: open 06 `part=1 nchg=19515`; som `part=1 nchg=571`; close
-`mesa: mesa (foco 06)` -> `part=0 nchg=18516 grey=10394 why=grey`.
+`mesa: mesa (foco 06)` -> `part=0 nchg=18232 grey=10394 why=grey`
+(the first run measured 18,516 changed pixels; the grey count is the
+same, only the clock/ambient batch moves).
 No non-boot `part=0 nchg=0` and no `timeout:` line.  `datafs: config
 som=ligado` arrives after the refresh with the flash markers
 (`w<12364>Wp<12364>P...`), so the cfgproc/flash path still works with the
@@ -573,7 +575,7 @@ measured.
   partial cannot write L1: the SSD1677 vendor LUT has no partial grey
   mode, so removing that one needs the panel (a new LUT experiment), not a
   policy change.  Measured on the targeted test: returning to the mesa
-  with focus 06 changes 18,516 pixels, 10,394 of them to grey.
+  with focus 06 changes ~18.2k-18.5k pixels, 10,394 of them to grey.
 * **Idle heap growth**: with the delivery image idle, the live Dis block
   count keeps growing -- 3277 after 2 min, 3524 after 5 min, PSRAM free
   6431 -> 6367 KB -- while `ref` and `draw` stay flat and the idle GC runs
