@@ -180,6 +180,7 @@ void	klogclear(void);
 ulong	klogstart(void);
 void	klogconsole(int);
 int	klogstat(char*, int);
+void	timeoutlog(char*, ulong, int);	/* capped wait hit its cap */
 
 /* wifi/: WiFi shim (round 71) -- vtable, symbols and boot test */
 void	wifishiminit(void);

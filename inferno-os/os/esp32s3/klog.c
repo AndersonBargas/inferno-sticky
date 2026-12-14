@@ -271,3 +271,25 @@ klogstat(char *buf, int n)
 	return snprint(buf, n, "total=%lud oldest=%lud bytes=%lud ring=%d\n",
 		total, total-valid, valid, Logsize);
 }
+
+/*
+ * One line for a wait that actually hit its cap, with the name of the wait
+ * and how long it ran before giving up.  A cap that expires silently is
+ * the one thing the field logs cannot show, so every capped loop calls
+ * this: the next "4 minutes" report names the culprit and how many times
+ * it fired.  `n' is the caller's counter; after the first hit, only every
+ * 100th prints -- a stuck poll must not flood the UART.
+ *
+ * Unit: ms when the wait lasted at least 1 s (boot/lateinit/cfgproc/
+ * touchwake), us below that (the flash WIP poll, ~0.5 s).
+ */
+void
+timeoutlog(char *name, ulong us, int n)
+{
+	if(n > 1 && (n % 100) != 0)
+		return;
+	if(us >= 1000000)
+		print("timeout: %s apos %lud ms (esperas=%d)\n", name, us/1000, n);
+	else
+		print("timeout: %s apos %lud us (esperas=%d)\n", name, us, n);
+}

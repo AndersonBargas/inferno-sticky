@@ -92,6 +92,16 @@ static int	flashwrerr;	/* primeiro erro (nao tenta de novo) */
 static ulong	romargs[13], romsave[4];
 
 /*
+ * Incremented by the WIP poll in l.s when its 400000-RDSR cap expires
+ * (marker `5' on the wire).  The poll runs with the caches suspended, so
+ * it cannot print; flashcmd() turns the new count into one timeout line
+ * after splx, with the command duration.  .bss is DRAM, which the poll can
+ * touch (same reason flashio/safestack below live there).
+ */
+ulong	flashwipstall;
+static ulong	flashwipseen;
+
+/*
  * BUGFIX round 81 -- buffers da operacao de flash.
  *
  * Com os caches suspensos (ver flashwr_safe em l.s) o comando da ROM so'
@@ -138,6 +148,7 @@ flashcmd(int mode, ulong cmd, int cmdlen, ulong addr, int addrlen,
 	int dummy, void *mosi, int mosilen, void *miso, int misolen, int wr)
 {
 	int ps, mk;
+	uvlong t0;
 
 	romargs[0] = 1;			/* spi_num: SPI1 */
 	romargs[1] = mode;
@@ -155,6 +166,7 @@ flashcmd(int mode, ulong cmd, int cmdlen, ulong addr, int addrlen,
 
 	mk = flashmark(cmd);
 	uartputc(mk);
+	t0 = wr ? perfnowus() : 0;
 	ps = splhi();
 #if FLASHSAFE
 	if(wr)
@@ -166,6 +178,16 @@ flashcmd(int mode, ulong cmd, int cmdlen, ulong addr, int addrlen,
 	psram_romcall((void*)ROM_OPIFLASH_EXEC_CMD, romargs, romsave);
 #endif
 	splx(ps);
+	/*
+	 * A `5' from the WIP poll means the write/erase did not report idle
+	 * within the ~0.5 s cap.  Log it now: the assembly path has no
+	 * console.  The duration is the whole command (ROM + poll), which is
+	 * the number the field needs to tell a slow erase from a stuck chip.
+	 */
+	if(wr && flashwipstall != flashwipseen){
+		flashwipseen = flashwipstall;
+		timeoutlog("flashwip", (ulong)(perfnowus() - t0), (int)flashwipstall);
+	}
 	uartputc(mk >= 'a' && mk <= 'z' ? mk - 32 : mk);
 }
 

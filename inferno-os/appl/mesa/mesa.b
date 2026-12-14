@@ -194,6 +194,11 @@ WinAmb:		con 10000;	# ficha 01 quando visivel
 WinEnergy:	con 60000;	# ficha 09 quando visivel
 SampIdle:	con 30000;	# amostra do gauge fora da ficha 09
 TickMs:		con 200;	# granularidade do laco de throttle no Limbo
+# cfgproc waits this long after a request so the refresh finishes first.
+# CfgLate is the slack: a longer sleep is not the design, it is a stall,
+# and gets the one `timeout: cfgproc ...' line.
+CfgSleep:	con 3000;
+CfgLate:	con 2000;
 
 # pendencia de repintura (bits do st.pend)
 Plog:		con 1;
@@ -1171,11 +1176,33 @@ stateflush(st: ref State)
 	}
 }
 
+# One line when a capped wait actually hit its cap, in the same vocabulary
+# as the kernel's timeoutlog(): first hit and every 100th, so a stalled
+# loop cannot flood the UART.  `ms' is the measured wait.
+timeoutlog(name: string, ms: int, n: int)
+{
+	if(n > 1 && (n % 100) != 0)
+		return;
+	sys->print("timeout: %s apos %d ms (esperas=%d)\n", name, ms, n);
+}
+
 cfgproc(st: ref State)
 {
+	t0, t1, n: int;
+
+	n = 0;
 	for(;;){
 		<-st.cfgch;
-		sys->sleep(3000);	# deixa o refresh terminar
+		t0 = nowms();
+		sys->sleep(CfgSleep);	# deixa o refresh terminar
+		t1 = nowms();
+		# sys->sleep is a fixed wait, not a timeout: only a sleep that
+		# overruns it by more than CfgLate (the UI/scheduler stalled)
+		# prints.  The number is the real elapsed time.
+		if(t1 - t0 > CfgSleep + CfgLate){
+			n = n + 1;
+			timeoutlog("cfgproc", t1 - t0, n);
+		}
 		stateflush(st);
 	}
 }

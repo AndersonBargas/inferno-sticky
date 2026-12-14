@@ -1289,13 +1289,22 @@ static void
 lateinitkproc(void *arg)
 {
 	int i;
+	uvlong t0;
 
 	USED(arg);
+	t0 = perfnowus();
 	for(i = 0; i < 4500; i++){
 		if(epdrefdone > 0 || !epdok)
 			break;
 		tsleep(&up->sleep, return0, nil, 10);
 	}
+	/*
+	 * The cap only matters when the panel is alive and no refresh ever
+	 * finished: !epdok is a normal "no panel" exit and the watchdog
+	 * already named it.  One line, not a loop: this wait runs once.
+	 */
+	if(epdrefdone == 0 && epdok)
+		timeoutlog("epdrefdone", (ulong)(perfnowus() - t0), 1);
 	perfmark("late0");
 	/* Capacitive touch (GT911, bit-banged I2C on GPIO2/3).  If the probe
 	 * fails -- in QEMU, which does not emulate the controller -- touchok

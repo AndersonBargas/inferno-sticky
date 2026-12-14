@@ -175,6 +175,7 @@ static int touchb;
 static int touchx, touchy;
 static int touchnev;		/* eventos (relatorios com ponto) vistos */
 static int touchwakecnt;	/* wakes sem nenhum toque (auto-rearme) */
+static int touchwaketmo;	/* idle wakes whose GT911 read failed (I2C) */
 static int touchquiet;		/* >0: o touchinit do rearme nao imprime o
 				 * probe (round 82: 4 prints = ~1,3 s de Dis
 				 * a cada rearme de ~2 min) */
@@ -1205,6 +1206,14 @@ touchkproc(void *arg)
 						touchwakecnt, touchwakems/1000,
 						i2cpinread(PINT), r, touchreportseq,
 						touchwakeon ? "" : " (wake off)");
+				/*
+				 * The idle threshold expired and the wake that
+				 * followed could not read the GT911 (I2C timeout):
+				 * name it with the time the chip went unheard.  The
+				 * i2c layer already logs the bus phase/duration.
+				 */
+				if(r < 0)
+					timeoutlog("touchwake", (ulong)touchwakems*1000, ++touchwaketmo);
 				if(touchwakecnt >= WAKERETRY && touchok){
 					touchwakecnt = 0;
 					touchrearm("auto: sem toque");

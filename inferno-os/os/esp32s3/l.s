@@ -546,9 +546,10 @@ psram_romcall:
  * manter a assinatura do psram_romcall.  Marcadores crus no USB/UART:
  * `<` inicio, `1' ICache suspenso, `2' DCache suspenso, `3' comando
  * voltou, `6' indo para o poll do WIP, `4' WIP baixou, `5' estourou o
- * teto do poll, `>` caches resumidos.  Se o console parar em `<1' o
- * problema e' o suspend do ICache; em `<12' o do DCache; sem `3' o
- * comando SPI1; entre `6' e `4'/`5' o poll pelo SPI_MEM.
+ * teto do poll (and bumps flashwipstall, which flashwr.c turns into the
+ * `timeout: flashwip ...' line), `>` caches resumidos.  Se o console parar
+ * em `<1' o problema e' o suspend do ICache; em `<12' o do DCache; sem `3'
+ * o comando SPI1; entre `6' e `4'/`5' o poll pelo SPI_MEM.
  *
  * Round 85 (BUGFIX do round 84 que faltava nesta arvore): a ROM volta do
  * PP/SE ANTES de o chip terminar.  Com os caches suspensos, uma SEGUNDA
@@ -588,6 +589,8 @@ psram_romcall:
 .Llit_usrbit:	.word	0x00040000	/* CMD.USR */
 .Llit_wip:	.word	0x01010101	/* LSB de cada byte de W0 */
 .Llit_miscmask:	.word	0xfffffbfe	/* CS0_DIS=0, CS_KEEP_ACTIVE=0 */
+/* .bss counter (DRAM): flashwr.c turns it into the `timeout:' line */
+.Llit_wipstall:	.word	flashwipstall
 
 	.globl	flashwr_safe
 	.type	flashwr_safe, @function
@@ -688,6 +691,10 @@ flashwr_safe:
 	bnez	a13, .Lwip_loop
 	movi	a2, 0x35		/* '5': estourou o teto */
 	call0	.Lrawputc
+	l32r	a2, .Llit_wipstall
+	l32i	a3, a2, 0
+	addi	a3, a3, 1
+	s32i	a3, a2, 0		/* flashwipstall++ (flashwr.c loga) */
 	j	.Lwip_rest
 .Lwip_ok:
 	movi	a2, 0x34		/* '4': WIP baixou */
