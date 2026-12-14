@@ -54,10 +54,71 @@ Maxstate: adt {
 	r:	Rect;
 };
 maxstates: list of ref Maxstate;
+
+# Ponteiro que chega antes do "start ptr" do cliente.  O wmclient mapeia a
+# janela (onscreen) ANTES de pedir a entrada (startinput), entao um toque
+# no X de uma titlebar recem-desenhada caia no vazio: a janela ja' estava
+# no vidro, mas o cliente ainda nao tinha dito que queria o ponteiro.
+# Guarda os eventos (limitado) e os entrega quando o "start ptr" chega.
+# Fica no wm.b para nao mexer no Client do wmsrv (modulo compartilhado).
+Ptrpend: adt {
+	id:	int;
+	ev:	list of ref Pointer;	# mais antigo por ultimo
+};
+ptrpend: list of ref Ptrpend;
+Pendmax: con 16;
 fakekbd: chan of string;
 fakekbdin: chan of string;
 buttons := 0;
 touchdown := 0;
+
+ptrpendput(id: int, p: ref Pointer)
+{
+	for(l := ptrpend; l != nil; l = tl l){
+		pp := hd l;
+		if(pp.id == id){
+			if(len pp.ev < Pendmax)
+				pp.ev = p :: pp.ev;
+			return;
+		}
+	}
+	ptrpend = ref Ptrpend(id, p :: nil) :: ptrpend;
+}
+
+# Entrega ao cliente o que ele perdeu, na ordem em que aconteceu, e tira
+# a fila dele.  O childminder do wmsrv drena o canal, entao a entrega nao
+# bloqueia o laco do wm.
+ptrpendflush(c: ref Client)
+{
+	nl: list of ref Ptrpend;
+	n := 0;
+	for(l := ptrpend; l != nil; l = tl l){
+		pp := hd l;
+		if(pp.id != c.id){
+			nl = pp :: nl;
+			continue;
+		}
+		rev: list of ref Pointer;
+		for(e := pp.ev; e != nil; e = tl e)
+			rev = (hd e) :: rev;
+		for(e = rev; e != nil; e = tl e){
+			c.ptr <-= hd e;
+			n++;
+		}
+	}
+	ptrpend = nl;
+	if(n > 0)
+		sys->print("wm: %d evento(s) de ponteiro guardados para o cliente %d\n", n, c.id);
+}
+
+ptrpenddrop(id: int)
+{
+	nl: list of ref Ptrpend;
+	for(l := ptrpend; l != nil; l = tl l)
+		if((hd l).id != id)
+			nl = (hd l) :: nl;
+	ptrpend = nl;
+}
 # O touch do GT911 chega como ponteiro: so' loga down/up (sem desenhar
 # marca nenhuma -- a marcacao 7x7 era instrumentacao da rodada do touch).
 Touchdrag: con 1;
@@ -110,7 +171,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		raise "fail:no image";
 	}
 	wmclient->win.startinput("kbd" :: "ptr" :: nil);
-	sys->print("wm: startinput ok\n");
+	sys->print("wm: janela e entrada ok\n");
 
 	wmctxt := win.ctxt;
 	sys->print("wm: antes makescreen\n");
@@ -187,6 +248,12 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			ptrfocus.ptr <-= p;
 			break;
 		}
+		if(ptrfocus != nil){
+			# janela ja' visivel, entrada ainda nao pedida: guarda
+			# para o "start ptr" (ver Ptrpend)
+			ptrpendput(ptrfocus.id, p);
+			break;
+		}
 		buttons = 0;
 	(c, rc) := <-join =>
 		sys->print("wm: join cliente id=%d\n", c.id);
@@ -205,6 +272,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		# if client leaving
 		if(rc == nil){
 			c.remove();
+			ptrpenddrop(c.id);
 			forgetclient(c);
 			if(c.stop == nil)
 				break;
@@ -299,7 +367,10 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		case hd tl args {
 		"mouse" or
 		"ptr" =>
-			c.flags |= Ptrstarted;
+			if((c.flags & Ptrstarted) == 0){
+				c.flags |= Ptrstarted;
+				ptrpendflush(c);
+			}
 		"kbd" =>
 			c.flags |= Kbdstarted;
 			# XXX this means that any new window grabs the focus from the current
@@ -682,6 +753,12 @@ reshape(c: ref Client, tag: string, r: Rect): string
 		sys->print("wm: rect sanitizado %s -> %s (id=%d tag=%q)\n",
 			r2s(orig), r2s(r), c.id, tag);
 	w := c.window(tag);
+	# Um reshape para o MESMO retangulo nao muda o z-order.  Sem isto o
+	# `update' que o tkclient faz no haskbdfocus reenviava o !reshape do
+	# About quando o foco ia para a janela do Log, e o About subia na
+	# frente da janela que o usuario acabou de abrir (o Log aparecia
+	# cortado atras dele).
+	same := w != nil && w.r.eq(r);
 	# if window hasn't changed size, then just change its origin and use the same image.
 	if((c.flags & Fixedorigin) == 0 && w != nil && w.r.size().eq(r.size())){
 		c.setorigin(tag, r.min);
@@ -692,7 +769,8 @@ reshape(c: ref Client, tag: string, r: Rect): string
 		if(c.setimage(tag, img) == -1)
 			return "can't do two at once";
 	}
-	c.top();
+	if(!same)
+		c.top();
 	return nil;
 }
 

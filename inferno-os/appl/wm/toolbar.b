@@ -146,6 +146,14 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	spawn consoleproc(ctxt, sync);
 	if ((err := <-sync) != nil)
 		fatal(err);
+	# O console ja' esta' iconificado e fora do vidro (o consoleproc so'
+	# responde depois de drenar o unmap).  O About entra AGORA: antes ele
+	# era criado junto com a janela do Log (400x204 em 0,0), que cobria o
+	# About por um instante -- um toque no X do About nesse instante era
+	# acertado contra a janela do Log (o wm decide pelo framebuffer, e o
+	# painel de tinta ainda mostrava o About), entao o X "nao fechava".
+	if ((err2 := <-sync) != nil)
+		fatal(err2);
 
 	# O About classico do Inferno (wm/about-orig) sobe junto com a barra.
 	# Tem de ser **daqui**, depois do consoleproc: o wm entrega o
@@ -555,6 +563,27 @@ con_cfg := array[] of
 };
 nlines := 0;		# transcript length
 
+# Processa os pedidos de janela do Tk que ja' estao na fila (o `. unmap'
+# do iconify gera um "delete ." que tira a janela do wm).  Sem isto o
+# pedido so' seria visto no laco principal, depois de o toolbar criar o
+# About -- e a janela do console cobriria o About por um instante.
+drain(top: ref Tk->Toplevel)
+{
+	for(;;){
+		done := 0;
+		alt {
+		c := <-top.wreq =>
+			tkclient->wmctl(top, c);
+		c := <-top.ctxt.ctl =>
+			tkclient->wmctl(top, c);
+		* =>
+			done = 1;
+		}
+		if(done)
+			break;
+	}
+}
+
 consoleproc(ctxt: ref Draw->Context, sync: chan of string)
 {
 	iostdout := sys->file2chan("/chan", "wmstdout");
@@ -605,8 +634,15 @@ consoleproc(ctxt: ref Draw->Context, sync: chan of string)
 	cmd(top, "update");
 	if(showlog)
 		cmd(top, "update");	# -L: fica visivel desde o boot
-	else
+	else{
 		tkclient->wmctl(top, "task");	# vira o botao "Log" da barra
+		# O `. unmap' la' dentro vira um pedido de janela ("delete .")
+		# que este laco trataria mais tarde.  Aqui ele e' drenado agora:
+		# o About so' pode nascer quando a janela do Log ja' saiu do vidro
+		# (ver o comentario no init), e o `-L' nao precisa disso.
+		drain(top);
+	}
+	sync <-= nil;
 
 	for(;;) alt {
 	c := <-titlectl or

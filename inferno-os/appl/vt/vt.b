@@ -164,6 +164,15 @@ State: adt {
 	btnch:		chan of string;
 	kbdch:		chan of int;	# /dev/keyboard (UART fallback)
 	tickch:		chan of int;
+
+	# devices the handoff has to give back (see releaseinput)
+	ptrfd:		ref Sys->FD;	# /dev/pointer, ORDWR: wakes its own reader
+	kbdfd:		ref Sys->FD;	# /dev/keyboard
+	ptrdone:	chan of int;	# the pointer reader left the device
+	kbddone:	chan of int;	# the keyboard reader left the device
+	ptrdead:	int;		# handoff: the reader must leave after one read
+	kbddead:	int;
+	ptrx, ptry:	int;		# last pointer position (the wake moves from it)
 	shellok:	int;
 	gotprompt:	int;		# first output chunk seen (boot probe)
 	shellms:	int;		# cost of pipes + sh.dis load, before sh runs
@@ -242,6 +251,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	st.btnch = chan[16] of string;
 	st.kbdch = chan[16] of int;
 	st.tickch = chan[1] of int;
+	st.ptrdone = chan[1] of int;
+	st.kbddone = chan[1] of int;
 	st.gotprompt = 0;
 
 	# Welcome rows: the shell prompt (printed by sh to stderr) appends
@@ -259,8 +270,16 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	st.shellms = nowms() - t0;
 	drawbody(st);
 
-	# Input and housekeeping kprocs, after the first pixel (each open is
-	# a syscall that blocks; pointers queue in the kernel meanwhile).
+	# The shell, its pipe readers and the tick keep the boot fd group.
+	# The VT's input devices get a private group (the FORKFD below): both
+	# /dev/pointer and /dev/keyboard are single-consumer in this kernel,
+	# so the handoff has to be able to drop that whole group at the
+	# device (launch) without the shell holding the fds alive.
+	spawn tick(st);
+	sys->pctl(Sys->FORKFD, nil);
+
+	# Input kprocs, after the first pixel (each open is a syscall that
+	# blocks; pointers queue in the kernel meanwhile).
 	setupio(st);
 	if(Trace)
 		dbg(st, sys->sprint("init: %d linhas, shell=%d", st.n, st.shellok));
@@ -418,7 +437,7 @@ inwrite(fd: ref Sys->FD, ch: chan of string)
 # /dev/keyboard: the kernel console queue (the UART).  The device's own
 # line discipline is bypassed (it belongs to /dev/cons); the VT applies the
 # rune to its editor, which is exactly what the virtual keyboard does.
-kbdread(fd: ref Sys->FD, ch: chan of int)
+kbdread(st: ref State, fd: ref Sys->FD, ch: chan of int)
 {
 	buf := array[64] of byte;
 	acc := array[300] of byte;
@@ -427,6 +446,8 @@ kbdread(fd: ref Sys->FD, ch: chan of int)
 		n := sys->read(fd, buf, len buf);
 		if(n <= 0)
 			break;
+		if(st.kbddead)
+			break;		# the handoff's wake rune: not for us
 		for(i := 0; i < n; i++)
 			acc[accn++] = buf[i];
 		x := 0;
@@ -446,16 +467,18 @@ kbdread(fd: ref Sys->FD, ch: chan of int)
 		if(accn >= len acc)
 			accn = 0;
 	}
+	st.kbddone <-= 1;
 }
 
 # --- input devices ------------------------------------------------------
 
 setupio(st: ref State)
 {
-	pfd := sys->open("/dev/pointer", Sys->OREAD);
-	if(pfd != nil)
-		spawn ptrread(pfd, st.ptrch);
-	else if(Trace)
+	pfd := sys->open("/dev/pointer", Sys->ORDWR);
+	if(pfd != nil){
+		st.ptrfd = pfd;
+		spawn ptrread(st, pfd, st.ptrch);
+	}else if(Trace)
 		dbg(st, "sem /dev/pointer: " + errstr());
 
 	if(buttonspresent()){
@@ -465,23 +488,26 @@ setupio(st: ref State)
 	}
 
 	kfd := sys->open("/dev/keyboard", Sys->OREAD);
-	if(kfd != nil)
-		spawn kbdread(kfd, st.kbdch);
-
-	spawn tick(st);
+	if(kfd != nil){
+		st.kbdfd = kfd;
+		spawn kbdread(st, kfd, st.kbdch);
+	}
 }
 
-ptrread(fd: ref Sys->FD, ch: chan of ref Pointer)
+ptrread(st: ref State, fd: ref Sys->FD, ch: chan of ref Pointer)
 {
 	b := array[64] of byte;
 	for(;;){
 		n := sys->read(fd, b, len b);
 		if(n <= 0)
 			break;
+		if(st.ptrdead)
+			break;		# the handoff's wake event: not for us
 		p := bytes2ptr(b, n);
 		if(p != nil)
 			ch <-= p;
 	}
+	st.ptrdone <-= 1;
 }
 
 # The kernel's pointer record: "m" + x(12) + y(12) + buttons(12) + msec(12).
@@ -555,6 +581,8 @@ ptrhandle(st: ref State, p: ref Pointer)
 {
 	if(p == nil)
 		return;
+	st.ptrx = p.xy.x;
+	st.ptry = p.xy.y;
 	b := p.buttons & 1;
 	if(b && !st.downb){
 		st.downb = 1;
@@ -598,8 +626,19 @@ release(st: ref State, p: ref Pointer)
 		return;
 	case st.downkind {
 	TgtKey =>
+		if(Trace){
+			(code, span) := kbdcell(st.layer, st.downi/KbCols, st.downi%KbCols);
+			if(st.shift)
+				code = shiftrune(code);
+			if(span > 0 && code >= ' ')
+				dbg(st, sys->sprint("tap %d,%d -> tecla '%c'", st.down.x, st.down.y, code));
+			else
+				dbg(st, sys->sprint("tap %d,%d -> tecla %d", st.down.x, st.down.y, code));
+		}
 		keypress(st, st.downi);
 	TgtRuler or TgtBody =>
+		if(Trace)
+			dbg(st, sys->sprint("tap %d,%d -> teclado", st.down.x, st.down.y));
 		togglekbd(st);
 	}
 }
@@ -785,6 +824,39 @@ submit(st: ref State)
 		addtext(st, "vt: shell nao esta' rodando (reinicio necessario)");
 }
 
+# The app owns /dev/pointer and /dev/keyboard while it runs, and both are
+# single-consumer devices in this kernel: devpointer admits one open at a
+# time (pointeropen) and devcons holds the console's kbd qlock across the
+# blocking read (consread).  A reader that is merely forgotten would
+# therefore make the app's open block forever -- the wm hung exactly at
+# its startinput("kbd").  Each reader leaves after one more read and the
+# read is fed here: a 1 px pointer move (moves do not enter the click
+# queue, so the app only sees the restored position) and one rune on
+# /dev/kbdin, the console's injection port.  Limbo has no close(2): the
+# fds go away with this Prog's fd group in launch(), after both readers
+# are out (so pointerclose/consclose do not wait for the read they used
+# to protect).
+releaseinput(st: ref State)
+{
+	if(st.ptrfd != nil){
+		st.ptrdead = 1;
+		sys->fprint(st.ptrfd, "m%d %d %d", st.ptrx+1, st.ptry, st.downb);
+		sys->fprint(st.ptrfd, "m%d %d %d", st.ptrx, st.ptry, st.downb);
+		<-st.ptrdone;
+		st.ptrfd = nil;
+	}
+	if(st.kbdfd != nil){
+		st.kbddead = 1;
+		if((fd := sys->open("/dev/kbdin", Sys->OWRITE)) != nil){
+			b := array[1] of byte;
+			b[0] = byte '\n';
+			sys->write(fd, b, 1);
+		}
+		<-st.kbddone;
+		st.kbdfd = nil;
+	}
+}
+
 # Hand the screen to a real Inferno UI.  The VT stops drawing and stops
 # consuming input; the other program keeps running in this Prog (the same
 # model the Mesa terminal uses for the shell, in reverse).
@@ -792,7 +864,7 @@ launch(st: ref State, cmd: string)
 {
 	path := "/dis/mesa.dis";
 	if(cmd == "wm")
-		path = "/dis/wm/wm.dis";
+		path = "/dis/wm/wmstart.dis";
 	app := load App path;
 	if(app == nil){
 		addtext(st, "vt: nao carrega " + path + ": " + errstr());
@@ -803,12 +875,21 @@ launch(st: ref State, cmd: string)
 	drawbody(st);
 	if(Trace)
 		dbg(st, "handoff: " + path);
-	# The app gets the console back on fd 1/2 (diagnostics on the UART,
-	# where the field can see them); the shell keeps its pipes in its own
-	# Prog and the VT never writes to them again.
-	if(st.dbgfd != nil){
-		sys->dup(st.dbgfd.fd, 1);
-		sys->dup(st.dbgfd.fd, 2);
+	releaseinput(st);
+	# Drop this Prog's fd group: it is the private one made in init and it
+	# still holds /dev/pointer and /dev/keyboard open.  Closing the group
+	# is what runs pointerclose/consclose (a bare unreferenced fd would
+	# wait for the GC), i.e. what lets the app's open succeed.  The shell
+	# keeps its own (pre-fork) group with the pipes, and dbgfd keeps the
+	# console open for the VT's diagnostics.
+	sys->pctl(Sys->NEWFD, nil);
+	# The app gets the console on 0/1/2 again (its prints go to the UART,
+	# where the field can see them).
+	cfd := sys->open("/dev/cons", Sys->ORDWR);
+	if(cfd != nil){
+		sys->dup(cfd.fd, 0);
+		sys->dup(cfd.fd, 1);
+		sys->dup(cfd.fd, 2);
 	}
 	st.dead = 1;
 	spawn apprun(st, app, path);
