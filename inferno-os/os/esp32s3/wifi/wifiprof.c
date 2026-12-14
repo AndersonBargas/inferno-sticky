@@ -4,12 +4,14 @@
  * O `start` do blob para dentro do `g_phyFuns` (pll_cal / set_chanfreq),
  * que nao passa pela vtable -- o traco de slots nao ve.  Aqui o tick de
  * 100 Hz amostra o PC interrompido (`ur->pc`) num anel; quando o bring-up
- * nao termina em 3 s (watchdog), o proprio ISR despeja um histograma de
- * 4 KB e as ultimas amostras.  Tudo com `intrputs` (sem lock, seguro no
- * ISR).
+ * nao termina em 5 s (watchdog), o proprio ISR despeja um histograma de
+ * 4 KB, as ultimas amostras e a sonda de registradores da fase P0 (§91:
+ * DIG_PWC, DIG_ISO, RST_EN, c00, d04, WDEV_RND, d14, CLK_EN).  Tudo com
+ * `intrputs` (sem lock, seguro no ISR).
  *
  * Liga so' no build com WIFIPROF=1; nos outros `wifi_prof_on` fica 0 e o
- * custo no tick e' um teste.
+ * custo no tick e' um teste.  O aviso "sem despejo" do stop e' sinal de
+ * que o bring-up voltou (ou seja, passou do ponto que travava).
  */
 #include	"u.h"
 #include	"../port/lib.h"
@@ -25,6 +27,10 @@
 #define PROFSZ		0x00100000UL	/* 1 MB de IROM */
 #define PROFBUCK	4096
 #define PROFN		(PROFSZ/PROFBUCK)
+
+/* wifi/wifi.c: sonda de registradores da fase P0 (§91); usa intrputs,
+ * entao serve tanto no boot quanto aqui no ISR do despejo. */
+extern void	wifi_probe_dump(char *tag);
 
 #ifndef WIFIPROF
 /*
@@ -170,14 +176,11 @@ prof_dump(Ureg *ur)
 	}
 
 	/* o que o hardware diz: 0x60033d14 e' o handshake em que o
-	 * hal_init gira no QEMU (bit1=pedido, bit0=pronto); SYSCON mostra
-	 * os clocks/reset do WiFi */
-	snprint(buf, sizeof buf, "[wifi] prof: reg 60033d14=%p clk_en=%p "
-		"rst_en=%p\n",
-		(void*)*(volatile ulong*)0x60033d14,
-		(void*)*(volatile ulong*)0x60026014,
-		(void*)*(volatile ulong*)0x60026018);
-	intrputs(buf);
+	 * hal_init gira no QEMU (bit1=pedido, bit0=pronto) e a sonda do
+	 * wifi.c (fase P0, §91) le' tambem DIG_PWC/DIG_ISO/RST_EN/c00/d04
+	 * e o WDEV_RND (0x6003507c).  Esta e' a leitura "depois" da janela
+	 * de 5 s; a "antes" e' a `pos-powerup`/`pre-start` do boot. */
+	wifi_probe_dump(profdumped <= 1 ? "depois5s" : "depois10s");
 
 	/* teste do handshake: o registrador aceita escrita? o bit 0 aparece
 	 * depois de um tempo?  (le, forca bit 1, le de novo, espera 1 ms,

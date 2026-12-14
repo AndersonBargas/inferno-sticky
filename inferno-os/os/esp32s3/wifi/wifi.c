@@ -71,6 +71,7 @@ extern void	wifi_task_dump(void);
 extern void	wifi_test_wake(void);
 extern int	wifi_timer_ticks;
 extern void	wifi_osi_log(char *fmt, ...);
+extern void	wifi_probe_dump(char *tag);	/* wifiprof.c: sonda P0 */
 
 /*
  * Roots do link: se o linker nao vir ninguem referenciando estes
@@ -163,6 +164,111 @@ wifi_config_init(void)
 	wifi_init_config[CFG_TASKSTACK] = 6144;
 	wifi_init_config[CFG_TASKCORE] = 0;
 	wifi_init_config[CFG_MAGIC] = WIFI_INIT_CONFIG_MAGIC;
+}
+
+/* ------------------------------------------------------------------ */
+/*
+ * Fase P0: power-up do modem ANTES do `esp_wifi_init_internal`.
+ *
+ * O IDF faz isso dentro do `esp_wifi_init()`, antes da chamada ao blob
+ * (`esp_wifi_power_domain_on()`, alias de `esp_wifi_bt_power_domain_on()`
+ * em components/esp_phy/src/phy_init.c:476-505, alias na :1279).  NuttX
+ * compila esse mesmo arquivo, entao a sequencia e' a de referencia
+ * (docs/nuttx-wifi-ble.md §2.3).  Nosso bring-up chamava so' o
+ * `_phy_enable` (que roda no meio do init), entao o dominio de energia do
+ * WiFi nunca era trazido de PD/ISO para o estado de "ligado" antes do
+ * blob comecar a escrever nos registradores do MAC -- o `hal_init`
+ * (libpp) gira no handshake 0x60033d14, que e' justamente um registrador
+ * do bloco do MAC.
+ *
+ * Valores e ordem, exatamente como o IDF 5.5.6 (esp32s3):
+ *
+ *   RTC_CNTL_DIG_PWC &= ~WIFI_FORCE_PD      (0x60008090, bit 17)
+ *   esp_rom_delay_us(10)                    -> microdelay(10) aqui
+ *   WIFI_CLK_EN      |= 0x78078F            (0x60026014, wifi+bt common)
+ *   WIFI_RST_EN      |= 0x2A1F              (0x60026018, BB|FE|MAC|BTBB|
+ *                                            BTMAC|RW_BTMAC|RW_BTMAC_REG|
+ *                                            BTBB_REG: MODEM_RESET_FIELD_WHEN_PU)
+ *   WIFI_RST_EN      &= ~0x2A1F
+ *   RTC_CNTL_DIG_ISO &= ~WIFI_FORCE_ISO     (0x60008094, bit 28)
+ *
+ * Nao ha' espera entre o set e o clear do reset no IDF/NuttX (o unico
+ * `delay` da sequencia e' o de 10 us depois do DIG_PWC).  O
+ * `microdelay(1)` deste port vale ~3,75 us a 80 MHz (clock.c), entao
+ * `microdelay(10)` e' >= 10 us, como o `esp_rom_delay_us(10)`.
+ *
+ * O clock comum (0x78078F) fica ligado -- e' o mesmo que o `_phy_enable`
+ * ja' liga; o `esp_wifi_power_domain_on` do IDF o desliga no fim porque
+ * e' refcounted, mas aqui nao ha' refcount: desligar derrubaria o clock
+ * que o resto do bring-up usa.
+ */
+enum {
+	RTC_DIG_PWC	= 0x60008090,
+	RTC_DIG_ISO	= 0x60008094,
+	SYSCON_CLK_EN	= 0x60026014,
+	SYSCON_RST_EN	= 0x60026018,
+
+	WIFI_FORCE_PD	= 1 << 17,
+	WIFI_FORCE_ISO	= 1 << 28,
+	BT_COMMON_CLK	= 0x78078F,
+	MODEM_RESET	= 0x2A1F,
+};
+
+#define REG32(a)	(*(volatile ulong*)(a))
+
+#if WIFI >= 2
+static void
+wifi_power_domain_on(void)
+{
+	REG32(RTC_DIG_PWC) &= ~WIFI_FORCE_PD;
+	microdelay(10);				/* IDF: esp_rom_delay_us(10) */
+	REG32(SYSCON_CLK_EN) |= BT_COMMON_CLK;
+	REG32(SYSCON_RST_EN) |= MODEM_RESET;
+	REG32(SYSCON_RST_EN) &= ~MODEM_RESET;
+	REG32(RTC_DIG_ISO) &= ~WIFI_FORCE_ISO;
+	/* le' de volta: e' a unica prova de que o registrador aceitou a
+	 * escrita (o mesmo teste que o hal_init faz com o 0x60033d14) */
+	print("wifi: power_domain_on pwc=%p iso=%p rst=%p clk=%p\n",
+		(void*)REG32(RTC_DIG_PWC), (void*)REG32(RTC_DIG_ISO),
+		(void*)REG32(SYSCON_RST_EN), (void*)REG32(SYSCON_CLK_EN));
+}
+#endif
+
+/* ------------------------------------------------------------------ */
+/*
+ * Sonda de registradores da fase P0 (§91), uma linha por grupo.
+ *
+ *   pwc  0x60008090  RTC_CNTL_DIG_PWC: bit 17 WIFI_FORCE_PD (tem que
+ *                    ficar 0), bit 18 WIFI_FORCE_PU (1),
+ *                    bit 30 WIFI_PD_EN (0)
+ *   iso  0x60008094  RTC_CNTL_DIG_ISO: bit 28 WIFI_FORCE_ISO (0)
+ *   rst  0x60026018  SYSCON_WIFI_RST_EN: os bits 0x2A1F depois do pulso
+ *                    tem que estar 0
+ *   clk  0x60026014  SYSCON_WIFI_CLK_EN: 0x78078F presente
+ *   c00  0x60033c00  "MAC enable/disable" (bits 4..7) -- o WIFIKICK mexe
+ *   d04  0x60033d04  dentro da janela do handshake
+ *   rnd  0x6003507c  WDEV_RND: se muda entre duas leituras, o WDEV (e o
+ *                    barramento do MAC) responde; se fica 0, a janela
+ *                    do MAC nao esta' respondendo
+ *   d14  0x60033d14  o handshake em que o hal_init gira (bit 1 = pedido,
+ *                    bit 0 = pronto)
+ *
+ * `intrputs` e nao `print`: a sonda roda no boot e no ISR do despejo de
+ * 5 s (WIFIPROF), onde o `print` pode pegar o fmtlock.
+ */
+void
+wifi_probe_dump(char *tag)
+{
+	char b[128];
+
+	snprint(b, sizeof b, "wifi: probe %s pwc=%p iso=%p rst=%p c00=%p\n",
+		tag, (void*)REG32(RTC_DIG_PWC), (void*)REG32(RTC_DIG_ISO),
+		(void*)REG32(SYSCON_RST_EN), (void*)REG32(0x60033c00));
+	intrputs(b);
+	snprint(b, sizeof b, "wifi: probe %s d04=%p rnd=%p d14=%p clk=%p\n",
+		tag, (void*)REG32(0x60033d04), (void*)REG32(0x6003507c),
+		(void*)REG32(0x60033d14), (void*)REG32(SYSCON_CLK_EN));
+	intrputs(b);
 }
 
 /* ------------------------------------------------------------------ */
@@ -284,6 +390,9 @@ wifibringup(void)
 {
 	ulong a[6];
 	int r;
+#if WIFIINT
+	int ps;			/* PS de antes do spllo() do WIFIINT */
+#endif
 
 	print("wifi: --- Fase B: set_mode/start ---\n");
 	if(wifi_phy == 0){
@@ -294,16 +403,41 @@ wifibringup(void)
 	if(wifi_phy == 2)
 		wifi_fake_phy();
 
+	wifi_probe_dump("pre-setmode");
 	memset(a, 0, sizeof a);
 	a[0] = WIFI_MODE_STA;
 	r = (int)wifi_callw((void*)esp_wifi_set_mode, a);
 	print("wifi: esp_wifi_set_mode(STA) -> 0x%ux (%s)\n", (uint)r,
 		r == 0 ? "ok" : "FALHOU");
 
+	/* ultimo ponto com o console vivo antes do start: e' esta' a
+	 * fotografia dos registradores do MAC/PHY que o log vai mostrar se
+	 * o `hal_init` travar (o start nao volta para contar o resto) */
+	wifi_probe_dump("pre-start");
+#if WIFIINT
+	/*
+	 * WIFIINT=1 (experimento, §91.5): o bring-up roda no boot com
+	 * INTLEVEL=15, entao o tick de 100 Hz -- e o despejo de 5 s do
+	 * WIFIPROF -- nao pode rodar enquanto o start gira.  Aqui as
+	 * interrupcoes sao abertas so' em volta do start; se ele voltar, o
+	 * PS original e' reposto.  Neste ponto do boot a unica linha
+	 * ligada no INTENABLE e' a do clock (intrinit zera, clockinit
+	 * liga uma): o blob so' arma MAC/BB por _set_intr/_ints_on, e o
+	 * traco mostra que ele nao chega la' antes do hal_init.
+	 */
+	ps = spllo();
+	print("wifi: WIFIINT: interrupcoes abertas no start (int=%d)\n",
+		islo());
 	memset(a, 0, sizeof a);
 	r = (int)wifi_callw((void*)esp_wifi_start, a);
+	splx(ps);
+#else
+	memset(a, 0, sizeof a);
+	r = (int)wifi_callw((void*)esp_wifi_start, a);
+#endif
 	print("wifi: esp_wifi_start -> 0x%ux (%s)\n", (uint)r,
 		r == 0 ? "ok" : "FALHOU");
+	wifi_probe_dump("pos-start");
 }
 
 
@@ -392,17 +526,40 @@ wifishiminit(void)
 #endif
 	/* 5) WIFI>=2: the real init, as far as it gets */
 #if WIFI >= 2
+	/*
+	 * P0 (§91): o power-up do modem tem que vir ANTES do init do blob,
+	 * como no `esp_wifi_init()` do IDF/NuttX.  Depois dele a sonda le'
+	 * os registradores de volta: se o DIG_PWC/DIG_ISO nao aceitarem a
+	 * escrita, o problema e' anterior ao blob.
+	 */
+	print("wifi: --- Fase P0: power-up do modem ---\n");
+	wifi_power_domain_on();
+	wifi_probe_dump("pos-powerup");
+
 	wifi_osi_log("chamando esp_wifi_init_internal (config %d palavras)",
 		CFG_WORDS);
+	/*
+	 * Liga o perfil (WIFIPROF) ANTES do init: o despejo de 5 s do
+	 * wifiprof.c e' a sonda "depois".  Ele so' sai se o tick rodar, e
+	 * no contexto de boot as interrupcoes estao mascaradas
+	 * (INTLEVEL=15) -- quem as abre em volta do start e' o WIFIINT
+	 * (§91.5).  Sem WIFIINT, o console mostra so' as sondas "antes"
+	 * (pos-powerup, pre-setmode, pre-start); com ele, o despejo de
+	 * 5 s/10 s traz as mesmas leituras durante a parada.
+	 */
+	wifi_prof_start();
 	memset(a, 0, sizeof a);
 	a[0] = (ulong)wifi_init_config;
 	r = (int)wifi_callw((void*)esp_wifi_init_internal, a);
 	wifi_osi_log("esp_wifi_init_internal -> 0x%ux", (uint)r);
+	wifi_probe_dump("pos-init");
 #if WIFI >= 3
 	/* set_mode/start at boot; the silence stops after _event_post
 	 * (docs/port-plan.md §88/§89). */
 	if(r == 0)
 		wifibringup();
+	wifi_prof_stop();
+	wifi_probe_dump("fim");
 #endif
 #else
 	/* WIFI=1 is the Phase A shim only: no init call, so the link stays
@@ -437,6 +594,14 @@ wifi_afterboot(void)
 	if(done)
 		return;
 	done = 1;
+	/*
+	 * Sonda "depois" com o sistema vivo (scheduler, tick e ppTask
+	 * rodando): e' a leitura que prova se o MAC/WDEV continuam
+	 * respondendo depois do bring-up.  No silencio que trava no
+	 * `hal_init` (contexto de boot) esta linha nunca sai -- a ultima
+	 * sonda do console e' a `pre-start`.
+	 */
+	wifi_probe_dump("pos-boot");
 	wifi_start_tasks();
 	print("wifi: --- Fase C: ppTask/timer kprocs iniciados ---\n");
 	wifi_blocktest();

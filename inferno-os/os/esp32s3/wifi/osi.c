@@ -1593,9 +1593,14 @@ enum {
 	WIFI_FORCE_PD	= 1 << 17,
 	WIFI_FORCE_ISO	= 1 << 28,
 
-	/* SYSTEM_WIFIBB_RST|FE_RST|WIFIMAC_RST|BTBB_RST|BTMAC_RST|
-	 * RW_BTMAC_RST|RW_BTMAC_REG_RST|BTBB_REG_RST */
-	MODEM_RESET	= 0x2b0f,
+	/*
+	 * SYSTEM_WIFIBB_RST|FE_RST|WIFIMAC_RST|BTBB_RST|BTMAC_RST(BIT 4)|
+	 * RW_BTMAC_RST|RW_BTMAC_REG_RST|BTBB_REG_RST =
+	 * MODEM_RESET_FIELD_WHEN_PU (syscon_reg.h:219) = 0x2A1F.
+	 * O valor antigo (0x2b0f) tinha o BIT 8 (que nao e' reset nenhum)
+	 * no lugar do BIT 4 (BTMAC_RST): o pulso nao era o do IDF.
+	 */
+	MODEM_RESET	= 0x2a1f,
 };
 
 #define SYSCON(r)	(*(volatile uint*)(SYSCON_BASE + (r)))
@@ -1606,6 +1611,7 @@ enum { CALDATASZ = 1904 };
 
 extern uchar	phy_init_params[128];		/* wifi/phyinit.c (gerado) */
 extern int	register_chipv7_phy(void*, void*, int);
+extern void	phy_wifi_enable_set(uchar);	/* libphy/phy_reg.o (windowed) */
 extern void	*g_phyFuns;			/* libphy/phy_init.o */
 int		osi_read_mac(uchar*, uint);
 
@@ -1711,6 +1717,22 @@ osi_phy_enable(void)
 	r = (int)wifi_callw((void*)register_chipv7_phy, a);
 	wifi_osi_log("phy: register_chipv7_phy -> %d (g_phyFuns %s)",
 		r, g_phyFuns == nil ? "NULA" : "ok");
+	/*
+	 * 3) phy_wifi_enable_set(1), como o adapter do IDF/NuttX faz DEPOIS
+	 * do esp_phy_enable (`esp32s3_wifi_adapter.c:1953`: esp_phy_enable()
+	 * seguido de phy_wifi_enable_set(1)).  No S3 essa funcao liga o
+	 * BIT(1) do SYSCON_WIFI_BB_CFG (0x6002600c) -- a porta do baseband
+	 * do WiFi; sem ela o MAC/WDEV nao responde (o `hal_init` gira no
+	 * handshake 0x60033d14).  O simbolo esta' em libphy/phy_reg.o, que
+	 * ja' esta' no pull; a referencia daqui tambem impede o
+	 * --gc-sections de descartar a funcao (era o caso antes: o
+	 * phy_init.o referenciava, mas nada de fora puxava a secao).
+	 * ABI windowed: chama pelo trampolim, como o register_chipv7_phy.
+	 */
+	memset(a, 0, sizeof a);
+	a[0] = 1;
+	wifi_callw((void*)phy_wifi_enable_set, a);
+	wifi_osi_log("phy: phy_wifi_enable_set(1)");
 	phyup = 1;
 #endif
 }
@@ -1721,6 +1743,16 @@ osi_phy_disable(void)
 	if(!phyup)
 		return;
 	phyup = 0;
+#if WIFI >= 3
+	if(wifi_phy == 1){
+		ulong a[6];
+
+		memset(a, 0, sizeof a);
+		a[0] = 0;
+		wifi_callw((void*)phy_wifi_enable_set, a);
+		wifi_osi_log("phy: phy_wifi_enable_set(0)");
+	}
+#endif
 	SYSCON(WIFI_CLK_EN) &= ~CLK_PHY;
 }
 

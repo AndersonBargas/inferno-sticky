@@ -12082,3 +12082,256 @@ exige.
   setas; qualquer outro rune (emoji, cirílico, `…`) sai como `?`.  Para
   ampliar, basta acrescentar células em `glyphpixels()` e no
   `glyphslot()`.
+
+## 91. Round 87 (P0): power-up do modem e `phy_wifi_enable_set` antes do `hal_init`
+
+O estudo do NuttX (§`docs/nuttx-wifi-ble.md`, commit `95977b7`) mostrou
+duas coisas que o IDF (e o NuttX, que compila o mesmo `phy_init.c`) faz e
+o nosso bring-up não fazia.  Esta rodada implementa as duas e põe uma
+sonda nos registradores que decidem a questão, para **uma** rodada de
+silício.
+
+### 91.1 O que faltava
+
+1. **`esp_wifi_power_domain_on()`** (alias de
+   `esp_wifi_bt_power_domain_on()`, `phy_init.c:476`, alias na `:1279`) é
+   chamado pelo `esp_wifi_init()` **antes** do `esp_wifi_init_internal`.
+   Ele tira o domínio do modem de PD/ISO e pulsa o reset do modem
+   (`MODEM_RESET_FIELD_WHEN_PU = 0x2A1F`).  O nosso init ia direto ao
+   blob; o único power-up era o do `_phy_enable`, que roda **no meio** do
+   init (o blob chama o slot 53).  Ou seja: o `hal_init` (libpp) começava
+   a escrever no bloco do MAC antes de o domínio ter sido ligado como o
+   IDF liga.
+2. **`phy_wifi_enable_set(1)`**: o adapter (`esp32s3_wifi_adapter.c:1953`)
+   faz `esp_phy_enable(PHY_MODEM_WIFI)` e **depois**
+   `phy_wifi_enable_set(1)`.  O nosso `_phy_enable` fazia só o
+   `register_chipv7_phy` (o miolo do `esp_phy_enable`).  No S3 o
+   `phy_wifi_enable_set` liga o BIT(1) do `SYSCON_WIFI_BB_CFG`
+   (`0x6002600c`) — a porta do baseband do WiFi.
+
+As duas coisas ficam *antes* do `hal_init` na ordem do programa, que é
+onde o silêncio para (o laço em `0x60033d14`).
+
+### 91.2 A sequência do power-up (`wifi/wifi.c`)
+
+`wifi_power_domain_on()`, chamada em `wifishiminit()` logo antes do
+`esp_wifi_init_internal` (só em `WIFI>=2`), com os valores do IDF 5.5.6:
+
+```c
+RTC_CNTL_DIG_PWC  (0x60008090) &= ~(1<<17);   /* WIFI_FORCE_PD   */
+microdelay(10);                               /* esp_rom_delay_us(10) */
+WIFI_CLK_EN       (0x60026014) |= 0x78078F;   /* wifi+bt common */
+WIFI_RST_EN       (0x60026018) |= 0x2A1F;     /* MODEM_RESET_FIELD_WHEN_PU */
+WIFI_RST_EN       (0x60026018) &= ~0x2A1F;
+RTC_CNTL_DIG_ISO  (0x60008094) &= ~(1<<28);   /* WIFI_FORCE_ISO  */
+```
+
+Detalhes que valem registro:
+
+* **não há espera entre o set e o clear do reset** no IDF/NuttX; o único
+  `delay` da sequência é o de 10 µs depois do `DIG_PWC`.  O
+  `microdelay(1)` deste port vale ~3,75 µs a 80 MHz (`clock.c`), então
+  `microdelay(10)` é ≥ 10 µs (o `esp_rom_delay_us(10)` é o mínimo).
+* **o clock comum fica ligado**.  O IDF o desliga no fim porque o
+  `wifi_bt_common_module_enable/disable` é refcounted; aqui não há
+  refcount e o `_phy_enable` já depende dele.
+* a leitura de volta sai numa linha só:
+  `wifi: power_domain_on pwc=… iso=… rst=… clk=…`.  No silício o
+  esperado é `pwc` com bit 17 = 0, bit 18 = 1 e bit 30 = 0 (≈
+  `0x41000`), `iso` com bit 28 = 0, `rst` com os bits `0x2A1F` em 0 e
+  `clk` = `0xfffce7bf` (o default `0xfffce030` com `0x78078F` — o mesmo
+  valor medido no silêncio do round 80).
+
+O `_phy_enable` continua fazendo o power-up de novo (é o que já
+funcionava: a PHY calibra, `register_chipv7_phy -> 1`); a sequência é
+idempotente.
+
+**Correção de valor**: o `MODEM_RESET` do `osi.c` era `0x2b0f`, que tem o
+BIT(8) (que não é reset nenhum) no lugar do BIT(4) (`BTMAC_RST`).  O
+valor do `MODEM_RESET_FIELD_WHEN_PU` (`syscon_reg.h:219`) é **`0x2a1f`**
+(BB|FE|MAC|BTBB|BTMAC|RW_BTMAC|RW_BTMAC_REG|BTBB_REG), e é esse que os
+dois pulsos usam agora.
+
+### 91.3 `_phy_enable`: `phy_wifi_enable_set(1)`
+
+Em `osi_phy_enable()`, depois do `register_chipv7_phy`:
+
+```c
+memset(a, 0, sizeof a);
+a[0] = 1;
+wifi_callw((void*)phy_wifi_enable_set, a);   /* ABI windowed */
+wifi_osi_log("phy: phy_wifi_enable_set(1)");
+```
+
+e `phy_wifi_enable_set(0)` no `osi_phy_disable()`.
+
+O símbolo **já estava no pull** (`libphy/phy_reg.o`, 46 B: read-modify-
+write do `0x6002600c`) mas **não estava no `kernel.elf`**: o
+`--gc-sections` descartava a seção porque nenhum objeto nosso a
+referenciava (o `phy_init.o` referenciava, mas o `.text` dele não era
+puxado por ninguém).  A referência nova resolve as duas coisas (chamada
+e link).  `nm` na imagem entregue: `phy_wifi_enable_set` em
+`0x42094444`.
+
+### 91.4 A sonda: antes e depois da janela de 5 s
+
+`wifi_probe_dump(tag)` (`wifi/wifi.c`) imprime duas linhas com os oito
+registradores, via `intrputs` (sem lock, serve no boot **e** no ISR):
+
+| registrador | endereço | o que diz |
+|---|---|---|
+| `RTC_CNTL_DIG_PWC` | `0x60008090` | bit 17 `WIFI_FORCE_PD` (0), bit 18 `WIFI_FORCE_PU` (1), bit 30 `WIFI_PD_EN` (0) |
+| `RTC_CNTL_DIG_ISO` | `0x60008094` | bit 28 `WIFI_FORCE_ISO` (0) |
+| `SYSCON_WIFI_RST_EN` | `0x60026018` | os bits `0x2A1F` do pulso, depois dele, em 0 |
+| `SYSCON_WIFI_CLK_EN` | `0x60026014` | `0x78078F` presente |
+| MAC `0x60033c00` | | "MAC enable/disable" (bits 4..7; é o que o `WIFIKICK` mexia) |
+| MAC `0x60033d04` | | dentro da janela do handshake |
+| WDEV `0x6003507c` | | `WDEV_RND`: se **muda** entre leituras, o WDEV responde; se fica 0, a janela do MAC não responde |
+| MAC `0x60033d14` | | o handshake em que o `hal_init` gira (bit 1 = pedido, bit 0 = pronto) |
+
+Pontos de chamada (todos com tag no console):
+
+* `pos-powerup` — logo depois da sequência do §91.2;
+* `pos-init` — depois do `esp_wifi_init_internal`;
+* `pre-setmode` / `pre-start` — em volta do `set_mode` e antes do
+  `esp_wifi_start` (**é esta a última fotografia no caso de silêncio**);
+* `pos-start` / `fim` — se o start voltar;
+* `pos-boot` — no `wifi_afterboot()`, com scheduler/tick/ppTask vivos;
+* `depois5s` / `depois10s` — no despejo do `WIFIPROF` (o dump de 5 s/10 s
+  que já existia ganhou a sonda; as janelas do MAC e o teste de escrita
+  do `0xd14` continuam).
+
+### 91.5 `WIFIINT`: por que as interrupções precisam ser abertas no start
+
+O dump de 5 s é feito **pelo ISR do tick**.  O bring-up roda no `main()`,
+antes do `schedinit()`, com `INTLEVEL=15` (o `splhi()` do boot): o tick
+**não roda**, então no contexto de boot o despejo nunca sairia.  (No
+round 80 ele saía porque o bring-up rodava num kproc; esse caminho ficou
+experimental e não é o da imagem confiável — §89.3.)
+
+`WIFIINT=1` abre as interrupções **só em volta do `esp_wifi_start`**:
+
+```c
+ps = spllo();
+r = wifi_callw(esp_wifi_start, a);
+splx(ps);
+```
+
+Neste ponto do boot a única linha ligada no `INTENABLE` é a do clock
+(`intrinit()` zera, `clockinit()` liga uma), e o blob só arma MAC/BB por
+`_set_intr`/`_ints_on` — o traço mostra que ele **não chega lá antes do
+`hal_init`** (os slots 2/4/5 não aparecem no `start`).  Se o start
+voltar, o PS original é reposto e o boot segue mascarado como sempre.
+
+O risco conhecido: se o power-up funcionar e o start chegar ao
+`mac_txrx_init`/`_ints_on`, a ISR do MAC pode disparar no meio do start
+(no IDF é o normal — o start roda numa task com interrupções abertas —
+mas neste port o caminho ISR→blob ainda não foi exercitado no silício).
+Por isso a imagem sem `WIFIINT` também vai junto (§91.6): se o log parar
+com um fault depois das linhas novas, é só gravar a outra.
+
+### 91.6 O que o QEMU validou
+
+| build | resultado |
+|---|---|
+| **sem `WIFI`** (`make image INITMOD=/dis/sh.dis`) | zero linhas `wifi:`; prompt; 8232 KB livres (`out/wifi-p0-qemu-default.log`) |
+| `WIFI=3 WIFIPHY=0 WIFIPROF=1 WIFITRACE=1 WIFIINT=1` | prompt; `power_domain_on` + sondas; 25 slots no fim do init; Fase C: ppTask bloqueia/acorda, 27 slots, blocktest ok; 8200 KB livres (`out/wifi-p0-qemu-phy0.log`) |
+| `WIFI=3 WIFIPHY=2 WIFIPROF=1 WIFITRACE=1 WIFIINT=1` | reproduz a parada de sempre no `hal_init` (o QEMU não modela `0x60033d14`), **sem fault**, e agora com o despejo de 5 s: `500 amostras, pc=420323d6 wb=7`, bucket `0x42032000` (454), `probe depois5s` e `depois10s` (`out/wifi-p0-qemu-phy2.log`) |
+
+O `pc=0x420323d6` é `hal_init+0x1a` (`hal_init` em `0x420323bc` nesta
+imagem): o mesmo laço `l32i.n a3, a2, 0` / `bbci a3, 0, ...` do round 80.
+Ou seja, **o QEMU confirma que (a) a sequência nova roda, (b) o caminho
+da PHY falsa pula o `register_chipv7_phy` inteiro e por isso a linha
+`phy: phy_wifi_enable_set(1)` só aparece com `WIFIPHY=1` (silício), e
+(c) com `WIFIINT` o despejo de 5 s sai com o sistema "parado"** — que é
+exatamente o que se quer no silêncio.
+
+### 91.7 A imagem de silício
+
+```
+cd inferno-os/os/esp32s3
+make image INITMOD=/dis/sh.dis WIFI=3 WIFIPHY=1 WIFIPROF=1 WIFITRACE=1 WIFIINT=1
+cd ../../..
+ELF=inferno-os/os/esp32s3/kernel.elf ./scripts/mkflash.sh \
+	inferno-os/os/esp32s3/kernel.bin out/flash-wifi-p0.bin \
+	inferno-os/os/esp32s3/rootfs.img
+```
+
+| artefato | bytes | sha256 |
+|---|---:|---|
+| `out/flash-wifi-p0.bin` (16 MB, shell + `WIFI=3 WIFIPHY=1` + sonda + `WIFITRACE` + `WIFIPROF` + `WIFIINT`) | 16.777.216 | `d3078c790f4cf66577675a461935941ee6a2668405adacde452a808178dc2c94` |
+| app da `flash-wifi-p0.bin` | 805.648 | `7cbba7ed8724b912b52b422a740936ee8c067ec467fcac3292cc2795aae4c727` |
+| `out/flash-wifi-p0-noint.bin` (idem, **sem** `WIFIINT`: fallback) | 16.777.216 | `ad66ae42e904cb8788a921a0314c407bfb8dda8f0e8b72fc6c631eaf81e91856` |
+| app da `flash-wifi-p0-noint.bin` | 805.552 | `73ea8981fe491177b6a9d3e80f4ff85955510f0644250309e74ce0005891d983` |
+
+`ckimage.py` ok nas duas (entry `0x4037800c`, 5 segmentos, checksum e
+sha256 do app, `.iram`/`.irom` batendo com o ELF).  O FS embutido é o do
+`rootfs.img` desta árvore no momento do build (639.248 B, 176 qids,
+`mkflash` confere magic/soma) — o `INITMOD` é `/dis/sh.dis`, então o FS
+do VT não muda nada no teste.
+
+Símbolos desta imagem (para decodificar o log do silício):
+
+```
+hal_init            420323bc   (o laço que trava: +0x1a = 420323d6)
+wifi_probe_dump     42012434
+esp_wifi_start      420141f8
+chm_init            4202d31c
+register_chipv7_phy 4203d010
+phy_wifi_enable_set 42094444
+clockintr           4200c540   (o ISR que despeja com WIFIPROF)
+```
+
+### 91.8 O que olhar no silício
+
+Gravar `out/flash-wifi-p0.bin` e capturar o console até parar:
+
+```
+./scripts/flash.sh out/flash-wifi-p0.bin /dev/cu.usbmodem...
+```
+
+| o que aparece | leitura |
+|---|---|
+| `wifi: power_domain_on pwc=… iso=… rst=… clk=…` com pwc bit17=0/bit18=1, iso bit28=0, rst sem `0x2A1F`, clk `0xfffce7bf` | a sequência nova escreveu e o registrador aceitou (é a prova que faltava) |
+| `wifi: [t] < 61` e **slots/`[t]` novos depois dele** | passou do `hal_init` → era o power-up/`phy_wifi_enable_set`; seguir para o scan |
+| para no mesmo laço, e depois de 5 s: `[wifi] prof: 500 amostras, pc=… wb=…` + `wifi: probe depois5s …` e `depois10s …` | continua girando; as sondas dizem **por quê**: `rnd` mudando = WDEV responde (janela do MAC gated); `rnd` fixo = o bloco do MAC não responde; `pwc`/`iso`/`rst` dizem se o domínio ficou ligado |
+| `wifi: esp_wifi_start -> 0x0` + `[wifi] prof: bring-up terminou, sem despejo` + `probe pos-start` | o start voltou (o caso melhor) |
+| `5` no LFT/poll ou fault | mandar o log inteiro |
+
+Se o log parar com um fault **depois** de linhas `[t]` novas, gravar
+`out/flash-wifi-p0-noint.bin` na mesma sessão: é a mesma imagem sem as
+interrupções abertas no start (era o comportamento de todos os rounds
+anteriores).
+
+### 91.9 Memória
+
+| | app | `.irom` | `.dramro` | `.bss` |
+|---|---:|---:|---:|---:|
+| árvore atual, `WIFI=3 WIFIPHY=1` (antes deste round) | 802.000 | 636.350 | 79.520 | 133.908 |
+| + este round (sem `WIFITRACE`/`WIFIPROF`/`WIFIINT`) | 802.848 | 636.910 | 79.816 | 133.908 |
+| imagem entregue (+ trace + prof + `WIFIINT`) | 805.648 | 639.342 | 80.176 | 135.964 |
+
+O delta do round é **+848 B** de app (power-up + sondas + `phy_wifi_enable_set`);
+o resto (`+2.800 B` de app, `+2.056 B` de `.bss`, quase todo o anel de
+512 PCs) é a instrumentação que já existia e só entra ligada.  A árvore
+já estava ~34 KB acima do §87.8 por rounds posteriores (epd/vt/proc), não
+por esta rodada.
+
+### 91.10 O que fica aberto
+
+- **O `chm_init` e os `ets_timer`**: mesmo passando o `hal_init`, o
+  `start` ainda arma dois `ets_timer` no `chm_init` e eles só disparam se
+  houver um kproc de timer rodando — no contexto de boot não há
+  scheduler.  Ou seja: o power-up pode levar o start adiante e parar no
+  ponto do §88.1 (timers).  O caminho do bring-up num kproc (§89.3)
+  resolveria a parte dos timers, mas o scheduler morria **depois** do
+  bring-up; fechar isso é o próximo round, não este.
+- **`WIFIINT` no caminho de sucesso**: se o start voltar com as
+  interrupções abertas, o `splx(ps)` as fecha de novo; nada foi medido no
+  silício sobre a ISR do MAC disparando durante o start (no QEMU ela não
+  dispara porque o MAC não é modelado).  Se der fault, a `-noint` está
+  pronta.
+- **`phy_bbpll_en_usb(true)`**: o `esp_phy_load_cal_and_init` do IDF faz
+  esse passo antes do `register_chipv7_phy` (`CONFIG_ESP_PHY_ENABLE_USB`).
+  A PHY já calibra sem ele; fica anotado para o round em que o rádio
+  precisar de USB/PHY mais fina.
