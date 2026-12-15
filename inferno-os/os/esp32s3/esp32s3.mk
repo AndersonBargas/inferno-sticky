@@ -373,7 +373,7 @@ WIN_OBJ = $(if $(WINTEST),wtest.o wintest.o,)
 wtest.o: wtest.c
 	$(CC) $(CFLAGS) -mabi=windowed -mno-longcalls -c $< -o $@
 
-AOBJ = devuart.o sd.o screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(WIN_OBJ)
+AOBJ = board.o devuart.o sd.o screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(WIN_OBJ)
 
 # iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot
 # objects with IRAMHOT=1, a comment otherwise.
@@ -462,6 +462,11 @@ $(ALLOBJ) wtest.o wintest.o wifi/blocktest.o: $(IMGSTAMP)
 # Header dependencies (-MMD -MP in CFLAGS): a change to dat.h, fns.h,
 # portdat.h, interp.h and the rest now rebuilds the objects that include it.
 -include $(wildcard $(ALLOBJ:.o=.d) wtest.d wintest.d wifi/blocktest.d)
+# A source that moved between the SoC and the board directory is still
+# named at its old path by a .d from an earlier build: the empty rule keeps
+# that from stopping the build (the object is rebuilt from the new path).
+$(SOC)/%.c: ;
+$(SOC)/%.h: ;
 
 # Regenera as tabelas do devroot e a imagem do FS a partir dos diretorios:
 #   make rootfs && make image [INITMOD=...]
@@ -529,7 +534,7 @@ kernel.bin: kernel.elf $(IMGSTAMP)
 	@$(PYTHON) $(WS)/scripts/ckimage.py $@ $< || { rm -f $@; echo "kernel.bin apagado"; exit 1; }
 
 clean:
-	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) devuart.o sd.o screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o profile.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o iramhot.ld wtest.o wintest.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
+	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) board.o devuart.o sd.o screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o profile.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o iramhot.ld wtest.o wintest.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
 	rm -f *.d port/*.d wifi/*.d $(WIFI_OBJ)
 	rm -rf port
 	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp

@@ -148,6 +148,8 @@ void	datafsinit(void);
 
 /* beat.c: "is the kernel alive?" instrumentation (`beat:' line on the console) */
 void	beatstart(void);
+void	boardearly(void);	/* os/<board>/board.c: first thing in main() */
+void	boardinit(void);	/* os/<board>/board.c: the board's devices */
 extern int	beatquiet;
 void	beatcheck(void);
 void	beattouch(int);

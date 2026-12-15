@@ -213,8 +213,8 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 | Path | What it is |
 |---|---|
 | `inferno-os/` | Inferno 4e source tree (Vita Nuova), with the ESP32-S3 port integrated |
-| `inferno-os/os/esp32s3/` | the ESP32-S3 SoC code: startup, linker script, PSRAM/MMU, drivers, WiFi shim, and `esp32s3.mk`, the build every board includes |
-| `inferno-os/os/reterminal-sticky/` | the board, Inferno style: `board.h` (pins, buses, panel geometry), `conf.c` (device table), the root FS tables and the `Makefile` you run; objects and `kernel.bin` land here |
+| `inferno-os/os/esp32s3/` | the ESP32-S3 SoC code: startup, traps, clock, UART, PSRAM/MMU, flash and `/data`, the I²C/GPIO engine, WiFi shim, and `esp32s3.mk`, the build every board includes |
+| `inferno-os/os/reterminal-sticky/` | the board, Inferno style: `board.h` (pins, buses, panel geometry), `board.c` (`boardearly`/`boardinit` hooks called by `main.c`), `conf.c` (device table), the board's drivers (SSD1677 panel, GT911 touch, sensors, fuel gauge, buttons, buzzer, power latch, microSD), the root FS tables and the `Makefile` you run; objects and `kernel.bin` land here |
 | `inferno-os/appl/vt/` | the VT console, in Limbo (`vt.b`): the boot UI on the glass |
 | `inferno-os/libdraw/`, `libinterp/` | Inferno libraries patched for this target (font packs, Dis VM) |
 | `rootimg/`, `rootimg-console/` | root FS contents: full image and small console fallback |
