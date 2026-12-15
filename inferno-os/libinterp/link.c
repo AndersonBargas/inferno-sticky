@@ -7,17 +7,6 @@
 static void
 newlink(Link *l, char *fn, int sig, Type *t)
 {
-
-/* Traco de depuracao do port (ver docs/port-plan.md §52): desligado por
- * padrao -- o wm imprime milhares de linhas por frame e o console a
- * 115200 fica impraticavel.  Para religar: make CFLAGS+=-DTRACE */
-#ifdef TRACE
-#define tprintf	print
-#else
-#define tprintf(...) ((void)0)
-#endif
-
-	tprintf("newlink: fn=%p '%.8s'\n", fn, fn);
 	l->name = malloc(strlen(fn)+1);
 	if(l->name == nil)
 		error(exNomem);
@@ -65,13 +54,10 @@ linkm(Module *m, Modlink *ml, int i, Import *ldt)
 
 	ml->links[i].u = l->u;
 	ml->links[i].frame = l->frame;
-	if(l->frame == nil)
-		print("linkm: NIL frame module=%s import=%s link=%d\n", m->name, ldt->name, i);
-	tprintf("linkm: module=%s import=%s link=%d frame=%p\n", m->name, ldt->name, i, l->frame);
 	return 0;
 bad:
 	kwerrstr(e);
-	tprintf("%s\n", e);
+	print("%s\n", e);
 	return -1;
 }
 

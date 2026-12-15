@@ -8,8 +8,6 @@ loadmemimage(Memimage *i, Rectangle r, uchar *data, int ndata)
 	int y, l, lpart, rpart, mx, m, mr;
 	uchar *q;
 
-	/* traco desligado (ver libmemdraw/draw.c e port-plan §52) */
-	if(0) iprint("loadmemimage: ndata=%d width=%d r=%R i->r=%R\n", ndata, i->width, r, i->r);
 	if(!rectinrect(r, i->r))
 		return -1;
 	l = bytesperline(r, i->depth);

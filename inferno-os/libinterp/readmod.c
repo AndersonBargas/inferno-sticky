@@ -28,25 +28,12 @@ readmod(char *path, Module *m, int sync)
 		release();
 
 	d = nil;
-
-/* Traco de depuracao do port (ver docs/port-plan.md §52): desligado por
- * padrao -- o wm imprime milhares de linhas por frame e o console a
- * 115200 fica impraticavel.  Para religar: make CFLAGS+=-DTRACE */
-#ifdef TRACE
-#define tprintf	print
-#else
-#define tprintf(...) ((void)0)
-#endif
-
-	tprintf("readmod: kopen %s\n", path);
 	fd = kopen(path, OREAD);
-	tprintf("readmod: fd=%d\n", fd);
 	if(fd < 0)
 		goto done;
 
 	if((d = kdirfstat(fd)) == nil)
 		goto done;
-	tprintf("readmod: len=%d\n", (int)d->length);
 
 	if(m != nil) {
 		if(d->dev == m->dev && d->type == m->dtype &&
@@ -66,15 +53,11 @@ readmod(char *path, Module *m, int sync)
 		goto done1;
 	}
 	length = d->length;
-	tprintf("readmod: mallocz %d\n", (int)length);
 	code = mallocz(length, 0);
-	tprintf("readmod: code=%p\n", code);
 	if(code == nil)
 		goto done;
 
-	tprintf("readmod: kread\n");
 	n = kread(fd, code, length);
-	tprintf("readmod: n=%d\n", n);
 	if(n != length) {
 		free(code);
 		code = nil;

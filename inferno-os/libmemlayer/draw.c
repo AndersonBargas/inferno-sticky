@@ -70,19 +70,7 @@ if(drawdebug)	iprint("mask->layer != nil\n");
 
     Top:
 	if(dst->layer==nil && src->layer==nil){
-
-/* Traco de depuracao do port (ver docs/port-plan.md §52): desligado por
- * padrao -- o wm imprime milhares de linhas por frame e o console a
- * 115200 fica impraticavel.  Para religar: make CFLAGS+=-DTRACE */
-#ifdef TRACE
-#define tprintf	print
-#else
-#define tprintf(...) ((void)0)
-#endif
-
-		tprintf("memdraw->memimagedraw dst=%p r=%R op=%d\n", dst, r, op);
 		memimagedraw(dst, r, src, p0, mask, p1, op);
-		tprintf("memimagedraw ok\n");
 		return;
 	}
 

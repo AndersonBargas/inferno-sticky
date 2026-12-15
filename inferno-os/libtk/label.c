@@ -127,11 +127,6 @@ tksizelabel(Tk *tk)
 		w = Dx(tkl->bitmap->r) + 2*Bitpadx;
 		h = Dy(tkl->bitmap->r) + 2*Bitpady;
 	} else if(tkl->text != nil) {
-#ifdef FONTDBG
-		_drawprint(2, "tksizelabel: tk=%p name=%s tkl=%p &text=%p text=%p font=%s\n",
-			tk, (tk->name != nil && tk->name->name != nil) ? tk->name->name : "?",
-			tkl, &tkl->text, tkl->text, tk->env->font->name);
-#endif
 		p = tkstringsize(tk, tkl->text);
 		w = p.x + 2*Textpadx;
 		h = p.y + 2*Textpady;

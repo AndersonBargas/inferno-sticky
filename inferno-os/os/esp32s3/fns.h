@@ -305,6 +305,13 @@ uchar*	fontpackdata(char*, long*);
 void	kprocreturn(void*);	/* kproctramp: a kproc returned (bug; parks it) */
 
 #define	waserror()	(up->nerrlab++, setlabel(&up->errlab[up->nerrlab-1]))
+/*
+ * The PC the current function will return to, i.e. its caller.  A macro,
+ * as in os/pc/fns.h: as a function, __builtin_return_address(0) would
+ * answer the caller of getcallerpc itself (a point inside qlock, malloc,
+ * ...) instead of the caller of the function that asks.
+ */
+#define	getcallerpc(x)	((ulong)__builtin_return_address(0))
 void	idlehands(void);	/* clock.c: waiti until the next interrupt (IDLEWAIT) */
 #define	coherence()	/* single core, cache is coherent with itself */
 #define	cycles()	(0)

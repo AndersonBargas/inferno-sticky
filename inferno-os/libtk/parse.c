@@ -673,10 +673,6 @@ ptext(TkTop *t, TkOption *o, void *place, char **str, char *buf, char *ebuf)
 		*p = nil;
 	else {
 		*p = strdup(buf);
-#ifdef FONTDBG
-		_drawprint(2, "ptext: place=%p off=%d p=%p val=\"%.24s\"\n",
-			place, o->offset, *p, buf);
-#endif
 		if(*p == nil)
 			return TkNomem;
 	}
