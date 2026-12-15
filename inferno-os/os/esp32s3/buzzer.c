@@ -25,9 +25,10 @@
 #include "mem.h"
 #include "dat.h"
 #include "fns.h"
+#include "board.h"
 
 enum {
-	PBUZ		= 48,
+	PBUZ		= BOARD_BUZZER,
 	FMIN		= 20,		/* below this it is not a tone, it is a click */
 	FMAX		= 20000,
 	FDEF		= 440,		/* la' 4 */

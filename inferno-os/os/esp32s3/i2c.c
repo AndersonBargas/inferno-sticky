@@ -50,6 +50,7 @@
 #include "mem.h"
 #include "dat.h"
 #include "fns.h"
+#include "board.h"
 
 enum {
 	/* GPIO e IO_MUX: mesmos offsets do epd.c/touch.c */
@@ -150,8 +151,8 @@ struct Bus
 };
 
 static Bus i2cbus[Ni2cbus] = {
-	{ 0, 1, I2CDLY_SENS,  "sensores" },
-	{ 2, 3, I2CDLY_TOUCH, "touch" },
+	{ BOARD_I2C0_SCL, BOARD_I2C0_SDA, I2CDLY_SENS,  "sensores" },
+	{ BOARD_I2C1_SCL, BOARD_I2C1_SDA, I2CDLY_TOUCH, "touch" },
 };
 
 static char scanbuf[SCANMAX];
