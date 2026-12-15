@@ -105,6 +105,7 @@ TgtKey:		con 3;
 # timing (ms)
 TickMs:		con 250;	# loop granularity
 WinOut:		con 400;	# min gap between output commits
+WinEcho:	con 200;	# min gap between echo commits while keys keep coming
 ClockTicks:	con 80;		# 80 * 250 ms = 20 s: clock poll
 BattTicks:	con 240;	# 240 * 250 ms = 60 s: battery poll
 TapPx:		con 12;		# finger slop of a tap
@@ -187,6 +188,7 @@ State: adt {
 
 	# repaint bookkeeping
 	dirty:		int;		# output not yet committed
+	echopend:	int;		# echo changed, not yet drawn
 	drawnrows:	int;		# current-line rows in the last body draw
 	lastdraw:	int;
 	dead:		int;		# handed over to wm
@@ -301,10 +303,28 @@ mainloop(st: ref State)
 			btnhandle(st, s);
 		r := <-st.kbdch =>
 			runehandle(st, r);
+			# A burst (a pasted line, the UART) is applied whole
+			# before anything is drawn: one redraw, not one per rune.
+			for(more := 1; more; ){
+				alt {
+				r2 := <-st.kbdch =>
+					runehandle(st, r2);
+				* =>
+					more = 0;
+				}
+			}
 		s := <-st.outch =>
 			feed(st, s);
 		<-st.tickch =>
 			tickhandle(st);
+		}
+		# Echo: drawn at once after a pause, at most every WinEcho ms
+		# while keys keep coming (the tick draws what is left).  Each
+		# draw is an e-ink partial; one per rune queued them faster than
+		# the panel could refresh.
+		if(st.echopend && !st.dead && nowms() - st.lastdraw >= WinEcho){
+			st.echopend = 0;
+			redrawinput(st);
 		}
 		if(st.dead){
 			# Handed the glass to wm: stop drawing and stop
@@ -788,7 +808,7 @@ echoappend(st: ref State, r: int)
 		return;
 	st.echo[len st.echo] = r;
 	st.scroll = 0;
-	redrawinput(st);
+	st.echopend = 1;
 }
 
 echoerase(st: ref State)
@@ -797,7 +817,7 @@ echoerase(st: ref State)
 		return;
 	st.echo = st.echo[0:len st.echo-1];
 	st.scroll = 0;
-	redrawinput(st);
+	st.echopend = 1;
 }
 
 # Enter: the display line is completed and the shell gets the cooked line.
@@ -812,6 +832,7 @@ submit(st: ref State)
 	st.scroll = 0;
 	drawbody(st);
 	st.dirty = 0;
+	st.echopend = 0;
 
 	cmd := trim(line);
 	if(cmd == "wm"){

@@ -49,6 +49,7 @@ hostbuild/*/builtin.c
 # locally built QEMU (do not version)
 qemu/build/
 qemu/src/
+qemu/build-src/
 
 # per-build configuration stamp (os/*/Makefile)
 inferno-os/os/*/.imgconf

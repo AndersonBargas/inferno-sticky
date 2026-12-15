@@ -76,9 +76,25 @@ enum {
 	IMCU_SEL_S	= 12,
 	IFUNC_GPIO	= 1,
 
-	SCLWAIT		= 200,	/* tentativas por bit (200 us de clock stretching) */
-	I2CDLY_SENS	= 5,	/* ~100 kHz */
-	I2CDLY_TOUCH	= 3,	/* ~160 kHz (o que o GT911 ja' usava) */
+#ifdef CCOUNTDELAY
+	/*
+	 * With CCOUNTDELAY microdelay(1) is a real microsecond; before it was
+	 * ~3.75 us, and that slower pace is the one the buses were validated
+	 * at.  At the nominal rate the sensor bus (board pull-ups) took a NACK
+	 * on about one transaction in three on silicon: /dev/th, /dev/rtc and
+	 * /dev/imu failed with "sem resposta no i2c" after a clean boot probe.
+	 * The sensor bus keeps the old real timing (~19 us per edge, ~750 us
+	 * of clock stretching per bit); the touch bus has its own pull-ups,
+	 * ran with 0 errors at the nominal rate and stays there.
+	 */
+	SCLWAIT		= 750,	/* tentativas por bit (750 us de clock stretching) */
+	I2CDLY_SENS	= 19,	/* ~26 kHz, o ritmo validado antes do CCOUNT */
+	I2CDLY_TOUCH	= 3,	/* o GT911 tem pull-ups proprios: 0 erros no ritmo real */
+#else
+	SCLWAIT		= 200,	/* tentativas por bit (~750 us reais de clock stretching) */
+	I2CDLY_SENS	= 5,	/* ~100 kHz nominais (~19 us reais por flanco) */
+	I2CDLY_TOUCH	= 3,	/* ~160 kHz nominais (o que o GT911 ja' usava) */
+#endif
 
 	/* tetos de tempo, em us nominais (1 unidade = microdelay(1)) */
 	TMOWAIT		= 4000,	/* espera (SCL/SDA) por transacao: 4 ms */
