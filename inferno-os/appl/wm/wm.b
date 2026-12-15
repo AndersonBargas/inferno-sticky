@@ -3,7 +3,7 @@ include "sys.m";
 	sys: Sys;
 include "draw.m";
 	draw: Draw;
-	Screen, Display, Image, Rect, Point, Wmcontext, Pointer, Font: import draw;
+	Screen, Display, Image, Rect, Point, Wmcontext, Pointer: import draw;
 include "wmsrv.m";
 	wmsrv: Wmsrv;
 	Window, Client: import wmsrv;
@@ -20,13 +20,6 @@ Wm: module {
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
-argv2s(l: list of string): string
-{
-	if(l == nil)
-		return "nil";
-	return hd l;
-}
-
 Ptrstarted, Kbdstarted, Controlstarted, Controller, Fixedorigin: con 1<<iota;
 Bdwidth: con 3;
 Sminx, Sminy, Smaxx, Smaxy: con iota;
@@ -39,89 +32,10 @@ ptrfocus: ref Client;
 kbdfocus: ref Client;
 controller: ref Client;
 allowcontrol := 1;
-
-# A barra fixa do Sticky ocupa os 32 px de baixo (ux-design §3.2/§5.1):
-# a janela maximizada e' 400x208, nao cobre a toolbar.  Sem isto o max
-# esconderia a barra e nao haveria como voltar.
-Bar: con 32;
-
-# Estado de maximizacao por (cliente, tag).  Fica aqui, e nao no Client
-# do wmsrv, para nao mudar o modulo (o .dis do wmsrv e' compartilhado) e
-# para o retangulo salvo sobreviver a raise/reshape.
-Maxstate: adt {
-	id:	int;
-	tag:	string;
-	r:	Rect;
-};
-maxstates: list of ref Maxstate;
-
-# Ponteiro que chega antes do "start ptr" do cliente.  O wmclient mapeia a
-# janela (onscreen) ANTES de pedir a entrada (startinput), entao um toque
-# no X de uma titlebar recem-desenhada caia no vazio: a janela ja' estava
-# no vidro, mas o cliente ainda nao tinha dito que queria o ponteiro.
-# Guarda os eventos (limitado) e os entrega quando o "start ptr" chega.
-# Fica no wm.b para nao mexer no Client do wmsrv (modulo compartilhado).
-Ptrpend: adt {
-	id:	int;
-	ev:	list of ref Pointer;	# mais antigo por ultimo
-};
-ptrpend: list of ref Ptrpend;
-Pendmax: con 16;
 fakekbd: chan of string;
 fakekbdin: chan of string;
 buttons := 0;
-touchdown := 0;
 
-ptrpendput(id: int, p: ref Pointer)
-{
-	for(l := ptrpend; l != nil; l = tl l){
-		pp := hd l;
-		if(pp.id == id){
-			if(len pp.ev < Pendmax)
-				pp.ev = p :: pp.ev;
-			return;
-		}
-	}
-	ptrpend = ref Ptrpend(id, p :: nil) :: ptrpend;
-}
-
-# Entrega ao cliente o que ele perdeu, na ordem em que aconteceu, e tira
-# a fila dele.  O childminder do wmsrv drena o canal, entao a entrega nao
-# bloqueia o laco do wm.
-ptrpendflush(c: ref Client)
-{
-	nl: list of ref Ptrpend;
-	n := 0;
-	for(l := ptrpend; l != nil; l = tl l){
-		pp := hd l;
-		if(pp.id != c.id){
-			nl = pp :: nl;
-			continue;
-		}
-		rev: list of ref Pointer;
-		for(e := pp.ev; e != nil; e = tl e)
-			rev = (hd e) :: rev;
-		for(e = rev; e != nil; e = tl e){
-			c.ptr <-= hd e;
-			n++;
-		}
-	}
-	ptrpend = nl;
-	if(n > 0)
-		sys->print("wm: %d evento(s) de ponteiro guardados para o cliente %d\n", n, c.id);
-}
-
-ptrpenddrop(id: int)
-{
-	nl: list of ref Ptrpend;
-	for(l := ptrpend; l != nil; l = tl l)
-		if((hd l).id != id)
-			nl = (hd l) :: nl;
-	ptrpend = nl;
-}
-# O touch do GT911 chega como ponteiro: so' loga down/up (sem desenhar
-# marca nenhuma -- a marcacao 7x7 era instrumentacao da rodada do touch).
-Touchdrag: con 1;
 badmodule(p: string)
 {
 	sys->fprint(sys->fildes(2), "wm: cannot load %s: %r\n", p);
@@ -156,14 +70,12 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	sys->pctl(Sys->NEWPGRP|Sys->FORKNS, nil);
 	if (ctxt == nil)
 		ctxt = wmclient->makedrawcontext();
-	sys->print("wm: ctxt ok\n");
 	display = ctxt.display;
 
 	buts := Wmclient->Appl;
 	if(ctxt.wm == nil)
 		buts = Wmclient->Plain;
 	win := wmclient->window(ctxt, "Wm", buts);
-	sys->print("wm: window ok\n");
 	wmclient->win.reshape(((0, 0), (100, 100)));
 	wmclient->win.onscreen("place");
 	if(win.image == nil){
@@ -171,37 +83,24 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		raise "fail:no image";
 	}
 	wmclient->win.startinput("kbd" :: "ptr" :: nil);
-	sys->print("wm: janela e entrada ok\n");
 
 	wmctxt := win.ctxt;
-	sys->print("wm: antes makescreen\n");
 	screen = makescreen(win.image);
-	sys->print("wm: makescreen ok\n");
 
-	sys->print("wm: antes wmsrv init\n");
 	(clientwm, join, req) := wmsrv->init();
-	sys->print("wm: wmsrv init ok\n");
 	clientctxt := ref Draw->Context(ctxt.display, nil, clientwm);
 
-	sys->print("wm: antes file2chan\n");
 	wmrectIO := sys->file2chan("/chan", "wmrect");
-	if(wmrectIO == nil) sys->print("wm: file2chan nil\n"); else sys->print("wm: file2chan ok\n");
 	if(wmrectIO == nil)
 		fatal(sys->sprint("cannot make /chan/wmrect: %r"));
 
 	sync := chan of string;
 	argv = tl argv;
-	# Sem argv nao sobe cliente nenhum no boot: o wm so' pinta o root com
-	# a cor de fundo (makescreen) e fica no laco de eventos esperando
-	# clientes.  Para subir cliente no boot, INITMOD com um argv, ou
-	# "wmstart.dis /dis/wm/toolbar.dis" do sh.
-	sys->print("wm: spawn command argv=%s\n", argv2s(argv));
-	if(argv != nil){
-		spawn command(clientctxt, argv, sync);
-		sys->print("wm: spawned command\n");
-		if((e := <-sync) != nil)
-			fatal("cannot run command: " + e);
-	}
+	if(argv == nil)
+		argv = "wm/toolbar" :: nil;
+	spawn command(clientctxt, argv, sync);
+	if((e := <-sync) != nil)
+		fatal("cannot run command: " + e);
 
 	fakekbd = chan of string;
 	for(;;) alt {
@@ -222,16 +121,6 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		if(kbdfocus != nil)
 			kbdfocus.kbd <-= c;
 	p := <-wmctxt.ptr =>
-		# prova de touch: o GT911 chega aqui pelo device de ponteiro.
-		# Marca o ponto na tela e loga o inicio/fim do toque.
-		if(Touchdrag && (p.buttons & 1)){
-			if(!touchdown)
-				sys->print("wm: touch down x=%d y=%d\n", p.xy.x, p.xy.y);
-			touchdown = 1;
-		}else if(Touchdrag && touchdown){
-			touchdown = 0;
-			sys->print("wm: touch up x=%d y=%d\n", p.xy.x, p.xy.y);
-		}
 		if(wmclient->win.pointer(*p))
 			break;
 		if(p.buttons && (ptrfocus == nil || buttons == 0)){
@@ -248,15 +137,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			ptrfocus.ptr <-= p;
 			break;
 		}
-		if(ptrfocus != nil){
-			# janela ja' visivel, entrada ainda nao pedida: guarda
-			# para o "start ptr" (ver Ptrpend)
-			ptrpendput(ptrfocus.id, p);
-			break;
-		}
 		buttons = 0;
 	(c, rc) := <-join =>
-		sys->print("wm: join cliente id=%d\n", c.id);
 		rc <-= nil;
 		# new client; inform it of the available screen rectangle.
 		# XXX do we need to do this now we've got wmrect?
@@ -272,8 +154,6 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		# if client leaving
 		if(rc == nil){
 			c.remove();
-			ptrpenddrop(c.id);
-			forgetclient(c);
 			if(c.stop == nil)
 				break;
 			if(c == ptrfocus)
@@ -290,13 +170,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			c.stop <-= 1;
 			break;
 		}
-		nn := len data;
-		if(nn > 32)
-			nn = 32;
-		sys->print("wm: req id=%d n=%d %s\n", c.id, len data, string data[0:nn]);
 		err := handlerequest(win, wmctxt, c, string data);
-		if(err != nil)
-			sys->print("wm: handlerequest erro: %s\n", err);
 		n := len data;
 		if(err != nil)
 			n = -1;
@@ -367,10 +241,7 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		case hd tl args {
 		"mouse" or
 		"ptr" =>
-			if((c.flags & Ptrstarted) == 0){
-				c.flags |= Ptrstarted;
-				ptrpendflush(c);
-			}
+			c.flags |= Ptrstarted;
 		"kbd" =>
 			c.flags |= Kbdstarted;
 			# XXX this means that any new window grabs the focus from the current
@@ -384,17 +255,6 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		* =>
 			return "unknown input source";
 		}
-	"!max" or
-	"!unmax" =>
-		# !max tag reqid | !unmax tag reqid
-		# Pedido com imagem (o prefixo '!' e' o que faz o cliente ler a
-		# imagem nova).  "!max" alterna: maximiza se estiver restaurada,
-		# restaura se ja' estiver maximizada; "!unmax" so' restaura.
-		if(n < 3)
-			return "bad arg count";
-		what := hd args;
-		args = tl args;
-		return maxctl(c, hd args, what == "!max");
 	"!reshape" =>
 		# reshape tag reqid rect [how]
 		# XXX allow "how" to specify that the origin of the window is never
@@ -412,19 +272,14 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		if(args != nil){
 			case hd args{
 			"onscreen" =>
-				r = fitrect(r, maxrect());
+				r = fitrect(r, screen.image.r);
 			"place" =>
-				r = fitrect(r, maxrect());
-				r = newrect(r, maxrect());
+				r = fitrect(r, screen.image.r);
+				r = newrect(r, screen.image.r);
 			"exact" =>
 				;
 			"max" =>
-				# compatibilidade: o pedido antigo do Tk trazia o
-				# retangulo junto; aqui ele e' ignorado e o rect
-				# anterior fica salvo para o unmax.
-				r = maximizerect(c, tag);
-			"unmax" =>
-				r = unmaximizerect(c, tag);
+				r = screen.image.r;			# XXX don't obscure toolbar?
 			* =>
 				return "unkown placement method";
 			}
@@ -432,18 +287,11 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		return reshape(c, tag, r);
 	"delete" =>
 		# delete tag
-		# Nao esquece o rect do max: o Tk manda "delete ." quando a
-		# janela e' iconificada (task) e ela volta com o mesmo tag no
-		# untask; o estado tem de sobreviver para o □ restaurar.  Quem
-		# sai de vez e' o cliente, tratado em forgetclient().
 		if(tl args == nil)
 			return "tag required";
 		c.setimage(hd tl args, nil);
 		if(c.wins == nil && c == kbdfocus)
 			setfocus(win, nil);
-		# A area da janela removida e' repintada pelo libmemlayer com a
-		# cor de fundo do root; nao ha' nada desenhado no root para
-		# refazer (o About e' um cliente, nao um desenho do wm).
 	"raise" =>
 		c.top();
 	"lower" =>
@@ -525,9 +373,7 @@ reshaped(win: ref Wmclient->Window)
 	my := Fix;
 	if(oldr.dy() > 0)
 		my = newr.dy() * Fix / oldr.dy();
-	sys->print("wm: antes makescreen\n");
 	screen = makescreen(win.image);
-	sys->print("wm: makescreen ok\n");
 	for(z := wmsrv->top(); z != nil; z = z.znext){
 		for(wl := z.wins; wl != nil; wl = tl wl){
 			w := hd wl;
@@ -541,15 +387,6 @@ reshaped(win: ref Wmclient->Window)
 			w.img = screen.newwindow(nr, Draw->Refbackup, Draw->Nofill);
 			# XXX check for creation failure
 			w.r = nr;
-			# o rect salvo do max acompanha a mudanca de tela
-			if((m := maxof(z, w.tag)) != nil){
-				sr := m.r.subpt(oldr.min);
-				sr.min.x = sr.min.x * mx / Fix;
-				sr.min.y = sr.min.y * my / Fix;
-				sr.max.x = sr.max.x * mx / Fix;
-				sr.max.y = sr.max.y * my / Fix;
-				m.r = sr.addpt(newr.min);
-			}
 			z.ctl <-= sys->sprint("!reshape %q -1 %s", w.tag, r2s(nr));
 			z.ctl <-= "rect " + r2s(newr);
 		}
@@ -567,7 +404,7 @@ dragwin(ptr: chan of ref Pointer, c: ref Client, w: ref Window, off: Point): str
 	if(buttons == 0)
 		return "too late";
 	p: ref Pointer;
-	scr := maxrect();
+	scr := screen.image.r;
 	Margin: con 10;
 	do{
 		p = <-ptr;
@@ -595,11 +432,6 @@ dragwin(ptr: chan of ref Pointer, c: ref Client, w: ref Window, off: Point): str
 
 sizewin(ptrc: chan of ref Pointer, c: ref Client, w: ref Window, minsize: Point): string
 {
-	# A titlebar antiga pedia "size" no clique e o wm ficava parado
-	# esperando o *proximo* botao (as vezes para sempre).  So' entra no
-	# arrasto se o botao ainda estiver apertado, como o dragwin faz.
-	if(buttons == 0)
-		return "too late";
 	borders := array[4] of ref Image;
 	showborders(borders, w.r, Minx|Maxx|Miny|Maxy);
 	screen.image.flush(Draw->Flushnow);
@@ -632,133 +464,9 @@ sizewin(ptrc: chan of ref Pointer, c: ref Client, w: ref Window, minsize: Point)
 	return reshape(c, w.tag, sweep(ptrc, r, offset, borders, move, show, minsize));
 }
 
-# Retangulo util da tela: tudo menos a barra fixa de baixo.
-maxrect(): Rect
-{
-	r := screen.image.r;
-	if(r.dy() > Bar)
-		r.max.y -= Bar;
-	return r;
-}
-
-maxof(c: ref Client, tag: string): ref Maxstate
-{
-	for(m := maxstates; m != nil; m = tl m)
-		if((hd m).id == c.id && (hd m).tag == tag)
-			return hd m;
-	return nil;
-}
-
-forgetmax(c: ref Client, tag: string)
-{
-	nl: list of ref Maxstate;
-	for(m := maxstates; m != nil; m = tl m)
-		if(!((hd m).id == c.id && (hd m).tag == tag))
-			nl = hd m :: nl;
-	maxstates = nl;
-}
-
-forgetclient(c: ref Client)
-{
-	nl: list of ref Maxstate;
-	for(m := maxstates; m != nil; m = tl m)
-		if((hd m).id != c.id)
-			nl = hd m :: nl;
-	maxstates = nl;
-}
-
-# Coloca o tag no estado maximizado, guardando o rect atual.  Usado pelo
-# "!reshape ... max" (compatibilidade) e pelo "!max".
-maximizerect(c: ref Client, tag: string): Rect
-{
-	if(maxof(c, tag) == nil){
-		w := c.window(tag);
-		if(w != nil){
-			maxstates = ref Maxstate(c.id, tag, w.r) :: maxstates;
-			sys->print("wm: max id=%d tag=%q guarda %s\n", c.id, tag, r2s(w.r));
-		}
-	}
-	return maxrect();
-}
-
-unmaximizerect(c: ref Client, tag: string): Rect
-{
-	if((m := maxof(c, tag)) != nil){
-		r := m.r;
-		forgetmax(c, tag);
-		sys->print("wm: unmax id=%d tag=%q restaura %s\n", c.id, tag, r2s(r));
-		return r;
-	}
-	if((w := c.window(tag)) != nil)
-		return w.r;
-	return maxrect();
-}
-
-# !max tag reqid | !unmax tag reqid.  "!max" alterna o estado; "!unmax"
-# restaura sem alternar.  Sempre termina com uma imagem (reshape) para o
-# cliente que fez o pedido nao ficar preso no recvimage.
-maxctl(c: ref Client, tag: string, domax: int): string
-{
-	w := c.window(tag);
-	if(w == nil){
-		sys->print("wm: max id=%d tag=%q: janela nao existe\n", c.id, tag);
-		return "no such tag";
-	}
-	if(domax && maxof(c, tag) != nil){
-		# ja' maximizada: o clique alterna (max -> unmax)
-		return reshape(c, tag, unmaximizerect(c, tag));
-	}
-	if(domax)
-		return reshape(c, tag, maximizerect(c, tag));
-	return reshape(c, tag, unmaximizerect(c, tag));
-}
-
-# Um retangulo invalido vindo do cliente nao pode alocar uma imagem
-# absurda nem travar o wm.  Canonicaliza, garante 1x1 e encaixa na tela;
-# o epd ainda sanitiza o dirty rect antes do refresh.
-sanitizerect(r: Rect): Rect
-{
-	scr := screen.image.r;
-	r = r.canon();
-	# primeiro o tamanho (com overflow de int, dx() pode sair negativo)
-	w := r.dx();
-	h := r.dy();
-	if(w <= 0)
-		w = 1;
-	if(h <= 0)
-		h = 1;
-	if(w > scr.dx())
-		w = scr.dx();
-	if(h > scr.dy())
-		h = scr.dy();
-	# depois a origem, para o retangulo caber inteiro na tela
-	if(r.min.x < scr.min.x)
-		r.min.x = scr.min.x;
-	if(r.min.y < scr.min.y)
-		r.min.y = scr.min.y;
-	if(r.min.x > scr.max.x - w)
-		r.min.x = scr.max.x - w;
-	if(r.min.y > scr.max.y - h)
-		r.min.y = scr.max.y - h;
-	r.max.x = r.min.x + w;
-	r.max.y = r.min.y + h;
-	return r;
-}
-
 reshape(c: ref Client, tag: string, r: Rect): string
 {
-	orig := r;
-	r = sanitizerect(r);
-	if(!r.eq(orig))
-		sys->print("wm: rect sanitizado %s -> %s (id=%d tag=%q)\n",
-			r2s(orig), r2s(r), c.id, tag);
 	w := c.window(tag);
-	# Um reshape para o MESMO retangulo nao muda o z-order.  Sem isto o
-	# `update' que o tkclient faz no haskbdfocus reenviava o !reshape do
-	# About quando o foco ia para a janela do Log, e o About subia na
-	# frente da janela que o usuario acabou de abrir (o Log aparecia
-	# cortado atras dele).
-	same := w != nil && w.r.eq(r);
 	# if window hasn't changed size, then just change its origin and use the same image.
 	if((c.flags & Fixedorigin) == 0 && w != nil && w.r.size().eq(r.size())){
 		c.setorigin(tag, r.min);
@@ -769,8 +477,7 @@ reshape(c: ref Client, tag: string, r: Rect): string
 		if(c.setimage(tag, img) == -1)
 			return "can't do two at once";
 	}
-	if(!same)
-		c.top();
+	c.top();
 	return nil;
 }
 
@@ -872,11 +579,8 @@ setfocus(win: ref Wmclient->Window, new: ref Client)
 
 makescreen(img: ref Image): ref Screen
 {
-	sys->print("wm: allocate...\n");
 	screen = Screen.allocate(img, img.display.color(Background), 0);
-	sys->print("wm: allocate ok\n");
 	img.draw(img.r, screen.fill, nil, screen.fill.r.min);
-	sys->print("wm: draw ok\n");
 	return screen;
 }
 
@@ -955,8 +659,7 @@ bufferproc(in, out: chan of string)
 
 command(ctxt: ref Draw->Context, args: list of string, sync: chan of string)
 {
-	# Bypass the optional shell while bringing up graphical applications.
-	if(0 && (sh := load Sh Sh->PATH) != nil){
+	if((sh := load Sh Sh->PATH) != nil){
 		sh->run(ctxt, "{$*&}" :: args);
 		sync <-= nil;
 		return;
@@ -984,7 +687,5 @@ command(ctxt: ref Draw->Context, args: list of string, sync: chan of string)
 		}
 	}
 	sync <-= nil;
-	sys->print("command: chamando %s\n", cmd);
 	c->init(ctxt, args);
-	sys->print("command: retornou %s\n", cmd);
 }

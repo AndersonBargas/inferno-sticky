@@ -20,14 +20,11 @@ WmAbout: module
 
 tkcfg(version: string): array of string
 {
-	# O /icons/inferno.bit do tree e' um banner de 300x207 e o
-	# /dev/sysctl deste port devolve a tabela de conf inteira: os dois
-	# deixavam a janela com mais de 1400 px numa tela de 400.  Fica so'
-	# um rotulo curto, que e' o que a tela do Sticky consegue mostrar.
 	return  array[] of {
 	"frame .f -bg black -borderwidth 2 -relief ridge",
-	"label .l1 -bg black -fg #ffaa00 -text {Inferno no ESP32-S3}",
-	"pack .l1 -in .f",
+	"label .b -bg black -bitmap @/icons/inferno.bit",
+	"label .l1 -bg black -fg #ff5500  -text {Inferno "+ version + "}",
+	"pack .b .l1 -in .f",
 	"pack .f -ipadx 4 -ipady 2",
 	"pack propagate . 0",
 	"update",
@@ -42,33 +39,16 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		raise "fail:bad context";
 	}
 
-	sys->print("about: sys ok\n");
 	draw = load Draw Draw->PATH;
-	sys->print("about: draw load\n");
 	tk   = load Tk   Tk->PATH;
-	sys->print("about: tk load\n");
 	tkclient= load Tkclient Tkclient->PATH;
-	sys->print("about: tkclient load\n");
 
-	# Minimal proof that the classic about module runs on this port.  Tk's
-	# native module interface is not yet linked into the constrained image.
-	if(tk == nil || tkclient == nil) {
-		sys->print("about: Tk unavailable; classic About launched\n");
-		return;
-	}
-
-	sys->print("about: modulos carregados\n");
 	tkclient->init();
-	sys->print("about: tkclient init ok\n");
-	(t, menubut) := tkclient->toplevel(ctxt, "", "About Inferno", Tkclient->Resize);
-	sys->print("about: toplevel ok\n");
+	(t, menubut) := tkclient->toplevel(ctxt, "", "About Inferno", 0);
 
-	sys->print("about: antes do sysctl\n");
 	tkcmds := tkcfg(rf("/dev/sysctl"));
-	sys->print("about: sysctl ok\n");
 	for (i := 0; i < len tkcmds; i++)
 		tk->cmd(t,tkcmds[i]);
-	sys->print("about: tkcmds ok\n");
 
 	tkclient->onscreen(t, nil);
 	tkclient->startinput(t, "ptr"::nil);

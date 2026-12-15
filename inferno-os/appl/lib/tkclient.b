@@ -21,10 +21,6 @@ include "tkclient.m";
 
 Background: con int 16r777777FF;		# should be drawn over immediately, but just in case...
 
-# Janelas maximizadas por este processo.  O wm guarda o rect anterior; o
-# cliente so' precisa saber se o proximo clique manda "max" ou "unmax".
-maxedtops: list of ref Tk->Toplevel;
-
 init()
 {
 	sys = load Sys Sys->PATH;
@@ -112,16 +108,6 @@ wmctl(top: ref Tk->Toplevel, req: string): string
 	"size" =>
 		minsz := titlebar->minsize(top);
 		titlebar->sendctl(top, "!size . -1 " + string minsz.x + " " + string minsz.y);
-	"max" or
-	"unmax" =>
-		# O botao da titlebar manda "max"; o wm alterna e guarda o rect.
-		# O segundo clique manda "unmax" explicitamente, mas o wm tambem
-		# alterna se receber "max" de novo.
-		how := c;
-		if(how == "max" && ismaxed(top))
-			how = "unmax";
-		if(maxreq(top, how) == nil)
-			setmaxed(top, how == "max");
 	"ok" or
 	"help" =>
 		;
@@ -251,34 +237,6 @@ snarfget(): string
 snarfput(buf: string)
 {
 	return wmlib->snarfput(buf);
-}
-
-ismaxed(top: ref Tk->Toplevel): int
-{
-	for(l := maxedtops; l != nil; l = tl l)
-		if(hd l == top)
-			return 1;
-	return 0;
-}
-
-setmaxed(top: ref Tk->Toplevel, on: int)
-{
-	nl: list of ref Tk->Toplevel;
-	for(l := maxedtops; l != nil; l = tl l)
-		if(hd l != top)
-			nl = hd l :: nl;
-	if(on)
-		nl = top :: nl;
-	maxedtops = nl;
-}
-
-# "!max"/"!unmax" seguem o protocolo de imagem do wm (! = o cliente le'
-# a imagem nova).  O nome do tag principal de um toplevel Tk e' ".".
-maxreq(top: ref Tk->Toplevel, how: string): string
-{
-	req := "!" + how + " . -1";
-	(c, e) := qword(req, 0);
-	return wmreq(top, c, req, e);
 }
 
 cmd(top: ref Tk->Toplevel, s: string): string

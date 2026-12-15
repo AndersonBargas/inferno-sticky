@@ -230,18 +230,10 @@ main(ctxt: ref Draw->Context, argv: list of string)
 	}
 	cmd(t, ".ft.t configure -width 65w -height 20h");
 	cmd(t, "pack propagate . 0");
-
-	# O painel do Sticky e' 400x240 e a toolbar ocupa os 32 px de baixo:
-	# sem -w/-h a janela nasce 390x~300 e cobre a tela toda (inclusive a
-	# barra).  O padrao daqui e' o que cabe acima dela.
-	if(width == nil)
-		width = "396";
-	if(height == nil)
-		height = "196";
-	cmd(t, ". configure -width " + width);
-	cmd(t, ". configure -height " + height);
-	cmd(t, ". configure -x " + string (t.screenr.min.x + 2) +
-			" -y " + string (t.screenr.min.y + 2));
+	if(width != nil)
+		cmd(t, ". configure -width " + width);
+	if(height != nil)
+		cmd(t, ". configure -height " + height);
 	tkclient->onscreen(t, nil);
 	tkclient->startinput(t, "ptr" :: "kbd" :: nil);
 
