@@ -18,6 +18,7 @@ IDF_TOOLS ?= $(abspath $(ROOT)/../.espressif)
 XTENSA    ?= $(firstword $(wildcard $(IDF_TOOLS)/tools/xtensa-esp-elf/*/xtensa-esp-elf/bin))/
 CC         = $(XTENSA)xtensa-esp32s3-elf-gcc
 OBJCOPY    = $(XTENSA)xtensa-esp32s3-elf-objcopy
+AR         = $(XTENSA)xtensa-esp32s3-elf-ar
 PYTHON    ?= $(firstword $(wildcard $(IDF_TOOLS)/python_env/*/bin/python))
 ESPTOOL    = $(PYTHON) -m esptool
 
@@ -352,6 +353,9 @@ endif
 # A board with a display adds devdraw and devpointer through BOARDPORT
 # (they need its screen.h).
 PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock random sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache $(BOARDPORT)
+ifneq ($(KEYRING),0)
+PORT += devssl
+endif
 
 TK_OBJ = $(patsubst $(ROOT)/libtk/%.c,libtk/%.o,$(wildcard $(ROOT)/libtk/*.c))
 ML_OBJ = $(patsubst $(ROOT)/libmemlayer/%.c,libmemlayer/%.o,$(filter-out $(ROOT)/libmemlayer/lalloc-x11.c,$(wildcard $(ROOT)/libmemlayer/*.c)))
@@ -368,7 +372,36 @@ ifneq ($(shell grep -c '"create",0x0,' $(ROOT)/libinterp/sysmod.h),0)
 $(error libinterp/sysmod.h has zero type signatures (old limbo with a stub md5): rebuild hostbuild/limbo and run hostbuild/gen-headers.sh, see docs/limbo-host.md)
 endif
 endif
+
+# Keyring, IPints and Crypt: Inferno authentication (certificates signed by
+# a key server, mutual authentication on mount/listen), the factotum's
+# arithmetic and the channel encryption of devssl (#D).  KEYRING=0 builds
+# the kernel without them (mount -A only, as before).
+KEYRING ?= 1
+ifneq ($(KEYRING),0)
+LI += keyring ipint crypt
+CFLAGS += -DKEYRING=1
+endif
 LI_OBJ = $(LI:%=libinterp/%.o)
+
+# libsec, libmp and libkeyring go in as archives: the linker takes only
+# the objects the Keyring, Crypt and devssl code reaches (the test
+# programs and decodepem, which needs the Plan 9 libc, are left out).
+SEC_EXCL = decodepem egtest primetest rsatest hmactest md4test
+SEC_SRC = $(filter-out $(SEC_EXCL:%=$(ROOT)/libsec/port/%.c),$(wildcard $(ROOT)/libsec/port/*.c))
+MP_SRC = $(filter-out $(ROOT)/libmp/port/crttest.c,$(wildcard $(ROOT)/libmp/port/*.c))
+KR_SRC = $(wildcard $(ROOT)/libkeyring/*.c)
+SEC_OBJ = $(patsubst $(ROOT)/%.c,%.o,$(SEC_SRC))
+MP_OBJ = $(patsubst $(ROOT)/%.c,%.o,$(MP_SRC))
+KR_OBJ = $(patsubst $(ROOT)/%.c,%.o,$(KR_SRC))
+# the archives and libkern call each other (libsec needs memset, malloc,
+# print), so they are searched as one group
+ifneq ($(KEYRING),0)
+SECLIBS = libsec.a libmp.a libkeyring.a
+SECLINK = -Wl,--start-group $(SECLIBS) $(LIBKERN_OBJ) -Wl,--end-group
+else
+SECLINK = $(LIBKERN_OBJ)
+endif
 
 PORT_OBJ = $(PORT:%=port/%.o)
 KERN_ARCH = 386 arm mips power sparc spim thumb
@@ -399,9 +432,10 @@ AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 iramhot.ld: .imgconf
 	@if [ "$(IRAMHOT)" != "0" ]; then cp $(SOC)/iramhot.in $@; else echo '/* IRAMHOT=0 */' > $@; fi
 
-kernel.elf: $(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) $(SOC)/linker.ld iramhot.ld $(SOC)/iramhot.in $(ROM_LD) .imgconf | $(WIFI_EXTRACT)
+kernel.elf: $(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(SECLIBS) $(LIBKERN_OBJ) $(SOC)/linker.ld iramhot.ld $(SOC)/iramhot.in $(ROM_LD) .imgconf | $(WIFI_EXTRACT)
 	$(CC) $(CFLAGS) $(CACHE_LD) -T $(SOC)/linker.ld $(if $(ROM_LD),-T $(ROM_LD)) -Wl,--gc-sections -Wl,-Map=kernel.map -nostdlib -o $@ \
-		$(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) \
+		$(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) \
+		$(SECLINK) \
 
 # --- WiFi: shim e objetos dos blobs ------------------------------------
 wifi/%.o: $(SOC)/wifi/%.S
@@ -456,7 +490,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)
+IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(KEYRING)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -475,7 +509,7 @@ FORCE:
 # missing entry produced an image mixing objects built with different
 # flags.  Rebuilding everything when the configuration changes is slower,
 # but the image is always built from one configuration.
-ALLOBJ = $(AOBJ) $(WIFI_OBJ) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ)
+ALLOBJ = $(AOBJ) $(WIFI_OBJ) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) $(SEC_OBJ) $(MP_OBJ) $(KR_OBJ)
 $(ALLOBJ) wtest.o wintest.o wifi/blocktest.o: $(IMGSTAMP)
 
 # Header dependencies (-MMD -MP in CFLAGS): a change to dat.h, fns.h,
@@ -539,6 +573,27 @@ libinterp/%.o: $(ROOT)/libinterp/%.c
 	@mkdir -p libinterp
 	$(CC) $(CFLAGS) -I$(ROOT)/libinterp -c $< -o $@
 
+# SMALLPRIMES1K: smallprimetest.c keeps 1000 primes for the trial division
+# before Miller-Rabin instead of 10000 (36 KB less .rodata in DRAM).
+libsec/port/%.o: $(ROOT)/libsec/port/%.c
+	@mkdir -p libsec/port
+	$(CC) $(CFLAGS) -DSMALLPRIMES1K -I$(ROOT)/libmp/port -c $< -o $@
+
+libmp/port/%.o: $(ROOT)/libmp/port/%.c
+	@mkdir -p libmp/port
+	$(CC) $(CFLAGS) -I$(ROOT)/libmp/port -c $< -o $@
+
+libkeyring/%.o: $(ROOT)/libkeyring/%.c
+	@mkdir -p libkeyring
+	$(CC) $(CFLAGS) -c $< -o $@
+
+libsec.a: $(SEC_OBJ)
+	rm -f $@ && $(AR) rcs $@ $^
+libmp.a: $(MP_OBJ)
+	rm -f $@ && $(AR) rcs $@ $^
+libkeyring.a: $(KR_OBJ)
+	rm -f $@ && $(AR) rcs $@ $^
+
 libkern/%.o: $(ROOT)/libkern/%.c
 	@mkdir -p libkern
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -554,8 +609,8 @@ kernel.bin: kernel.elf $(IMGSTAMP)
 
 clean:
 	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) $(AOBJ) iramhot.ld wtest.o wintest.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
-	rm -f *.d port/*.d wifi/*.d $(WIFI_OBJ)
+	rm -f *.d port/*.d wifi/*.d $(WIFI_OBJ) libsec.a libmp.a libkeyring.a
 	rm -rf port
-	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp
+	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp libsec libmp libkeyring
 
 .PHONY: all image clean rootfs wifi-gen

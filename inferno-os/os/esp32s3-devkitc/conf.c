@@ -16,6 +16,9 @@
 
 extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab, srvdevtab,
 	envdevtab, ramfsdevtab, datafsdevtab, mntdevtab, uartdevtab;
+#ifdef KEYRING
+extern Dev ssldevtab;
+#endif
 
 Dev *devtab[] =
 {
@@ -29,6 +32,9 @@ Dev *devtab[] =
 	&XXXdevtab,
 	&uartdevtab,	/* #t: /dev/eia0, UART0 (the USB-C port) as a raw line */
 	&mntdevtab,	/* #M: 9P client; mount(2) of any server, local or remote */
+#ifdef KEYRING
+	&ssldevtab,	/* #D: SSL record layer; encrypts and signs an authenticated channel */
+#endif
 	&pipedevtab,	/* #|: pipes; the shell uses them in `{cmd}' and `cmd | cmd'
 			 * (without it: `panic: devno | 0x7c') */
 	nil
