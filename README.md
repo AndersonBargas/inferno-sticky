@@ -51,6 +51,7 @@ It is not finished — the list below is deliberately blunt.
 | Display | SSD1677 800×480, 4 tones, init + grey-full + partial mono updates; SPI2 hardware path with bit-bang fallback |
 | Touch | GT911 probe, config, polling and wake; portrait→landscape mapping; verified with a real finger on glass |
 | Sensors | `/dev/rtc`, `/dev/th`, `/dev/imu`, `/dev/battery`, `/dev/buzzer`, `/dev/scan`, `/dev/i2cctl` (text interface) |
+| 9P | `mount`/`export` over the USB-C serial (`/dev/eia0`, RX by interrupt); see [`docs/9p-serial.md`](docs/9p-serial.md) |
 | Power | U3 power latch armed on battery, three energy profiles (`eco`, `balanced`, `performance`), 160 MHz default |
 | Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
 | Console | `/dis/vt.dis`: the boot lands on a 66x17 text console drawn straight on the glass (embedded 6x13 glyphs, no font file), running the interactive shell over pipes, with a pt-BR on-screen keyboard, scrollback and `mesa`/`wm` handoff |
