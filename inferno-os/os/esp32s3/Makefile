@@ -18,7 +18,7 @@ INCLUDES = -nostdinc -I$(ROOT)/include -I$(ROOT)/Inferno/xtensa/include \
 	   -I. -I../port -I$(ROOT)/libinterp
 
 CFLAGS = -DNDEBUG -mabi=call0 -mlongcalls -mtext-section-literals -Os -g -ffunction-sections -fdata-sections -ffreestanding \
-	 -std=gnu89 -fplan9-extensions -fcommon -w -D'USED(...)=((void)0)' -D'SET(...)=((void)0)' $(INCLUDES)
+	 -std=gnu89 -fplan9-extensions -fcommon -w -MMD -MP -D'USED(...)=((void)0)' -D'SET(...)=((void)0)' $(INCLUDES)
 
 # Modulo Dis inicial (ver main.c): o shell por padrao no bring-up.
 # O make nao rastreia CFLAGS, entao um .stamp com a configuracao da
@@ -418,43 +418,19 @@ IMGSTAMP = .imgconf
 $(IMGSTAMP): FORCE
 	@echo '$(IMGCONF)' | cmp -s - $@ 2>/dev/null || { echo '$(IMGCONF)' > $@; sleep 1; touch $@; }
 FORCE:
-main.o: main.c $(IMGSTAMP)
-# DISPROF/DISPAIR enter CFLAGS (xec.c counts, dis.c prints): without this
-# dependency a `make image DISPROF=1' reuses the old objects and the image
-# comes out without the instrumentation.
-../port/dis.o libinterp/xec.o: $(IMGSTAMP)
-clock.o intr.o: $(IMGSTAMP)
-# FLASHSAFE/FLASHWRTEST mudam o codigo do flashwr.o e nao entram no CFLAGS
-# de forma rastreavel pelo make: sem esta dependencia um `FLASHSAFE=0'
-# deixava o flashwr.o antigo na imagem seguinte (aconteceu no round 81).
-flashwr.o: flashwr.c $(IMGSTAMP)
-# ramfs.o: DATARO enters CFLAGS (read-only /data).
-ramfs.o: ramfs.c $(IMGSTAMP)
-# WIFI entra no CFLAGS (o teste do wifi.c tem um #if WIFI>=2): sem esta
-# dependencia um `make image WIFI=1` depois de WIFI=2 reusa o wifi.o
-# errado -- aconteceu na primeira rodada.
-# WIFI/WIFIPHY/WIFITRACE/WIFIPROF enter CFLAGS.  proc.o too: the sched()
-# hook is #ifdef WIFI; without the dependency a non-WIFI build reuses a
-# proc.o with the hook and fails to link wifi_win_sched.
-wifi/wifi.o wifi/osi.o wifi/osi_stubs.o wifi/wblock.o wifi/wifiprof.o ../port/proc.o psram.o flash.o l.o: $(IMGSTAMP)
-epd.o: epd.c $(IMGSTAMP)
-# profile.o: PROFILE entra no CFLAGS (o default do perfil de energia).
-profile.o main.o: $(IMGSTAMP)
-# devsensors.o: TODTEST entra no CFLAGS (relogio de parede sem RTC).
-devsensors.o: devsensors.c $(IMGSTAMP)
-# bq27220.o: BQTEST entra no CFLAGS.
-bq27220.o: bq27220.c $(IMGSTAMP)
-beat.o: beat.c $(IMGSTAMP)
-# touch.o tambem depende das flags (TOUCHDIAG muda o codigo): sem isto o
-# make reusa o touch.o da build anterior e a imagem sai misturada.
-touch.o: touch.c $(IMGSTAMP)
-# power.o: POWERMODE entra no CFLAGS (mesmo problema do touch.o).
-power.o: power.c $(IMGSTAMP)
-# buttons.c: BUTTONSTEST entra no CFLAGS (mesmo problema do touch.o).
-buttons.o: buttons.c $(IMGSTAMP)
-# FONTDBG muda o codigo destes cinco; sem a dependencia o make reusa os .o
-# instrumentados depois de um `make image FONTDBG=1` (mesmo problema).
-libdraw/font.o libdraw/string.o libtk/parse.o libtk/label.o libtk/utils.o: $(IMGSTAMP)
+# Every object depends on the image configuration.  The build flags above
+# become -D options, and the flags reach far beyond the files that were
+# listed here by hand (TRACE and FONTDBG change libdraw, libmemdraw,
+# libmemlayer, libinterp and libtk; WIFI changes ../port/proc.o), and a
+# missing entry produced an image mixing objects built with different
+# flags.  Rebuilding everything when the configuration changes is slower,
+# but the image is always built from one configuration.
+ALLOBJ = $(AOBJ) $(WIFI_OBJ) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ)
+$(ALLOBJ) wtest.o wintest.o wifi/blocktest.o: $(IMGSTAMP)
+
+# Header dependencies (-MMD -MP in CFLAGS): a change to dat.h, fns.h,
+# portdat.h, interp.h and the rest now rebuilds the objects that include it.
+-include $(wildcard $(ALLOBJ:.o=.d) wtest.d wintest.d wifi/blocktest.d)
 
 # Regenera as tabelas do devroot e a imagem do FS a partir dos diretorios:
 #   make rootfs && make image [INITMOD=...]
@@ -523,6 +499,7 @@ kernel.bin: kernel.elf $(IMGSTAMP)
 
 clean:
 	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o profile.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o iramhot.ld wtest.o wintest.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
+	rm -f *.d ../port/*.d wifi/*.d
 	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp
 
 .PHONY: all image clean rootfs wifi-gen
