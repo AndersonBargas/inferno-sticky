@@ -52,7 +52,7 @@ cat <<'EOF'
 EOF
 
 hdr "3. o que o kernel do Inferno tem livre (kernel.map)"
-KM=$REPO/inferno-os/os/esp32s3/kernel.map
+KM=$REPO/inferno-os/os/${BOARD:-reterminal-sticky}/kernel.map
 if [ -f "$KM" ]; then
 	bss=$(awk '/_bss_end = /{print $1}' "$KM" | head -1)
 	top=0x3FCEF000

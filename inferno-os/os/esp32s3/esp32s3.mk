@@ -1,0 +1,537 @@
+# Build do kernel do Inferno para o ESP32-S3 com o GCC Xtensa: a parte do
+# SoC, incluida pelo Makefile de cada placa (os/<placa>/Makefile), no
+# estilo Inferno (cada placa e' um diretorio em os/ que usa ../esp32s3).
+# O make roda NO diretorio da placa: os objetos, kernel.elf/kernel.bin, as
+# tabelas do root FS e o rootfs.img ficam la'.  Um .c ou .h da placa com o
+# mesmo nome de um do SoC tem precedencia (vpath / -I.).
+#
+#   cd os/reterminal-sticky
+#   make            -> kernel.elf
+#   make image      -> kernel.bin (imagem de app da IDF)
+#
+# Precisa de ESP-IDF instalado (toolchain + bootloader); ver ../../README.md.
+
+ROOT      := $(abspath ../..)
+SOC       := $(ROOT)/os/esp32s3
+WS        := $(abspath $(ROOT)/..)
+IDF_TOOLS ?= $(abspath $(ROOT)/../.espressif)
+XTENSA    ?= $(firstword $(wildcard $(IDF_TOOLS)/tools/xtensa-esp-elf/*/xtensa-esp-elf/bin))/
+CC         = $(XTENSA)xtensa-esp32s3-elf-gcc
+OBJCOPY    = $(XTENSA)xtensa-esp32s3-elf-objcopy
+PYTHON    ?= $(firstword $(wildcard $(IDF_TOOLS)/python_env/*/bin/python))
+ESPTOOL    = $(PYTHON) -m esptool
+
+# Board: the directory make runs in.  Pins, buses and panel geometry come
+# from its board.h, the device table from its conf.c.
+BOARD    ?= $(notdir $(CURDIR))
+BOARDDIR := $(CURDIR)
+ifeq ($(wildcard $(BOARDDIR)/board.h),)
+$(error $(BOARDDIR) nao e' uma placa (falta board.h); rode o make em os/<placa>)
+endif
+
+vpath %.c $(SOC)
+vpath %.S $(SOC)
+vpath %.s $(SOC)
+vpath %.h $(SOC)
+
+INCLUDES = -nostdinc -I$(ROOT)/include -I$(ROOT)/Inferno/xtensa/include \
+	   -I. -I$(SOC) -I$(ROOT)/os/port -I$(ROOT)/libinterp
+
+CFLAGS = -DNDEBUG -mabi=call0 -mlongcalls -mtext-section-literals -Os -g -ffunction-sections -fdata-sections -ffreestanding \
+	 -std=gnu89 -fplan9-extensions -fcommon -w -MMD -MP -D'USED(...)=((void)0)' -D'SET(...)=((void)0)' $(INCLUDES)
+
+# Modulo Dis inicial (ver main.c): o shell por padrao no bring-up.
+# O make nao rastreia CFLAGS, entao um .stamp com a configuracao da
+# imagem forca o main.o a ser recompilado quando ela muda:
+#   make image INITMOD=/dis/wm/wm.dis
+#   make image                      # volta ao shell
+ifdef INITMOD
+CFLAGS += -DINITMOD=\"$(INITMOD)\"
+endif
+
+# Dump automatico do framebuffer N ms apos o boot (0 = so' com Ctrl-P,
+# ver main.c).  Sem timer no port, o atraso e' um laco ocupado.
+ifdef FBDUMPMS
+CFLAGS += -DFBDUMPMS=$(FBDUMPMS)
+endif
+
+# Injecao sintetica de ponteiro para validar o caminho ate' o wm no QEMU
+# (o QEMU nao emula o GT911): make image INITMOD=/dis/wm/wm.dis TOUCHTEST=1
+ifdef TOUCHTEST
+CFLAGS += -DTOUCHTEST=$(TOUCHTEST)
+endif
+
+# Diagnostico do GT911 no silicio: dump periodico de status/INT/ponto e
+# do config (0x8047..), wakeup por INT alto e reset de prova.
+#   make image INITMOD=/dis/wm/wm.dis TOUCHDIAG=1
+ifdef TOUCHDIAG
+CFLAGS += -DTOUCHDIAG=$(TOUCHDIAG)
+endif
+
+# Performance do painel e-ink (epd.c, round 63):
+#   EPDSPI=1     SPI2 por hardware nos refreshes (0 = bit-bang; o
+#                autoteste do SPI2 roda de qualquer jeito)
+#   EPDUS=1      esperas pelo SYSTIMER em vez do laco de delay()
+#   EPDQUIET=ms  janela de silencio antes de mandar a imagem (100)
+#   EPDSKIPFILL=0 mantem FILL_OLD/FILL_NEW em todo refresh (1 = so' no 1o)
+# Botoes fisicos (GPIO4/5/6, ver docs/port-plan.md §73 e buttons.c):
+#   BUTTONSTEST=1  roteiro sintetico do driver no QEMU (sem botoeira)
+ifdef BUTTONSTEST
+CFLAGS += -DBUTTONSTEST=$(BUTTONSTEST)
+endif
+
+ifdef EPDSPI
+CFLAGS += -DEPDSPI=$(EPDSPI)
+endif
+ifdef EPDUS
+CFLAGS += -DEPDUS=$(EPDUS)
+endif
+ifdef EPDQUIET
+CFLAGS += -DEPDQUIET=$(EPDQUIET)
+endif
+ifdef EPDQUIETMAX
+CFLAGS += -DEPDQUIETMAX=$(EPDQUIETMAX)
+endif
+ifdef EPDPARTIAL
+CFLAGS += -DEPDPARTIAL=$(EPDPARTIAL)
+endif
+# Panel boot init (epd.c): EPDFAST=1 keeps only the waits the SSD1677
+# datasheet asks for (short reset pulses, 20 ms rail, real-ms BUSY window);
+# the conservative values stay the default.  EPDINITSOFT=1 runs the full
+# vendor softinit in epdinit() as well as in the first refresh (the old
+# double init, kept for an A/B on the glass).
+ifdef EPDFAST
+CFLAGS += -DEPDFAST=$(EPDFAST)
+endif
+ifdef EPDINITSOFT
+CFLAGS += -DEPDINITSOFT=$(EPDINITSOFT)
+endif
+ifdef EPDSKIPFILL
+CFLAGS += -DEPDSKIPFILL=$(EPDSKIPFILL)
+endif
+ifdef EPDNOSKIP
+CFLAGS += -DEPDNOSKIP=$(EPDNOSKIP)
+endif
+ifdef CPUMHZ
+CFLAGS += -DCPUMHZ=$(CPUMHZ)
+endif
+
+# Estrategia de arme do latch de energia (power.c, ver docs/port-plan.md
+# §72): 0 = D=45/CP=46 (default), 1 = nets trocadas, 2 = borda dupla,
+# 3 = +GPIO39=0, 4 = duas bordas, 5 = polaridade invertida (D=45=0).
+#   make image POWERMODE=5
+ifdef POWERMODE
+CFLAGS += -DPOWERMODE=$(POWERMODE)
+endif
+
+# Fuel gauge BQ27220 (round 83): BQTEST=1 troca o I2C por valores
+# plausiveis (4120 mV, -120 mA, 78%, 1234/1500 mAh) para validar o
+# /dev/battery e a ficha 09 no QEMU, onde o gauge nao existe.  NAO vai no
+# silicio.
+ifdef BQTEST
+CFLAGS += -DBQTEST=$(BQTEST)
+endif
+
+# Relogio de parede sem o PCF8563 (SO' QEMU): poe a base do /dev/time.
+# NAO vai no silicio.
+#   make image TODTEST=1796089675
+ifdef TODTEST
+CFLAGS += -DTODTEST=$(TODTEST)
+endif
+
+# Dis interpreter profiling (xec.c/dis.c, see docs/dis-performance.md):
+# counts Dis instructions executed, prints the rate per second and the
+# opcode mix.  Costs ~1-3%; measurement only, off by default.
+#   make image DISPROF=1                 # rate + top-16 opcodes
+#   make image DISPROF=1 DISPAIR=1       # + opcode pairs (superinstructions)
+#   make image DISPROF=1 DISPROFMS=40000 # histogram dump later
+ifdef DISPROF
+CFLAGS += -DDISPROF=$(DISPROF)
+ifdef DISPROFMS
+CFLAGS += -DDISPROFMS=$(DISPROFMS)
+endif
+ifdef DISPAIR
+CFLAGS += -DDISPAIR=$(DISPAIR)
+endif
+ifdef DISPROFNOEXIT
+CFLAGS += -DDISPROFNOEXIT=$(DISPROFNOEXIT)
+endif
+endif
+
+# Perfil de energia default (profile.c, round 83): eco|equilibrado|desempenho.
+#   make image ... PROFILE=eco
+# O default e' "equilibrado" (CPU 160 MHz).  PROFILE=eco gera uma imagem
+# de 80 MHz sem tocar no codigo, para uma unidade que nao suba a PLL.
+ifdef PROFILE
+CFLAGS += -DPROFILE=\"$(PROFILE)\"
+endif
+
+# Escrita na particao `data' (flashwr.c, ver docs/port-plan.md §77):
+#   FLASHWRTEST=1  roda o autoteste no boot (erase + page program +
+#                  leitura de volta do setor 0 da `data'); e' o unico
+#                  caminho que escreve no flash sem ser por um arquivo
+ifdef FLASHWRTEST
+CFLAGS += -DFLASHWRTEST=$(FLASHWRTEST)
+endif
+
+# Caminho seguro de escrita (round 81): FLASHSAFE=1 (default) suspende os
+# caches e usa a pilha de DRAM em volta do comando da ROM; FLASHSAFE=0
+# volta ao psram_romcall antigo (util para comparar no QEMU).
+ifdef FLASHSAFE
+CFLAGS += -DFLASHSAFE=$(FLASHSAFE)
+endif
+
+# DATARO=1 (round 84.12): mount the `data' partition read-only at runtime.
+# It is the safe image while the PP/SE write path is not confirmed on
+# silicon: the default tree is expected to be pre-programmed in the flash
+# image and no SPI1 write/erase command is issued.
+ifdef DATARO
+CFLAGS += -DDATARO=$(DATARO)
+endif
+
+# Instrumentacao do travamento em runtime (beat.c): linha `beat: ...' a
+# cada 5 s no console, alerta de inatividade e contadores de touch/refresh.
+#   make image BEAT=0     # desliga (so' deixa de imprimir)
+ifdef BEAT
+CFLAGS += -DBEAT=$(BEAT)
+endif
+
+# Draw-path profile: time memdraw against dstflush for every 'd' and 's'
+# in os/port/devdraw.c (the `perf: desenho' line).  Off by default.
+ifdef PERFDRAW
+CFLAGS += -DPERFDRAW=$(PERFDRAW)
+endif
+
+# Memory-system performance (docs/reterminal-perf.md).  All three are ON by
+# default; =0 restores the previous behaviour for an A/B on the glass.
+#   DRAMSTACK=1  kernel stacks come from the internal DRAM (bank 0) while
+#                it has room, instead of the PSRAM (proc.c, xallocbank0)
+#   CACHEBIG=1   I-cache 32 KB/8 ways/32 B and D-cache 64 KB/8 ways/64 B
+#                (l.s); 0 = the old 16 KB / 32 KB with 32 B lines
+#   IRAMHOT=1    the Dis interpreter loop, decode, heap/GC, the pool
+#                allocator and memdraw run from IRAM (iramhot.ld), not
+#                through the flash I-cache
+# Flash QIO is not a kernel flag: the IDF bootloader switches the flash to
+# QIO (QE bit + SPI0 read mode) when it is built with
+# CONFIG_ESPTOOLPY_FLASHMODE_QIO=y, and the image headers stay `dio' (as in
+# IDF).  See scripts/mkbootloader.sh and FLASHMODE=qio in mkflash.sh.
+DRAMSTACK ?= 1
+CACHEBIG ?= 1
+IRAMHOT ?= 1
+ifneq ($(DRAMSTACK),0)
+CFLAGS += -DKSTACKDRAM=1
+endif
+ifneq ($(CACHEBIG),0)
+CFLAGS += -DDCACHELINE=64
+CACHE_LD = -Wl,--defsym=_icache_size=0x8000 -Wl,--defsym=_icache_ways=8 -Wl,--defsym=_icache_line=32 \
+	   -Wl,--defsym=_dcache_size=0x10000 -Wl,--defsym=_dcache_ways=8 -Wl,--defsym=_dcache_line=64
+else
+CFLAGS += -DDCACHELINE=32
+CACHE_LD = -Wl,--defsym=_icache_size=0x4000 -Wl,--defsym=_icache_ways=8 -Wl,--defsym=_icache_line=32 \
+	   -Wl,--defsym=_dcache_size=0x8000 -Wl,--defsym=_dcache_ways=8 -Wl,--defsym=_dcache_line=32
+endif
+# Timing and idle (docs/reterminal-perf.md).  Both ON by default; =0
+# restores the previous behaviour for an A/B on the glass.
+#   CCOUNTDELAY=1  delay()/microdelay() wait on the CPU cycle counter
+#                  (CCOUNT): 1 ms and 1 us are real whatever runs from IRAM
+#                  or the cache size.  0 = the old calibrated busy loops,
+#                  whose length depends on where the code runs from.
+#   IDLEWAIT=1     the scheduler's idle loop runs `waiti 0' (core stopped
+#                  until the next interrupt: the 100 Hz tick at least)
+#                  instead of spinning.
+CCOUNTDELAY ?= 1
+IDLEWAIT ?= 1
+ifneq ($(CCOUNTDELAY),0)
+CFLAGS += -DCCOUNTDELAY=1
+endif
+ifneq ($(IDLEWAIT),0)
+CFLAGS += -DIDLEWAIT=1
+endif
+# Init tardio (sessao de performance): touch e sensores DEPOIS do primeiro
+# frame (ver docs/port-plan.md §77.10).  Fora do caminho critico do pixel.
+ifdef LATEINIT
+CFLAGS += -DLATEINIT=$(LATEINIT)
+endif
+
+# Sessao de baseline (2026-12-13), todas OFF por default:
+#   IDLEGC=1        idle GC only when the heap changed (G3, docs/gc-options.md)
+#   HOTDEC=1        specialize the 8 hot decode modes in the xec() loop (P3)
+#   BATGUARD=1      low-battery guard: below BATLOW avoid the full grey refresh
+#   BATLOW=n        threshold in % (default 15)
+#   TOUCHWAKERETRY=n  auto-rearm after n idle wakes (default 24; 1 forces the
+#                     suspect path in QEMU for the stall tests)
+ifdef IDLEGC
+CFLAGS += -DIDLEGC=$(IDLEGC)
+endif
+ifdef HOTDEC
+CFLAGS += -DHOTDEC=$(HOTDEC)
+endif
+ifdef BATGUARD
+CFLAGS += -DBATGUARD=$(BATGUARD)
+endif
+ifdef BATLOW
+CFLAGS += -DBATLOW=$(BATLOW)
+endif
+ifdef TOUCHWAKERETRY
+CFLAGS += -DTOUCHWAKERETRY=$(TOUCHWAKERETRY)
+endif
+
+# WiFi (rounds 71-77, see docs/port-plan.md §86-§89):
+#   WIFI=1   vtable + minimum blob pull and the boot test (Phase A)
+#   WIFI=2   also call esp_wifi_init_internal (Phase B init)
+#   WIFI=3   also set_mode/start at boot and the Phase C kprocs after the
+#            scheduler exists (ppTask, ets_timer, blocktest, scan)
+# The blob objects come from wifi/extract.py (ar x + objcopy --redefine-sym
+# for the libc symbols that collide with the kernel).
+#   WIFIPHY=0    no PHY (QEMU: the analog calibration never finishes)
+#   WIFIPHY=1    real register_chipv7_phy (silicon)
+#   WIFIPHY=2    fake g_phyFuns table (QEMU: exercises the rest of start)
+#   WIFITRACE=1  trace every vtable slot entered (boot, before scheduler)
+#   WIFIPROF=1   sample the interrupted PC in the tick during bring-up
+#   WIFIKICK=1   clear the MAC-disable bits before start (experiment)
+#   WIFIRST1=1   reset only WIFIMAC (like periph_module_reset)
+#   WIFIINT=1    unmask interrupts around esp_wifi_start (experiment, see
+#                docs/port-plan.md §91: the boot context runs at
+#                INTLEVEL=15, so the clock tick -- and the WIFIPROF 5 s
+#                dump -- cannot run while the start spins)
+ifdef WIFITRACE
+CFLAGS += -DWIFITRACE=$(WIFITRACE)
+endif
+ifdef WIFIPROF
+CFLAGS += -DWIFIPROF=$(WIFIPROF)
+endif
+ifdef WIFIKICK
+CFLAGS += -DWIFIKICK=$(WIFIKICK)
+endif
+ifdef WIFIRST1
+CFLAGS += -DWIFIRST1=$(WIFIRST1)
+endif
+ifdef WIFIINT
+CFLAGS += -DWIFIINT=$(WIFIINT)
+endif
+ifdef WIFIPHY
+CFLAGS += -DWIFIPHY=$(WIFIPHY)
+endif
+ifdef WIFI
+CFLAGS += -DWIFI=$(WIFI)
+-include $(SOC)/wifi/obj.mk
+WIFIOBJS := $(addprefix $(SOC)/,$(WIFIOBJS))
+ROM_LD = $(SOC)/wifi/rom.ld
+WIFI_OBJ = wifi/osi.o wifi/osi_stubs.o wifi/osi_vtable.o wifi/syms.o \
+	   wifi/syms_stubs.o wifi/regdata.o wifi/phyinit.o wifi/fakephy.o \
+	   wifi/osi_block.o wifi/wblock.o wifi/wifiprof.o wifi/blocktest.o wifi/wifi.o
+WIFI_EXTRACT = $(SOC)/wifi/.extracted
+endif
+
+# Relogio (round 69, ver docs/port-plan.md §69):
+#   IRQTEST=1      imprime `irq: N' no console uma vez por segundo, de
+#                  dentro do ISR (sem lock/fmt: so' uartputc)
+#   CLOCKPREEMPT=1 preempcao no tick (sched() do ISR; so' com
+#                  WINDOWBASE==0 -- ver clock.c)
+#   WINTEST=1      teste sintetico de window overflow/underflow: chama
+#                  wtest(24) (ABI windowed, 24 call8 aninhados) e confere
+#                  os 24 niveis de registradores
+ifdef IRQTEST
+CFLAGS += -DIRQTEST=$(IRQTEST)
+endif
+ifdef CLOCKPREEMPT
+CFLAGS += -DCLOCKPREEMPT=$(CLOCKPREEMPT)
+endif
+ifdef WINTEST
+CFLAGS += -DWINTEST=$(WINTEST)
+endif
+
+# Parte genérica do kernel que já compila com o GCC.
+# alarm.c entra no round 69: checkalarms() e' o que acorda o tsleep do
+# Sys->sleep quando o tick do SYSTIMER chega (antes era um stub e o sleep
+# nunca voltava).  O talarm vem de la'; o stub saiu do stubs.c.
+PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock random sysfile dis exception inferno dynld devprog devsrv devdraw discall devpointer alarm devmnt exportfs nocache
+
+TK_OBJ = $(patsubst $(ROOT)/libtk/%.c,libtk/%.o,$(wildcard $(ROOT)/libtk/*.c))
+ML_OBJ = $(patsubst $(ROOT)/libmemlayer/%.c,libmemlayer/%.o,$(filter-out $(ROOT)/libmemlayer/lalloc-x11.c,$(wildcard $(ROOT)/libmemlayer/*.c)))
+DR_OBJ = $(patsubst $(ROOT)/libdraw/%.c,libdraw/%.o,$(filter-out $(ROOT)/libdraw/test.c $(ROOT)/libdraw/freesubfont.c $(ROOT)/libdraw/subfontcache.c $(ROOT)/libdraw/subfontname.c,$(wildcard $(ROOT)/libdraw/*.c))) $(patsubst $(ROOT)/libmemdraw/%.c,libmemdraw/%.o,$(filter-out $(ROOT)/libmemdraw/drawtest.c $(ROOT)/libmemdraw/iprint.c,$(wildcard $(ROOT)/libmemdraw/*.c)))
+
+LI = runt conv string heap gc link load readmod raise sign stack xec alt dec geom draw tk
+LI_OBJ = $(LI:%=libinterp/%.o)
+
+PORT_OBJ = $(PORT:%=port/%.o)
+KERN_ARCH = 386 arm mips power sparc spim thumb
+LIBKERN_EXCL = $(ROOT)/libkern/netmkaddr.c $(ROOT)/libkern/strtoll.c $(ROOT)/libkern/snprint.c \
+  $(foreach a,$(KERN_ARCH),$(ROOT)/libkern/frexp-$(a).c $(ROOT)/libkern/nan-$(a).c $(ROOT)/libkern/vlrt-$(a).c \
+    $(ROOT)/libkern/strchr-$(a).c)
+LIBKERN_SRC = $(filter-out $(LIBKERN_EXCL),$(wildcard $(ROOT)/libkern/*.c))
+LIBKERN_OBJ = $(patsubst $(ROOT)/libkern/%.c,libkern/%.o,$(LIBKERN_SRC))
+
+all: kernel.elf
+
+# --- teste sintetico de janela de registrador (round 69) ----------------
+# wtest.c e' compilado na ABI WINDOWED de proposito: cada nivel vira um
+# `entry` + `call8`, e com WINTEST=1 o kernel chama wtest(24) por cima do
+# psram_romcall.  Sem os handlers de WindowOverflow/Underflow do trap.S o
+# primeiro estouro das 8 janelas vira double exception.
+WIN_OBJ = $(if $(WINTEST),wtest.o wintest.o,)
+wtest.o: wtest.c
+	$(CC) $(CFLAGS) -mabi=windowed -mno-longcalls -c $< -o $@
+
+AOBJ = devuart.o screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(WIN_OBJ)
+
+# iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot
+# objects with IRAMHOT=1, a comment otherwise.
+iramhot.ld: .imgconf
+	@if [ "$(IRAMHOT)" != "0" ]; then cp $(SOC)/iramhot.in $@; else echo '/* IRAMHOT=0 */' > $@; fi
+
+kernel.elf: $(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) $(SOC)/linker.ld iramhot.ld $(SOC)/iramhot.in $(ROM_LD) .imgconf | $(WIFI_EXTRACT)
+	$(CC) $(CFLAGS) $(CACHE_LD) -T $(SOC)/linker.ld $(if $(ROM_LD),-T $(ROM_LD)) -Wl,--gc-sections -Wl,-Map=kernel.map -nostdlib -o $@ \
+		$(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) \
+
+# --- WiFi: shim e objetos dos blobs ------------------------------------
+wifi/%.o: $(SOC)/wifi/%.S
+	@mkdir -p wifi
+	$(CC) $(CFLAGS) -c $< -o $@
+
+wifi/%.o: $(SOC)/wifi/%.c
+	@mkdir -p wifi
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# wifi/blocktest.o is WINDOWED on purpose (like wtest.o): wbt_run must get
+# a real entry/retw so the switching happens in window 4 (0 -> 2 -> 4, the
+# same depth as the ppTask inside _queue_recv).  -mabi=windowed after the
+# call0 ABI in CFLAGS applies to this object only.
+wifi/blocktest.o: $(SOC)/wifi/blocktest.c
+	@mkdir -p wifi
+	$(CC) $(CFLAGS) -mabi=windowed -c $< -o $@
+
+$(SOC)/wifi/.extracted: $(SOC)/wifi/extract.py
+	python3 $(SOC)/wifi/extract.py
+	touch $@
+
+# os objetos extraidos sao gerados; o alvo nao tem receita propria
+$(WIFIOBJS): | $(WIFI_EXTRACT)
+
+wifi-gen:
+	python3 $(SOC)/wifi/gen.py
+	python3 $(SOC)/wifi/gensyms.py
+	python3 $(SOC)/wifi/genrom.py
+	python3 $(SOC)/wifi/gen_reg.py
+	python3 $(SOC)/wifi/gen_phyinit.py
+	python3 $(SOC)/wifi/extract.py
+	rm -f $(WIFI_EXTRACT)
+	@touch $(SOC)/wifi/.generated
+
+l.o: l.s
+	$(CC) $(CFLAGS) -c $< -o $@
+
+trap_asm.o: trap.S trap.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+trap.o: trap.c trap.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+%.o: %.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# O seletor do root FS usa o numero de qids das duas imagens (o mkroot.py
+# gera os .h junto com os .c); sem esta regra o make nao veria o .h mudar.
+rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
+# main.o para trocar de imagem sem precisar de `touch main.c`.
+IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)
+IMGSTAMP = .imgconf
+# O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
+# de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
+# segundo -- o .imgconf "novo" ficava com o mesmo mtime dos objetos e o
+# make reusava os .o com as flags antigas (aconteceu: uma imagem saiu com
+# os traces do FONTDBG ligados).  Um segundo de pausa so' quando a
+# configuracao muda.
+$(IMGSTAMP): FORCE
+	@echo '$(IMGCONF)' | cmp -s - $@ 2>/dev/null || { echo '$(IMGCONF)' > $@; sleep 1; touch $@; }
+FORCE:
+# Every object depends on the image configuration.  The build flags above
+# become -D options, and the flags reach far beyond the files that were
+# listed here by hand (the old TRACE and FONTDBG changed libdraw,
+# libmemdraw, libmemlayer, libinterp and libtk; WIFI changes
+# ../port/proc.o), and a
+# missing entry produced an image mixing objects built with different
+# flags.  Rebuilding everything when the configuration changes is slower,
+# but the image is always built from one configuration.
+ALLOBJ = $(AOBJ) $(WIFI_OBJ) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ)
+$(ALLOBJ) wtest.o wintest.o wifi/blocktest.o: $(IMGSTAMP)
+
+# Header dependencies (-MMD -MP in CFLAGS): a change to dat.h, fns.h,
+# portdat.h, interp.h and the rest now rebuilds the objects that include it.
+-include $(wildcard $(ALLOBJ:.o=.d) wtest.d wintest.d wifi/blocktest.d)
+
+# Regenera as tabelas do devroot e a imagem do FS a partir dos diretorios:
+#   make rootfs && make image [INITMOD=...]
+#
+# O FS completo (rootimg/) NAO vai mais no app: vira a imagem binaria
+# rootfs.img, que o scripts/mkflash.sh grava na particao `rootfs' (offset
+# e tamanho em ../../partitions.csv).  O kernel so' leva as TABELAS
+# (nomes/qids/offsets) em .iromdata (DRAM) e le' os bytes da flash pela
+# janela da MMU -- ver flash.c e rootsel.c.
+#
+# O FS de console (rootimg-console/) continua embutido na DRAM
+# (.iromdata), como fallback.
+rootfs:
+	# The mount points under rootimg are empty directories, and git does
+	# not track those: after a fresh clone `make rootfs' would build a root
+	# FS with no /dev, /prog, /chan, /env, /mnt, /tmp or /data, the
+	# boot binds would fail and the terminal would come up with no
+	# /dev/draw.  Recreate them here, before mkroot.py walks the tree.
+	mkdir -p $(WS)/rootimg/dev $(WS)/rootimg/prog $(WS)/rootimg/chan \
+		$(WS)/rootimg/env $(WS)/rootimg/mnt $(WS)/rootimg/tmp \
+		$(WS)/rootimg/data
+	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
+		rootfs-console.c --prefix console --section .iromdata
+	# fontpacks (round 79): `mkfontpack.py --dir <dir>' junta cada .font
+	# e as subfontes que ele referencia num .pack (uma abertura por familia
+	# no openfont).  Nenhuma familia do rootimg usa pack hoje.
+	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg \
+		--prefix full --image rootfs.img --c rootfs-full.c
+
+port/%.o: $(ROOT)/os/port/%.c
+	@mkdir -p port
+	$(CC) $(CFLAGS) -c $< -o $@
+
+libdraw/%.o: $(ROOT)/libdraw/%.c
+	@mkdir -p libdraw
+	$(CC) $(CFLAGS) -c $< -o $@
+
+libtk/%.o: $(ROOT)/libtk/%.c
+	@mkdir -p libtk
+	$(CC) $(CFLAGS) -c $< -o $@
+
+libmemlayer/%.o: $(ROOT)/libmemlayer/%.c
+	@mkdir -p libmemlayer
+	$(CC) $(CFLAGS) -c $< -o $@
+
+libmemdraw/%.o: $(ROOT)/libmemdraw/%.c
+	@mkdir -p libmemdraw
+	$(CC) $(CFLAGS) -c $< -o $@
+
+libinterp/%.o: $(ROOT)/libinterp/%.c
+	@mkdir -p libinterp
+	$(CC) $(CFLAGS) -I$(ROOT)/libinterp -c $< -o $@
+
+libkern/%.o: $(ROOT)/libkern/%.c
+	@mkdir -p libkern
+	$(CC) $(CFLAGS) -c $< -o $@
+
+image: kernel.bin
+
+# O ckimage.py confere a imagem contra as regras do bootloader da IDF e
+# compara com a secao .irom do ELF (entry, load, bytes).  Se ele falhar, a
+# imagem nao deve ser gravada.
+kernel.bin: kernel.elf $(IMGSTAMP)
+	$(ESPTOOL) --chip esp32s3 elf2image --flash_mode dio --flash_size 16MB -o $@ $<
+	@$(PYTHON) $(WS)/scripts/ckimage.py $@ $< || { rm -f $@; echo "kernel.bin apagado"; exit 1; }
+
+clean:
+	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) devuart.o screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o profile.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o iramhot.ld wtest.o wintest.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
+	rm -f *.d port/*.d wifi/*.d $(WIFI_OBJ)
+	rm -rf port
+	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp
+
+.PHONY: all image clean rootfs wifi-gen

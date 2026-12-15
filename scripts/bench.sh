@@ -48,7 +48,7 @@ MK="INITMOD=/dis/bench.dis"
 [ -n "${DISPAIR:-}" ] && MK="$MK DISPAIR=$DISPAIR"
 [ -n "${DISPROFMS:-}" ] && MK="$MK DISPROFMS=$DISPROFMS"
 
-cd "$ROOT/inferno-os/os/esp32s3"
+cd "$ROOT/inferno-os/os/${BOARD:-reterminal-sticky}"
 make rootfs >/dev/null
 # shellcheck disable=SC2086
 make image $MK >/dev/null

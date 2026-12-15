@@ -63,7 +63,7 @@ LOGF=${LOGF:-/tmp/qemu-display-uart.log}
 # The complete flash image (bootloader + partitions + kernel + rootfs).
 if [ -z "${IMG:-}" ]; then
 	IMG=$ROOT/out/flash-inferno-rootfs.bin
-	if [ ! -f "$IMG" ] || [ "$ROOT/inferno-os/os/esp32s3/kernel.bin" -nt "$IMG" ]; then
+	if [ ! -f "$IMG" ] || [ "$ROOT/inferno-os/os/${BOARD:-reterminal-sticky}/kernel.bin" -nt "$IMG" ]; then
 		echo "$0: montando $IMG" >&2
 		"$ROOT/scripts/mkflash.sh" >/dev/null
 	fi
