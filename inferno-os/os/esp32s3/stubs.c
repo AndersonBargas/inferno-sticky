@@ -103,12 +103,20 @@ setpanic(void)
 {
 }
 
+/*
+ * Kernel code gets getcallerpc() as a macro from fns.h.  The libraries
+ * (libinterp's D2B poolfault, through include/kern.h) still link against a
+ * function; with call0 there is no frame chain to walk, so this one can
+ * only report its own caller, which is the function that asked.
+ */
+#undef	getcallerpc
 ulong
 getcallerpc(void *a)
 {
 	USED(a);
 	return (ulong)__builtin_return_address(0);
 }
+
 
 
 

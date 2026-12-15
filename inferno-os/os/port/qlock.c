@@ -9,11 +9,6 @@ qlock(QLock *q)
 {
 	Proc *p, *mp;
 
-	if((ulong)q < 0x1000){
-		print("*** qlock(nil) chamado de %p\n", __builtin_return_address(0));
-		for(;;)
-			;
-	}
 	lock(&q->use);
 	if(!q->locked) {
 		q->locked = 1;
@@ -29,7 +24,7 @@ qlock(QLock *q)
 	q->tail = mp;
 	mp->qnext = 0;
 	mp->state = Queueing;
-	up->qpc = __builtin_return_address(0);
+	up->qpc = getcallerpc(&q);
 	unlock(&q->use);
 	sched();
 }
@@ -53,11 +48,6 @@ qunlock(QLock *q)
 {
 	Proc *p;
 
-	if((ulong)q < 0x1000){
-		print("*** qunlock(nil) de %p\n", __builtin_return_address(0));
-		for(;;)
-			;
-	}
 	lock(&q->use);
 	p = q->head;
 	if(p) {
