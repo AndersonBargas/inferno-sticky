@@ -13,7 +13,7 @@
 
 extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab, srvdevtab,
 	envdevtab, drawdevtab, pointerdevtab, sensorsdevtab, buttonsdevtab,
-	ramfsdevtab, datafsdevtab;
+	ramfsdevtab, datafsdevtab, mntdevtab, uartdevtab;
 
 Dev *devtab[] =
 {
@@ -29,6 +29,8 @@ Dev *devtab[] =
 	&datafsdevtab,	/* #P: log-structured FS on the `data' partition (/data) */
 	&rootdevtab,
 	&XXXdevtab,
+	&uartdevtab,	/* #t: /dev/eia0, UART0 (the USB-C port) as a raw line */
+	&mntdevtab,	/* #M: 9P client; mount(2) of any server, local or remote */
 	&pipedevtab,	/* #|: pipes; the shell uses them in `{cmd}' and `cmd | cmd'
 			 * (without it: `panic: devno | 0x7c') */
 	nil

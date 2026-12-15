@@ -324,7 +324,7 @@ endif
 # alarm.c entra no round 69: checkalarms() e' o que acorda o tsleep do
 # Sys->sleep quando o tick do SYSTIMER chega (antes era um stub e o sleep
 # nunca voltava).  O talarm vem de la'; o stub saiu do stubs.c.
-PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock random sysfile dis exception inferno dynld devprog devsrv devdraw discall devpointer alarm
+PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock random sysfile dis exception inferno dynld devprog devsrv devdraw discall devpointer alarm devmnt exportfs nocache
 
 TK_OBJ = $(patsubst ../../libtk/%.c,libtk/%.o,$(wildcard ../../libtk/*.c))
 ML_OBJ = $(patsubst ../../libmemlayer/%.c,libmemlayer/%.o,$(filter-out ../../libmemlayer/lalloc-x11.c,$(wildcard ../../libmemlayer/*.c)))
@@ -352,7 +352,7 @@ WIN_OBJ = $(if $(WINTEST),wtest.o wintest.o,)
 wtest.o: wtest.c
 	$(CC) $(CFLAGS) -mabi=windowed -mno-longcalls -c wtest.c -o $@
 
-AOBJ = screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(WIN_OBJ)
+AOBJ = devuart.o screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(WIN_OBJ)
 
 # iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot
 # objects with IRAMHOT=1, a comment otherwise.
@@ -501,7 +501,7 @@ kernel.bin: kernel.elf $(IMGSTAMP)
 	@$(PYTHON) $(WS)/scripts/ckimage.py $@ $< || { rm -f $@; echo "kernel.bin apagado"; exit 1; }
 
 clean:
-	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o profile.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o iramhot.ld wtest.o wintest.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
+	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) devuart.o screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o profile.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o iramhot.ld wtest.o wintest.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
 	rm -f *.d ../port/*.d wifi/*.d
 	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp
 
