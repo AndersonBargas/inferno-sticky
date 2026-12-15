@@ -1240,9 +1240,7 @@ disinit(void *a)
 	modinit();
 	excinit();
 
-	print("disinit: carregando %s\n", initmod);
 	root = load(initmod);
-	print("disinit: carregou %p\n", root);
 	if(root == 0) {
 		kgerrstr(up->genbuf, sizeof up->genbuf);
 		panic("loading \"%s\": %s", initmod, up->genbuf);

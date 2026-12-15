@@ -1124,10 +1124,6 @@ disinit(void *a)
 
 	isched.idle = 1;
 	poperror();
-	/* BUGFIX round 81: ultima marca do init do kernel antes da VM do
-	 * Dis assumir; se o boot parar antes, o problema esta' no load do
-	 * modulo inicial, nao no epd/FS. */
-	print("boot: apos disinit (vmachine)\n");
 	vmachine(nil);
 }
 

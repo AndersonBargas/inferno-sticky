@@ -287,8 +287,6 @@ Loader_newmod(void *a)
 	m->entryt = nil;
 	m->entry = m->prog;
 
-	print("load: name=%s rt=%d nlink=%d origmp=%p entry=%p entryt=%p ntype=%d\n",
-		m->name? (char*)m->name: "?", m->rt, f->nlink, m->origmp, m->entry, m->entryt, m->ntype);
 	ml = mklinkmod(m, f->nlink);
 	ml->MP = m->origmp;
 	m->origmp = H;
