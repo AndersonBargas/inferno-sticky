@@ -49,3 +49,6 @@ hostbuild/*/builtin.c
 # locally built QEMU (do not version)
 qemu/build/
 qemu/src/
+
+# generated from iramhot.in by the Makefile (IRAMHOT)
+inferno-os/os/esp32s3/iramhot.ld

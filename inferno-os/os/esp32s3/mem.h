@@ -50,6 +50,7 @@
 #define KSTACK		8192
 /* reserve at the top of D/IRAM for the boot stack (the pool ends before it) */
 #define KSTACK_RESERVE	(16*1024)
+#define KSTACKDRAMRES	(16*1024)	/* DRAM left free by DRAMSTACK (proc.c) */
 
 #define IROM_BASE	0x42000020
 /* app DROM.  0x3C400020 = entry 64 of the cache MMU: entries 0..5 are

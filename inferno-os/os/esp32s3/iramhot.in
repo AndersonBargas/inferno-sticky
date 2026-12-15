@@ -1,0 +1,19 @@
+/*
+ * Objects whose code runs from IRAM with IRAMHOT=1 (copied to iramhot.ld
+ * by the Makefile and INCLUDEd inside .iram.hot in linker.ld).  The list
+ * is the per-instruction and per-pixel path of a tap: the Dis loop and
+ * its decode table (docs/dis-performance.md §2), the heap/GC and the
+ * pool allocator behind every `new'/string, locks, and memdraw.
+ * ~45 KB: each byte here is a byte less of DRAM for the pool.
+ */
+*libinterp/xec.o(.literal .literal.* .text .text.*)
+*libinterp/dec.o(.literal .literal.* .text .text.*)
+*libinterp/heap.o(.literal .literal.* .text .text.*)
+*libinterp/gc.o(.literal .literal.* .text .text.*)
+*libinterp/string.o(.literal .literal.* .text .text.*)
+*port/alloc.o(.literal .literal.* .text .text.*)
+*port/taslock.o(.literal .literal.* .text .text.*)
+*port/qlock.o(.literal .literal.* .text .text.*)
+*libmemdraw/draw.o(.literal .literal.* .text .text.*)
+*libkern/memmove.o(.literal .literal.* .text .text.*)
+*libkern/memset.o(.literal .literal.* .text .text.*)

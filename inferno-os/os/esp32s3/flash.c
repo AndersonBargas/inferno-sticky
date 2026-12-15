@@ -115,7 +115,7 @@ flashpart(char *label, ulong *offp, ulong *sizep)
 /*
  * Map the partition pages into the window and invalidate the D-cache for
  * the range (no line of it may be valid from another mapping).  The ROM
- * counts 32-byte items -- see cacheinvalidate() in psram.c.
+ * counts cache-line items (DCACHELINE) -- see cacheinvalidate() in psram.c.
  */
 static void
 flashmap(ulong off, ulong size)
