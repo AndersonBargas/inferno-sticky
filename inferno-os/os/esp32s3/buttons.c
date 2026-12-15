@@ -92,6 +92,7 @@
 #include "mem.h"
 #include "dat.h"
 #include "fns.h"
+#include "board.h"
 #include "../port/error.h"
 
 #ifndef BUTTONSTEST
@@ -125,9 +126,9 @@ struct Btn {
  * e' a gaveta do sistema).
  */
 static Btn btns[Nbtn] = {
-	{ 4, "power", 0 },
-	{ 5, "up",    1 },
-	{ 6, "down",  1 },
+	{ BOARD_BTN_POWER, "power", 0 },
+	{ BOARD_BTN_UP,    "up",    1 },
+	{ BOARD_BTN_DOWN,  "down",  1 },
 };
 
 int	buttonsok;		/* init ok: o main.c cria o kproc */

@@ -47,14 +47,15 @@
 #include "mem.h"
 #include "dat.h"
 #include "fns.h"
+#include "board.h"
 
 enum {
 	/* pinos (Seeed "Hardware Overview") */
-	PSCL		= 2,
-	PSDA		= 3,
-	PINT		= 21,
-	PRST		= 41,
-	PEN		= 42,
+	PSCL		= BOARD_I2C1_SCL,
+	PSDA		= BOARD_I2C1_SDA,
+	PINT		= BOARD_TOUCH_INT,
+	PRST		= BOARD_TOUCH_RST,
+	PEN		= BOARD_TOUCH_EN,
 
 	/* tempos: delay() ~1 ms e microdelay() ~1 us (clock.c, 80 MHz) */
 	PWRMS		= 50,	/* EN alto -> reset */
@@ -77,10 +78,10 @@ enum {
 	POINTSZ		= 8,
 
 	/* tela e painel */
-	PANELW		= 800,
-	PANELH		= 480,
-	SCRW		= 400,
-	SCRH		= 240,
+	PANELW		= BOARD_PANEL_W,
+	PANELH		= BOARD_PANEL_H,
+	SCRW		= BOARD_SCREEN_W,
+	SCRH		= BOARD_SCREEN_H,
 
 	/* mapas possiveis (escolhido no init; ver touchmap) */
 	TMIDENT		= 0,

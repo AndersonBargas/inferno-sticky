@@ -14,8 +14,16 @@ OBJCOPY    = $(XTENSA)xtensa-esp32s3-elf-objcopy
 PYTHON    ?= $(firstword $(wildcard $(IDF_TOOLS)/python_env/*/bin/python))
 ESPTOOL    = $(PYTHON) -m esptool
 
+# Board: pins, buses and panel geometry come from ../$(BOARD)/board.h.
+# The SoC code stays here; a new board is a new directory next to this one.
+BOARD    ?= reterminal-sticky
+BOARDDIR := $(abspath ../$(BOARD))
+ifeq ($(wildcard $(BOARDDIR)/board.h),)
+$(error placa desconhecida: BOARD=$(BOARD) (falta $(BOARDDIR)/board.h))
+endif
+
 INCLUDES = -nostdinc -I$(ROOT)/include -I$(ROOT)/Inferno/xtensa/include \
-	   -I. -I../port -I$(ROOT)/libinterp
+	   -I. -I$(BOARDDIR) -I../port -I$(ROOT)/libinterp
 
 CFLAGS = -DNDEBUG -mabi=call0 -mlongcalls -mtext-section-literals -Os -g -ffunction-sections -fdata-sections -ffreestanding \
 	 -std=gnu89 -fplan9-extensions -fcommon -w -MMD -MP -D'USED(...)=((void)0)' -D'SET(...)=((void)0)' $(INCLUDES)
@@ -410,7 +418,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)
+IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
