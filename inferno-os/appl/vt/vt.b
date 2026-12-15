@@ -1471,10 +1471,25 @@ battstr(): string
 # 384 per keyboard row.  Every helper clips; nothing here can write past
 # the end of a buffer.
 #
+#
+# The Dis VM runs these per pixel at a few million ops a second: a whole
+# body redraw (17 text rows, the ruler and the keyboard band) cost ~3 s
+# with per-pixel loops, and the vt read no touch meanwhile.  Slice copies
+# are one native memmove each, so the fills double a seed run and a glyph
+# row is one copy of its 6 ready-made pixels.
+#
 fillbuf(b: array of byte, v: int)
 {
-	for(i := 0; i < len b; i++)
-		b[i] = byte v;
+	n := len b;
+	if(n <= 0)
+		return;
+	b[0] = byte v;
+	for(k := 1; k < n; k += k){
+		m := k;
+		if(m > n - k)
+			m = n - k;
+		b[k:] = b[0:m];
+	}
 }
 
 putrect(b: array of byte, w, h, x0, y0, x1, y1, v: int)
@@ -1487,9 +1502,11 @@ putrect(b: array of byte, w, h, x0, y0, x1, y1, v: int)
 		x1 = w;
 	if(y1 > h)
 		y1 = h;
-	for(y := y0; y < y1; y++)
-		for(x := x0; x < x1; x++)
-			b[y*w+x] = byte v;
+	if(x1 <= x0 || y1 <= y0)
+		return;
+	fillbuf(b[y0*w+x0:y0*w+x1], v);
+	for(y := y0+1; y < y1; y++)
+		b[y*w+x0:] = b[y0*w+x0:y0*w+x1];
 }
 
 putpix(b: array of byte, w, h, x, y, v: int)
@@ -1536,6 +1553,14 @@ puttext(b: array of byte, w, h, x, y: int, px: array of byte, s: string, v: int)
 		if(gx >= w || gx+CellW <= 0)
 			continue;
 		base := glyphslot(s[i])*CellH*CellW;
+		if(v == Ink && gx >= 0 && gx+CellW <= w && y >= 0 && y+CellH <= h){
+			# whole cell inside: px already holds Ink/Paper, copy rows
+			for(r := 0; r < CellH; r++){
+				src := base + r*CellW;
+				b[(y+r)*w+gx:] = px[src:src+CellW];
+			}
+			continue;
+		}
 		for(r := 0; r < CellH; r++){
 			yy := y + r;
 			if(yy < 0 || yy >= h)

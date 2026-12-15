@@ -923,7 +923,15 @@ waitidleus(ulong usmax, char *what)
 		 * parou) o tempo nao pode ser medido: cede a cada ~2048
 		 * voltas, que e' a mesma ordem de grandeza.
 		 */
-		if(epdclockok){
+		if(epdclockok && up != nil){
+			/*
+			 * With the clock tick running, sleep for real: the
+			 * busy 2 ms slices of this loop were CPU taken from
+			 * the Dis VM during every waveform (~0.5-1.2 s).
+			 */
+			tsleep(&up->sleep, return0, nil, 10);
+			ty = nowus();
+		}else if(epdclockok){
 			if(usince(ty) >= 2000){
 				sched();
 				ty = nowus();
@@ -2061,7 +2069,10 @@ epdkproc(void *arg)
 			ulong base;
 
 			gen = epdgen;
-			epdms(1);
+			if(epdclockok)
+				tsleep(&up->sleep, return0, nil, 10);	/* real sleep, not busy */
+			else
+				epdms(1);
 			/*
 			 * Cede a CPU: o wm desenha em outro processo, e enquanto
 			 * ele roda o silencio tem que continuar contando no

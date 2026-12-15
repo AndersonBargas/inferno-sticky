@@ -1116,8 +1116,9 @@ touchkproc(void *arg)
 			i = 0;
 			continue;
 		}
-		delay(2);
-		sched();
+		/* a clock tick (10 ms) of real sleep: the old delay(2) was
+		 * busy and the round-robin of busy pollers starved the VM */
+		tsleep(&up->sleep, return0, nil, 10);
 #ifdef TOUCHDIAG
 		if(++i < 1)		/* poll a cada volta: ~delay(2) + I2C */
 #else
