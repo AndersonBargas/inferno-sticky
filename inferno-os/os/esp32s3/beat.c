@@ -273,7 +273,13 @@ beatprint(uvlong now, int stallms)
 	mem = 0;
 	live = 0;
 	beatpools(&mem, &live);
+	/* with PSRAM, bank 0 is the internal DRAM and bank 1 the PSRAM;
+	 * without it every mapped bank is DRAM */
 	xbankfree(&dramfree, &psramfree);
+	if(!psramok){
+		dramfree += psramfree;
+		psramfree = 0;
+	}
 	vmidle = now ? (int)(disidleus*100/now) : 0;
 	if(stallms > 0)
 		print("beat: ALERTA o laco do console ficou %ds sem rodar (era %ds) "
@@ -373,6 +379,9 @@ beatstart(void)
 {
 	uvlong now;
 
+	/* the portable devices call these through optional hooks */
+	pointerhook = beattouch;
+	drawwritehook = beatdraw;
 	if(!BEAT)
 		return;
 	now = beatus();

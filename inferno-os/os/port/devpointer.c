@@ -14,6 +14,13 @@
 #include <cursor.h>
 #include "screen.h"
 
+/*
+ * Optional hook: called with 0 for every pointer event queued by
+ * mousetrack() and with 1 for every event read from /dev/pointer (the
+ * ESP32-S3 port counts them for its heartbeat line).  nil elsewhere.
+ */
+void	(*pointerhook)(int);
+
 enum{
 	Qdir,
 	Qpointer,
@@ -101,8 +108,8 @@ mousetrack(int b, int x, int y, int isdelta)
 	ptrq.put++;
 	wakeup(&ptrq.r);
 	drawactive(1);
-	/* instrumentacao (beat.c): evento efetivo de touch/ponteiro */
-	beattouch(0);
+	if(pointerhook != nil)
+		pointerhook(0);
 	/* TO DO: cursor update */
 }
 
@@ -215,8 +222,8 @@ pointerread(Chan* c, void* a, long n, vlong)
 		mt = mouseconsume();
 		poperror();
 		qunlock(&mouse.q);
-		/* instrumentacao (beat.c): o wm leu um evento */
-		beattouch(1);
+		if(pointerhook != nil)
+			pointerhook(1);
 		l = sprint(tmp, "m%11d %11d %11d %11lud ", mt.x, mt.y, mt.b, mt.msec);
 		if(l < n)
 			n = l;
