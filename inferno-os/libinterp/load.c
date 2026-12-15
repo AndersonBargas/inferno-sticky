@@ -188,18 +188,6 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir)
 	entry = operand(isp);
 	entryt = operand(isp);
 
-/* Traco de depuracao do port (ver docs/port-plan.md §52): desligado por
- * padrao -- o wm imprime milhares de linhas por frame e o console a
- * 115200 fica impraticavel.  Para religar: make CFLAGS+=-DTRACE */
-#ifdef TRACE
-#define tprintf	print
-#else
-#define tprintf(...) ((void)0)
-#endif
-
-	tprintf("parsemod: rt=%d ss=%d is=%d ds=%d hs=%d ls=%d ent=%d entt=%d\n",
-		m->rt, m->ss, isize, dsize, hsize, lsize, entry, entryt);
-
 	if(isize < 0 || dsize < 0 || hsize < 0 || lsize < 0) {
 		kwerrstr("implausible Dis file");
 		goto bad;
@@ -261,7 +249,6 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir)
 		ip++;		
 	}
 
-	tprintf("parsemod: instrucoes ok, tipos=%d\n", hsize);
 	m->ntype = hsize;
 	m->type = malloc(hsize*sizeof(Type*));
 	if(m->type == nil) {
@@ -269,7 +256,6 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir)
 		goto bad;
 	}
 	for(i = 0; i < hsize; i++) {
-		tprintf("parsemod: tipo %d\n", i);
 		id = operand(isp);
 		if(id > hsize) {
 			kwerrstr("heap id range");
@@ -388,7 +374,6 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir)
 			break;
 		}
 	}
-	tprintf("parsemod: dados ok\n");
 	mod = istream;
 	if(memchr(mod, 0, 128) == 0) {
 		kwerrstr("bad module name");
@@ -402,25 +387,19 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir)
 	while(*istream++)
 		;
 
-	tprintf("parsemod: nome=%s links=%d\n", m->name, lsize);
 	l = m->ext = (Link*)malloc((lsize+1)*sizeof(Link));
 	if(l == nil){
 		kwerrstr(exNomem);
 		goto bad;
 	}
 	for(i = 0; i < lsize; i++, l++) {
-		tprintf("L%dA sp~%p ", i, &length);
 		pc = operand(isp);
-		tprintf("pc=%d ", pc);
 		de = operand(isp);
-		tprintf("de=%d ", de);
-		{ uchar *c = istream; v = (c[0]<<24)|(c[1]<<16)|(c[2]<<8)|c[3]; istream = c+4; }
-		tprintf("b=%d%d%d%d\n", istream[0], istream[1], istream[2], istream[3]);
+		v  = disw(isp);
 		pt = nil;
 		if(de != -1)
 			pt = m->type[de];
 		mlink(m, l, istream, v, pc, pt);
-		tprintf("parse link: module=%s name=%s de=%d frame=%p\n", m->name, istream, de, pt);
 		while(*istream++)
 			;
 	}
@@ -525,7 +504,6 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir)
 		}
 	}
 
-	tprintf("parsemod: fim, entry=%d\n", entry);
 	m->path = strdup(path);
 	if(m->path == nil) {
 		kwerrstr(exNomem);
@@ -533,7 +511,6 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir)
 	}
 	m->link = modules;
 	modules = m;
-	tprintf("parsemod: devolvendo %p nome=%s\n", m, m->name);
 
 	return m;
 bad:

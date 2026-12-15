@@ -93,25 +93,12 @@ memimagedraw(Memimage *dst, Rectangle r, Memimage *src, Point p0, Memimage *mask
 {
 	Memdrawparam par;
 
-
-/* Traco de depuracao do port (ver docs/port-plan.md §52): desligado por
- * padrao -- o wm imprime milhares de linhas por frame e o console a
- * 115200 fica impraticavel.  Para religar: make CFLAGS+=-DTRACE */
-#ifdef TRACE
-#define tprintf	print
-#else
-#define tprintf(...) ((void)0)
-#endif
-
-	tprintf("memimagedraw: entrada dst=%p r=%R src=%p mask=%p op=%d\n", dst, r, src, mask, op);
 	if(mask == nil)
 		mask = memopaque;
 
 DBG	print("memimagedraw %p/%luX %R @ %p %p/%luX %P %p/%luX %P... ", dst, dst->chan, r, dst->data->bdata, src, src->chan, p0, mask, mask->chan, p1);
 
-	tprintf("memimagedraw: antes drawclip\n");
 	if(drawclip(dst, &r, src, &p0, mask, &p1, &par.sr, &par.mr) == 0){
-		tprintf("memimagedraw: clip vazio\n");
 //		if(drawdebug)
 //			iprint("empty clipped rectangle\n");
 		return;
@@ -132,7 +119,6 @@ DBG	print("memimagedraw %p/%luX %R @ %p %p/%luX %P %p/%luX %P... ", dst, dst->ch
 	/* par.mr set by drawclip */
 
 	par.state = 0;
-	tprintf("memimagedraw: par setup src.flags=%d mask.flags=%d\n", src->flags, mask->flags);
 	if(src->flags&Frepl){
 		par.state |= Replsrc;
 		if(Dx(src->r)==1 && Dy(src->r)==1){
@@ -179,18 +165,18 @@ DBG print("draw dr %R sr %R mr %R %lux\n", r, par.sr, par.mr, par.state);
 	 * There could be an if around this checking to see if dst is in video memory.
 	 */
 DBG print("test hwdraw\n");
-	tprintf("memimagedraw: pre hwdraw state=%d\n", par.state);
 	if(hwdraw(&par)){
-		tprintf("memimagedraw: hwdraw ok\n");
+//if(drawdebug) iprint("hw handled\n");
+DBG print("hwdraw handled\n");
 		return;
 	}
 	/*
 	 * Optimizations using memmove and memset.
 	 */
 DBG print("test memoptdraw\n");
-	tprintf("memimagedraw: pre memoptdraw\n");
 	if(memoptdraw(&par)){
-		tprintf("memimagedraw: memopt ok\n");
+//if(drawdebug) iprint("memopt handled\n");
+DBG print("memopt handled\n");
 		return;
 	}
 
@@ -199,18 +185,17 @@ DBG print("test memoptdraw\n");
 	 * Solid source color being painted through a boolean mask onto a high res image.
 	 */
 DBG print("test chardraw\n");
-	tprintf("memimagedraw: pre chardraw\n");
 	if(chardraw(&par)){
-		tprintf("memimagedraw: chardraw ok\n");
+//if(drawdebug) iprint("chardraw handled\n");
+DBG print("chardraw handled\n");
 		return;
 	}
 
 	/*
 	 * General calculation-laden case that does alpha for each pixel.
 	 */
-	tprintf("memimagedraw: alphadraw... state=%d r=%R sr=%R mr=%R\n", par.state, par.r, par.sr, par.mr);
+DBG print("do alphadraw\n");
 	alphadraw(&par);
-	tprintf("memimagedraw: alphadraw ok\n");
 //if(drawdebug) iprint("alphadraw handled\n");
 DBG print("alphadraw handled\n");
 }
@@ -234,7 +219,6 @@ drawclip(Memimage *dst, Rectangle *r, Memimage *src, Point *p0, Memimage *mask, 
 
 	if(r->min.x>=r->max.x || r->min.y>=r->max.y)
 		return 0;
-	tprintf("drawclip: r=%R p0=%P p1=%P\n", *r, *p0, *p1);
 	splitcoords = (p0->x!=p1->x) || (p0->y!=p1->y);
 	/* clip to destination */
 	rmin = r->min;
@@ -283,7 +267,6 @@ drawclip(Memimage *dst, Rectangle *r, Memimage *src, Point *p0, Memimage *mask, 
 		*p1 = sr->min;
 	}
 
-	tprintf("drawclip: apos clips sr=%R\n", *sr);
 	/* move source clipping back to destination */
 	delta.x = r->min.x - p0->x;
 	delta.y = r->min.y - p0->y;
@@ -303,7 +286,6 @@ drawclip(Memimage *dst, Rectangle *r, Memimage *src, Point *p0, Memimage *mask, 
 	}
 	*p0 = sr->min;
 
-	tprintf("drawclip: antes do repl p0=%P sr=%R\n", *p0, *sr);
 	/* move mask point so it is in mask->r */
 	*p1 = drawrepl(mask->r, *p1);
 	mr->min = *p1;
@@ -316,7 +298,6 @@ drawclip(Memimage *dst, Rectangle *r, Memimage *src, Point *p0, Memimage *mask, 
 	assert(ptinrect(*p1, mask->r));
 	assert(ptinrect(r->min, dst->r));
 
-	tprintf("drawclip: fim\n");
 	return 1;
 }
 
@@ -2096,7 +2077,6 @@ memoptdraw(Memdrawparam *par)
 	src = par->src;
 	dst = par->dst;
 	op = par->op;
-	tprintf("memoptdraw: dx=%d dy=%d depth=%d state=%d op=%d srgba=%lux\n", dx, dy, dst->depth, par->state, op, par->srgba);
 
 DBG print("state %lux mval %lux dd %d\n", par->state, par->mval, dst->depth);
 	/*
@@ -2172,10 +2152,8 @@ DBG print("dp %p v %lux lm %ux (v ^ *dp) & lm %lux\n", dp, v, lm, (v^*dp)&lm);
 			}
 			return 1;
 		case 8:
-			tprintf("memoptdraw: depth8 loop dp=%p dwid=%d dx=%d dy=%d v=%lux\n", dp, dwid, dx, dy, v);
 			for(y=0; y<dy; y++, dp+=dwid)
 				memset(dp, v, dx);
-			tprintf("memoptdraw: depth8 ok\n");
 			return 1;
 		case 16:
 			p[0] = v;		/* make little endian */

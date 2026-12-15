@@ -964,10 +964,6 @@ tkdrawstring(Tk *tk, Image *i, Point o, char *text, int ul, Image *col, int j)
 
 	e = tk->env;
 	sox = maxl = 0;
-#ifdef FONTDBG
-	_drawprint(2, "tkdrawstring: tk=%p name=%s text=%p j=%d font=%s\n",
-		tk, tk->name->name, text, j, e->font->name);
-#endif
 	if(j != Tkleft){
 		maxl = 0;
 		txt = text;
