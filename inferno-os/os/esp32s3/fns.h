@@ -254,6 +254,8 @@ int	buzzerinit(void);
 int	beep(int, int);
 int	buzzerlast(int*, int*);
 int	beepsoft(int, int);
+void	spibuslock(void);
+void	spibusunlock(void);
 char*	buzzermode(void);
 int	buzzersetmode(char*);
 int	sensorsinit(void);
