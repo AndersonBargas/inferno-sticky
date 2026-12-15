@@ -224,13 +224,11 @@ main(void)
 	 */
 	bootps = splhi();
 	/*
-	 * FIRST thing: take the power latch (PWR_HOLD=GPIO45,
-	 * PWR_LOCK=GPIO46).  On battery the 3.3 V rail only stays up while
-	 * the user holds Power; the latch must be closed before they release
-	 * the button.  No delay() or print(): the clock and console do not
-	 * exist yet (see power.c and docs/port-plan.md §71).
+	 * FIRST thing: whatever the board must do before anything else (the
+	 * Sticky takes its power latch here).  No delay() or print(): the
+	 * clock and console do not exist yet.  See os/<board>/board.c.
 	 */
-	powerhold();
+	boardearly();
 	/*
 	 * The main() mark is the first thing after the latch: the SoC
 	 * SYSTIMER counts from reset, so this number includes ROM + second
@@ -436,80 +434,6 @@ dumpstack(void)
 {
 }
 
-/*
- * Automatic framebuffer dump (RLE) after boot.
- *
- * OFF by default (FBDUMPMS=0): this port still has no timer interrupt
- * (clock.c), so there is no tsleep -- the delay is a delay()+sched() loop
- * that eats CPU and delays the boot (a lot in QEMU).  The normal trigger is
- * Ctrl-P on the console (uart.c), which dumps immediately.  For an
- * automatic dump:
- *   make image INITMOD=/dis/wm/wm.dis FBDUMPMS=20000
- */
-#ifndef FBDUMPMS
-#define FBDUMPMS 0
-#endif
-
-static void
-fbdumpkproc(void *arg)
-{
-	int i;
-
-	USED(arg);
-	for(i = 0; i < FBDUMPMS/10; i++){
-		delay(10);
-		sched();
-	}
-	fbdump();
-}
-
-/*
- * Synthetic pointer injection, to validate the kernel -> #m/devpointer ->
- * wm path in QEMU (QEMU does not emulate the GT911):
- *
- *   make image INITMOD=/dis/wm/wm.dis TOUCHTEST=1
- *
- * Five seconds after boot (the wm has drawn), "drags" the pointer from
- * (120,60) to (240,120) and releases.  With the wm.b touch debug, the wm
- * paints the 7x7 mark at each point and the epd refreshes; the kernel log
- * shows the same events the GT911 will produce on silicon.
- */
-#ifdef TOUCHTEST
-static void
-touchtestkproc(void *arg)
-{
-	static int px[] = {120, 150, 180, 210, 240};
-	static int py[] = {60, 75, 90, 105, 120};
-	int i;
-
-	USED(arg);
-	for(i = 0; i < 500; i++){
-		delay(10);
-		sched();
-	}
-	print("touch: TESTE sintetico (TOUCHTEST) sem GT911\n");
-	mousetrack(1, px[0], py[0], 0);
-	for(i = 1; i < nelem(px); i++){
-		delay(20);
-		sched();
-		mousetrack(1, px[i], py[i], 0);
-	}
-	delay(20);
-	sched();
-	mousetrack(0, px[nelem(px)-1], py[nelem(px)-1], 0);
-	print("touch: TESTE sintetico terminou\n");
-	/* kproc must not return: kproctramp does `j 1b` and the CPU stays stuck */
-	for(;;){
-		delay(100);
-		sched();
-	}
-}
-#endif
-
-#ifdef LATEINIT
-static void	lateinitkproc(void*);
-#endif
-
 void
 kdemoproc(void *arg)
 {
@@ -562,59 +486,13 @@ kdemoproc(void *arg)
 	print("fs: /tmp=%d /data=%d int=%d fw=%d %s\n", fsr, fsd, islo(),
 		flashwrok, (fsr < 0 || fsd < 0) ? up->env->errstr : "");
 	kproc("uart", uartkproc, nil, 0);
-	/* Power: the latch was already taken in main(); here only the state on
-	 * the console and the Power button kproc (4 s panic, see power.c). */
-	powerstatus();
-	powerdump();
-	kproc("power", powerkproc, nil, 0);
-	/* Sticky e-ink panel (SSD1677).  If the probe fails, epdok stays 0, no
-	 * kproc is created and the rest of the boot continues the same. */
-	perfmark("epd0");
-	epdinit();
-	perfmark("epd");
-	print("boot: apos epdinit (ok=%d)\n", epdok);
-	if(epdok)
-		kproc("epd", epdkproc, nil, 0);
-	/*
-	 * Capacitive touch (GT911, bit-banged I2C on GPIO2/3).  Back to the
-	 * original place (before Dis): the previous round deferred this until
-	 * after the first refresh and silicon went mute after the frame -- in
-	 * this round the delta from the image that worked is zero.  It costs
-	 * ~1.4 s (touch) + ~5.6 s (sensors) on silicon, but the first frame
-	 * is what matters now and it comes later.
-	 */
-#ifdef LATEINIT
-	/* touch and sensors AFTER the first frame: ~7 s of the ~11 s boot on
-	 * silicon (touch 1.4 s + sensors 5.6 s).  The kproc waits for the
-	 * first refresh to start (5 s cap). */
-	kproc("lateinit", lateinitkproc, nil, 0);
-#else
-	touchinit();
-	perfmark("touch");
-	kproc("touch", touchkproc, nil, 0);
-	sensorsinit();
-	perfmark("sens");
-#endif
-	/* The three physical buttons (GPIO4 Power, GPIO5 Up, GPIO6 Down).  In
-	 * QEMU all three read 0 (the board's pull-up is missing), buttonsok
-	 * stays 0, no kproc is created and the boot continues; device #B stays
-	 * in the namespace (/dev/buttons, /dev/buttonsctl, /dev/buttonsinfo). */
-	buttonsinit();
-	perfmark("btn");
-	/* buttonstest (BUTTONSTEST=4, QEMU only): the script injects events and
-	 * the sampling kproc must not run (it would read the pins at 0 and
-	 * generate false downs).  On the board/delivery buttonstest==0. */
-	if(buttonsok && buttonstest == 0)
-		kproc("buttons", buttonskproc, nil, 0);
+	/* the board's devices: power button, panel, touch, sensors, buttons
+	 * (os/<board>/board.c) */
+	boardinit();
 	/* After epd/touch/sensors: the SYSTIMER is already on from epdinit and
 	 * the console already runs; from here on the console kproc prints
 	 * `beat: ...' every 5 s (see beat.c). */
 	beatstart();
-	if(FBDUMPMS > 0)
-		kproc("fbdump", fbdumpkproc, nil, 0);
-#ifdef TOUCHTEST
-	kproc("touchtest", touchtestkproc, nil, 0);
-#endif
 #ifdef WINTEST
 	/* 200 rounds with the SYSTIMER tick entering in the middle of the call8 */
 	kproc("wintest", wintestkproc, nil, 0);
@@ -648,70 +526,6 @@ kdemoproc(void *arg)
 	for(;;)
 		;
 }
-
-/*
- * Late init (performance session): touch and sensors AFTER the first pixel.
- * Wait for the epd to FINISH the first refresh (the glass already has Mesa
- * painted) and only then pay the GT911 probe and the sensor I2C scan --
- * both cost reset/conversion delay() and print several lines on the
- * console.
- *
- * Round 82: the wait was `for(i<500){ delay(10); sched(); }' looking at
- * `epdrefstart' (the refresh *started*).  Two problems measured on silicon
- * (§82): (1) `delay(10)' is a busy loop -- the kproc spent 10 ms burning
- * CPU each iteration and the next iteration only came ~28 ms later, so the
- * 5 s loop lasted 19 s (late0=21.5 s) and stole ~half the CPU right at
- * font opening and the first frame compose (fonts=21.5 s, compose=11.4 s);
- * (2) waking at the *start* of the refresh put touch and sensors (7 s of
- * delay()) on top of the plane transfer and waveform.
- *
- * Now: a real `tsleep' (the 100 Hz tick wakes the kproc -- same path as
- * MESATEST's testwait) and the condition is `epdrefdone' (the refresh
- * finished).  45 s cap: if the panel does not exist (!epdok) the init
- * leaves immediately, and if a refresh hangs, the beat watchdog clears
- * epdok after two aborts -- this loop must not trap touch forever.
- */
-#ifdef LATEINIT
-static void
-lateinitkproc(void *arg)
-{
-	int i;
-	uvlong t0;
-
-	USED(arg);
-	t0 = perfnowus();
-	for(i = 0; i < 4500; i++){
-		if(epdrefdone > 0 || !epdok)
-			break;
-		tsleep(&up->sleep, return0, nil, 10);
-	}
-	/*
-	 * The cap only matters when the panel is alive and no refresh ever
-	 * finished: !epdok is a normal "no panel" exit and the watchdog
-	 * already named it.  One line, not a loop: this wait runs once.
-	 */
-	if(epdrefdone == 0 && epdok)
-		timeoutlog("epdrefdone", (ulong)(perfnowus() - t0), 1);
-	perfmark("late0");
-	/* Capacitive touch (GT911, bit-banged I2C on GPIO2/3).  If the probe
-	 * fails -- in QEMU, which does not emulate the controller -- touchok
-	 * stays 0 and the kproc is born sleeping; the boot continues the
-	 * same. */
-	touchinit();
-	perfmark("touch");
-	kproc("touch", touchkproc, nil, 0);
-	/* Sticky sensors: PCF8563 RTC, SHT40, LSM6DS3TR-C IMU and the GPIO48
-	 * buzzer (device #S serves /dev/rtc, /dev/th, /dev/imu, /dev/buzzer
-	 * and /dev/scan). */
-	sensorsinit();
-	perfmark("sens");
-	/* kproc must not return (kproctramp does `j 1b`) */
-	for(;;){
-		delay(100);
-		sched();
-	}
-}
-#endif	/* LATEINIT */
 
 /*
  * kproctramp (l.s) calls this when a kproc function returns.  Before, that
