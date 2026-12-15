@@ -170,26 +170,45 @@ FPrestore(void *p)
 
 
 /*
- * libgcc soft-float/64-bit: the toolchain's libgcc is windowed ABI and
- * cannot be linked with -mabi=call0.  The shell uses no floating point;
- * these routines exist for the linker and return 0 if a module uses it.
+ * libgcc soft-float: the toolchain's libgcc is windowed ABI and cannot be
+ * linked with -mabi=call0, so the linker needs these names from us.
+ *
+ * There is no double-precision soft-float in the kernel yet.  These used
+ * to be written as `return a+b' (and the same for sub/mul/div), but the
+ * ESP32-S3 has no double FPU: GCC compiles `a+b' on doubles into a call
+ * to __adddf3, so each one called itself until the stack overflowed, and
+ * sub/mul/div would have returned the sum anyway.  None of them can be
+ * written in C without the routine it implements.
+ *
+ * Until a real soft-float is linked (libgcc's soft-fp or SoftFloat built
+ * for call0, or the ROM routines through the windowed bridge), stop with
+ * a message that names the routine.  A Limbo program that uses `real'
+ * then fails loudly instead of corrupting the stack.
  */
-double	__adddf3(double a, double b){ return a+b; }
-double	__subdf3(double a, double b){ return a+b; }
-double	__muldf3(double a, double b){ return a+b; }
-double	__divdf3(double a, double b){ return a+b; }
-double	__extendsfdf2(float a){ return a; }
-float	__truncdfsf2(double a){ return a; }
-int	__eqdf2(double a, double b){ return a==b? 0: 1; }
-int	__nedf2(double a, double b){ return a==b? 0: 1; }
-int	__ltdf2(double a, double b){ return a<b? -1: (a>b); }
-int	__ledf2(double a, double b){ return a<=b? -1: 1; }
-int	__gtdf2(double a, double b){ return a>b? 1: (a<b? -1: 0); }
-int	__gedf2(double a, double b){ return a>=b? 1: -1; }
-int	__fixdfsi(double a){ return (int)a; }
-vlong	__fixdfdi(double a){ return (vlong)a; }
-double	__floatsidf(int a){ return a; }
-double	__floatdidf(vlong a){ return (double)(long)a; }
+static void
+nosoftfloat(char *fn)
+{
+	panic("soft-float %s: double-precision floating point is not implemented in this kernel", fn);
+}
+
+#define	SFSTUB(ret, name, args)	ret name args { nosoftfloat(#name); return 0; }
+
+SFSTUB(double,	__adddf3,	(double a, double b))
+SFSTUB(double,	__subdf3,	(double a, double b))
+SFSTUB(double,	__muldf3,	(double a, double b))
+SFSTUB(double,	__divdf3,	(double a, double b))
+SFSTUB(double,	__extendsfdf2,	(float a))
+SFSTUB(float,	__truncdfsf2,	(double a))
+SFSTUB(int,	__eqdf2,	(double a, double b))
+SFSTUB(int,	__nedf2,	(double a, double b))
+SFSTUB(int,	__ltdf2,	(double a, double b))
+SFSTUB(int,	__ledf2,	(double a, double b))
+SFSTUB(int,	__gtdf2,	(double a, double b))
+SFSTUB(int,	__gedf2,	(double a, double b))
+SFSTUB(int,	__fixdfsi,	(double a))
+SFSTUB(vlong,	__fixdfdi,	(double a))
+SFSTUB(double,	__floatsidf,	(int a))
+SFSTUB(double,	__floatdidf,	(vlong a))
 double	NaN(void){ return 0.0; }
 unsigned
 __bswapsi2(unsigned a)
