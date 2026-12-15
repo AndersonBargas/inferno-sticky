@@ -50,9 +50,14 @@ conpending:	int;
 
 # execute this if no menu items have been created
 # by the init script.
+#
+# The stock script ran {autoload=std; load $autoload; pctl newpgrp; wm/sh}&,
+# but the Sticky's root has no /dis/sh/std.dis: `load std' failed, the
+# background block died before wm/sh, and tapping "shell" did nothing.
+# wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
+# `menu' inserts at the top, so the items read shell, acme, memoria.
 defaultscript :=
-	"{menu shell " +
-		"{{autoload=std; load $autoload; pctl newpgrp; wm/sh}&}}";
+	"{menu memoria {wm/memory &}; menu acme {acme &}; menu shell {wm/sh &}}";
 
 tbtop: ref Tk->Toplevel;
 screenr: Rect;
