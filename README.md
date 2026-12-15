@@ -159,6 +159,8 @@ make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `DRAMSTACK=0` | put kernel stacks back in the PSRAM pool (default `1`: stacks come from the internal DRAM while it has room); see [`docs/reterminal-perf.md`](docs/reterminal-perf.md) |
 | `CACHEBIG=0` | the old 16 KB I-cache / 32 KB D-cache with 32 B lines (default `1`: 32 KB I-cache, 64 KB D-cache, 64 B data lines) |
 | `IRAMHOT=0` | run everything from flash again (default `1`: the Dis loop, decode, heap/GC, the pool allocator and memdraw run from IRAM, list in `iramhot.in`) |
+| `CCOUNTDELAY=0` | the old calibrated busy loops for `delay()`/`microdelay()` (default `1`: they wait on the CPU cycle counter, so 1 ms and 1 us are real wherever the code runs; `microdelay(1)` was ~3.75 us before) |
+| `IDLEWAIT=0` | spin in the scheduler's idle loop (default `1`: `waiti 0` stops the core until the next interrupt) |
 
 The Makefile also has knobs for display tuning (`EPDSPI`, `EPDUS`,
 `EPDQUIET`, `EPDPARTMAX`), sensors and power (`BQTEST`, `TODTEST`,
