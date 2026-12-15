@@ -12,6 +12,12 @@
 # and with the TIMG WDT disabled, otherwise a guest hang resets the machine.
 # PSRAM=0 disables PSRAM, to test the DRAM fallback:
 #   PSRAM=0 ./scripts/runqemu.sh /tmp/flash.bin 20
+#
+# NET=1 plugs in QEMU's open_eth card on a user-mode (slirp) network, for an
+# image built with `make image QEMUETH=1' (docs/network.md).  Host port 5641
+# is forwarded to the guest's 564 (9P), so `listen ... {export /}' inside is
+# reachable from the host at 127.0.0.1:5641:
+#   NET=1 ./scripts/runqemu.sh out/flash-inferno-rootfs.bin
 set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,6 +26,10 @@ SECS=$2
 Q=$(echo "$ROOT"/.espressif/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa)
 
 PSRAM=${PSRAM:-8}
+NIC=
+if [ -n "$NET" ] && [ "$NET" != 0 ]; then
+	NIC="-nic user,model=open_eth,hostfwd=tcp:127.0.0.1:5641-:564"
+fi
 
 test -f "$IMG" || { echo "uso: $0 <imagem.bin> [segundos]" >&2; exit 1; }
 
@@ -31,11 +41,11 @@ fi
 # exec (not "&") so QEMU inherits stdin: with "cmd &" in a script,
 # stdin becomes /dev/null and the guest shell never receives keys.
 if [ "$PSRAM" != 0 ]; then
-	exec "$Q" -nographic -machine esp32s3 -m "${PSRAM}M" \
+	exec "$Q" -nographic -machine esp32s3 -m "${PSRAM}M" $NIC \
 		-drive "file=$IMG,if=mtd,format=raw" \
 		-global driver=ssi_psram,property=is_octal,value=true \
 		-global driver=timer.esp32s3.timg,property=wdt_disable,value=true
 fi
-exec "$Q" -nographic -machine esp32s3 \
+exec "$Q" -nographic -machine esp32s3 $NIC \
 	-drive "file=$IMG,if=mtd,format=raw" \
 	-global driver=timer.esp32s3.timg,property=wdt_disable,value=true

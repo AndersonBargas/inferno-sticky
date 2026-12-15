@@ -459,6 +459,9 @@ kdemoproc(void *arg)
 		kbind("#i", "/dev", MAFTER), kbind("#m", "/dev", MAFTER),
 		kbind("#S", "/dev", MAFTER), kbind("#B", "/dev", MAFTER),
 		kbind("#t", "/dev", MAFTER), kbind("#H", "/dev", MAFTER));
+	/* network: #I (IP stack) and #l (ether cards) on /net */
+	print("bind net: I=%d l=%d\n",
+		kbind("#I", "/net", MAFTER), kbind("#l", "/net", MAFTER));
 	print("bind err: %s\n", up->env->errstr);
 	/*
 	 * Writable FS (round 78, ramfs.c):

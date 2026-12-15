@@ -599,7 +599,14 @@ parsemac(uchar *to, char *from, int len)
 ulong
 iphash(uchar *sa, ushort sp, uchar *da, ushort dp)
 {
-	return ((sa[IPaddrlen-1]<<24) ^ (sp << 16) ^ (da[IPaddrlen-1]<<8) ^ dp ) % Nhash;
+	/*
+	 * unsigned before the %: with gcc the shifts are int arithmetic, so a
+	 * port >= 32768 (sp<<16) or an address byte >= 128 (<<24) made the
+	 * value negative, the remainder negative, and ht->tab[hv] wrote
+	 * before the table -- over Tcppriv's timer lock (an incoming TCP
+	 * connection from an ephemeral port hung the kernel in lockloop).
+	 */
+	return ((ulong)(sa[IPaddrlen-1]<<24) ^ ((ulong)sp << 16) ^ (da[IPaddrlen-1]<<8) ^ dp) % Nhash;
 }
 
 void
