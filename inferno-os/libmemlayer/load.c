@@ -18,10 +18,6 @@ memload(Memimage *dst, Rectangle r, uchar *data, int n, int iscompressed)
 
     Top:
 	dl = dst->layer;
-	if(dl != nil)
-		iprint("memload: dst=%p layer=%p delta=%P clear=%d save=%p screen=%p scr->image=%p r=%R lr=%R\n",
-			dst, dl, dl->delta, dl->clear, dl->save, dl->screen,
-			dl->screen? dl->screen->image: nil, r, lr);
 	if(dl == nil)
 		return loadfn(dst, r, data, n);
 
