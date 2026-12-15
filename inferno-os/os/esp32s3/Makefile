@@ -216,6 +216,23 @@ CFLAGS += -DDCACHELINE=32
 CACHE_LD = -Wl,--defsym=_icache_size=0x4000 -Wl,--defsym=_icache_ways=8 -Wl,--defsym=_icache_line=32 \
 	   -Wl,--defsym=_dcache_size=0x8000 -Wl,--defsym=_dcache_ways=8 -Wl,--defsym=_dcache_line=32
 endif
+# Timing and idle (docs/reterminal-perf.md).  Both ON by default; =0
+# restores the previous behaviour for an A/B on the glass.
+#   CCOUNTDELAY=1  delay()/microdelay() wait on the CPU cycle counter
+#                  (CCOUNT): 1 ms and 1 us are real whatever runs from IRAM
+#                  or the cache size.  0 = the old calibrated busy loops,
+#                  whose length depends on where the code runs from.
+#   IDLEWAIT=1     the scheduler's idle loop runs `waiti 0' (core stopped
+#                  until the next interrupt: the 100 Hz tick at least)
+#                  instead of spinning.
+CCOUNTDELAY ?= 1
+IDLEWAIT ?= 1
+ifneq ($(CCOUNTDELAY),0)
+CFLAGS += -DCCOUNTDELAY=1
+endif
+ifneq ($(IDLEWAIT),0)
+CFLAGS += -DIDLEWAIT=1
+endif
 # Init tardio (sessao de performance): touch e sensores DEPOIS do primeiro
 # frame (ver docs/port-plan.md §77.10).  Fora do caminho critico do pixel.
 ifdef LATEINIT
@@ -407,7 +424,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)
+IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo

@@ -465,6 +465,54 @@ clockdump(void)
 		streg(STCONF));
 }
 
+#ifdef CCOUNTDELAY
+/*
+ * delay() and microdelay() wait on CCOUNT, the CPU cycle counter, which
+ * counts at clockmhz.  The old busy loops (below) were calibrated on
+ * silicon with the code running from flash through a 16 KB I-cache: once
+ * the hot code moved to IRAM and the caches grew, the same iteration count
+ * took less time, and every reset pulse, settle time and bus timeout
+ * shrank with it.  CCOUNT does not care where the code runs.
+ *
+ * Note that microdelay(1) is now a real microsecond.  The old loop took
+ * ~3.75 us per unit (round 63 measurement, from flash), so the
+ * bit-banged I2C and the buzzer run at the speed their constants say
+ * (I2CDLY_TOUCH=3 is ~160 kHz, the buzzer at its nominal frequency).
+ * `CCOUNTDELAY=0' brings the loops back.
+ *
+ * The difference is unsigned, so the counter's 32-bit wrap (17.9 s at
+ * 240 MHz) is harmless; delay() waits a millisecond at a time so a long
+ * wait never gets near it.
+ */
+static ulong
+ccount(void)
+{
+	ulong c;
+
+	__asm__ __volatile__("rsr.ccount %0" : "=a"(c));
+	return c;
+}
+
+void
+microdelay(int us)
+{
+	ulong t0, n;
+
+	if(us <= 0)
+		return;
+	t0 = ccount();
+	n = (ulong)us * clockmhz;
+	while(ccount() - t0 < n)
+		;
+}
+
+void
+delay(int ms)
+{
+	while(ms-- > 0)
+		microdelay(1000);
+}
+#else
 /*
  * delay(1) = a real 1 ms.  The calibration came from silicon itself
  * (round 63): with 20,000 iterations the loop cost 3.75 ms at 80 MHz
@@ -496,6 +544,26 @@ microdelay(int us)
 	while(us-- > 0)
 		for(i = 0; i < n; i++)
 			;
+}
+#endif
+
+/*
+ * Called by runproc() (port/proc.c) at splhi when no process is ready.
+ * `waiti 0' lowers PS.INTLEVEL to 0 and stops the core until an
+ * interrupt; the handler runs and execution continues here with
+ * interrupts enabled, then runproc() looks at the run queues again.
+ * Because the wait starts at splhi, an interrupt that arrives between the
+ * run-queue check and the waiti is not lost: it is taken as soon as the
+ * waiti opens the level.  The 100 Hz SYSTIMER tick bounds the wait, so
+ * only wait once clockinit() has armed it.
+ */
+void
+idlehands(void)
+{
+#ifdef IDLEWAIT
+	if(clockok)
+		__asm__ __volatile__("waiti 0" ::: "memory");
+#endif
 }
 
 /*

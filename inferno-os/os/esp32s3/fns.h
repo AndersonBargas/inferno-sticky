@@ -305,7 +305,7 @@ uchar*	fontpackdata(char*, long*);
 void	kprocreturn(void*);	/* kproctramp: a kproc returned (bug; parks it) */
 
 #define	waserror()	(up->nerrlab++, setlabel(&up->errlab[up->nerrlab-1]))
-#define	idlehands()	/* nothing */
+void	idlehands(void);	/* clock.c: waiti until the next interrupt (IDLEWAIT) */
 #define	coherence()	/* single core, cache is coherent with itself */
 #define	cycles()	(0)
 #define	procrestore(p)	USED(p)
