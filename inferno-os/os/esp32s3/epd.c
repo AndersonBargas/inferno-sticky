@@ -54,6 +54,7 @@
 #include "mem.h"
 #include "dat.h"
 #include "fns.h"
+#include "board.h"
 
 /*
  * Configuracao de performance (round 63).  Tudo tem fallback:
@@ -200,22 +201,22 @@ enum {
 	IMCU_SEL_S	= 12,
 	IFUNC_GPIO	= 1,	/* no S3 a funcao 1 do IO_MUX e' GPIO */
 
-	PSCK	= 13,
-	PMOSI	= 14,
-	PCS	= 15,
-	PDC	= 16,
-	PRST	= 17,
-	PBUSY	= 18,
-	PSD_CS	= 8,
-	PSD_EN	= 10,
-	PEPD_EN	= 47,
+	PSCK	= BOARD_EPD_SCK,
+	PMOSI	= BOARD_EPD_MOSI,
+	PCS	= BOARD_EPD_CS,
+	PDC	= BOARD_EPD_DC,
+	PRST	= BOARD_EPD_RST,
+	PBUSY	= BOARD_EPD_BUSY,
+	PSD_CS	= BOARD_SD_CS,
+	PSD_EN	= BOARD_SD_EN,
+	PEPD_EN	= BOARD_EPD_EN,
 
 	/* painel */
-	PANELW	= 800,
-	PANELH	= 480,
+	PANELW	= BOARD_PANEL_W,
+	PANELH	= BOARD_PANEL_H,
 	ROWBYTES = PANELW/8,	/* 100 bytes por linha, por plano */
-	EPDFBW	= 400,		/* framebuffer logico (screen.c) */
-	EPDFBH	= 240,
+	EPDFBW	= BOARD_SCREEN_W,		/* framebuffer logico (screen.c) */
+	EPDFBH	= BOARD_SCREEN_H,
 	PLANESZ	= ROWBYTES*PANELH,	/* 48000 bytes por plano */
 
 	/* comando REV: 0x07 = SSD2677 (nao tem SDO, responde no SDA);

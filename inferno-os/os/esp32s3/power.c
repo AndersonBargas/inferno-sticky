@@ -76,12 +76,13 @@
 #include "mem.h"
 #include "dat.h"
 #include "fns.h"
+#include "board.h"
 
 enum {
-	PHOLD		= 45,	/* U3 pino 1 (D)  -- net PWR_HOLD */
-	PLOCK		= 46,	/* U3 pino 2 (CP) -- net PWR_LOCK, R17 1M para GND */
-	PBUTTON		= 4,	/* Power/AI, ativo baixo (net PWR_BUTTON) */
-	PCHGEN		= 39,	/* EN_BAT_CHGn (boot output do solar_os) */
+	PHOLD		= BOARD_PWR_HOLD,	/* U3 pino 1 (D)  -- net PWR_HOLD */
+	PLOCK		= BOARD_PWR_LOCK,	/* U3 pino 2 (CP) -- net PWR_LOCK, R17 1M para GND */
+	PBUTTON		= BOARD_PWR_BUTTON,	/* Power/AI, ativo baixo (net PWR_BUTTON) */
+	PCHGEN		= BOARD_CHG_EN,	/* EN_BAT_CHGn (boot output do solar_os) */
 
 	/* panico: Power segurado por 4 s (depois de soltar uma vez) desliga */
 	PANICMS		= 4000,

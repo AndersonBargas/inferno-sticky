@@ -14,14 +14,15 @@
 #include "mem.h"
 #include "dat.h"
 #include "fns.h"
+#include "board.h"
 #include <draw.h>
 #include <memdraw.h>
 #include <memlayer.h>
 #include "screen.h"
 
 enum {
-	W = 400,
-	H = 240,
+	W = BOARD_SCREEN_W,
+	H = BOARD_SCREEN_H,
 	/* 8 KB of slack after the pixels: protects the kernel globals from
 	 * writes that run past the end of the screen (wm crash investigation). */
 	SLACK = 8*1024,
