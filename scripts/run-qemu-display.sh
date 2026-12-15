@@ -4,10 +4,10 @@
 #
 #   ./scripts/run-qemu-display.sh                     # window + shell on UART
 #   ./scripts/run-qemu-display.sh out/flash.bin 30    # stop after 30 s
-#   HEADLESS=1 SHOT=/tmp/mesa.png ./scripts/run-qemu-display.sh
+#   HEADLESS=1 SHOT=/tmp/vt.png ./scripts/run-qemu-display.sh
 #                                                     # no window, save PNG
 #   CLICK=234,47 HEADLESS=1 SHOT=/tmp/ficha.png ./scripts/run-qemu-display.sh
-#                                     # synthetic tap on Mesa, then the dump
+#                                     # synthetic tap, then the dump
 #
 # Variables:
 #   QEMU=...     binary with the ssd1677/gt911 devices (default qemu/build/bin/qemu-system-xtensa)
@@ -15,20 +15,20 @@
 #   HEADLESS=1   -display none; UART goes to $LOGF and the monitor to stdio
 #   SHOT=file    with HEADLESS: screendump after SHOTAT s (default 15) and quit
 #   SHOTAT=N     seconds until the screendump (without CLICK)
-#   CLICK=x,y    with SHOT: synthetic tap at Mesa (x,y) (400x240; the panel is
+#   CLICK=x,y    with SHOT: synthetic tap at logical (x,y) (400x240; the panel is
 #                2x) before the screendump.  Sent through the monitor as
 #                mouse_move/mouse_button, the same path as the window mouse;
 #                the GT911 device turns it into a touch report.
 #   CLICKS="x,y;x,y;..."  with SHOT: a sequence of taps, TAPGAP seconds apart,
 #                followed by one screendump (the stability script uses it for
-#                the palm + cards 01..08 run).  CLICK is ignored when set.
+#                a whole tap sequence).  CLICK is ignored when set.
 #   TAPGAP=S     seconds between the taps of CLICKS (default 3)
-#   CLICKAT=N    seconds until the first tap (default 22: Mesa has drawn and
+#   CLICKAT=N    seconds until the first tap (default 22: the app has drawn and
 #                the GT911 has been probed)
-#   CLICKHOLD=S  time the button is held (default 0.3 s; Mesa treats a press
-#                >= 700 ms as a long-press, which does not open a card)
+#   CLICKHOLD=S  time the button is held (default 0.3 s; the apps treat a press
+#                >= 700 ms as a long-press, which is not a tap)
 #   POSTCLICK=N  seconds between the last tap and the screendump (default 15:
-#                Mesa composition + panel refresh)
+#                composition + panel refresh)
 #   LOGF=file    UART log in headless mode (default /tmp/qemu-display-uart.log)
 #
 # In the window: the kernel draws on the 800x480 panel (4 tones) and the host
@@ -96,10 +96,10 @@ if [ -n "${SHOT:-}" ]; then
 	PPM=$(mktemp /tmp/qemu-shot-XXXXXX).ppm
 	trap 'rm -f "$PPM"' EXIT
 	if [ -n "$CLICK$CLICKS" ]; then
-		# Mesa coordinates (400x240) -> panel pixel (800x480).
+		# logical coordinates (400x240) -> panel pixel (800x480).
 		# The device pointer starts at the panel centre (400,240);
 		# mouse_move is relative, so the delta comes from here.  The short
-		# hold is what separates a tap from a long-press in Mesa.
+		# hold is what separates a tap from a long-press.
 		if [ -n "$CLICKS" ]; then
 			TAPS=$(echo "$CLICKS" | tr ';' '\n')
 		else
@@ -118,7 +118,7 @@ if [ -n "${SHOT:-}" ]; then
 				y=${pt#*,}
 				px=$((x * 2))
 				py=$((y * 2))
-				echo "$0: tap sintetico em ($x,$y) da Mesa -> painel ($px,$py)" >&2
+				echo "$0: tap sintetico em ($x,$y) logico -> painel ($px,$py)" >&2
 				echo "mouse_move $((px - cx)) $((py - cy))"
 				cx=$px
 				cy=$py

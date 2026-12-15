@@ -60,7 +60,7 @@ ulong	screenmemsize(void);
 uchar*	screenfb(int*, int*);
 int	epdinit(void);
 void	epdkproc(void*);
-int	epdbusy(void);		/* dirty/refresh in progress (MESATEST script) */
+int	epdbusy(void);		/* dirty/refresh in progress */
 void	epdsetquiet(int);	/* base silence window (energy profile) */
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);
