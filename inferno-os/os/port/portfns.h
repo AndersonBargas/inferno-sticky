@@ -307,6 +307,7 @@ void		wlock(RWlock*);
 void		wunlock(RWlock*);
 void*		xalloc(ulong);
 void*		xallocz(ulong, int);
+void*		xallocbank0(ulong, ulong);
 void		xfree(void*);
 void		xhole(ulong, ulong);
 void		xinit(void);

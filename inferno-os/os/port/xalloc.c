@@ -139,6 +139,60 @@ xallocz(ulong size, int zero)
 	return nil;
 }
 
+/*
+ * First fit restricted to bank 0 (conf.base0..conf.npage0 after xinit),
+ * keeping at least `reserve' bytes of that bank free.  On the ESP32-S3
+ * bank 0 is the internal DRAM and bank 1 the PSRAM; the holes are sorted
+ * by address and the PSRAM sits lower in the map, so plain xalloc()
+ * never reaches the DRAM while PSRAM has room.  Callers that want fast
+ * memory (kernel stacks, see proc.c) ask here first and fall back to the
+ * normal path.  Returns nil when bank 0 cannot serve the request.
+ */
+void*
+xallocbank0(ulong size, ulong reserve)
+{
+	Xhdr *p;
+	Hole *h, **l;
+	ulong free0;
+
+	if(conf.npage0 <= conf.base0)
+		return nil;
+	size += BY2V + sizeof(Xhdr);
+	size &= ~(BY2V-1);
+
+	ilock(&xlists);
+	free0 = 0;
+	for(h = xlists.table; h; h = h->link)
+		if(h->addr >= conf.base0 && h->top <= conf.npage0)
+			free0 += h->size;
+	if(free0 < size + reserve){
+		iunlock(&xlists);
+		return nil;
+	}
+	l = &xlists.table;
+	for(h = *l; h; h = h->link) {
+		if(h->addr >= conf.base0 && h->top <= conf.npage0 && h->size >= size) {
+			p = (Xhdr*)h->addr;
+			h->addr += size;
+			h->size -= size;
+			if(h->size == 0) {
+				*l = h->link;
+				h->link = xlists.flist;
+				xlists.flist = h;
+			}
+			iunlock(&xlists);
+			p = KADDR(p);
+			p->magix = Magichole;
+			p->size = size;
+			memset(p->data, 0, size - sizeof(Xhdr));
+			return p->data;
+		}
+		l = &h->link;
+	}
+	iunlock(&xlists);
+	return nil;
+}
+
 void*
 xalloc(ulong size)
 {

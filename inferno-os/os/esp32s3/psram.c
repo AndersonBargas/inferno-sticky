@@ -776,9 +776,15 @@ mmuunmap(void)
 		mmu[entry + i] = MMU_INVALID;
 }
 
+#ifndef DCACHELINE
+#define DCACHELINE	32
+#endif
+
 /*
- * Invalidate the D-cache over a range (32 B lines).  The ROM counts
- * 32-byte ITEMS, not bytes.  Used (a) between two PSRAM test attempts and
+ * Invalidate the D-cache over a range.  The ROM counts cache-line ITEMS,
+ * not bytes, so the count must use the line size configured in l.s
+ * (DCACHELINE: 32 B, or 64 B with CACHEBIG=1) -- with 32-byte items on a
+ * 64-byte line the ROM would walk twice the range.  Used (a) between two PSRAM test attempts and
  * (b) by the root FS window (flash.c), so that no valid line from another
  * mapping remains at the newly mapped vaddr.
  */
@@ -786,7 +792,7 @@ void
 cacheinvalidate(ulong addr, ulong nbytes)
 {
 	romargs[0] = addr;
-	romargs[1] = (nbytes + 31)/32;
+	romargs[1] = (nbytes + DCACHELINE-1)/DCACHELINE;
 	romargs[2] = 0;
 	psram_romcall((void*)ROM_CACHE_INVALDC, romargs, romsave);
 }

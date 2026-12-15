@@ -114,6 +114,8 @@ Build the flash image and write it to the device:
 
 ```sh
 ./scripts/mkflash.sh    # bootloader + partition table + app + rootfs -> 16 MB image
+# or, with the flash in QIO (bootloader built with CONFIG_ESPTOOLPY_FLASHMODE_QIO):
+./scripts/mkbootloader.sh qio && FLASHMODE=qio ./scripts/mkflash.sh
 ./scripts/flash.sh out/flash-inferno-rootfs.bin /dev/cu.usbmodemXXXX
 ```
 
@@ -154,6 +156,9 @@ make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `IDLEGC=1` | idle GC only when the heap changed and at most once a minute (G3 of [`docs/gc-options.md`](docs/gc-options.md)); on in the delivery image |
 | `HOTDEC=1` | inline the eight hot Dis address modes in the `xec()` loop (P3 of [`docs/dis-performance.md`](docs/dis-performance.md)); on in the delivery image |
 | `TOUCHWAKERETRY=n` | auto-rearm after `n` idle wakes (default 24); `1` forces the rearm path in QEMU for the stall tests |
+| `DRAMSTACK=0` | put kernel stacks back in the PSRAM pool (default `1`: stacks come from the internal DRAM while it has room); see [`docs/reterminal-perf.md`](docs/reterminal-perf.md) |
+| `CACHEBIG=0` | the old 16 KB I-cache / 32 KB D-cache with 32 B lines (default `1`: 32 KB I-cache, 64 KB D-cache, 64 B data lines) |
+| `IRAMHOT=0` | run everything from flash again (default `1`: the Dis loop, decode, heap/GC, the pool allocator and memdraw run from IRAM, list in `iramhot.in`) |
 
 The Makefile also has knobs for display tuning (`EPDSPI`, `EPDUS`,
 `EPDQUIET`, `EPDPARTMAX`), sensors and power (`BQTEST`, `TODTEST`,

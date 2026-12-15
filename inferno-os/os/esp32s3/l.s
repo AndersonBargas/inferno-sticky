@@ -11,8 +11,8 @@
  * 0x42000020 volta zero (`ill`, EXCCAUSE=0) se o app nao fizer o que o
  * `call_start_cpu0` da IDF faz.  A sequencia aqui e' a mesma da IDF:
  *
- *   rom_config_instruction_cache_mode(16 KB, 8 vias, 32 B)
- *   Cache_Suspend_DCache(); rom_config_data_cache_mode(32 KB, 8, 32)
+ *   rom_config_instruction_cache_mode(16|32 KB, 8 vias, 32 B)
+ *   Cache_Suspend_DCache(); rom_config_data_cache_mode(32|64 KB, 8, 32|64)
  *   Cache_Resume_DCache(0)
  *
  * so' entao `call0 main` (esse sim no IROM).  Os enderecos das funcoes
@@ -37,6 +37,16 @@ _startup:
 .Ldcfg:		.word	0x40001a28	/* rom_config_data_cache_mode */
 .Ldsus:		.word	0x400018b4	/* rom_Cache_Suspend_DCache */
 .Ldres:		.word	0x400018c0	/* Cache_Resume_DCache */
+/* cache geometry: absolute symbols from the Makefile (-Wl,--defsym, see
+ * CACHEBIG).  CACHEBIG=1: I 32 KB/8/32 B, D 64 KB/8/64 B (the SRAM for
+ * both is already outside the image: IRAM starts at 0x40378000 and the
+ * pool stops at 0x3FCF0000).  CACHEBIG=0: the old 16 KB/32 KB, 32 B. */
+.Licsz:		.word	_icache_size
+.Licway:	.word	_icache_ways
+.Licline:	.word	_icache_line
+.Ldcsz:		.word	_dcache_size
+.Ldcway:	.word	_dcache_ways
+.Ldcline:	.word	_dcache_line
 	.align	4
 .Lstart:
 	l32r	a1, .Lstack		/* kernel stack */
@@ -228,10 +238,9 @@ _startup:
 	 * ser callx8 -- com callx0 o retw.n delas da' IllegalInstruction.
 	 */
 2:	l32r	a2, .Licfg
-	movi	a3, 4			/* 0x4000 = I-cache 16 KB */
-	slli	a3, a3, 12		/* (movi direto gera pool de literais) */
-	movi	a4, 8			/* 8 vias */
-	movi	a5, 32			/* linha de 32 B */
+	l32r	a3, .Licsz		/* I-cache: tamanho (CACHEBIG) */
+	l32r	a4, .Licway		/* vias */
+	l32r	a5, .Licline		/* linha */
 	mov	a9, a2
 	callx8	a9
 
@@ -240,10 +249,9 @@ _startup:
 	callx8	a9
 
 	l32r	a2, .Ldcfg
-	movi	a3, 8			/* 0x8000 = D-cache 32 KB */
-	slli	a3, a3, 12
-	movi	a4, 8
-	movi	a5, 32
+	l32r	a3, .Ldcsz		/* D-cache: tamanho (CACHEBIG) */
+	l32r	a4, .Ldcway
+	l32r	a5, .Ldcline
 	mov	a9, a2
 	callx8	a9
 

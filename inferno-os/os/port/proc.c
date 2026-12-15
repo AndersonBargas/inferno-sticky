@@ -292,6 +292,15 @@ newproc(void)
 	p->pid = incref(&pidalloc);
 	if(p->pid == 0)
 		panic("pidalloc");
+#ifdef KSTACKDRAM
+	/* The stack is the hottest memory a proc touches (every call0 spill
+	 * and every local).  Where the kernel has a fast bank 0 (ESP32-S3:
+	 * internal DRAM vs PSRAM), take it from there while it lasts, leaving
+	 * KSTACKDRAMRES free for later internal-only users.  Stacks are never
+	 * freed (the Proc slot keeps it), so xalloc is fine here. */
+	if(p->kstack == 0)
+		p->kstack = xallocbank0(KSTACK, KSTACKDRAMRES);
+#endif
 	if(p->kstack == 0)
 		p->kstack = smalloc(KSTACK);
 	addprog(p);

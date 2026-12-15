@@ -188,6 +188,34 @@ ifdef BEAT
 CFLAGS += -DBEAT=$(BEAT)
 endif
 
+# Memory-system performance (docs/reterminal-perf.md).  All three are ON by
+# default; =0 restores the previous behaviour for an A/B on the glass.
+#   DRAMSTACK=1  kernel stacks come from the internal DRAM (bank 0) while
+#                it has room, instead of the PSRAM (proc.c, xallocbank0)
+#   CACHEBIG=1   I-cache 32 KB/8 ways/32 B and D-cache 64 KB/8 ways/64 B
+#                (l.s); 0 = the old 16 KB / 32 KB with 32 B lines
+#   IRAMHOT=1    the Dis interpreter loop, decode, heap/GC, the pool
+#                allocator and memdraw run from IRAM (iramhot.ld), not
+#                through the flash I-cache
+# Flash QIO is not a kernel flag: the IDF bootloader switches the flash to
+# QIO (QE bit + SPI0 read mode) when it is built with
+# CONFIG_ESPTOOLPY_FLASHMODE_QIO=y, and the image headers stay `dio' (as in
+# IDF).  See scripts/mkbootloader.sh and FLASHMODE=qio in mkflash.sh.
+DRAMSTACK ?= 1
+CACHEBIG ?= 1
+IRAMHOT ?= 1
+ifneq ($(DRAMSTACK),0)
+CFLAGS += -DKSTACKDRAM=1
+endif
+ifneq ($(CACHEBIG),0)
+CFLAGS += -DDCACHELINE=64
+CACHE_LD = -Wl,--defsym=_icache_size=0x8000 -Wl,--defsym=_icache_ways=8 -Wl,--defsym=_icache_line=32 \
+	   -Wl,--defsym=_dcache_size=0x10000 -Wl,--defsym=_dcache_ways=8 -Wl,--defsym=_dcache_line=64
+else
+CFLAGS += -DDCACHELINE=32
+CACHE_LD = -Wl,--defsym=_icache_size=0x4000 -Wl,--defsym=_icache_ways=8 -Wl,--defsym=_icache_line=32 \
+	   -Wl,--defsym=_dcache_size=0x8000 -Wl,--defsym=_dcache_ways=8 -Wl,--defsym=_dcache_line=32
+endif
 # Init tardio (sessao de performance): touch e sensores DEPOIS do primeiro
 # frame (ver docs/port-plan.md §77.10).  Fora do caminho critico do pixel.
 ifdef LATEINIT
@@ -323,8 +351,13 @@ wtest.o: wtest.c
 
 AOBJ = screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(WIN_OBJ)
 
-kernel.elf: $(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) linker.ld $(ROM_LD) | $(WIFI_EXTRACT)
-	$(CC) $(CFLAGS) -T linker.ld $(if $(ROM_LD),-T $(ROM_LD)) -Wl,--gc-sections -Wl,-Map=kernel.map -nostdlib -o $@ \
+# iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot
+# objects with IRAMHOT=1, a comment otherwise.
+iramhot.ld: .imgconf
+	@if [ "$(IRAMHOT)" != "0" ]; then cp iramhot.in $@; else echo '/* IRAMHOT=0 */' > $@; fi
+
+kernel.elf: $(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) linker.ld iramhot.ld iramhot.in $(ROM_LD) .imgconf | $(WIFI_EXTRACT)
+	$(CC) $(CFLAGS) $(CACHE_LD) -T linker.ld $(if $(ROM_LD),-T $(ROM_LD)) -Wl,--gc-sections -Wl,-Map=kernel.map -nostdlib -o $@ \
 		$(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) \
 
 # --- WiFi: shim e objetos dos blobs ------------------------------------
@@ -374,7 +407,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)
+IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -403,7 +436,7 @@ ramfs.o: ramfs.c $(IMGSTAMP)
 # WIFI/WIFIPHY/WIFITRACE/WIFIPROF enter CFLAGS.  proc.o too: the sched()
 # hook is #ifdef WIFI; without the dependency a non-WIFI build reuses a
 # proc.o with the hook and fails to link wifi_win_sched.
-wifi/wifi.o wifi/osi.o wifi/osi_stubs.o wifi/wblock.o wifi/wifiprof.o ../port/proc.o: $(IMGSTAMP)
+wifi/wifi.o wifi/osi.o wifi/osi_stubs.o wifi/wblock.o wifi/wifiprof.o ../port/proc.o psram.o flash.o l.o: $(IMGSTAMP)
 epd.o: epd.c $(IMGSTAMP)
 # profile.o: PROFILE entra no CFLAGS (o default do perfil de energia).
 profile.o main.o: $(IMGSTAMP)
@@ -484,12 +517,12 @@ image: kernel.bin
 # O ckimage.py confere a imagem contra as regras do bootloader da IDF e
 # compara com a secao .irom do ELF (entry, load, bytes).  Se ele falhar, a
 # imagem nao deve ser gravada.
-kernel.bin: kernel.elf
+kernel.bin: kernel.elf $(IMGSTAMP)
 	$(ESPTOOL) --chip esp32s3 elf2image --flash_mode dio --flash_size 16MB -o $@ $<
 	@$(PYTHON) $(WS)/scripts/ckimage.py $@ $< || { rm -f $@; echo "kernel.bin apagado"; exit 1; }
 
 clean:
-	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o profile.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o wtest.o wintest.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
+	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o profile.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o iramhot.ld wtest.o wintest.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
 	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp
 
 .PHONY: all image clean rootfs wifi-gen

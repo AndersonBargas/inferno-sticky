@@ -1,0 +1,81 @@
+# Memory-system performance on the Sticky
+
+> **Resumo em português.** O silício roda ordens de grandeza mais devagar que
+> o QEMU (fontes: ~30 ms no QEMU, 21,5 s no aparelho, §82.5 do
+> `port-plan.md`), e o QEMU não modela cache, flash nem PSRAM. Esta rodada
+> ataca o sistema de memória com quatro mudanças, cada uma com uma flag para
+> desligar e comparar no vidro: `DRAMSTACK` (pilhas de kernel na DRAM
+> interna), `CACHEBIG` (I-cache 32 KB e D-cache 64 KB com linha de 64 B),
+> `IRAMHOT` (laço do Dis, decode, heap/GC, alocador e memdraw na IRAM) e o
+> bootloader em QIO (`scripts/mkbootloader.sh qio` + `FLASHMODE=qio`). No
+> QEMU o quadro e a contagem de instruções do Dis são idênticos ao master;
+> o ganho de tempo só o silício mede (roteiro no fim).
+
+## Why the memory system
+
+- `xalloc` is first fit over holes sorted by address. The PSRAM (bank 1,
+  `0x3C800000`) sits below the DRAM (bank 0, `0x3FC88000`), so the PSRAM
+  always won: the delivery baseline reports **DRAM used 0 KB of 144 KB**.
+  Kernel stacks, `Proc`, the Dis heap and Tk all lived in PSRAM at 40 MHz.
+- `l.s` configured the caches at their minimum (I 16 KB, D 32 KB, 32 B
+  lines) although the SRAM for I 32 KB / D 64 KB was already outside the
+  image (IRAM starts at `0x40378000`, the pool stops at `0x3FCF0000`).
+- All code executed in place from flash; the only IRAM was the 4 KB boot
+  trampoline. The Dis loop, the 256 decode functions, `poolalloc` and
+  memdraw competed for a 16 KB I-cache refilled over a DIO bus.
+- The flash ran in DIO although the W25Q256 supports QIO.
+
+## What changed
+
+| flag (default) | where | what |
+|---|---|---|
+| `DRAMSTACK=1` | `port/xalloc.c` (`xallocbank0`), `port/proc.c`, `mem.h` | kernel stacks (8 KB, never freed) come from bank 0 first, keeping `KSTACKDRAMRES` (16 KB) of DRAM free; then the old `smalloc` path |
+| `CACHEBIG=1` | `l.s`, `Makefile` (`--defsym`), `psram.c` | I-cache 32 KB/8 ways/32 B, D-cache 64 KB/8 ways/64 B. `cacheinvalidate()` now counts items of `DCACHELINE` bytes (the ROM counts lines, not 32-byte units) |
+| `IRAMHOT=1` | `linker.ld` (`.iram.hot`), `iramhot.in` | ~43 KB of hot objects in IRAM: `xec`, `dec`, `heap`, `gc`, `string`, `alloc`, `taslock`, `qlock`, `libmemdraw/draw`, `memmove`, `memset`. `.dramro` now starts after the D alias of the last IRAM byte, so DRAM and IRAM never overlap |
+| `FLASHMODE=qio` (mkflash) | `scripts/mkbootloader.sh`, `scripts/mkflash.sh` | IDF bootloader built with `CONFIG_ESPTOOLPY_FLASHMODE_QIO=y`: it sets the QE bit and puts SPI0 in QIO before jumping to the app. Image headers stay `dio`, as IDF writes them |
+
+Each `=0` restores the previous behaviour, so the A/B is one rebuild.
+
+DRAM budget with everything on (delivery image, QEMU): DRAM bank 104 KB
+(the 40 KB difference is the IRAM code), 81 KB used by ten kernel stacks,
+23 KB free.
+
+## QEMU A/B (functional gate only)
+
+`./scripts/baseline.sh --quick`, master `1e3366f` vs this branch, same host:
+
+| | master | branch |
+|---|---|---|
+| frame hash (`click.png`) | `5b1a4a2c…` ok | `5b1a4a2c…` ok |
+| `bench_instr_total` | 53,852,222 | 53,852,222 |
+| first refresh hash `epd: r#1` | `05cdb2cd/13b03ec5` | same |
+| DRAM used | 0 KB | 81 KB |
+| PSRAM used | 1634 KB | 1569 KB |
+
+QEMU does not model the caches, flash or PSRAM latency, so its timings say
+nothing about this change. The QIO bootloader also boots in QEMU
+(`Enabling QIO for flash chip`), but QEMU's SPI0 model does not switch
+mode, so only silicon tests the read path.
+
+## Silicon roteiro
+
+1. Baseline: flash master and save the console log of boot + a few taps
+   (`perf: boot`, `mesa: toque`, `epd:`), plus `bench.dis` (`DISPROF=1`).
+2. Flash this branch with the same flags (DIO bootloader) and repeat.
+3. If it does not boot, rebuild with `CACHEBIG=0`, then `IRAMHOT=0`, then
+   `DRAMSTACK=0`, one at a time, to find the culprit.
+4. QIO: `./scripts/mkbootloader.sh qio && FLASHMODE=qio ./scripts/mkflash.sh`.
+   The bootloader line `SPI Mode : QIO` confirms it. Then check that `/data`
+   writes still work (`flashwr.c` drives SPI1 with user commands; the QIO
+   switch also touches SPI1's read mode).
+
+## Risks to watch on the glass
+
+- **D-cache 64 B lines**: any code that assumed 32-byte lines when
+  invalidating or writing back PSRAM. `cacheinvalidate()` is the only such
+  path found (`psram.c`, used by `flash.c`).
+- **IRAM is 32-bit access only**: code is fine and literals are read with
+  `l32r`; a byte load from an IRAM address would fault (`LoadStoreError`).
+  `.rodata` stays in `.dramro`.
+- **QIO + PSRAM init**: `psram.c` reconfigures SPI1 for the OPI PSRAM
+  commands; SPI0 (the cache path) is not touched.

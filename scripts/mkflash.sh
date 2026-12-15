@@ -39,18 +39,27 @@ test -f "$FS" || {
 }
 test -f "$CSV" || { echo "partitions.csv nao encontrado" >&2; exit 1; }
 
+# FLASHMODE=qio: use the QIO bootloader (./scripts/mkbootloader.sh qio).  It
+# switches the flash to QIO itself; the headers below stay `dio', as in IDF.
+FLASHMODE=${FLASHMODE:-dio}
+case "$FLASHMODE" in
+dio)	BDIR=build ;;
+qio)	BDIR=build-qio ;;
+*)	echo "mkflash: FLASHMODE=$FLASHMODE (dio|qio)" >&2; exit 1 ;;
+esac
+
 BOOT=${BOOTLOADER:-}
 if [ -z "$BOOT" ]; then
 	for b in \
-		"$ROOT/esp-idf/examples/get-started/hello_world/build/bootloader/bootloader.bin" \
-		"$ROOT/hostbuild/bootloader/bootloader.bin"
+		"$ROOT/esp-idf/examples/get-started/hello_world/$BDIR/bootloader/bootloader.bin" \
+		"$ROOT/hostbuild/bootloader-$FLASHMODE/bootloader.bin" \
+		$([ "$FLASHMODE" = dio ] && echo "$ROOT/hostbuild/bootloader/bootloader.bin")
 	do
 		test -f "$b" && { BOOT=$b; break; }
 	done
 fi
 test -f "$BOOT" || {
-	echo "bootloader nao encontrado; compilou o hello_world da IDF?" >&2
-	echo "  cd esp-idf/examples/get-started/hello_world && idf.py set-target esp32s3 && idf.py build" >&2
+	echo "bootloader ($FLASHMODE) nao encontrado; rode ./scripts/mkbootloader.sh $FLASHMODE" >&2
 	exit 1
 }
 
@@ -73,7 +82,7 @@ fi
 
 echo "mkflash: app    $APP em $APP_OFF"
 echo "mkflash: rootfs $FS em $FS_OFF (particao $FS_SIZE)"
-echo "mkflash: boot   $BOOT em 0x0"
+echo "mkflash: boot   $BOOT em 0x0 ($FLASHMODE)"
 
 # no exec: the trap removes the temporary directory (with exec the trap does not run)
 "$PY" -m esptool --chip esp32s3 merge_bin \
