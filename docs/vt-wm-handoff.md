@@ -196,8 +196,8 @@ Build (from the repo root; `hostbuild/limbo` needed, see docs/limbo-host.md):
 ```sh
 cd inferno-os
 ../hostbuild/limbo -I module -o ../rootimg/dis/vt.dis appl/vt/vt.b
-../hostbuild/limbo -I module -o ../rootimg/dis/wm/wm.dis appl/wm/wm.b
-../hostbuild/limbo -I module -o ../rootimg/dis/wm/toolbar.dis appl/wm/toolbar.b
+../hostbuild/limbo -I module -o ../rootimg/dis/wm/wm.dis appl/sticky/wm/wm.b
+../hostbuild/limbo -I module -o ../rootimg/dis/wm/toolbar.dis appl/sticky/wm/toolbar.b
 cd os/esp32s3
 make rootfs
 make image INITMOD=/dis/vt.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \

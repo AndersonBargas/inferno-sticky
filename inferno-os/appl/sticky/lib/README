@@ -1,0 +1,13 @@
+Library modules as they run on the reTerminal Sticky; appl/lib/ keeps
+the stock versions.  They pair with appl/sticky/wm/wm.b: the title bar's
+maximise button sends "max", which only that wm understands.
+
+	titlebar.b	30x22 buttons (touch targets); maximise sends "max"
+	tkclient.b	"max"/"unmax" requests, remembering which windows
+			are maximised
+
+Build (from inferno-os/):
+
+	for f in titlebar tkclient; do
+		../hostbuild/limbo -I module -o ../rootimg/dis/lib/$f.dis appl/sticky/lib/$f.b
+	done

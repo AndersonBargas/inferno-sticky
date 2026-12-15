@@ -11,10 +11,7 @@ include "titlebar.m";
 title_cfg := array[] of {
 	"frame .Wm_t -bg #aaaaaa -borderwidth 1",
 	"label .Wm_t.title -anchor w -bg #aaaaaa -fg white",
-	# 30x22 de conteudo + 1 de borda = alvo de 32x24 (o maximo que cabe
-	# na titlebar de 24 px; a largura de 32 ajuda o toque, ux-design §3.4).
-	"button .Wm_t.e -bitmap exit.bit -width 30 -height 22"+
-		" -command {send wm_title exit} -takefocus 0",
+	"button .Wm_t.e -bitmap exit.bit -command {send wm_title exit} -takefocus 0",
 	"pack .Wm_t.e -side right",
 	"bind .Wm_t <Button-1> {send wm_title move %X %Y}",
 	"bind .Wm_t <Double-Button-1> {send wm_title lower .}",
@@ -49,19 +46,19 @@ new(top: ref Tk->Toplevel, buts: int): chan of string
 		cmd(top, title_cfg[i]);
 
 	if(buts & OK)
-		cmd(top, "button .Wm_t.ok -bitmap ok.bit -width 30 -height 22"+
+		cmd(top, "button .Wm_t.ok -bitmap ok.bit"+
 			" -command {send wm_title ok} -takefocus 0; pack .Wm_t.ok -side right");
 
 	if(buts & Hide)
-		cmd(top, "button .Wm_t.top -bitmap task.bit -width 30 -height 22"+
+		cmd(top, "button .Wm_t.top -bitmap task.bit"+
 			" -command {send wm_title task} -takefocus 0; pack .Wm_t.top -side right");
 
 	if(buts & Resize)
-		cmd(top, "button .Wm_t.m -bitmap maxf.bit -width 30 -height 22"+
-			" -command {send wm_title max} -takefocus 0; pack .Wm_t.m -side right");
+		cmd(top, "button .Wm_t.m -bitmap maxf.bit"+
+			" -command {send wm_title size} -takefocus 0; pack .Wm_t.m -side right");
 
 	if(buts & Help)
-		cmd(top, "button .Wm_t.h -bitmap help.bit -width 30 -height 22"+
+		cmd(top, "button .Wm_t.h -bitmap help.bit"+
 			" -command {send wm_title help} -takefocus 0; pack .Wm_t.h -side right");
 
 	# pack the title last so it gets clipped first

@@ -1,0 +1,21 @@
+The window system as it runs on the reTerminal Sticky (400x240 e-ink,
+touch only).  These are the sources of the /dis/wm/*.dis files in
+rootimg/; appl/wm/ keeps the stock Inferno versions.
+
+	wm.b		appl/wm/wm.b plus: !max/!unmax with the saved rect,
+			pointer events queued until the client's "start ptr",
+			rect sanitising, no z-order change on a same-rect
+			reshape, the fixed 32 px bar at the bottom, no client
+			at boot without argv
+	toolbar.b	the Sticky's bottom bar and full-screen Log window
+	about.b		a one-line About that fits the screen
+	about-orig.b	the stock About with the maximise button (Resize)
+	sh.b		wm/sh sized to fit above the bar
+	wmstart.b	wm + toolbar (+ About) for the vt -> wm handoff
+	wmsh.b, wmlog.b	shell and log clients used during bring-up
+
+Build (from inferno-os/, with the host limbo; see docs/limbo-host.md):
+
+	for f in wm toolbar about about-orig sh wmstart wmsh wmlog; do
+		../hostbuild/limbo -I module -o ../rootimg/dis/wm/$f.dis appl/sticky/wm/$f.b
+	done
