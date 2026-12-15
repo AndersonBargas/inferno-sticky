@@ -83,6 +83,12 @@
 #ifndef EPDQUIET
 #define	EPDQUIET	150	/* silencio base (ms) antes de mandar a imagem */
 #endif
+#ifndef EPDIDLEMS
+#define	EPDIDLEMS	1500	/* quiet time before the deferred power-off/clean */
+#endif
+#ifndef EPDWIN
+#define	EPDWIN	1	/* mono partials send only the changed rows */
+#endif
 #ifndef EPDQUIETMAX
 #define	EPDQUIETMAX	400	/* teto do silencio aprendido (63.4: o
 				 * usuario preferiu 400 a 900) */
@@ -363,6 +369,32 @@ static uchar mnew[256], mold[256];
 static uchar *prevfb;		/* GREY8 do ultimo frame mostrado */
 static uchar *snapfb;		/* copia estavel do frame do refresh corrente */
 static int prevok;
+/*
+ * Windowed partial (EPDWIN): the controller RAM is in sync (0x24 == 0x26
+ * everywhere) after a mono partial whose window was copied back into
+ * 0x26.  Then the next mono partial only needs the changed rows: the
+ * pixels outside the window are equal in both planes and the mono LUT
+ * does not drive them.  A grey full leaves the two grey bit planes, which
+ * differ, so the partial after it sends the whole frame.  `epdwarm' says
+ * the last refresh ended cleanly and the controller was not reset since:
+ * the windowed partial skips reset + softinit (~90 ms) and relies on the
+ * RAM being kept, which a hardware reset might not do.
+ */
+static int ramsync;
+static int epdwarm;
+/*
+ * Deferred work (EPDIDLEMS without a flush): after a mono partial the
+ * high voltage stays on (`hvon') so a burst of partials does not pay the
+ * ~170 ms power-off each time, and the periodic grey clean that a run of
+ * partials earns (`cleandue') waits for the user to stop instead of
+ * flashing the glass in the middle of typing.  The kproc does both when
+ * the screen has been quiet for EPDIDLEMS.
+ */
+static int hvon;
+static int cleandue;
+static int epdforceclean;
+ulong	epdidleoffs, epdidlecleans;
+ulong	epdwinrefs, epdwinrows;		/* windowed partials, rows sent */
 static int lastpart;		/* o ultimo refresh foi partial */
 static int npartrun;		/* parciais grandes seguidos (EPDPARTMAX) */
 static int nparttext;		/* parciais de texto seguidos (EPDPARTTEXT) */
@@ -1165,7 +1197,7 @@ buildmonorow(uchar *src, uchar *prev, int plane, uchar *row)
  * reason a full is needed.
  */
 static int
-monoable(uchar *fb, int n, int *nchg, int *ngrey)
+monoable(uchar *fb, uchar *prev, int n, int *nchg, int *ngrey)
 {
 	int i, c, g;
 	uchar l, p;
@@ -1174,7 +1206,7 @@ monoable(uchar *fb, int n, int *nchg, int *ngrey)
 	g = 0;
 	for(i = 0; i < n; i++){
 		l = fb[i] >> 6;
-		p = prevfb[i] >> 6;
+		p = prev[i] >> 6;
 		if(l == p)
 			continue;
 		c++;
@@ -1232,6 +1264,26 @@ buildrowgen(uchar *fb, int w, int h, int y, int plane, uchar *row, int *nlev)
  * do driver MicroPython).  Por isso softinit() abre esta funcao.
  * O update 0xd7 ja' desliga a alta tensao no fim; nao ha power_off.
  */
+/*
+ * The vendor ends a mono partial with 0x22 = 0x03 (analog and clock off):
+ * without it the glass stays polarised.  Called with the SPI bus held.
+ */
+static ulong
+hvoff(void)
+{
+	ulong t;
+
+	if(!hvon)
+		return 0;
+	hvon = 0;
+	cmd1(0x3c, 0x80);
+	cmd1(0x22, 0x03);
+	t = nowus();
+	cmd(0x20);
+	waitidleus(BUSYMAX*1000UL, "power-off");
+	return usince(t);
+}
+
 static int
 dorefresh(void)
 {
@@ -1247,7 +1299,10 @@ dorefresh(void)
 	ulong dfirst, dlast, drawus, waitus, gmax;
 	int g150, g400;
 	int gen, dcount, dinref, dr[4], n, riseus, fills;
+	int win, py0, py1, fy0, fy1;
+	ulong tprep, tsync;
 	ulong updus;
+	uchar ywin[4], yhome[2];
 
 	t0 = nowus();
 	epdinrefresh = 1;
@@ -1291,7 +1346,7 @@ dorefresh(void)
 	fbhash = fnvlev(2166136261UL, fb, w*h);
 	thash = usince(t1);
 #if !EPDNOSKIP
-	if(hadfb && fbhash == lastfbfnv){
+	if(hadfb && fbhash == lastfbfnv && !epdforceclean){
 		epdskiphash++;
 		if(epdskiphash <= 3 || epdskiphash % 100 == 0)
 			print("epd: framebuffer identico ao ultimo refresh; nada a enviar (skip=%lud gen=%d dirty=%d)\n",
@@ -1331,7 +1386,16 @@ dorefresh(void)
 	if(snapfb == nil)
 		snapfb = malloc(w*h);
 	if(hadfb && prevfb != nil && prevok){
-		part = monoable(fb, w*h, &nchg, &ngrey);
+		/*
+		 * Only the rows that differ can hold a changed pixel: a row
+		 * compare (memcmp) is much cheaper than the per-pixel level
+		 * test over the whole 96000-pixel frame.
+		 */
+		for(fy0 = 0; fy0 < h && memcmp(fb + fy0*w, prevfb + fy0*w, w) == 0; fy0++)
+			;
+		for(fy1 = h; fy1 > fy0 && memcmp(fb + (fy1-1)*w, prevfb + (fy1-1)*w, w) == 0; fy1--)
+			;
+		part = monoable(fb + fy0*w, prevfb + fy0*w, (fy1-fy0)*w, &nchg, &ngrey);
 		/*
 		 * nchg == 0: the 2-bit content is the same as the last frame
 		 * sent.  This used to turn into `part = 0' and pay the 1.2 s
@@ -1342,7 +1406,7 @@ dorefresh(void)
 		 * path that does not hash.  EPDNOSKIP=1 keeps forcing the
 		 * refresh, as its name promises.
 		 */
-		if(nchg == 0){
+		if(nchg == 0 && !epdforceclean){
 #if EPDNOSKIP
 			part = 0;
 			why = "noskip";
@@ -1391,7 +1455,12 @@ dorefresh(void)
 				nparttext++;
 			else
 				npartrun++;
-			if(nparttext >= EPDPARTTEXT || npartrun >= EPDPARTMAX){
+			if((nparttext >= EPDPARTTEXT || npartrun >= EPDPARTMAX) &&
+			   !epdforceclean){
+				/* due, but not now: the kproc cleans when the
+				 * screen goes quiet (EPDIDLEMS) */
+				cleandue = 1;
+			}else if(nparttext >= EPDPARTTEXT || npartrun >= EPDPARTMAX){
 #if BATGUARD
 				if(bqpct >= 0 && bqpct < BATLOW){
 					/*
@@ -1425,6 +1494,7 @@ nolowclean:
 			/* um grey full tambem limpa: zera as duas corridas */
 			nparttext = 0;
 			npartrun = 0;
+			cleandue = 0;
 #if BATGUARD
 			if(hadfb && bqpct >= 0 && bqpct < BATLOW){
 				if(batlowfull < 3 || (batlowfull % 32) == 0)
@@ -1449,6 +1519,27 @@ nolowclean:
 	}
 #endif
 	/*
+	 * Changed rows of the framebuffer (mono partial only): the window
+	 * the controller has to see.  Grey levels never matter here: a mono
+	 * partial only changes pixels to L0/L3.
+	 */
+	win = 0;
+	py0 = 0;
+	py1 = PANELH;
+#if EPDPARTIAL && EPDWIN
+	if(part && prevfb != nil){
+		for(fy0 = 0; fy0 < h && memcmp(ref + fy0*w, prevfb + fy0*w, w) == 0; fy0++)
+			;
+		for(fy1 = h; fy1 > fy0 && memcmp(ref + (fy1-1)*w, prevfb + (fy1-1)*w, w) == 0; fy1--)
+			;
+		if(fy1 > fy0){
+			py0 = fy0*PANELH/h;
+			py1 = fy1*PANELH/h;
+			win = ramsync && epdwarm;
+		}
+	}
+#endif
+	/*
 	 * Marca de inicio (round 77): a linha de fim (`epd: r#...') so'
 	 * aparece quando o refresh termina.  Se o painel travar no meio, o
 	 * log antigo nao dizia NADA -- so' o ref=0 do beat.  Nas primeiras
@@ -1459,9 +1550,16 @@ nolowclean:
 		print("epd: r#%d inicio gen=%d dirty=%d+%d part=%d nchg=%d grey=%d why=%s [%d %d %d %d] flush=%lud\n",
 			epdn + 1, gen, dcount, dinref, part, nchg, ngrey, why,
 			dr[0], dr[1], dr[2], dr[3], epdflushcalls);
+	tprep = usince(t0);
+	tsync = 0;
+	/* until this refresh ends cleanly nothing is known about the RAM */
+	epdwarm = 0;
+	ramsync = 0;
 	phase(PH_INIT);
 	t1 = nowus();
-	if(softinit(fills) < 0){
+	if(win){
+		resetus = swus = filloldus = fillnewus = 0;
+	}else if(hvoff(), softinit(fills) < 0){
 		epdinrefresh = 0;
 		if(spihw){
 			spifail("softinit sem BUSY");
@@ -1483,10 +1581,28 @@ nolowclean:
 	countlev = epdn < 2 || (epdn % 16) == 0;
 	hi = lo = 0;
 	phase(PH_PLANES);
+	if(!win){
+		py0 = 0;
+		py1 = PANELH;
+	}else{
+		/* Y goes down from gate 479: frame row y is gate 479-y */
+		ywin[0] = (PANELH-1-py0) & 0xff;
+		ywin[1] = (PANELH-1-py0) >> 8;
+		ywin[2] = (PANELH-1-(py1-1)) & 0xff;
+		ywin[3] = (PANELH-1-(py1-1)) >> 8;
+		yhome[0] = ywin[0];
+		yhome[1] = ywin[1];
+		cmddata(0x45, ywin, sizeof ywin);
+		epdwinrefs++;
+		epdwinrows += py1 - py0;
+	}
 	for(pass = 0; pass < 2; pass++){
 		hash = 2166136261UL;
 		cmddata(0x4e, homex, sizeof homex);
-		cmddata(0x4f, homey, sizeof homey);
+		if(win)
+			cmddata(0x4f, yhome, sizeof yhome);
+		else
+			cmddata(0x4f, homey, sizeof homey);
 		CS_LO();
 		DC_LO();
 		spibyte(pass == 0 ? 0x24 : 0x26);
@@ -1494,7 +1610,7 @@ nolowclean:
 		tb[pass] = 0;
 		ts[pass] = 0;
 		tp[pass] = nowus();
-		for(y = 0; y < PANELH; y++){
+		for(y = py0; y < py1; y++){
 			if(epdabort)
 				break;
 			src = ref + (y*h/PANELH)*w;
@@ -1574,14 +1690,34 @@ nolowclean:
 	 */
 	lastoffus = 0;
 	phase(PH_OFF);
-	if(part){
-		cmd1(0x3c, 0x80);
-		cmd1(0x22, 0x03);
-		t1 = nowus();
-		cmd(0x20);
-		waitidleus(BUSYMAX*1000UL, "power-off");
-		lastoffus = usince(t1);
+	if(part)
+		hvon = 1;	/* powered off by the kproc when the screen goes quiet */
+#if EPDPARTIAL && EPDWIN
+	/*
+	 * Bring 0x26 in line with 0x24 over the rows this partial changed:
+	 * afterwards both planes are equal everywhere and the next mono
+	 * partial can send just its own rows.  Same mnew bytes as pass 0.
+	 */
+	if(part && !epdabort){
+		tsync = nowus();
+		yhome[0] = (PANELH-1-py0) & 0xff;
+		yhome[1] = (PANELH-1-py0) >> 8;
+		cmddata(0x4e, homex, sizeof homex);
+		cmddata(0x4f, yhome, sizeof yhome);
+		CS_LO();
+		DC_LO();
+		spibyte(0x26);
+		DC_HI();
+		for(y = py0; y < py1; y++){
+			src = ref + (y*h/PANELH)*w;
+			buildmonorow(src, prevfb + (y*h/PANELH)*w, 0, row);
+			spiwrite(row, ROWBYTES);
+		}
+		CS_HI();
+		ramsync = !spierr;
+		tsync = usince(tsync);
 	}
+#endif
 	tend = usince(t0);
 	epdn++;
 	epdrefdone++;		/* o vidro esta' pintado: o lateinit pode acordar */
@@ -1601,19 +1737,19 @@ nolowclean:
 	 * aconteceu (M>0) e de que nao houve uma fila de refreshes.
 	 * `dirty=D+I' continua sendo os flushes dentro e fora do refresh.
 	 */
-	print("epd: r#%d gen=%d dirty=%d+%d coalesced=%d [%d %d %d %d] draw=%ludus wait=%ludus quiet=%ludus it=%d gap=%ludus gmax=%ludus g150=%d g400=%d blast=%ludus qt=%d part=%d nchg=%d off=%ludus grey=%d why=%s\n",
+	print("epd: r#%d gen=%d dirty=%d+%d coalesced=%d [%d %d %d %d] draw=%ludus wait=%ludus quiet=%ludus it=%d gap=%ludus gmax=%ludus g150=%d g400=%d blast=%ludus qt=%d part=%d nchg=%d off=%ludus grey=%d why=%s win=%d rows=%d\n",
 		epdn, gen, dcount, dinref,
 		(dcount + dinref) > 0 ? dcount + dinref - 1 : 0,
 		dr[0], dr[1], dr[2], dr[3],
 		drawus, waitus, quietus, quietit,
 		lastrefend ? (ulong)usince(lastrefend) : 0UL, gmax, g150, g400,
-		blastus, epdquiet, part, nchg, lastoffus, ngrey, why);
+		blastus, epdquiet, part, nchg, lastoffus, ngrey, why, win, py1-py0);
 	print("epd: r#%d hash=%ludus init=%ludus(rst=%ludus sw=%ludus f1=%ludus f2=%ludus) "
 		"p0=%ludus(b=%ludus s=%ludus) p1=%ludus(b=%ludus s=%ludus) "
-		"upd=%ludus rise=%d wave=%ludus total=%ludus lev=%d/%d/%d/%d\n",
+		"upd=%ludus rise=%d wave=%ludus sync=%ludus prep=%ludus total=%ludus lev=%d/%d/%d/%d\n",
 		epdn, thash, tinit, resetus, swus, filloldus, fillnewus,
 		tp[0], tb[0], ts[0], tp[1], tb[1], ts[1],
-		updus, riseus, twave, tend,
+		updus, riseus, twave, tsync, tprep, tend,
 		nlev[0], nlev[1], nlev[2], nlev[3]);
 	print("epd: r#%d hi=%8.8ux lo=%8.8ux%s%s\n", epdn, hi, lo,
 		fills ? "" : " (sem fills)", spihw ? " spi=hw" : "");
@@ -1631,6 +1767,7 @@ nolowclean:
 	lastnchg = nchg;
 	phase(PH_LOG);
 	lastrefend = nowus();
+	epdwarm = epdok && !spierr;
 	epdinrefresh = 0;
 	phase(PH_IDLE);
 	return 0;
@@ -1730,8 +1867,10 @@ epdwatch(void)
 		   (int)(nowus() - tlastdirty) > 3000000){
 			if(!laststale || usince(laststale) > 5000000){
 				laststale = nowus();
-				print("epd: %d flush(es) ha' %d ms sem refresh; reacordando o kproc (%d)\n",
-					ndirty, (int)(nowus() - tlastdirty)/1000, ++nstale);
+				print("epd: %d flush(es) ha' %d ms sem refresh; reacordando o kproc (%d) fase=%s gen=%d last=%d quiet=%d refend=%dms\n",
+					ndirty, (int)(nowus() - tlastdirty)/1000, ++nstale,
+					phasename[epdphase], epdgen, epdlast, epdquiet,
+					lastrefend ? (int)(nowus() - lastrefend)/1000 : -1);
 			}
 			wakeup(&epdr);
 		}
@@ -1858,6 +1997,28 @@ epdcond(void *a)
  * entre dois flushes.  Agora: passo de 1 ms com sched(), e a saida e'
  * `usince(tlastdirty) >= EPDQUIET*1000`.
  */
+/*
+ * The screen has been quiet for EPDIDLEMS: run the grey clean that the
+ * partials earned, or just power the panel down.
+ */
+static void
+epdidle(void)
+{
+	if(cleandue){
+		epdforceclean = 1;
+		epdlast = epdgen;
+		refresh();
+		epdforceclean = 0;
+		cleandue = 0;
+		epdidlecleans++;
+		return;
+	}
+	qlock(&spibus);
+	lastoffus = hvoff();
+	qunlock(&spibus);
+	epdidleoffs++;
+}
+
 void
 epdkproc(void *arg)
 {
@@ -1867,7 +2028,14 @@ epdkproc(void *arg)
 	USED(arg);
 	for(;;){
 		phase(PH_SLEEP);
-		sleep(&epdr, epdcond, nil);
+		if(hvon || cleandue){
+			tsleep(&epdr, epdcond, nil, EPDIDLEMS);
+			if(!epdcond(nil)){
+				epdidle();
+				continue;
+			}
+		}else
+			sleep(&epdr, epdcond, nil);
 		phase(PH_QUIET);
 		if(epdsplit){
 			/* a acao anterior precisou de 2 refreshes: segura mais */
