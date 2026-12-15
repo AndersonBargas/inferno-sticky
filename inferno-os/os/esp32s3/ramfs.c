@@ -768,17 +768,16 @@ ctlread(Rfs *fs, void *va, long n, vlong off)
  * '#' como comentario ate' o fim da linha -- appl/lib/attrdb.b), o que
  * mantem o `length' exato e nao deixa valor velho para tras.
  *
- * Chaves e valores canonicos (ASCII, sem acento: a Mesa compara strings):
+ * Chaves e valores canonicos (ASCII, sem acento: quem le' compara strings):
  *   som=ligado|desligado
  *   orientacao=retrato|paisagem
  *   escala=<numero 0.4..3.1>
  *   carimbo=ligado|desligado
  *   perfil=economico|equilibrado|desempenho
- *   ficha=01..09                 (estado da Mesa: 08 terminal, 09 energia)
  *
- * Quem grava: `echo 'config som=ligado' > /data/ctl' (shell/terminal) e
- * a Mesa quando o usuario muda a ficha 06/09.  Quem le': a Mesa no boot
- * (o /etc/mesa.yaml do rootfs continua sendo o default de layout).
+ * Quem grava: `echo 'config som=ligado' > /data/ctl' (shell/terminal).
+ * Quem le': qualquer programa, pelo attrdb (a Mesa, que lia no boot,
+ * saiu do tree).
  */
 static char	cfgbuf[Maxcfg];		/* .bss; a escrita do log copia p/ DRAM */
 
@@ -788,7 +787,6 @@ static char *cfgkeys[] = {
 	"escala",
 	"carimbo",
 	"perfil",
-	"ficha",
 };
 
 static int
@@ -830,16 +828,6 @@ cfgnorm(char *k, char *v)
 		if(strcmp(v, "perf") == 0 || strcmp(v, "desempenho") == 0)
 			return "desempenho";
 		return nil;
-	}
-	if(strcmp(k, "ficha") == 0){
-		/*
-		 * Estado da Mesa (ficha aberta), persistido junto com as
-		 * configuracoes: quem escreve e' o mesa.b (wsid() = "%.2d",
-		 * Ntab=9: 08 = terminal, 09 = energia).  O kernel so' guarda.
-		 */
-		if(strlen(v) != 2 || v[0] != '0' || v[1] < '1' || v[1] > '9')
-			return nil;
-		return v;
 	}
 	if(strcmp(k, "escala") == 0){
 		/*
@@ -1335,7 +1323,6 @@ mkdefaults(Rfs *fs)
 	Rnode *root, *lib, *ndb, *n;
 	char *cfg =
 		"# /data/lib/ndb/local -- configuracoes (attrdb; '#' comenta)\n"
-		"# lidas pela Mesa no boot; /etc/mesa.yaml = default de layout.\n"
 		"# gravar: echo 'config som=ligado' > /data/ctl\n"
 		"sistema=inferno-esp32s3\n"
 		"\tversao=round84\n"

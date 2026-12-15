@@ -54,7 +54,7 @@ Vt: module
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
-# Any Inferno graphical program with this init (mesa.dis, wm.dis, ...).
+# Any Inferno graphical program with this init (wmstart.dis, ...).
 # The module name is local; the loader matches the interface signature.
 App: module
 {
@@ -189,7 +189,7 @@ State: adt {
 	dirty:		int;		# output not yet committed
 	drawnrows:	int;		# current-line rows in the last body draw
 	lastdraw:	int;
-	dead:		int;		# handed over to mesa/wm
+	dead:		int;		# handed over to wm
 };
 
 #
@@ -259,7 +259,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	# right after them.
 	addtext(st, "Inferno 4e · console no vidro");
 	addtext(st, "toque no texto: teclado pt-BR · ↑↓: histórico");
-	addtext(st, "mesa: abre a interface · wm: janelas");
+	addtext(st, "wm: janelas");
 
 	# First frame before the slow I/O: the user sees the console while
 	# sh loads, and the panel's first refresh is this screen.
@@ -307,7 +307,7 @@ mainloop(st: ref State)
 			tickhandle(st);
 		}
 		if(st.dead){
-			# Handed the glass to mesa/wm: stop drawing and stop
+			# Handed the glass to wm: stop drawing and stop
 			# consuming.  The readers block on their channel sends
 			# after one more event, the shell waits on its pipe.
 			for(;;)
@@ -370,7 +370,7 @@ shellrun(st: ref State, sh: Sh)
 		# then forces interactive mode even though fd 0 is a pipe.
 		sh->init(nil, "sh" :: "-i" :: nil);
 		st.shellok = 0;
-		st.outch <-= "\nvt: sh terminou (exit); use mesa para sair do console\n";
+		st.outch <-= "\nvt: sh terminou (exit); use wm para sair do console\n";
 	} exception e {
 	"*" =>
 		st.shellok = 0;
@@ -801,8 +801,8 @@ echoerase(st: ref State)
 }
 
 # Enter: the display line is completed and the shell gets the cooked line.
-# `mesa` and `wm` are VT builtins: they hand the glass to another UI (the
-# way out of the console on a device with no UART keyboard).
+# `wm` is a VT builtin: it hands the glass to another UI (the way out of
+# the console on a device with no UART keyboard).
 submit(st: ref State)
 {
 	line := st.echo;
@@ -814,7 +814,7 @@ submit(st: ref State)
 	st.dirty = 0;
 
 	cmd := trim(line);
-	if(cmd == "mesa" || cmd == "wm"){
+	if(cmd == "wm"){
 		launch(st, cmd);
 		return;
 	}
@@ -862,9 +862,7 @@ releaseinput(st: ref State)
 # model the Mesa terminal uses for the shell, in reverse).
 launch(st: ref State, cmd: string)
 {
-	path := "/dis/mesa.dis";
-	if(cmd == "wm")
-		path = "/dis/wm/wmstart.dis";
+	path := "/dis/wm/wmstart.dis";
 	app := load App path;
 	if(app == nil){
 		addtext(st, "vt: nao carrega " + path + ": " + errstr());
