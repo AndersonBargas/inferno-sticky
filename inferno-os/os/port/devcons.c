@@ -113,19 +113,12 @@ prflush(void)
  *   or uart code.  Multi-line messages to serial consoles may get
  *   interspersed with other messages.
  */
-/* screen.c: o fbdump esta' despejando o RLE; nada mais sai no console */
-extern int	dumpquiet;
-
 static void
 putstrn0(char *str, int n, int usewrite)
 {
 	int m;
 	char *t;
 	char buf[PRINTSIZE+2];
-
-	/* o fbdump (screen.c) esta' despejando o RLE: nao entra nada */
-	if(dumpquiet)
-		return;
 
 	/*
 	 *  if kprint is open, put the message there, otherwise
@@ -148,14 +141,7 @@ putstrn0(char *str, int n, int usewrite)
 		}
 		runlock(&kprintq);
 	}
-	/*
-	 * `kprintmute' (sessao de performance): adia SO' o print do kernel
-	 * (usewrite=0); o console dos programas (a Mesa, usewrite=1) continua
-	 * saindo na hora -- e' ele que traz as marcas de tempo do compose.
-	 * O texto nao se perde: o anel do /dev/log guarda tudo e o
-	 * klogconsole(1) despeja em ordem depois do primeiro refresh.
-	 */
-	if(m && screenputs != nil && (usewrite || !kprintmute))
+	if(m && screenputs != nil)
 		screenputs(str, n);
 	if(!usewrite && consolelogputs != nil)
 		consolelogputs(str, n);

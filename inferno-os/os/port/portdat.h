@@ -554,7 +554,6 @@ enum
 extern	Conf	conf;
 extern	char*	conffile;
 extern	int	consoleprint;
-extern	int	kprintmute;	/* adia o print do kernel (perf.c/klog.c) */
 extern	Dev*	devtab[];
 extern	char*	eve;
 extern	int	hwcurs;
