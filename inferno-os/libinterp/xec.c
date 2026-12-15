@@ -306,14 +306,23 @@ OP(movp)
 	/* H is the canonical nil reference.  Some Dis instructions use it
 	 * directly rather than via a frame slot. */
 	sv = R.s == H ? H : P(s);
+	dv = P(d);
+	/*
+	 * Moving a pointer onto itself changes nothing.  The check has to
+	 * come before the ref++ below: returning after it (as this code once
+	 * did) left the object with one reference too many, so it was never
+	 * freed by refcount.  Upstream needs no check because its ref++ and
+	 * destroy() cancel out, but here a pointer outside the range below
+	 * gets no ref++, and destroy() on it would drop a reference it never
+	 * took.
+	 */
+	if(dv == sv)
+		return;
 	if(sv != H && (ulong)sv >= 0x3c000000 && (ulong)sv < 0x40400000) {
 		h = D2H(sv);
 		h->ref++;
 		Setmark(h);
 	}
-	dv = P(d);
-	if(dv == sv)
-		return;
 	P(d) = sv;
 	destroy(dv);
 }
