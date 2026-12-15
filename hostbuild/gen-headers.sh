@@ -1,8 +1,8 @@
 #!/bin/sh
 # Gera os headers do interpretador Dis (runt.h e *mod.h) a partir dos .m.
 set -e
-R=/Users/anderson/repos/esp32/inferno-os
-L=/Users/anderson/repos/esp32/hostbuild/limbo
+R=${INFERNO:-$(cd "$(dirname "$0")/../inferno-os" && pwd)}
+L=${LIMBO:-$(cd "$(dirname "$0")" && pwd)/limbo}
 cd $R/libinterp
 
 $L -a -I../module ../module/runt.m > runt.h
@@ -16,4 +16,5 @@ $L -t Freetype -I../module ../module/runt.m > freetypemod.h
 $L -t Crypt -I../module ../module/runt.m > cryptmod.h
 $L -t IPints -I../module ../module/runt.m > ipintsmod.h
 $L -t Keyring -I../module keyringif.m > keyring.h
+$L -a -I../module keyringif.m > keyringif.h
 echo "ok: $(ls -la runt.h sysmod.h | wc -l) headers"
