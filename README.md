@@ -105,7 +105,7 @@ The build runs in the board's directory: `os/esp32s3/` holds the SoC code and
 `board.h`, `conf.c` and a two-line `Makefile` that includes
 `../esp32s3/esp32s3.mk`. A new ESP32-S3 board is a new directory; `make` in
 `os/esp32s3/` still works and forwards to `os/reterminal-sticky/` (or
-`BOARD=<dir>`).
+`BOARD=<dir>`). See [`docs/boards.md`](docs/boards.md) for adding a board.
 
 `make image` alone is enough after a clean checkout: the root FS tables are
 already in the tree. Run `make rootfs` whenever `rootimg/` or a Limbo program
@@ -215,6 +215,7 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 | `inferno-os/` | Inferno 4e source tree (Vita Nuova), with the ESP32-S3 port integrated |
 | `inferno-os/os/esp32s3/` | the ESP32-S3 SoC code: startup, traps, clock, UART, PSRAM/MMU, flash and `/data`, the I²C/GPIO engine, WiFi shim, and `esp32s3.mk`, the build every board includes |
 | `inferno-os/os/reterminal-sticky/` | the board, Inferno style: `board.h` (pins, buses, panel geometry), `board.c` (`boardearly`/`boardinit` hooks called by `main.c`), `conf.c` (device table), the board's drivers (SSD1677 panel, GT911 touch, sensors, fuel gauge, buttons, buzzer, power latch, microSD), the root FS tables and the `Makefile` you run; objects and `kernel.bin` land here |
+| `inferno-os/os/esp32s3-devkitc/` | a second board: the bare ESP32-S3-DevKitC-1, console only (see [`docs/boards.md`](docs/boards.md)) |
 | `inferno-os/appl/vt/` | the VT console, in Limbo (`vt.b`): the boot UI on the glass |
 | `inferno-os/libdraw/`, `libinterp/` | Inferno libraries patched for this target (font packs, Dis VM) |
 | `rootimg/`, `rootimg-console/` | root FS contents: full image and small console fallback |

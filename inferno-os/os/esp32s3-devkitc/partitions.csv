@@ -1,0 +1,11 @@
+# Tabela de particoes do Inferno na ESP32-S3-DevKitC-1 (modulo de 8 MB).
+# Mesmo layout da placa reTerminal Sticky (../../../partitions.csv), com o
+# `rootfs' e a `data' encolhidos para caber em 8 MB.  Num modulo de 16 MB
+# (N16R8) a tabela de 16 MB tambem serve.
+#
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x9000,   0x6000,
+phy_init,   data, phy,     0xf000,   0x1000,
+factory,    app,  factory, 0x10000,  0x400000,
+rootfs,     data, 0x40,    0x410000, 0x200000,
+data,       data, 0x41,    0x610000, 0x1f0000,

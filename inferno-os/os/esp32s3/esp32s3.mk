@@ -29,6 +29,10 @@ ifeq ($(wildcard $(BOARDDIR)/board.h),)
 $(error $(BOARDDIR) nao e' uma placa (falta board.h); rode o make em os/<placa>)
 endif
 
+# Flash size in the image header; a board with a smaller module sets it
+# (and ships its own partitions.csv, used by scripts/mkflash.sh).
+FLASHSIZE ?= 16MB
+
 vpath %.c $(SOC)
 vpath %.S $(SOC)
 vpath %.s $(SOC)
@@ -345,7 +349,9 @@ endif
 # alarm.c entra no round 69: checkalarms() e' o que acorda o tsleep do
 # Sys->sleep quando o tick do SYSTIMER chega (antes era um stub e o sleep
 # nunca voltava).  O talarm vem de la'; o stub saiu do stubs.c.
-PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock random sysfile dis exception inferno dynld devprog devsrv devdraw discall devpointer alarm devmnt exportfs nocache
+# A board with a display adds devdraw and devpointer through BOARDPORT
+# (they need its screen.h).
+PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock random sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache $(BOARDPORT)
 
 TK_OBJ = $(patsubst $(ROOT)/libtk/%.c,libtk/%.o,$(wildcard $(ROOT)/libtk/*.c))
 ML_OBJ = $(patsubst $(ROOT)/libmemlayer/%.c,libmemlayer/%.o,$(filter-out $(ROOT)/libmemlayer/lalloc-x11.c,$(wildcard $(ROOT)/libmemlayer/*.c)))
@@ -373,7 +379,10 @@ WIN_OBJ = $(if $(WINTEST),wtest.o wintest.o,)
 wtest.o: wtest.c
 	$(CC) $(CFLAGS) -mabi=windowed -mno-longcalls -c $< -o $@
 
-AOBJ = board.o devuart.o sd.o screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(WIN_OBJ)
+# SoC objects; the board Makefile lists its own in BOARDOBJ (board.o,
+# conf.o, the root FS tables and its drivers).
+SOCOBJ = boarddef.o devuart.o i2c.o klog.o beat.o perf.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
+AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 
 # iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot
 # objects with IRAMHOT=1, a comment otherwise.
@@ -530,11 +539,11 @@ image: kernel.bin
 # compara com a secao .irom do ELF (entry, load, bytes).  Se ele falhar, a
 # imagem nao deve ser gravada.
 kernel.bin: kernel.elf $(IMGSTAMP)
-	$(ESPTOOL) --chip esp32s3 elf2image --flash_mode dio --flash_size 16MB -o $@ $<
+	$(ESPTOOL) --chip esp32s3 elf2image --flash_mode dio --flash_size $(FLASHSIZE) -o $@ $<
 	@$(PYTHON) $(WS)/scripts/ckimage.py $@ $< || { rm -f $@; echo "kernel.bin apagado"; exit 1; }
 
 clean:
-	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) board.o devuart.o sd.o screen.o epd.o touch.o i2c.o rtc.o imu.o th.o bq27220.o profile.o buzzer.o buttons.o devsensors.o klog.o beat.o perf.o power.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o iramhot.ld wtest.o wintest.o stubs.o conf.o rootfs-console.o rootfs-full.o rootsel.o modtab.o trap.o trap_asm.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
+	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) $(AOBJ) iramhot.ld wtest.o wintest.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
 	rm -f *.d port/*.d wifi/*.d $(WIFI_OBJ)
 	rm -rf port
 	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp
