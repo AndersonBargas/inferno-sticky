@@ -6,7 +6,7 @@
 #
 #   ./scripts/mkflash.sh [app.bin] [output.bin] [rootfs.img]
 #
-# Defaults: inferno-os/os/esp32s3/{kernel.bin,rootfs.img} ->
+# Defaults: inferno-os/os/$BOARD/{kernel.bin,rootfs.img} (BOARD=reterminal-sticky) ->
 #           out/flash-inferno-rootfs.bin (16 MB)
 #
 # The table comes from partitions.csv (hostbuild/genparts.py): the kernel does
@@ -24,17 +24,19 @@
 set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-APP=${1:-$ROOT/inferno-os/os/esp32s3/kernel.bin}
+BOARD=${BOARD:-reterminal-sticky}
+KDIR=$ROOT/inferno-os/os/$BOARD
+APP=${1:-$KDIR/kernel.bin}
 OUT=${2:-$ROOT/out/flash-inferno-rootfs.bin}
-FS=${3:-$ROOT/inferno-os/os/esp32s3/rootfs.img}
-ELF=${ELF:-$ROOT/inferno-os/os/esp32s3/kernel.elf}
+FS=${3:-$KDIR/rootfs.img}
+ELF=${ELF:-$KDIR/kernel.elf}
 CSV=${CSV:-$ROOT/partitions.csv}
 PY=$(echo "$ROOT"/.espressif/python_env/*/bin/python)
 
 test -f "$APP" || { echo "uso: $0 [app.bin] [saida.bin] [rootfs.img]" >&2; exit 1; }
 test -f "$FS" || {
 	echo "rootfs.img nao encontrado ($FS)." >&2
-	echo "rode: cd inferno-os/os/esp32s3 && make rootfs && make image" >&2
+	echo "rode: cd inferno-os/os/$BOARD && make rootfs && make image" >&2
 	exit 1
 }
 test -f "$CSV" || { echo "partitions.csv nao encontrado" >&2; exit 1; }

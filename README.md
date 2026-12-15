@@ -94,11 +94,18 @@ cd -
 Build the kernel:
 
 ```sh
-cd inferno-os/os/esp32s3
+cd inferno-os/os/reterminal-sticky
 make rootfs      # regenerate the root FS tables (after changing rootimg/ or a .dis)
 make image       # -> kernel.bin, checked by scripts/ckimage.py
 cd -
 ```
+
+The build runs in the board's directory: `os/esp32s3/` holds the SoC code and
+`esp32s3.mk`, and each board is a directory next to it (Inferno style) with
+`board.h`, `conf.c` and a two-line `Makefile` that includes
+`../esp32s3/esp32s3.mk`. A new ESP32-S3 board is a new directory; `make` in
+`os/esp32s3/` still works and forwards to `os/reterminal-sticky/` (or
+`BOARD=<dir>`).
 
 `make image` alone is enough after a clean checkout: the root FS tables are
 already in the tree. Run `make rootfs` whenever `rootimg/` or a Limbo program
@@ -120,8 +127,8 @@ partition and write the two pieces directly (offsets from `partitions.csv`):
 
 ```sh
 esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX --baud 921600 write_flash \
-    0x10000  inferno-os/os/esp32s3/kernel.bin \
-    0x410000 inferno-os/os/esp32s3/rootfs.img
+    0x10000  inferno-os/os/reterminal-sticky/kernel.bin \
+    0x410000 inferno-os/os/reterminal-sticky/rootfs.img
 ```
 
 ### Build flags
@@ -131,7 +138,7 @@ The default image boots the glass console (`INITMOD=/dis/vt.dis`; if the
 UART instead). The delivery image adds:
 
 ```sh
-cd inferno-os/os/esp32s3
+cd inferno-os/os/reterminal-sticky
 make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
     BATGUARD=1 BATLOW=15 IDLEGC=1 HOTDEC=1
 ```
@@ -164,7 +171,7 @@ The Makefile also has knobs for display tuning (`EPDSPI`, `EPDUS`,
 `POWERMODE`, `PROFILE`), flash (`FLASHSAFE`, `FLASHWRTEST`), touch
 (`TOUCHTEST`, `TOUCHDIAG`), buttons (`BUTTONSTEST`), interrupt and register
 window tests (`IRQTEST`, `WINTEST`). Each one is documented next to its definition in
-[`inferno-os/os/esp32s3/Makefile`](inferno-os/os/esp32s3/Makefile).
+[`inferno-os/os/esp32s3/esp32s3.mk`](inferno-os/os/esp32s3/esp32s3.mk).
 
 The baseline measured on the former Mesa delivery image (boot stages, CPU,
 memory, latency, refresh counts) and the A/B of `IDLEGC`/`HOTDEC` live in
@@ -206,7 +213,8 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 | Path | What it is |
 |---|---|
 | `inferno-os/` | Inferno 4e source tree (Vita Nuova), with the ESP32-S3 port integrated |
-| `inferno-os/os/esp32s3/` | the port: startup, linker script, PSRAM/MMU, drivers, WiFi shim, Makefile |
+| `inferno-os/os/esp32s3/` | the ESP32-S3 SoC code: startup, linker script, PSRAM/MMU, drivers, WiFi shim, and `esp32s3.mk`, the build every board includes |
+| `inferno-os/os/reterminal-sticky/` | the board, Inferno style: `board.h` (pins, buses, panel geometry), `conf.c` (device table), the root FS tables and the `Makefile` you run; objects and `kernel.bin` land here |
 | `inferno-os/appl/vt/` | the VT console, in Limbo (`vt.b`): the boot UI on the glass |
 | `inferno-os/libdraw/`, `libinterp/` | Inferno libraries patched for this target (font packs, Dis VM) |
 | `rootimg/`, `rootimg-console/` | root FS contents: full image and small console fallback |

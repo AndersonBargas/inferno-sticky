@@ -5,7 +5,7 @@
 #   ./scripts/flash.sh [image.bin] [/dev/cu.usbmodem5CBC4437941]
 #
 # The image is assembled by ./scripts/mkflash.sh from
-# inferno-os/os/esp32s3/{kernel.bin,rootfs.img} and partitions.csv.  Before
+# inferno-os/os/$BOARD/{kernel.bin,rootfs.img} and partitions.csv.  Before
 # writing, mkflash runs ckimage.py (app against the ELF, app inside the 4 MB
 # partition, root FS image with its checksum verified).
 #

@@ -54,7 +54,7 @@ qemu/src/
 inferno-os/os/*/.imgconf
 
 # generated from iramhot.in by the Makefile (IRAMHOT)
-inferno-os/os/esp32s3/iramhot.ld
+inferno-os/os/*/iramhot.ld
 
 # backups from the development rounds and host build logs
 *.r8[0-9]*
