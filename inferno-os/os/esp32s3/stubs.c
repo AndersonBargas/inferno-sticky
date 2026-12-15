@@ -157,11 +157,6 @@ genrandom(void)
 }
 
 
-void
-muxclose(Mnt *m)
-{
-	USED(m);
-}
 
 
 void
@@ -285,19 +280,7 @@ compile(void *m, int size, void *ml)
 	return nil;
 }
 
-Chan*
-mntauth(Chan *c, char *spec)
-{
-	USED(c); USED(spec);
-	return nil;
-}
 
-long
-mntversion(Chan *c, char *vers, int msize, int returnlen)
-{
-	USED(c); USED(vers); USED(msize); USED(returnlen);
-	return 0;
-}
 
 void
 freedyncode(void *m)
@@ -326,12 +309,6 @@ klisten(char *dir, Chan *c)
 	return -1;
 }
 
-int
-export(int fd, char *dir, int flag)
-{
-	USED(fd); USED(dir); USED(flag);
-	return -1;
-}
 
 
 int

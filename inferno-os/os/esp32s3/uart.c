@@ -30,6 +30,54 @@ void	(*screenputs)(char*, int);
 #define	USBJ_FREE	(1<<1)		/* SERIAL_IN_EP_DATA_FREE */
 #define	USBJ_WRDONE	(1<<0)		/* WR_DONE */
 
+/*
+ * UART0 registers this file drives beyond mem.h (ESP32-S3 TRM, UART
+ * chapter; offsets as in IDF's soc/uart_reg.h).
+ */
+#define	INTRAW	(*(volatile ulong*)(UART0+0x04))
+#define	INTENA	(*(volatile ulong*)(UART0+0x0C))
+#define	INTCLR	(*(volatile ulong*)(UART0+0x10))
+#define	CLKDIV	(*(volatile ulong*)(UART0+0x14))
+#define	CONF1	(*(volatile ulong*)(UART0+0x24))
+#define	MEMCONF	(*(volatile ulong*)(UART0+0x60))
+
+enum {
+	IRxfull		= 1<<0,		/* RXFIFO_FULL */
+	IRxovf		= 1<<4,		/* RXFIFO_OVF */
+	IRxtout		= 1<<8,		/* RXFIFO_TOUT */
+	IRx		= IRxfull|IRxovf|IRxtout,
+
+	Conf1RxThr	= 0x3ff<<0,	/* RXFIFO_FULL_THRHD */
+	Conf1ToutEn	= 1<<23,	/* RX_TOUT_EN */
+	MemToutThr	= 0x3ff<<17,	/* RX_TOUT_THRHD, in bit times */
+
+	RxThr		= 64,		/* half of the 128-byte RX FIFO */
+	RxTout		= 10,		/* ~1 character of silence */
+
+	Uart0Src	= 27,		/* ETS_UART0_INTR_SOURCE */
+	Uart0Line	= 13,		/* CPU line: level 1, free (clock is 1) */
+
+	Ringsize	= 1024,		/* console-mode RX ring (power of 2) */
+};
+
+/*
+ * Raw mode (#t, devuart.c): while /dev/eia0 is open the UART carries a
+ * byte stream (a 9P connection, typically) instead of the console:
+ *   - RX goes to uartiq, untouched (no Ctrl-P, no echo, no kbdq);
+ *   - the console output (kernel print and /dev/cons) stops going to
+ *     UART0 -- it still reaches /dev/log and the screen.
+ * The USB-Serial/JTAG mirror is not connected on the Sticky (the USB-C
+ * goes to a CH343P bridge on UART0) and is left alone.
+ */
+int	uartraw;
+Queue	*uartiq;
+ulong	uartbaud = 115200;	/* what the IDF bootloader leaves set */
+ulong	uartrxbytes, uartrxdrop, uartrxovf, uartintrs;
+int	uartintrok;
+
+static uchar	rxring[Ringsize];
+static ulong	rxr, rxw;		/* ring indices, free-running */
+
 static void
 usbputc(int c)
 {
@@ -67,6 +115,8 @@ uartputc(int c)
 	int i;
 
 	usbputc(c);
+	if(uartraw)
+		return;		/* the line belongs to /dev/eia0 */
 	/*
 	 * Wait for the TX FIFO to have space.  The loop used to be 2000
 	 * iterations: with a loaded console (a 30 KB fbdump, the epd printing in
@@ -111,9 +161,25 @@ uartputs(char *s, int n)
 int
 uartgetc(void)
 {
-	/* RX FIFO count is bits 0..7 of UART_STATUS */
-	if((STATUS & 0xff) != 0)
-		return FIFO & 0xff;
+	int c, s;
+
+	/* bytes the RX interrupt already took out of the FIFO */
+	if(rxr != rxw){
+		c = rxring[rxr & (Ringsize-1)];
+		rxr++;
+		return c;
+	}
+	/* RX FIFO count is bits 0..9 of UART_STATUS; splhi so the RX
+	 * interrupt does not take the same byte between the test and the
+	 * read.  This is also the whole path while the interrupt is not
+	 * installed yet (boot) or never fires. */
+	s = splhi();
+	c = -1;
+	if((STATUS & 0x3ff) != 0)
+		c = FIFO & 0xff;
+	splx(s);
+	if(c >= 0)
+		return c;
 	/* USB-Serial/JTAG: bit2 = SERIAL_OUT_EP_DATA_AVAIL; reading EP1 takes
 	 * the byte out of the RX FIFO.  That makes the console interactive
 	 * even when the only connected port is the native USB. */
@@ -134,6 +200,8 @@ uartputsecho(char *s, int n)
 {
 	int lk;
 
+	if(uartraw)
+		return;
 	lk = canlock(&uartoutlock);
 	while(n-- > 0){
 		if(*s == '\n')
@@ -157,7 +225,7 @@ uartputsecho(char *s, int n)
 static void
 consputs(char *s, int n)
 {
-	if(dumpquiet || kprintmute)
+	if(dumpquiet || kprintmute || uartraw)
 		return;
 	uartputs(s, n);
 }
@@ -175,9 +243,144 @@ uartinstall(void)
 }
 
 /*
- * Kernel process that drains UART0 into the keyboard queue.  With no UART
- * interrupt it runs cooperatively: poll, short delay and sched() to yield
- * the CPU to the shell.
+ * RX interrupt: empty the hardware FIFO (128 bytes, ~11 ms at 115200)
+ * as soon as it is half full or the line goes quiet, so a busy kernel
+ * no longer loses input between two polls.  In raw mode the bytes go
+ * straight to uartiq (qproduce is interrupt-safe and wakes the reader);
+ * otherwise to rxring, which uartpoll() drains for the console.
+ *
+ * Runs at level 1 with the interrupted process possibly holding any
+ * lock: nothing here may print or lock() (see intr.c).
+ */
+static void
+uartintr(Ureg*, void*)
+{
+	uchar buf[128];
+	int i, n;
+
+	uartintrs++;
+	if(INTRAW & IRxovf)
+		uartrxovf++;
+	n = 0;
+	while((STATUS & 0x3ff) != 0 && n < sizeof buf)
+		buf[n++] = FIFO;
+	INTCLR = IRx;
+	if(n == 0)
+		return;
+	uartrxbytes += n;
+	if(uartraw && uartiq != nil){
+		if(qproduce(uartiq, buf, n) < 0)
+			uartrxdrop += n;
+		return;
+	}
+	if(rxw - rxr + n > Ringsize){
+		uartrxdrop += n;
+		return;
+	}
+	for(i = 0; i < n; i++)
+		rxring[(rxw+i) & (Ringsize-1)] = buf[i];
+	rxw += n;
+}
+
+/*
+ * Route UART0 to a level-1 CPU line and enable the RX interrupts.  Called
+ * from the uart kproc, i.e. once the scheduler runs: before that the boot
+ * polls, as it always did.
+ */
+static void
+uartintrinit(void)
+{
+	int s;
+
+	s = splhi();
+	CONF1 = (CONF1 & ~(Conf1RxThr)) | RxThr | Conf1ToutEn;
+	MEMCONF = (MEMCONF & ~MemToutThr) | (RxTout<<17);
+	INTCLR = IRx;
+	INTENA |= IRx;
+	splx(s);
+	if(intrroute(Uart0Src, Uart0Line) < 0){
+		INTENA &= ~IRx;
+		print("uart: intrroute falhou, RX por polling\n");
+		return;
+	}
+	intrenable(Uart0Line, uartintr, nil, 0);
+	uartintrok = 1;
+}
+
+/*
+ * Raw mode on/off (devuart.c).  Turning it on drops whatever the console
+ * ring still holds so a 9P stream does not start with stray keystrokes.
+ */
+void
+uartrawmode(int on)
+{
+	int s;
+
+	if(on){
+		if(uartiq == nil)
+			uartiq = qopen(8*1024, 0, nil, nil);
+		else
+			qreopen(uartiq);
+		s = splhi();
+		rxr = rxw;
+		while((STATUS & 0x3ff) != 0)
+			USED(FIFO);
+		uartraw = 1;
+		splx(s);
+	}else{
+		uartraw = 0;
+		if(uartiq != nil)
+			qhangup(uartiq, nil);
+	}
+}
+
+/*
+ * Write n bytes as they are (no \n -> \r\n): the raw-mode output path.
+ * When the 128-byte TX FIFO is full the process sleeps a tick instead of
+ * spinning, so a long 9P reply does not hold the whole kernel.
+ */
+long
+uartrawwrite(uchar *p, long n)
+{
+	long i;
+
+	for(i = 0; i < n; i++){
+		while(((STATUS>>16) & 0x3ff) >= 0x7e)
+			tsleep(&up->sleep, return0, nil, 1);
+		FIFO = p[i];
+	}
+	return n;
+}
+
+/*
+ * Change the baud rate keeping the clock source the bootloader chose:
+ * the divider is scaled by uartbaud/baud, in 1/16ths (CLKDIV integer part
+ * in bits 0..11, fraction in 20..23).  The TX FIFO is drained first so
+ * the bytes in flight do not go out at the wrong speed.
+ */
+int
+uartsetbaud(ulong baud)
+{
+	ulong div16;
+	int i;
+
+	if(baud < 1200 || baud > 5000000)
+		return -1;
+	for(i = 0; i < 100 && ((STATUS>>16) & 0x3ff) != 0; i++)
+		tsleep(&up->sleep, return0, nil, 1);
+	div16 = ((CLKDIV & 0xfff) << 4) | ((CLKDIV >> 20) & 0xf);
+	div16 = (uvlong)div16 * uartbaud / baud;
+	if(div16 < 16 || (div16 >> 4) > 0xfff)
+		return -1;
+	CLKDIV = (div16 >> 4) | ((div16 & 0xf) << 20);
+	uartbaud = baud;
+	return 0;
+}
+
+/*
+ * Kernel process that drains UART0 into the keyboard queue: from the
+ * interrupt's ring when the RX interrupt is on, straight from the FIFO
+ * otherwise.  It also carries the heartbeat and the epd watchdog.
  *
  * Press Ctrl-P to dump the framebuffer (RLE) at any time; there is also an
  * automatic FBDUMPMS dump after boot, in main.c.
@@ -186,6 +389,7 @@ void
 uartkproc(void *arg)
 {
 	USED(arg);
+	uartintrinit();
 	for(;;){
 		uartpoll();
 		delay(2);
@@ -201,13 +405,30 @@ uartkproc(void *arg)
 }
 
 /*
- * Drain UART0 RX into the devcons keyboard queue.
+ * Drain UART0 RX into the devcons keyboard queue.  In raw mode the
+ * interrupt hands the bytes to /dev/eia0; only if it is not installed
+ * does the poll feed uartiq instead.
  */
 void
 uartpoll(void)
 {
-	int c;
+	uchar buf[128];
+	int c, n, s;
 
+	if(uartraw){
+		if(uartintrok || uartiq == nil)
+			return;
+		s = splhi();
+		for(n = 0; n < sizeof buf && (STATUS & 0x3ff) != 0; n++)
+			buf[n] = FIFO;
+		splx(s);
+		if(n > 0){
+			uartrxbytes += n;
+			if(qproduce(uartiq, buf, n) < 0)
+				uartrxdrop += n;
+		}
+		return;
+	}
 	if(kbdq == nil)
 		return;
 	while((c = uartgetc()) >= 0){

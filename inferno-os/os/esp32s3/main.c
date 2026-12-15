@@ -529,11 +529,12 @@ kdemoproc(void *arg)
 	o->pgrp->dot = cclone(o->pgrp->slash);
 
 	/* devices in the namespace */
-	print("bind c=%d p=%d s=%d e=%d i=%d m=%d S=%d B=%d\n",
+	print("bind c=%d p=%d s=%d e=%d i=%d m=%d S=%d B=%d t=%d\n",
 		kbind("#c", "/dev", MREPL), kbind("#p", "/prog", MREPL),
 		kbind("#s", "/chan", MREPL), kbind("#e", "/env", MREPL),
 		kbind("#i", "/dev", MAFTER), kbind("#m", "/dev", MAFTER),
-		kbind("#S", "/dev", MAFTER), kbind("#B", "/dev", MAFTER));
+		kbind("#S", "/dev", MAFTER), kbind("#B", "/dev", MAFTER),
+		kbind("#t", "/dev", MAFTER));
 	print("bind err: %s\n", up->env->errstr);
 	/*
 	 * Writable FS (round 78, ramfs.c):
