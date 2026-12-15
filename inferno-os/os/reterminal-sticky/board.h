@@ -36,6 +36,7 @@
 #define	BOARD_EPD_EN		47	/* panel power */
 #define	BOARD_SD_CS		8
 #define	BOARD_SD_EN		10
+#define	BOARD_SD_MISO		12	/* SCK and MOSI are BOARD_EPD_SCK/MOSI */
 
 /* panel geometry: physical pixels and the logical framebuffer (2x) */
 #define	BOARD_PANEL_W		800

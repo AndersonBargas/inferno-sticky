@@ -32,12 +32,13 @@
 #include "dat.h"
 #include "fns.h"
 #include "../port/error.h"
+#include "board.h"
 
 enum {
-	PSCK	= 13,
-	PMOSI	= 14,
-	PMISO	= 12,
-	PCS	= 8,
+	PSCK	= BOARD_EPD_SCK,
+	PMOSI	= BOARD_EPD_MOSI,
+	PMISO	= BOARD_SD_MISO,
+	PCS	= BOARD_SD_CS,
 
 	BSIZE	= 512,
 
