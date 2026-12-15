@@ -493,13 +493,21 @@ nowus(void)
 	if(!epdclockok)
 		return last;
 	if(stsamp() == 0){
-		v = *(volatile ulong*)(SYSTIMER+STUNIT0_VALUE_LO)/STTICKUS;
+		/*
+		 * LO alone divided by 16 wraps every 2^28 us (268 s), and
+		 * the differences below are taken modulo 2^32: after the
+		 * first wrap every usince() was ~-268 s and the quiet wait
+		 * never ended (the "flush sem refresh" stall, ~4.5 min after
+		 * boot).  Bits 4..35 of the 52-bit counter are the real us.
+		 */
+		v = (*(volatile ulong*)(SYSTIMER+STUNIT0_VALUE_HI) << 28) |
+			(*(volatile ulong*)(SYSTIMER+STUNIT0_VALUE_LO) >> 4);
 		last = v;
 	}
 	return last;
 }
 
-/* delta em us que sobrevive ao wrap de 32 bits (268 s) */
+/* delta em us que sobrevive ao wrap de 32 bits (~71 min) */
 static int
 usince(ulong t)
 {
