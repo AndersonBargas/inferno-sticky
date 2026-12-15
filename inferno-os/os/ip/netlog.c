@@ -26,7 +26,7 @@ struct Netlog {
 	int	iponlyset;
 
 	QLock;
-	Rendez;
+	Rendez	r;	/* named: gcc refuses its Lock next to the Lock above */
 };
 
 typedef struct Netlogflag {
@@ -156,7 +156,7 @@ netlogread(Fs *f, void *a, ulong, long n)
 		else
 			unlock(f->alog);
 
-		sleep(f->alog, netlogready, f);
+		sleep(&f->alog->r, netlogready, f);
 	}
 
 	qunlock(f->alog);
@@ -259,5 +259,5 @@ netlog(Fs *f, int mask, char *fmt, ...)
 	}
 	unlock(f->alog);
 
-	wakeup(f->alog);
+	wakeup(&f->alog->r);
 }
