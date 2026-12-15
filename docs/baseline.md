@@ -1,5 +1,10 @@
 # Baseline: the measured system
 
+> **Historical.** These numbers were measured on the Mesa delivery image.
+> Mesa, `scripts/baseline.sh` and `scripts/baseline-metrics.py` were removed
+> from the tree (the harness drove Mesa's cards and taps); recover them from
+> git history if needed.  The Dis benchmark (`scripts/bench.sh`) remains.
+
 > **Resumo em português.** Esta é a linha de base do inferno-sticky: um
 > `./scripts/baseline.sh` headless (QEMU) que roda N repetições do boot, da
 > sequência de toques (palmeira + fichas 01..08), de uma janela ociosa, do

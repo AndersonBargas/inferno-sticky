@@ -18,7 +18,7 @@ device at chosen times and take a screendump.
         --shotat 60 --shot out/vt2-wm-closed.png
 
 --send types one line at --at; --tap is one tap at --at; --clicks is a list
-of t:x,y taps at absolute seconds (400x240 Mesa coordinates, the panel is
+of t:x,y taps at absolute seconds (400x240 logical coordinates, the panel is
 2x).  The UART log goes to --log, the monitor transcript to stdout.
 """
 

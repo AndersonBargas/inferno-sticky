@@ -6,16 +6,11 @@ Sticky**, a pocket e-paper terminal built around the **ESP32-S3**.
 The Inferno kernel runs **bare-metal** on the SoC: no ESP-IDF and no FreeRTOS at
 runtime. ESP-IDF supplies only the second-stage bootloader and the Xtensa
 toolchain. On top of the kernel run the Dis virtual machine, the Inferno shell,
-and *Mesa* — a four-tone e-ink interface written in Limbo, with a physical-card
-metaphor instead of overlapping windows.
+and a text console drawn straight on the e-ink glass (`vt`), which can hand the
+screen to the Inferno window manager (`wm`).
 
 The same `kernel.bin` boots on the device and in QEMU, where the SSD1677 panel
 and the GT911 touch controller are emulated at the register/GPIO level.
-
-![Mesa in QEMU](docs/img/qemu-mesa-800x480.png)
-
-*Mesa rendered by the emulated SSD1677 in QEMU — 800×480, four tones, driven by
-the kernel's real SPI command stream.*
 
 ## What it is
 
@@ -33,13 +28,14 @@ the kernel's real SPI command stream.*
 Inferno itself is a distributed operating system from Bell Labs: everything is a
 file, namespaces are per-process, and programs are written in Limbo and compiled
 to Dis bytecode. This repository contains the whole Inferno 4e source tree plus
-the `os/esp32s3` port, the Mesa UI, the host-side build tools, and the QEMU
+the `os/esp32s3` port, the console, the host-side build tools, and the QEMU
 device models.
 
 ## Status
 
 The port is usable on hardware today: it boots, runs the shell, and drives the
-e-ink panel and touch screen well enough to use Mesa as a daily pocket terminal.
+e-ink panel and touch screen well enough to use the glass console as a pocket
+terminal.
 It is not finished — the list below is deliberately blunt.
 
 ### Working
@@ -54,8 +50,7 @@ It is not finished — the list below is deliberately blunt.
 | 9P | `mount`/`export` over the USB-C serial (`/dev/eia0`, RX by interrupt); see [`docs/9p-serial.md`](docs/9p-serial.md) |
 | Power | U3 power latch armed on battery, three energy profiles (`eco`, `balanced`, `performance`), 160 MHz default |
 | Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
-| Console | `/dis/vt.dis`: the boot lands on a 66x17 text console drawn straight on the glass (embedded 6x13 glyphs, no font file), running the interactive shell over pipes, with a pt-BR on-screen keyboard, scrollback and `mesa`/`wm` handoff |
-| Mesa | eight workspaces (01–08) plus the energy card, reactive panels, pt-BR virtual keyboard, terminal running `sh`, one panel refresh per tap |
+| Console | `/dis/vt.dis`: the boot lands on a 66x17 text console drawn straight on the glass (embedded 6x13 glyphs, no font file), running the interactive shell over pipes, with a pt-BR on-screen keyboard, scrollback and `wm` handoff |
 | QEMU | full-fidelity SSD1677 panel and GT911 touch emulation; **the same `kernel.bin`** as the hardware, plus scripted taps and screenshots |
 
 ### Not working yet
@@ -67,7 +62,6 @@ It is not finished — the list below is deliberately blunt.
 | SD card | not driven (the e-ink panel shares the SPI bus with the SD slot) |
 | Rotation / scale | fixed 800×480; DPI scale and runtime rotation are not implemented |
 | Power robustness | no brownout detector or safe-shutdown path; light sleep is not implemented |
-| Performance | compose of a full card is still ~1.5 s on hardware; caching the card chrome is the next structural win |
 
 The development log with measurements for every round is in
 [`docs/port-plan.md`](docs/port-plan.md); the phases still open are in
@@ -132,18 +126,19 @@ esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX --baud 921600 write_flash \
 
 ### Build flags
 
-The default image boots the shell (`INITMOD=/dis/sh.dis`). The Mesa image is:
+The default image boots the glass console (`INITMOD=/dis/vt.dis`; if the
+`rootfs` partition is refused, the DRAM console FS boots `/dis/sh.dis` on the
+UART instead). The delivery image adds:
 
 ```sh
 cd inferno-os/os/esp32s3
-make image INITMOD=/dis/mesa.dis EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
+make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
     BATGUARD=1 BATLOW=15 IDLEGC=1 HOTDEC=1
 ```
 
 | Flag | Effect |
 |---|---|
-| `INITMOD=/dis/vt.dis` | boot straight into the glass console (the shell runs inside it) |
-| `INITMOD=/dis/mesa.dis` | first Dis module to run (default `/dis/sh.dis`) |
+| `INITMOD=/dis/sh.dis` | first Dis module to run (default `/dis/vt.dis`, the glass console); `sh.dis` is the UART-only shell, `/dis/wm/wm.dis` the window manager |
 | `EPDPARTIAL=1` | enable partial mono refreshes (one refresh per tap) |
 | `EPDFAST=1` | panel bring-up with the minimum waits (short reset pulses, 20-unit rail wait, real-ms BUSY window); the conservative values are the default |
 | `EPDINITSOFT=1` | also run the full vendor softinit in `epdinit()` (the old double init; the default lets the first refresh do it) |
@@ -168,14 +163,13 @@ The Makefile also has knobs for display tuning (`EPDSPI`, `EPDUS`,
 `EPDQUIET`, `EPDPARTMAX`), sensors and power (`BQTEST`, `TODTEST`,
 `POWERMODE`, `PROFILE`), flash (`FLASHSAFE`, `FLASHWRTEST`), touch
 (`TOUCHTEST`, `TOUCHDIAG`), buttons (`BUTTONSTEST`), interrupt and register
-window tests (`IRQTEST`, `WINTEST`), and scripted Mesa interactions
-(`MESATEST`). Each one is documented next to its definition in
+window tests (`IRQTEST`, `WINTEST`). Each one is documented next to its definition in
 [`inferno-os/os/esp32s3/Makefile`](inferno-os/os/esp32s3/Makefile).
 
-The measured baseline of the delivery image (boot stages, CPU, memory,
-latency, refresh counts) and the A/B of `IDLEGC`/`HOTDEC` live in
-[`docs/baseline.md`](docs/baseline.md); it is reproduced by
-`./scripts/baseline.sh` (QEMU, headless).
+The baseline measured on the former Mesa delivery image (boot stages, CPU,
+memory, latency, refresh counts) and the A/B of `IDLEGC`/`HOTDEC` live in
+[`docs/baseline.md`](docs/baseline.md). Its harness drove Mesa and left the
+tree with it; the Dis benchmark is still `./scripts/bench.sh`.
 
 ## Run in QEMU
 
@@ -192,15 +186,14 @@ Then boot the same flash image as the hardware:
 
 ```sh
 ./scripts/run-qemu-display.sh                                    # window + UART
-HEADLESS=1 SHOT=out/mesa.png ./scripts/run-qemu-display.sh       # no window, PNG
-CLICK=234,47 HEADLESS=1 SHOT=out/ficha01.png ./scripts/run-qemu-display.sh
+HEADLESS=1 SHOT=out/vt.png ./scripts/run-qemu-display.sh         # no window, PNG
 # the VT boot: tap the text to open the keyboard, then type (keys are 32x32)
 CLICKS="200,120;280,160;56,160;136,224;280,192;88,160;248,128;56,160;296,224" \
   CLICKAT=13 TAPGAP=1.4 HEADLESS=1 SHOT=out/vt-ls.png \
   ./scripts/run-qemu-display.sh out/flash-vt.bin
 ```
 
-`CLICK=x,y` injects a tap in Mesa coordinates (400×240; the panel is 2×); the
+`CLICK=x,y` injects a tap in logical coordinates (400×240; the panel is 2×); the
 GT911 model turns the host mouse into a real touch report. The launcher rebuilds
 the flash image when `kernel.bin` is newer than it. For a UART-only boot with
 the stock QEMU, use `./scripts/runqemu.sh <flash.bin>`.
@@ -215,7 +208,6 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 | `inferno-os/` | Inferno 4e source tree (Vita Nuova), with the ESP32-S3 port integrated |
 | `inferno-os/os/esp32s3/` | the port: startup, linker script, PSRAM/MMU, drivers, WiFi shim, Makefile |
 | `inferno-os/appl/vt/` | the VT console, in Limbo (`vt.b`): the boot UI on the glass |
-| `inferno-os/appl/mesa/` | Mesa, the e-ink UI, in Limbo (`mesa.b`) |
 | `inferno-os/libdraw/`, `libinterp/` | Inferno libraries patched for this target (font packs, Dis VM) |
 | `rootimg/`, `rootimg-console/` | root FS contents: full image and small console fallback |
 | `hostbuild/` | host tools: Limbo compiler, `mkroot.py`, `mkfontpack.py`, image helpers |
@@ -233,8 +225,8 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 |---|---|
 | [`docs/port-plan.md`](docs/port-plan.md) | the complete engineering log: every bring-up round, measurements, dead ends and fixes |
 | [`docs/qemu-display.md`](docs/qemu-display.md) | SSD1677 and GT911 emulation, how to run, measured results, limits |
-| [`docs/design-language.md`](docs/design-language.md) | Mesa's visual language: four tones, cards, typography, navigation |
-| [`docs/ux-design.md`](docs/ux-design.md) | UX decisions, e-ink latency budget, layout, interaction model |
+| [`docs/design-language.md`](docs/design-language.md) | the visual language of the former Mesa UI (removed; kept as reference): four tones, cards, typography, navigation |
+| [`docs/ux-design.md`](docs/ux-design.md) | (former Mesa UI) UX decisions, e-ink latency budget, layout, interaction model |
 | [`docs/wifi-recon.md`](docs/wifi-recon.md) | feasibility study of running the Espressif WiFi/BLE blobs inside the kernel |
 | [`docs/dis-performance.md`](docs/dis-performance.md) | Dis interpreter cost model, `bench.dis` and the `DISPROF` measurements |
 | [`docs/baseline.md`](docs/baseline.md) | the measured baseline: boot stages, CPU/RAM/PSRAM, latency, e-paper, stability and the A/B wins |
@@ -249,11 +241,11 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 - **WiFi** — get past the MAC handshake, bring up scan/connect, then export the
   network as a 9P service. BLE afterwards, reusing the same blob shim.
 - **Rotation and scale** — runtime portrait/landscape and integer scale for the
-  UI, so Mesa is not tied to one panel geometry.
+  UI, so it is not tied to one panel geometry.
 - **Brownout and battery safety** — brownout detector, safe `/data` shutdown,
   and light sleep where it does not hurt the touch latency.
-- **Performance** — cache each card's chrome (the ~1.5 s compose), improve the
-  partial waveform LUT to cut ghosting without a full grey flush.
+- **Performance** — improve the partial waveform LUT to cut ghosting without a
+  full grey flush.
 - **Storage** — SD card on the shared SPI bus, and a flash-friendly `/data`
   compaction policy.
 - **Network without radio** — 9P over UART/USB as the cheap path, independent
@@ -285,7 +277,7 @@ This is a **derived work**, not an official Inferno or Seeed product.
 - **QEMU** — the Espressif fork
   ([espressif/qemu](https://github.com/espressif/qemu)), patched here to model
   the panel and touch controller.
-- The ESP32-S3 port, Mesa, the drivers and these documents are original work for
+- The ESP32-S3 port, the console, the drivers and these documents are original work for
   this project. They are released under the same MIT terms as Inferno unless a
   file says otherwise.
 

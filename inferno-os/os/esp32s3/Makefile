@@ -60,12 +60,6 @@ ifdef BUTTONSTEST
 CFLAGS += -DBUTTONSTEST=$(BUTTONSTEST)
 endif
 
-# Mesa fase 2 (so' QEMU): injeta tap/swipe em /dev/pointer depois do boot
-#   make image INITMOD=/dis/mesa.dis MESATEST=1
-ifdef MESATEST
-CFLAGS += -DMESATEST=$(MESATEST)
-endif
-
 ifdef EPDSPI
 CFLAGS += -DEPDSPI=$(EPDSPI)
 endif
@@ -118,9 +112,9 @@ ifdef BQTEST
 CFLAGS += -DBQTEST=$(BQTEST)
 endif
 
-# Relogio de parede sem o PCF8563 (SO' QEMU): poe a base do /dev/time e
-# valida a regua da Mesa.  NAO vai no silicio.
-#   make image INITMOD=/dis/mesa.dis TODTEST=1796089675
+# Relogio de parede sem o PCF8563 (SO' QEMU): poe a base do /dev/time.
+# NAO vai no silicio.
+#   make image TODTEST=1796089675
 ifdef TODTEST
 CFLAGS += -DTODTEST=$(TODTEST)
 endif
@@ -416,7 +410,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)
+IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -456,18 +450,17 @@ $(ALLOBJ) wtest.o wintest.o wifi/blocktest.o: $(IMGSTAMP)
 rootfs:
 	# The mount points under rootimg are empty directories, and git does
 	# not track those: after a fresh clone `make rootfs' would build a root
-	# FS with no /dev, /prog, /chan, /env, /mnt/mesa, /tmp or /data, the
+	# FS with no /dev, /prog, /chan, /env, /mnt, /tmp or /data, the
 	# boot binds would fail and the terminal would come up with no
 	# /dev/draw.  Recreate them here, before mkroot.py walks the tree.
 	mkdir -p $(WS)/rootimg/dev $(WS)/rootimg/prog $(WS)/rootimg/chan \
-		$(WS)/rootimg/env $(WS)/rootimg/mnt/mesa $(WS)/rootimg/tmp \
+		$(WS)/rootimg/env $(WS)/rootimg/mnt $(WS)/rootimg/tmp \
 		$(WS)/rootimg/data
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
-	# fontpacks (round 79): cada /fonts/mesa/*.pack junta o .font e as
-	# subfontes que ele referencia (uma abertura por familia no openfont).
-	# Os .font e as subfontes soltas continuam no FS como reserva.
-	python3 $(WS)/hostbuild/mkfontpack.py --dir $(WS)/rootimg/fonts/mesa
+	# fontpacks (round 79): `mkfontpack.py --dir <dir>' junta cada .font
+	# e as subfontes que ele referencia num .pack (uma abertura por familia
+	# no openfont).  Nenhuma familia do rootimg usa pack hoje.
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg \
 		--prefix full --image rootfs.img --c rootfs-full.c
 
