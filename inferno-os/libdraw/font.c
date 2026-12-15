@@ -16,18 +16,6 @@ static int	freeup(Font*);
  */
 static Rune	emptyrunes[] = {0};
 
-#ifdef FONTDBG
-/* ponteiros de dado validos neste port: DROM/PSRAM/DRAM do ESP32-S3 */
-static int
-ptrok(void *p)
-{
-	ulong u = (ulong)p;
-
-	return (u >= 0x3c400000UL && u < 0x3d000000UL) ||
-	       (u >= 0x3fc00000UL && u < 0x3fe00000UL);
-}
-#endif
-
 int
 cachechars(Font *f, char **ss, Rune **rr, ushort *cp, int max, int *wp, char **subfontname)
 {
@@ -37,22 +25,6 @@ cachechars(Font *f, char **ss, Rune **rr, ushort *cp, int max, int *wp, char **s
 	ulong a;
 	Cacheinfo *c, *tc, *ec;
 
-#ifdef FONTDBG
-	{
-		static int ncc;
-		char *sp0 = ss != nil ? *ss : nil;
-
-		if(ncc < 80 || !ptrok(sp0) || !ptrok(f))
-			_drawprint(2, "cc#%d f=%p %s ncache=%d sp=%p ra=%p\n",
-				ncc, f, ptrok(f) ? f->name : "?", ptrok(f) ? f->ncache : -1,
-				sp0, __builtin_return_address(0));
-		if(ncc < 80 && ptrok(sp0))
-			_drawprint(2, "cc#%d s=\"%.20s\" b0=%2.2ux b4=%2.2ux b8=%2.2ux bc=%2.2ux rp=%p *rp=%ux\n",
-				ncc, sp0, (uchar)sp0[0], (uchar)sp0[4], (uchar)sp0[8], (uchar)sp0[12],
-				(void*)emptyrunes, (uint)emptyrunes[0]);
-		ncc++;
-	}
-#endif
 	if(ss){
 		sp = *ss;
 		rp = emptyrunes;
@@ -77,16 +49,6 @@ cachechars(Font *f, char **ss, Rune **rr, ushort *cp, int max, int *wp, char **s
 			w = 0;
 			rw = 1;
 		}
-#ifdef FONTDBG
-		if(r >= 0x80 || !ptrok(sp)){
-			_drawprint(2, "cc: i=%d rune=%x sp=%p w=%d f=%s\n",
-				i, (uint)r, sp, w, ptrok(f) ? f->name : "?");
-			if(ptrok(sp))
-				_drawprint(2, "cc: bytes %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux\n",
-					(uchar)sp[0], (uchar)sp[1], (uchar)sp[2], (uchar)sp[3],
-					(uchar)sp[4], (uchar)sp[5], (uchar)sp[6], (uchar)sp[7]);
-		}
-#endif
 
 		sh = (17 * (uint)r) & (f->ncache-NFLOOK-1);
 		c = &f->cache[sh];
@@ -129,11 +91,6 @@ cachechars(Font *f, char **ss, Rune **rr, ushort *cp, int max, int *wp, char **s
 			break;
 
 		ld = loadchar(f, r, c, h, i, subfontname);
-#ifdef FONTDBG
-		if(ld < 0)
-			_drawprint(2, "cc: loadchar=-1 rune=%x sub=%s f=%s\n", (uint)r,
-				ptrok(*subfontname) ? *subfontname : "?", f->name);
-#endif
 		if(ld <= 0){
 			if(ld == 0)
 				continue;

@@ -144,10 +144,28 @@ uartputsecho(char *s, int n)
 		unlock(&uartoutlock);
 }
 
+/*
+ * The console's screenputs.  Two port features silence it:
+ *   dumpquiet   screen.c's fbdump is sending the framebuffer RLE through
+ *               uartputs() directly, and any other text in the middle
+ *               would break a token;
+ *   kprintmute  klog.c's deferred console (klogconsole(0)): the text still
+ *               goes to the /dev/log ring and klogconsole(1) replays it.
+ *               This also holds back the programs' /dev/cons output,
+ *               which the ring does not keep.
+ */
+static void
+consputs(char *s, int n)
+{
+	if(dumpquiet || kprintmute)
+		return;
+	uartputs(s, n);
+}
+
 void
 uartinstall(void)
 {
-	screenputs = uartputs;
+	screenputs = consputs;
 	consoleechoputs = uartputsecho;
 	/* the /dev/log ring is fed by putstrn0 (only the kernel print, not
 	 * programs writing to /dev/cons) */

@@ -71,25 +71,6 @@ _string(Image *dst, Point pt, Image *src, Point sp, Font *f, char *s, Rune *r, i
 	Rune **rptr;
 	Font *def;
 
-#ifdef FONTDBG
-	{
-		static int ns;
-		ulong u = (ulong)s;
-		int ok = (u >= 0x3c400000UL && u < 0x3d000000UL) ||
-			 (u >= 0x3fc00000UL && u < 0x3fe00000UL);
-		ulong uf = (ulong)f;
-
-		if(ns < 60 || !ok)
-			_drawprint(2, "st#%d f=%p %s s=%p len=%d r=%p\n", ns, f,
-				(uf >= 0x3c400000UL && uf < 0x3fe00000UL) ? f->name : "?",
-				s, len, r);
-		if(ns < 60 && ok)
-			_drawprint(2, "st#%d bytes %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux\n",
-				ns, (uchar)s[0], (uchar)s[1], (uchar)s[2], (uchar)s[3],
-				(uchar)s[4], (uchar)s[5], (uchar)s[6], (uchar)s[7]);
-		ns++;
-	}
-#endif
 	if(s == nil){
 		s = "";
 		sptr = nil;
@@ -148,10 +129,6 @@ _string(Image *dst, Point pt, Image *src, Point sp, Font *f, char *s, Rune *r, i
 			len -= n;
 		}
 		if(subfontname){
-#ifdef FONTDBG
-			_drawprint(2, "st: subfont %s f=%s def=%p\n", subfontname, f->name,
-				f->display->defaultfont);
-#endif
 			if(_getsubfont(f->display, subfontname) == 0){
 				def = f->display->defaultfont;
 				if(def && f!=def)

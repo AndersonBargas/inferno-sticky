@@ -6,8 +6,6 @@
 
 #define T(r)	*((void**)(R.r))
 
-Type *newstacktype;	/* frame de entrada de modulo (mspawn) */
-
 void
 newstack(Prog *p)
 {
@@ -25,17 +23,6 @@ newstack(Prog *p)
 	/* 16 bytes for Stkext record keeping */
 	if(l < t->size+16)
 		l = t->size+16;
-
-/* Traco de depuracao do port (ver docs/port-plan.md §52): desligado por
- * padrao -- o wm imprime milhares de linhas por frame e o console a
- * 115200 fica impraticavel.  Para religar: make CFLAGS+=-DTRACE */
-#ifdef TRACE
-#define tprintf	print
-#else
-#define tprintf(...) ((void)0)
-#endif
-
-	tprintf("newstack: tsize=%d ss=%d l=%d np=%d\n", t->size, p->R.M->m->ss, l, t->np);
 	ns = mallocz(l, 0);
 	if(ns == nil)
 		error(exNomem);
@@ -57,7 +44,6 @@ newstack(Prog *p)
 	f->fp = nil;
 	f->t = nil;
 	p->R.s = p->R.FP;	/* frame corrente do novo prog */
-	tprintf("newstack: prog=%p FP=%p s=%p PC=%p M=%p\n", p, p->R.FP, p->R.s, p->R.PC, p->R.M);
 }
 
 void

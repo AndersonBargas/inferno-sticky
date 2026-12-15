@@ -155,6 +155,10 @@ void	beatset(int);		/* period of the beat line (energy profile) */
 void	beatrefresh(void);
 void	beatdraw(void);
 ulong	beatnowus(void);
+extern void	(*pointerhook)(int);	/* port/devpointer.c */
+extern void	(*drawwritehook)(void);	/* port/devdraw.c */
+extern int	dumpquiet;	/* screen.c: fbdump owns the UART */
+extern int	kprintmute;	/* klog.c: deferred console */
 
 /*
  * perf.c (performance session): timestamps since RST and drawing-path

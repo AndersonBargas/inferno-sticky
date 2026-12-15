@@ -1179,7 +1179,7 @@ vmachine(void*)
 			 * a Mesa passa a maior parte do tempo.
 			 */
 			gccounter++;
-			if((gccounter & 0xFF) == 0 || memlow()){
+			if(isched.runhd != nil && ((gccounter & 0xFF) == 0 || memlow())){
 				up->type = BusyGC;
 				pushrun(up->prog);
 				rungc(isched.head);

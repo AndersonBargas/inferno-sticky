@@ -12,6 +12,22 @@
 #include	<cursor.h>
 #include	"screen.h"
 
+/*
+ * Draw-path profile (ESP32-S3 port, `make image PERFDRAW=1'): times
+ * memdraw against dstflush for each 'd' and 's'.  Compiled out otherwise.
+ */
+#ifdef PERFDRAW
+#define	DRAWPROF(x)	x
+#else
+#define	DRAWPROF(x)
+#endif
+
+/*
+ * Optional hook, called on every write to /dev/draw (the ESP32-S3 port
+ * counts them for its heartbeat line).  nil elsewhere.
+ */
+void	(*drawwritehook)(void);
+
 enum
 {
 	Qtopdir		= 0,
@@ -1170,7 +1186,8 @@ drawwrite(Chan *c, void *a, long n, vlong)
 	Client *cl;
 	int i, m, red, green, blue, x;
 
-	beatdraw();	/* instrumentacao (beat.c) */
+	if(drawwritehook != nil)
+		drawwritehook();
 	if(c->qid.type & QTDIR)
 		error(Eisdir);
 	cl = drawclient(c);
@@ -1315,7 +1332,7 @@ void
 drawmesg(Client *client, void *av, int n)
 {
 	int c, op, repl, m, y, dstid, scrnid, ni, ci, j, nw, e0, e1, ox, oy, esize, oesize, doflush;
-	uvlong t0, t1, t2;
+	uvlong t0, t1, t2;	/* DRAWPROF */
 	int nchar;
 	uchar *u, *a, refresh;
 	char *fmt;
@@ -1345,16 +1362,6 @@ drawmesg(Client *client, void *av, int n)
 		USED(fmt);
 		a += m;
 
-/* Traco de depuracao do port (ver docs/port-plan.md §52): desligado por
- * padrao -- o wm imprime milhares de linhas por frame e o console a
- * 115200 fica impraticavel.  Para religar: make CFLAGS+=-DTRACE */
-#ifdef TRACE
-#define tprintf	print
-#else
-#define tprintf(...) ((void)0)
-#endif
-
-		{ static int nm; if(++nm < 30) tprintf("drawmesg op=%c n=%d\n", *a, n); }
 		switch(*a){
 		default:
 			error("bad draw command");
@@ -1392,11 +1399,9 @@ drawmesg(Client *client, void *av, int n)
 				default:
 					error("unknown refresh method");
 				}
-				tprintf("memlalloc: scrn=%p scrn->image=%p screenimage=%p r=%R\n", scrn, scrn->image, screenimage, r);
 				l = memlalloc(scrn, r, reffn, 0, value);
 				if(l == 0)
 					error(Edrawmem);
-				tprintf("  layer=%p screen=%p screen->image=%p data=%p\n", l->layer, l->layer->screen, l->layer->screen->image, l->layer->screen->image->data);
 				dstflush(l->layer->screen->image, l->layer->screenr);
 				l->clipr = clipr;
 				rectclip(&l->clipr, r);
@@ -1484,20 +1489,12 @@ drawmesg(Client *client, void *av, int n)
 			drawpoint(&p, a+29);
 			drawpoint(&q, a+37);
 			op = drawclientop(client);
-			/*
-			 * Perfil (perf.c, sessao de performance): memdraw x
-			 * dstflush.  O dstflush e' o flushmemscreen ->
-			 * epdmarkdirty, ou seja, o ponto onde uma rajada de
-			 * desenho pode disparar o refresh do painel; separar
-			 * os dois diz se o custo esta' no rasterize ou no
-			 * caminho do epd.
-			 */
-			t0 = perfnowus();
+			DRAWPROF(t0 = perfnowus());
 			memdraw(dst, r, src, p, mask, q, op);
-			t1 = perfnowus();
+			DRAWPROF(t1 = perfnowus());
 			dstflush(dst, r);
-			t2 = perfnowus();
-			perfdraw(0, t1-t0, t2-t1, (long)Dx(r)*Dy(r), 0);
+			DRAWPROF(t2 = perfnowus());
+			DRAWPROF(perfdraw(0, t1-t0, t2-t1, (long)Dx(r)*Dy(r), 0));
 			continue;
 
 		/* toggle debugging: 'D' val[1] */
@@ -1873,12 +1870,12 @@ drawmesg(Client *client, void *av, int n)
 			drawrectangle(&r, a+21);
 			drawpoint(&sp, a+37);
 			ni = BGSHORT(a+45);
-			nchar = ni;
+			DRAWPROF(nchar = ni);
 			u = a+m;
 			m += ni*2;
 			if(n < m)
 				error(Eshortdraw);
-			t0 = perfnowus();
+			DRAWPROF(t0 = perfnowus());
 			clipr = dst->clipr;
 			dst->clipr = r;
 			op = drawclientop(client);
@@ -1915,10 +1912,10 @@ drawmesg(Client *client, void *av, int n)
 			}
 			dst->clipr = clipr;
 			p.y -= font->ascent;
-			t1 = perfnowus();
+			DRAWPROF(t1 = perfnowus());
 			dstflush(dst, Rect(p.x, p.y, q.x, p.y+Dy(font->image->r)));
-			t2 = perfnowus();
-			perfdraw(1, t1-t0, t2-t1, 0, nchar);
+			DRAWPROF(t2 = perfnowus());
+			DRAWPROF(perfdraw(1, t1-t0, t2-t1, 0, nchar));
 			continue;
 
 		/* use public screen: 'S' id[4] chan[4] */
@@ -1998,13 +1995,9 @@ drawmesg(Client *client, void *av, int n)
 				error(Eshortdraw);
 			dst = drawimage(client, a+1);
 			drawrectangle(&r, a+5);
-			tprintf("drawmesg y: n=%d dst=%p data=%p chan=%lux depth=%d r=%R dst->r=%R\n",
-				n, dst, dst->data, dst->chan, dst->depth, r, dst->r);
 			if(!rectinrect(r, dst->r))
 				error(Ewriteoutside);
-			{ static int ny; if(++ny <= 12) tprintf("y#%d n=%d m=%d client=%p dst=%p data=%p r=%R bdata=%p\n", ny, n, m, client, dst, dst->data, r, dst->data->bdata); }
 			y = memload(dst, r, a+m, n-m, *a=='Y');
-			tprintf("drawmesg depois: client=%p dst=%p screenimage=%p flushrect=%R\n", client, dst, screenimage, flushrect);
 			if(y < 0)
 				error("bad writeimage call");
 			dstflush(dst, r);
