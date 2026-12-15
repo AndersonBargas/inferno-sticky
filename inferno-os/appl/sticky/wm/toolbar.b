@@ -55,8 +55,9 @@ conpending:	int;
 # but the Sticky's root has no /dis/sh/std.dis: `load std' failed, the
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
+# `menu' inserts at the top, so the items read shell, acme, memoria.
 defaultscript :=
-	"{menu shell {wm/sh &}}";
+	"{menu memoria {wm/memory &}; menu acme {acme &}; menu shell {wm/sh &}}";
 
 tbtop: ref Tk->Toplevel;
 screenr: Rect;
