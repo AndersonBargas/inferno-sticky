@@ -1640,17 +1640,51 @@ nolowclean:
  * Um refresh com uma segunda chance: se o SPI2 falhar (roteamento, modulo),
  * spifail() ja' devolveu CLK/MOSI ao GPIO; a segunda volta sai em bit-bang.
  */
+/*
+ * The SPI bus (SCK GPIO13, MOSI GPIO14) is shared with the microSD slot
+ * (sd.c).  A refresh holds it from start to end; the SD takes it around
+ * each block.  While the SD has it, CLK/MOSI go back to plain GPIO (the
+ * SD bit-bangs, with MISO on GPIO12) and return to SPI2 afterwards.
+ */
+static QLock	spibus;
+
+void
+spibuslock(void)
+{
+	qlock(&spibus);
+	if(spihw)
+		spipins(0);
+}
+
+void
+spibusunlock(void)
+{
+	if(spihw)
+		spipins(1);
+	qunlock(&spibus);
+}
+
 static void
 refresh(void)
 {
 	int i;
 
+	qlock(&spibus);
+	if(waserror()){
+		qunlock(&spibus);
+		nexterror();
+	}
 	epdabort = 0;
 	for(i = 0; i < 2; i++){
-		if(dorefresh() == 0)
+		if(dorefresh() == 0){
+			poperror();
+			qunlock(&spibus);
 			return;
+		}
 		epdabort = 0;
 	}
+	poperror();
+	qunlock(&spibus);
 	/*
 	 * Nao recuperou: melhor perder o painel do que travar o sistema (o
 	 * wm/touch/shell continuam).  Um reboot rearma (o probe do boot).

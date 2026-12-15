@@ -27,7 +27,9 @@
  *                                           troca o perfil (CPU, beat,
  *                                           wake do touch, silencio do
  *                                           epd) -- ver profile.c
- *   /dev/buzzer   escrever "440 200" apita 440 Hz por 200 ms (GPIO48);
+ *   /dev/buzzer   escrever "440 200" apita 440 Hz por 200 ms (GPIO48, LEDC,
+ *                 sem segurar a CPU); "0" silencia; "sw 440 200" usa o
+ *                 tom por software; "mode ledc|sw" escolhe o padrao;
  *                 so' ms = 200 por omissao
  *   /dev/scan     texto da varredura do barramento I2C dos sensores
  *   /dev/i2cctl   controle do barramento (0666; ler = contadores):
@@ -77,7 +79,7 @@ static Dirtab sensorstab[] = {
 	"th",		{Qth, 0},		0,	0444,
 	"battery",	{Qbattery, 0},		0,	0444,
 	"power",	{Qpower, 0},		0,	0666,
-	"buzzer",	{Qbuzzer, 0},		0,	0222,
+	"buzzer",	{Qbuzzer, 0},		0,	0666,
 	"scan",		{Qscan, 0},		0,	0444,
 	"log",		{Qlog, 0},		0,	0666,
 	"logctl",	{Qlogctl, 0},		0,	0666,
@@ -216,7 +218,7 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		break;
 	case Qbuzzer:
 		buzzerlast(&f, &m);
-		snprint(buf, sizeof buf, "%d %d\n", f, m);
+		snprint(buf, sizeof buf, "%d %d %s\n", f, m, buzzermode());
 		break;
 	case Qscan:
 		return readstr(off, a, n, i2cscanstr());
@@ -395,7 +397,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 	char buf[64];
 	char pbuf[128];
 	char *p, *e;
-	int v[6], nf, ms;
+	int v[6], nf, ms, sw;
 
 	USED(off);
 	switch((ulong)c->qid.path){
@@ -419,11 +421,27 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			n = sizeof buf - 1;
 		memmove(buf, va, n);
 		buf[n] = 0;
-		nf = getnums(buf, v, 2);
+		p = buf;
+		while(*p == ' ' || *p == '\t')
+			p++;
+		if(strncmp(p, "mode ", 5) == 0){
+			for(e = p+5; *e && *e != '\n' && *e != ' '; e++)
+				;
+			*e = 0;
+			if(buzzersetmode(p+5) < 0)
+				error("buzzer: use \"mode ledc|sw\"");
+			break;
+		}
+		sw = 0;
+		if(strncmp(p, "sw ", 3) == 0){
+			sw = 1;
+			p += 3;
+		}
+		nf = getnums(p, v, 2);
 		if(nf < 1)
-			error("buzzer: use \"freq [ms]\"");
+			error("buzzer: use \"freq [ms]\", \"sw freq [ms]\" ou \"mode ledc|sw\"");
 		ms = nf > 1 ? v[1] : 200;
-		if(beep(v[0], ms) < 0)
+		if((sw ? beepsoft(v[0], ms) : beep(v[0], ms)) < 0)
 			error("buzzer ocupado");
 		break;
 	case Qpower:
