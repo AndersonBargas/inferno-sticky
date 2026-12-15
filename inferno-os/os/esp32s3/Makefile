@@ -35,12 +35,6 @@ ifdef FBDUMPMS
 CFLAGS += -DFBDUMPMS=$(FBDUMPMS)
 endif
 
-# Religar os traces de depuracao (draw/loader): make TRACE=1 ...
-# Sem isto eles compilam para ((void)0) -- ver libmemdraw/draw.c §52.
-ifdef TRACE
-CFLAGS += -DTRACE
-endif
-
 # Injecao sintetica de ponteiro para validar o caminho ate' o wm no QEMU
 # (o QEMU nao emula o GT911): make image INITMOD=/dis/wm/wm.dis TOUCHTEST=1
 ifdef TOUCHTEST
@@ -268,14 +262,6 @@ ifdef TOUCHWAKERETRY
 CFLAGS += -DTOUCHWAKERETRY=$(TOUCHWAKERETRY)
 endif
 
-# Traces do caminho de fonte/string (libdraw/font.c, libdraw/string.c):
-# quem chama cachechars, com que Font e que ponteiro de string.  Foi o
-# que localizou o bug do Tk (ver docs/port-plan.md, round 60).
-#   make image INITMOD=/dis/wm/wm.dis FONTDBG=1
-ifdef FONTDBG
-CFLAGS += -DFONTDBG
-endif
-
 # WiFi (rounds 71-77, see docs/port-plan.md §86-§89):
 #   WIFI=1   vtable + minimum blob pull and the boot test (Phase A)
 #   WIFI=2   also call esp_wifi_init_internal (Phase B init)
@@ -430,7 +416,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TRACE)|$(TOUCHTEST)|$(TOUCHDIAG)|$(FONTDBG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)
+IMGCONF = $(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(MESATEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -443,8 +429,9 @@ $(IMGSTAMP): FORCE
 FORCE:
 # Every object depends on the image configuration.  The build flags above
 # become -D options, and the flags reach far beyond the files that were
-# listed here by hand (TRACE and FONTDBG change libdraw, libmemdraw,
-# libmemlayer, libinterp and libtk; WIFI changes ../port/proc.o), and a
+# listed here by hand (the old TRACE and FONTDBG changed libdraw,
+# libmemdraw, libmemlayer, libinterp and libtk; WIFI changes
+# ../port/proc.o), and a
 # missing entry produced an image mixing objects built with different
 # flags.  Rebuilding everything when the configuration changes is slower,
 # but the image is always built from one configuration.
