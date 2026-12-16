@@ -119,6 +119,9 @@ enum
 	MacMOVP,
 	MacPUNT,
 	MacMFRM,
+	MacIND0,
+	MacIND2,
+	MacIND3,
 	NMACRO,
 
 	MAXCODE	= 120*1024,	/* J reaches +-128 KB */
@@ -187,6 +190,7 @@ static	Module*	mod;
 static	ulong*	patch;
 static	uchar*	tinit;
 static	ulong	macro[NMACRO];
+static	uchar	macused[NMACRO];	/* pass 0: which macros the module calls */
 static	int	inmacro;
 static	ulong	comvecbase;
 
@@ -205,6 +209,9 @@ static	void	macnil(void);
 static	void	macmovp(void);
 static	void	macpunt(void);
 static	void	macmfrm(void);
+static	void	macind0(void);
+static	void	macind2(void);
+static	void	macind3(void);
 
 struct
 {
@@ -226,6 +233,9 @@ struct
 	MacMOVP,	macmovp,	"MOVP",	/* store a pointer: colour new, free old */
 	MacPUNT,	macpunt,	"PUNT",	/* call the C op in RT0 */
 	MacMFRM,	macmfrm,	"MFRM",	/* mframe */
+	MacIND0,	macind0,	"IND0",	/* indb */
+	MacIND2,	macind2,	"IND2",	/* indw */
+	MacIND3,	macind3,	"IND3",	/* indl, indf */
 };
 
 int	jitstats[4];	/* modules compiled, refused, failed; bytes of code */
@@ -667,6 +677,7 @@ callmac(int m)
 	long off;
 
 	off = 0;
+	macused[m] = 1;
 	if(pass){
 		off = (long)macro[m] - (long)((pc & ~3) + 4);
 		if(off & 3)
@@ -679,6 +690,7 @@ callmac(int m)
 static void
 jmac(int m)
 {
+	macused[m] = 1;
 	jdis(macro[m]);
 }
 
@@ -1183,20 +1195,13 @@ indexop(Inst *i, int lg2)
 	ulong l;
 
 	opwld(i, Ldw, RA0);		/* a */
-	l = bh(RA0, 0);
-	callmac(MacBNDS);		/* nil array: bounds error, as xec.c */
-	patch12(l);
 	opwst(i, Ldw, RA1);		/* index */
-	L32I(RA2, RA0, O(Array, len));
-	l = bfwd(LTU, RA1, RA2);
-	callmac(MacBNDS);
-	patch8(l);
-	L32I(RA0, RA0, O(Array, data));
-	switch(lg2){
-	case 0:	ADD(RA0, RA1, RA0); break;
-	case 2:	ADDX4(RA0, RA1, RA0); break;
-	case 3:	ADDX8(RA0, RA1, RA0); break;
+	switch(lg2){			/* nil and bounds checks, RA0 = &a[i] */
+	case 0:	callmac(MacIND0); break;
+	case 2:	callmac(MacIND2); break;
+	case 3:	callmac(MacIND3); break;
 	}
+	USED(l);
 	mid(i, Stw, RA0);
 }
 
@@ -2061,6 +2066,32 @@ macmfrm(void)
 	jmac(MacFRAM);			/* returns the frame in RA2 */
 }
 
+/* indw/indb/indl: RA0 = array, RA1 = index; returns RA0 = &a[i] */
+static void
+macind(int lg2)
+{
+	ulong l;
+
+	l = bh(RA0, 0);
+	jmac(MacBNDS);			/* nil array: bounds error, as xec.c */
+	patch12(l);
+	L32I(RA2, RA0, O(Array, len));
+	l = bfwd(LTU, RA1, RA2);
+	jmac(MacBNDS);
+	patch8(l);
+	L32I(RA0, RA0, O(Array, data));
+	switch(lg2){
+	case 0:	ADD(RA0, RA1, RA0); break;
+	case 2:	ADDX4(RA0, RA1, RA0); break;
+	case 3:	ADDX8(RA0, RA1, RA0); break;
+	}
+	RET;
+}
+
+static void macind0(void) { macind(0); }
+static void macind2(void) { macind(2); }
+static void macind3(void) { macind(3); }
+
 static void
 macmfra(void)
 {
@@ -2254,8 +2285,18 @@ gencode(Module *m, int size)
 #endif
 	}
 	patch[size] = pc;
+	/* only the macros this module calls, and the ones they jump to */
+	macused[MacFRP] = 1;		/* frpaddr, the type destructors */
+	if(macused[MacMOVP])
+		macused[MacFRP] = 1;
+	if(macused[MacMFRM])
+		macused[MacFRAM] = 1;
+	if(macused[MacIND0] || macused[MacIND2] || macused[MacIND3])
+		macused[MacBNDS] = 1;
 	inmacro = 1;
 	for(i = 0; i < nelem(mactab); i++){
+		if(!macused[mactab[i].idx])
+			continue;
 		align4();
 		if(pass == 0)
 			macro[mactab[i].idx] = pc;
@@ -2311,6 +2352,7 @@ xcompile(Module *m, int size, Modlink *ml)
 	pass = 0;
 	pc = 0;
 	litreset();
+	memset(macused, 0, sizeof macused);
 	ibase = 0x42800000;
 	litbase = nil;
 	far = 0;
@@ -2321,6 +2363,7 @@ xcompile(Module *m, int size, Modlink *ml)
 		far = 1;
 		pc = 0;
 		litreset();
+		memset(macused, 0, sizeof macused);
 		gencode(m, size);
 		n = pc;
 	}
