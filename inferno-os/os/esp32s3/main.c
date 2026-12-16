@@ -174,9 +174,73 @@ confinit(void)
 	 * (measured in QEMU: 13 -> 15 -> 16/16 and the loop stopped).  The
 	 * beat now shows `procs=N/16' for anyone checking.  32 slots = ~96 KB
 	 * of Proc + 8 KB of stack per created proc, in the 8 MB PSRAM.
+	 *
+	 * 32 -> 64 (resilient 9P, docs/9p-resilient.md): every Dis process
+	 * blocked in a system call holds a kernel proc, and a network
+	 * mount needs several at once (export's workers, the aan link's
+	 * readers, styxlisten, the mount driver).  A Sticky that serves and
+	 * mounts over TCP at the same time went past 32 and stalled at
+	 * "no procs".  The other 32 slots cost ~96 KB of PSRAM.
 	 */
-	conf.nproc = psramok ? 32 : 8;
+	conf.nproc = psramok ? 64 : 8;
 	conf.nmach = 1;
+}
+
+/*
+ * Memory use for people (/dev/memstat, the `beat:' line, wm/memory).
+ *
+ * The allocator joins the two memories in a single pool, so /dev/memory
+ * says nothing about which one is filling up.  This splits it again by
+ * bank: with PSRAM, bank 0 is the free part of the internal SRAM and
+ * bank 1 the PSRAM; without it the only bank is SRAM.  "Used" is what
+ * the allocator has handed out (pool chunks, Proc, kernel stacks...),
+ * so the pools' own free space inside those chunks counts as used here.
+ */
+void
+memstat(ulong *sused, ulong *stotal, ulong *pused, ulong *ptotal)
+{
+	ulong free0, free1;
+
+	xbankfree(&free0, &free1);
+	if(psramok){
+		*stotal = bank0bytes;
+		*sused = bank0bytes - free0;
+		*ptotal = bank1bytes;
+		*pused = bank1bytes - free1;
+	}else{
+		*stotal = bank1bytes;
+		*sused = bank1bytes - (free0 + free1);
+		*ptotal = 0;
+		*pused = 0;
+	}
+}
+
+/*
+ * /dev/memstat: one line per memory, "used/total" of the allocator in KB
+ * and the fixed part that the allocator never sees:
+ *
+ *   sram 9/32K kernel 384K
+ *   psram 453/7792K fb 400K
+ *
+ * kernel = the rest of the 416 KB D/IRAM window (IRAM code, .data, .bss,
+ * boot stack); fb = the framebuffer reserve (in PSRAM, or at the top of
+ * the SRAM when there is no PSRAM, where the psram line reads 0/0K).
+ */
+int
+memstatstr(char *buf, int n)
+{
+	ulong su, st, pu, pt, fb, kern;
+
+	memstat(&su, &st, &pu, &pt);
+	fb = psramok ? PSRAM_FB_RESERVE : screenmemsize();
+	kern = (DRAM_TOP - DRAM_BASE) - st;
+	if(psramok)
+		return snprint(buf, n, "sram %lud/%ludK kernel %ludK\npsram %lud/%ludK fb %ludK\n",
+			(su+1023)/1024, st/1024, kern/1024,
+			(pu+1023)/1024, pt/1024, fb/1024);
+	kern -= fb;
+	return snprint(buf, n, "sram %lud/%ludK kernel %ludK fb %ludK\npsram 0/0K\n",
+		(su+1023)/1024, st/1024, kern/1024, fb/1024);
 }
 
 
@@ -189,7 +253,12 @@ extern ulong _stack_top;
 extern void rootfsinit(void);
 extern int rootfsfull;
 extern void quotefmtinstall(void);
+/* compile Dis modules to Xtensa at load time (JIT=1, /dev/jit) */
+#ifdef JIT
+int	cflag = JIT;
+#else
 int	cflag;
+#endif
 int	keepbroken;
 ulong	bootps;			/* PS that the bootloader/ROM handed the app */
 
@@ -246,8 +315,13 @@ main(void)
 	 * is why DROM lives in entry 64 (0x3C400020) and not at 0x3C010020,
 	 * which collides with the 2nd IROM page.  The bootloader maps DROM,
 	 * but we rewrite the entry (harmless if already right) so we do not
-	 * depend on mapping order -- see docs/port-plan.md §50. */
-	*(volatile ulong*)(0x600C5000 + 4*(DROM_BASE>>16 & 0x1ff)) = 1;
+	 * depend on mapping order -- see docs/port-plan.md §50.
+	 * With A/B slots (OTA) the app is not always at 0x10000: the
+	 * bootloader maps the page of the slot it chose, so the entry is
+	 * rewritten only when it is not a valid flash mapping (bit 14 =
+	 * invalid, bit 15 = PSRAM); flash.c reads it to find the slot. */
+	if(*(volatile ulong*)(0x600C5000 + 4*(DROM_BASE>>16 & 0x1ff)) & (3<<14))
+		*(volatile ulong*)(0x600C5000 + 4*(DROM_BASE>>16 & 0x1ff)) = 1;
 	uartputc(*(volatile uchar*)DROM_BASE == 0x32 ? 'Y' : 'N');
 	/* Do NOT read bytes from IRAM: 0x4037xxxx only accepts 4-byte access.
 	 * (The entry is now _startup in IRAM; reading *(uchar*)_startup gives
@@ -313,9 +387,9 @@ main(void)
 	clockdump();
 	clockdiag();
 	/*
-	 * Energy profile (round 83, profile.c): applies CPU (80/160 MHz),
+	 * Energy profile (round 83, profile.c): applies CPU (80/160/240 MHz),
 	 * beat period, touch wake interval and epd silence window.  The
-	 * default is "equilibrado" = 160 MHz -- this unit's silicon already
+	 * default is "balanced" = 160 MHz -- this unit's silicon already
 	 * ran 160 in round 63 and the Limbo interpreter, the epd loops and
 	 * the whole drawing path scale with the CPU.  BEFORE Dis and before
 	 * the first frame, which is where the gain shows (the boot also gets
@@ -324,12 +398,15 @@ main(void)
 	profinit();
 #ifdef CPUMHZ
 	/* old knob, kept for comparison: CPUMHZ=1 changes nothing
-	 * (cpuset only accepts 80/160) -- it was the old .imgconf bug. */
+	 * (cpuset only accepts 80/160/240) -- it was the old .imgconf bug. */
 	cpuset(CPUMHZ);
 #endif
 	print("cpu: %d MHz (flash 80 / psram 40 intocados)\n", clockmhz);
 	uartputc('6'); uartputc('\n');
 	perfmark("clock");
+#ifdef JITTEST
+	jittest();
+#endif
 #ifdef WINTEST
 	/* synthetic register-window test: 24 nested call8 on top of
 	 * psram_romcall (with the clock still masked).
@@ -394,6 +471,12 @@ main(void)
 	flashwrprobe();
 #endif
 	/*
+	 * A/B slots (ota.c): which slot runs, the otadata entries and, on a
+	 * trial boot, the self-test (root FS refused -> back to the other
+	 * slot at once) and the RTC watchdog for the deadline.
+	 */
+	otainit();
+	/*
 	 * BUGFIX round 81: flashwr touches PS/SPI1; print the interrupt state
 	 * at the point where it ends.  `islo()' reads INTLEVEL from PS: 1 =
 	 * interrupts open (the normal state from here on).
@@ -419,9 +502,16 @@ exit(int inpanic)
 		;
 }
 
+/*
+ * Software system reset: RTC_CNTL_OPTIONS0_REG bit 31 (SW_SYS_RST) resets
+ * the digital core and the CPUs; the ROM and the bootloader run again,
+ * PSRAM and the flash contents (/data) survive.
+ */
 void
 reboot(void)
 {
+	splhi();
+	*(volatile ulong*)0x60008000 |= 1UL<<31;
 	for(;;)
 		;
 }
@@ -460,7 +550,7 @@ kdemoproc(void *arg)
 	print("bind c=%d p=%d s=%d e=%d i=%d m=%d S=%d B=%d t=%d H=%d\n",
 		kbind("#c", "/dev", MREPL), kbind("#p", "/prog", MREPL),
 		kbind("#s", "/chan", MREPL), kbind("#e", "/env", MREPL),
-		kbind("#i", "/dev", MAFTER), kbind("#m", "/dev", MAFTER),
+		-1 /* #i: after /data, see below */, kbind("#m", "/dev", MAFTER),
 		kbind("#S", "/dev", MAFTER), kbind("#B", "/dev", MAFTER),
 		kbind("#t", "/dev", MAFTER), kbind("#H", "/dev", MAFTER));
 	/* network: #I (IP stack) and #l (ether cards) on /net */
@@ -488,6 +578,24 @@ kdemoproc(void *arg)
 	if(kbind("#d", "/fd", MREPL) < 0)
 		print("bind #d /fd: %s\n", up->env->errstr);
 	/*
+	 * The screen scale (/data/scale: 1 = 800x480, 2 = 400x240) must be
+	 * set before devdraw attaches the screen, and binding #i attaches
+	 * it.  So #i goes on /dev only here, after /data is up.
+	 */
+	{
+		int fd, n;
+		char sb[8];
+
+		fd = kopen("/data/scale", OREAD);
+		if(fd >= 0){
+			n = kread(fd, sb, sizeof sb - 1);
+			kclose(fd);
+			if(n > 0 && (sb[0] == '1' || sb[0] == '2'))
+				screensetscale(sb[0] - '0');
+		}
+		print("bind i=%d\n", kbind("#i", "/dev", MAFTER));
+	}
+	/*
 	 * BUGFIX round 81: `int=` is the interrupt check after flashwr in a
 	 * normal kproc context (the `boot: apos flashwr' still runs with the
 	 * masked PS from main): 1 = open.  `fw=` confirms that flashwrinit
@@ -495,6 +603,13 @@ kdemoproc(void *arg)
 	 */
 	print("fs: /tmp=%d /data=%d int=%d fw=%d %s\n", fsr, fsd, islo(),
 		flashwrok, (fsr < 0 || fsd < 0) ? up->env->errstr : "");
+	/* the energy profile saved by the settings program (profile.c) */
+	if(fsd >= 0)
+		profload();
+	/* OTA (#O): /dev/ota, /dev/otactl, /dev/otakernel, /dev/otarootfs */
+	if(kbind("#O", "/dev", MAFTER) < 0)
+		print("bind #O /dev: %s\n", up->env->errstr);
+	otastart();
 	kproc("uart", uartkproc, nil, 0);
 	/* the board's devices: power button, panel, touch, sensors, buttons
 	 * (os/<board>/board.c) */

@@ -3,6 +3,7 @@
 LIB=libdraw.a
 
 OFILES=	alloc.$O\
+	badrect.$O\
 	allocimagemix.$O\
 	arith.$O\
 	bezier.$O\

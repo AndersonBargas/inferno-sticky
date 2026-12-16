@@ -14,7 +14,9 @@
 > unreachable. The whole Mesa boot is ~166k Dis instructions; a tap's compose
 > is ~2.7k, so wall time is in C (`memdraw`/Tk), flash and the panel, not in the
 > interpreter. `sys->print` cost is the 115200-baud UART, not the handoff. No
-> Xtensa JIT is possible here (4 KB IRAM, no MPU/`segflush`). Priorities:
+> Xtensa JIT is possible here (4 KB IRAM, no MPU/`segflush`) — *superseded:
+> PSRAM is executable through the instruction-bus alias and the JIT now
+> exists, see [`dis-jit.md`](dis-jit.md).* Priorities:
 > measure silicon first, then peephole superinstructions, hot decode modes,
 > code/metadata in DRAM, allocator fast paths, and fewer RPCs.
 >
@@ -641,10 +643,10 @@ com o heap parado. Ver `docs/gc-options.md` (G1/G2/G3), com o
 
 ### O que NÃO fazer
 
-* **JIT para Xtensa**: a IRAM é 4 KB (só o trampolim) e não há MPU/W^X;
-  compilar para flash/IROM e executar exigiria um esquema de
-  `segflush` que o S3 não tem. Custo altíssimo, ganho incerto num port
-  onde o Dis é minoria do tempo.
+* ~~**JIT para Xtensa**~~ — **superado (2026-12-16)**: a premissa estava
+  errada. A MMU do cache é compartilhada entre os barramentos de dados e
+  de instruções, então a PSRAM já é executável pelo alias `0x42800000`,
+  sem IRAM. O JIT existe agora: ver [`dis-jit.md`](dis-jit.md).
 * **Trocar `dec[]` por uma cadeia de `if`**: 3-8 comparações custam mais
   que a `callx0`; só `switch` (tabela de saltos) ganha.
 * **Mexer no formato do `.dis`/no `limbo`**: o compilador do host é

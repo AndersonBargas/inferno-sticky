@@ -19,14 +19,14 @@
  *                                           gauge BQ27220 (0x55); uma
  *                                           leitura completa, chave=valor
  *                  (round 83: e' o que a ficha 09 "energia" da Mesa le)
- *   /dev/power    "profile=equilibrado cpu=160 beat=5000 wake=5000
- *                  quiet=150 uptime=123456ms\n"
- *                                           perfil de energia corrente e
- *                                           uptime do kernel; escrever
- *                                           "eco|equilibrado|desempenho"
- *                                           troca o perfil (CPU, beat,
- *                                           wake do touch, silencio do
- *                                           epd) -- ver profile.c
+ *   /dev/power    "profile=balanced cpu=160 beat=5000 wake=5000
+ *                  quiet=150 maxcpu=240 saved=ok uptime=123456ms\n"
+ *                                           energy profile and kernel
+ *                                           uptime; writing
+ *                                           "saver|balanced|performance"
+ *                                           or "cpu 80|160|240" changes
+ *                                           it (CPU, beat, touch wake,
+ *                                           epd quiet) -- see profile.c
  *   /dev/buzzer   escrever "440 200" apita 440 Hz por 200 ms (GPIO48, LEDC,
  *                 sem segurar a CPU); "0" silencia; "sw 440 200" usa o
  *                 tom por software; "mode ledc|sw" escolhe o padrao;
@@ -39,6 +39,12 @@
  *                   "rescan"           rearma o i2c e reproba rtc/th/imu
  *                   "touch"            rearma o i2c e reproba o GT911
  *                                      (acorda o kproc do touch se der ACK)
+ *   /dev/memstat  "sram 9/32K kernel 384K\npsram 453/7792K fb 400K\n"
+ *                                           uso da SRAM interna e da PSRAM
+ *                                           pelo alocador, usado/total em
+ *                                           KB, mais a parte fixa (kernel,
+ *                                           framebuffer); ver memstatstr
+ *                                           em ../esp32s3/main.c
  *   /dev/log      o console do kernel (anel de 16 KB, ver klog.c): ler e'
  *                 acompanhar ao vivo (bloqueia quando nao ha' nada novo);
  *                 escrever injeta uma linha.  /dev/logctl: "clear" zera,
@@ -70,6 +76,8 @@ enum {
 	Qlog,
 	Qlogctl,
 	Qi2cctl,
+	Qepdctl,
+	Qmemstat,
 };
 
 static Dirtab sensorstab[] = {
@@ -84,6 +92,8 @@ static Dirtab sensorstab[] = {
 	"log",		{Qlog, 0},		0,	0666,
 	"logctl",	{Qlogctl, 0},		0,	0666,
 	"i2cctl",	{Qi2cctl, 0},		0,	0666,
+	"epdctl",	{Qepdctl, 0},		0,	0666,
+	"memstat",	{Qmemstat, 0},		0,	0444,
 };
 
 /*
@@ -229,6 +239,12 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		return readstr(off, a, n, buf);
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
+	case Qepdctl:
+		snprint(buf, sizeof buf, "scale %d\n", scrscale);
+		break;
+	case Qmemstat:
+		memstatstr(buf, sizeof buf);
+		break;
 	default:
 		return 0;
 	}
@@ -449,21 +465,43 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			n = sizeof buf - 1;
 		memmove(buf, va, n);
 		buf[n] = 0;
+		if((p = profctl(buf)) != nil)
+			error(p);
+		profstr(pbuf, sizeof pbuf);
+		print("power: %s", pbuf);
+		break;
+	case Qepdctl:
+		/*
+		 *   scale 1|2   the logical screen is the panel (800x480) or
+		 *               half of it (400x240).  Only before /dev/draw
+		 *               attaches the screen: the vt applies /data/scale
+		 *               at start; afterwards change it with "reboot".
+		 *   reboot      software reset
+		 */
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
 		p = buf;
 		while(*p == ' ' || *p == '\t')
 			p++;
-		e = p;
-		while(*e && *e != '\n' && *e != '\r')
-			e++;
-		*e = 0;
-		while(e > p && (e[-1] == ' ' || e[-1] == '\t'))
-			*--e = 0;
-		if(*p == 0)
-			error("power: use eco|equilibrado|desempenho");
-		if(profset(p) < 0)
-			error("power: perfil desconhecido (eco|equilibrado|desempenho)");
-		profstr(pbuf, sizeof pbuf);
-		print("power: %s", pbuf);
+		if(strncmp(p, "reboot", 6) == 0){
+			print("epdctl: reboot\n");
+			delay(50);
+			reboot();
+		}
+		if(strncmp(p, "scale", 5) == 0){
+			switch(screensetscale(strtoul(p+5, nil, 10))){
+			case 0:
+				break;
+			case -2:
+				error("scale: screen already in use; write /data/scale and reboot");
+			default:
+				error("scale: use 1 or 2");
+			}
+			break;
+		}
+		error("epdctl: use scale 1|2 or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)

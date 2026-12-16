@@ -66,7 +66,7 @@ server(algs: list of string, ai: ref Keyring->Authinfo, fd: ref Sys->FD, setid: 
 	ssl = load SSL SSL->PATH;
 	if(ssl == nil)
 		return (nil, sys->sprint("can't load ssl: %r"));
-	(c, err) := pushssl(fd, secret, secret, alg);
+	(c, err) := pushssl(fd, secret, 0, alg);
 	if(c == nil)
 		return (nil, "push ssl: " + err);
 	return (c, id_or_err);
@@ -101,7 +101,7 @@ client(alg: string, ai: ref Keyring->Authinfo, fd: ref Sys->FD): (ref Sys->FD, s
 	ssl = load SSL SSL->PATH;
 	if(ssl == nil)
 		return (nil, sys->sprint("can't load ssl: %r"));
-	(c, err) := pushssl(fd, secret, secret, alg);
+	(c, err) := pushssl(fd, secret, 1, alg);
 	if(c == nil)
 		return (nil, "push ssl: " + err);
 	return (c, id_or_err);
@@ -147,7 +147,7 @@ auth(ai: ref Keyring->Authinfo, keyspec: string, alg: string, fd: ref Sys->FD): 
 	ssl = load SSL SSL->PATH;
 	if(ssl == nil)
 		return (nil, nil, sys->sprint("can't load ssl: %r"));
-	(c, err) := pushssl(fd, secret, secret, alg);
+	(c, err) := pushssl(fd, secret, 1, alg);
 	if(c == nil)
 		return (nil, nil, "push ssl: " + err);
 	return (c, nil, id_or_err);
@@ -161,13 +161,20 @@ dump(b: array of byte): string
 	return s;
 }
 
-# push an SSLv2 Record Layer onto the fd
-pushssl(fd: ref Sys->FD, secretin, secretout: array of byte, alg: string): (ref Sys->FD, string)
+# push an SSLv2 Record Layer onto the fd.  aes_256_gcm takes a secret
+# each way (ssl->secrets); the older algorithms the shared one both ways,
+# as stock Inferno does, so those still talk to any Inferno.
+pushssl(fd: ref Sys->FD, secret: array of byte, client: int, alg: string): (ref Sys->FD, string)
 {
 	(err, c) := ssl->connect(fd);
 	if(err != nil)
 		return (nil, "can't connect ssl: " + err);
 
+	(secretin, secretout) := (secret, secret);
+	(nil, al) := sys->tokenize(alg, " /");
+	for(; al != nil; al = tl al)
+		if(hd al == "aes_256_gcm")
+			(secretin, secretout) = ssl->secrets(secret, client);
 	err = ssl->secret(c, secretin, secretout);
 	if(err != nil)
 		return (nil, "can't write secret: " + err);

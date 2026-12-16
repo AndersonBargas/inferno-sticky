@@ -17,3 +17,6 @@ BOARDOBJ = board.o conf.o rootfs-console.o rootfs-full.o \
 BOARDPORT = devdraw devpointer
 
 include ../esp32s3/esp32s3.mk
+
+# scale 1 puts an 800x480 GREY8 framebuffer (375 KB + slack) in PSRAM
+CFLAGS += -DPSRAM_FB_RESERVE=0x64000

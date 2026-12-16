@@ -124,6 +124,12 @@ endif
 ifdef CPUMHZ
 CFLAGS += -DCPUMHZ=$(CPUMHZ)
 endif
+# CPU240FORCE=1: accept 240 MHz without checking SYSTEM_PLL_FREQ_SEL.  Only
+# for QEMU, which does not model the bit (it reads 0 = PLL at 320 MHz), to
+# exercise the 240 MHz path (dbias via the ROM) of the power profiles.
+ifdef CPU240FORCE
+CFLAGS += -DCPU240FORCE=$(CPU240FORCE)
+endif
 
 # Estrategia de arme do latch de energia (power.c, ver docs/port-plan.md
 # §72): 0 = D=45/CP=46 (default), 1 = nets trocadas, 2 = borda dupla,
@@ -275,6 +281,21 @@ endif
 ifdef HOTDEC
 CFLAGS += -DHOTDEC=$(HOTDEC)
 endif
+# JIT: compile Dis modules to Xtensa when they load (libinterp/comp-xtensa.c).
+# On by default since 2026-12-16 (measured on the Sticky, docs/dis-jit.md);
+# JIT=0 boots interpreted, JIT=2 also prints each module.  /dev/jit switches
+# it at run time (0 off, 1 on, 2 verbose).
+JIT ?= 1
+CFLAGS += -DJIT=$(JIT)
+# JITPROF=1: print the code size of each compiled module by Dis opcode
+# (`jitsz'/`jitop' lines; scripts/jitprof.py sums them)
+ifdef JITPROF
+CFLAGS += -DJITPROF=$(JITPROF)
+endif
+# JITTEST=1: boot self-test of executable PSRAM (jitmem.c)
+ifdef JITTEST
+CFLAGS += -DJITTEST=$(JITTEST)
+endif
 ifdef BATGUARD
 CFLAGS += -DBATGUARD=$(BATGUARD)
 endif
@@ -386,6 +407,7 @@ ifneq ($(KEYRING),0)
 LI += keyring ipint crypt
 CFLAGS += -DKEYRING=1
 endif
+LI += comp-xtensa
 LI_OBJ = $(LI:%=libinterp/%.o)
 
 # libsec, libmp and libkeyring go in as archives: the linker takes only
@@ -444,7 +466,7 @@ wtest.o: wtest.c
 
 # SoC objects; the board Makefile lists its own in BOARDOBJ (board.o,
 # conf.o, the root FS tables and its drivers).
-SOCOBJ = boarddef.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o perf.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
+SOCOBJ = boarddef.o jitmem.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o perf.o profile.o psram.o flash.o flashwr.o ota.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
 AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 
 # iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot
@@ -510,7 +532,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)
+IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(JIT)|$(JITPROF)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -564,7 +586,8 @@ rootfs:
 	# mount points for authentication (docs/auth.md): factotum and keyfs
 	# serve on /mnt/factotum and /mnt/keys, keys live under /usr and
 	# /keydb (bound to /data or /tmp at run time), /n for mounts
-	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys \
+	# (and /mnt/registry for ndb/registry, which ndb/mdns -r feeds: docs/mdns.md)
+	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys $(WS)/rootimg/mnt/registry \
 		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/usr \
 		$(WS)/rootimg/keydb $(WS)/rootimg/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \

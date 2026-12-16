@@ -38,12 +38,16 @@ cmd/sleeptest.b                           rootimg/dis/sleeptest.dis
 cmd/unmount.b                             rootimg/dis/unmount.dis
 cmd/wc.b                                  rootimg/dis/wc.dis
 bench/bench.b                             rootimg/dis/bench.dis
+bench/jitcheck.b                          rootimg/dis/jitcheck.dis
+bench/jitload.b                           rootimg/dis/jitload.dis
 test/chtest.b                             rootimg/dis/chtest.dis
 test/hello.b                              rootimg/dis/hello.dis
 test/loadtest.b                           rootimg/dis/loadtest.dis
 test/spawntest.b                          rootimg/dis/spawntest.dis
 test/termtest.b                           rootimg/dis/termtest.dis
+test/ssltest.b                            rootimg/dis/ssltest.dis
 vt/vt.b                                   rootimg/dis/vt.dis
+lib/aan.b                                 rootimg/dis/lib/aan.dis
 lib/arg.b                                 rootimg/dis/lib/arg.dis
 lib/bufio.b                               rootimg/dis/lib/bufio.dis
 lib/daytime.b                             rootimg/dis/lib/daytime.dis
@@ -54,7 +58,7 @@ lib/readdir.b                             rootimg/dis/lib/readdir.dis
 lib/string.b                              rootimg/dis/lib/string.dis
 lib/styx.b                                rootimg/dis/lib/styx.dis
 lib/winplace.b                            rootimg/dis/lib/winplace.dis
-lib/wmclient.b                            rootimg/dis/lib/wmclient.dis
+sticky/lib/wmclient.b                     rootimg/dis/lib/wmclient.dis
 lib/wmlib.b                               rootimg/dis/lib/wmlib.dis
 lib/wmsrv.b                               rootimg/dis/lib/wmsrv.dis
 sticky/lib/titlebar.b                     rootimg/dis/lib/titlebar.dis
@@ -63,6 +67,9 @@ sticky/wm/about-orig.b                    rootimg/dis/wm/about-orig.dis
 sticky/wm/about.b                         rootimg/dis/wm/about.dis
 sticky/wm/sh.b                            rootimg/dis/wm/sh.dis
 sticky/wm/toolbar.b                       rootimg/dis/wm/toolbar.dis
+sticky/settings/sysset.b                  rootimg/dis/lib/sysset.dis
+sticky/settings/settings.b                rootimg/dis/settings.dis
+sticky/settings/wmsettings.b              rootimg/dis/wm/settings.dis
 sticky/wm/wm.b                            rootimg/dis/wm/wm.dis
 sticky/wm/wmlog.b                         rootimg/dis/wm/wmlog.dis
 sticky/wm/wmsh.b                          rootimg/dis/wm/wmsh.dis
@@ -93,6 +100,13 @@ cmd/auth/factotum/proto/rsa.b             rootimg/dis/auth/proto/rsa.dis
 cmd/auth/factotum/proto/keyreps.b         rootimg/dis/lib/spki/keyreps.dis
 cmd/ndb/query.b                           rootimg/dis/ndb/query.dis
 cmd/ndb/mkhash.b                          rootimg/dis/ndb/mkhash.dis
+# service discovery: cs, mDNS/DNS-SD and the registry (docs/mdns.md)
+cmd/ndb/cs.b                              rootimg/dis/ndb/cs.dis
+cmd/ndb/csquery.b                         rootimg/dis/ndb/csquery.dis
+cmd/ndb/mdns.b                            rootimg/dis/ndb/mdns.dis
+cmd/ndb/mdnsquery.b                       rootimg/dis/ndb/mdnsquery.dis
+cmd/ndb/registry.b                        rootimg/dis/ndb/registry.dis
+cmd/ndb/regquery.b                        rootimg/dis/ndb/regquery.dis
 lib/attrdb.b                              rootimg/dis/lib/attrdb.dis
 lib/attrhash.b                            rootimg/dis/lib/attrhash.dis
 lib/auth.b                                rootimg/dis/lib/auth.dis
@@ -152,6 +166,14 @@ cmd/netstat.b                             rootimg/dis/netstat.dis
 lib/dhcpclient.b                          rootimg/dis/lib/dhcpclient.dis
 lib/ip.b                                  rootimg/dis/lib/ip.dis
 lib/ipattr.b                              rootimg/dis/lib/ipattr.dis
+# cftunnel, the Cloudflare Tunnel client (docs/cftunnel.md)
+cmd/cftunnel/cftunnel.b                   rootimg/dis/cftunnel.dis
+cmd/cftunnel/h2.b                         rootimg/dis/cftunnel/h2.dis
+cmd/cftunnel/hpack.b                      rootimg/dis/cftunnel/hpack.dis
+cmd/cftunnel/cftls.b                      rootimg/dis/cftunnel/cftls.dis
+cmd/cftunnel/quic.b                       rootimg/dis/cftunnel/quic.dis
+lib/capnp.b                               rootimg/dis/lib/capnp.dis
+lib/json.b                                rootimg/dis/lib/json.dis
 # wm and libraries
 wm/memory.b                               rootimg/dis/wm/memory.dis
 lib/plumbmsg.b                            rootimg/dis/lib/plumbmsg.dis

@@ -4,6 +4,7 @@ include "sys.m";
 	sys: Sys;
 
 include "keyring.m";
+	kr: Keyring;
 include "security.m";
 
 sslclone(): (ref Sys->Connection, string)
@@ -65,6 +66,49 @@ secret(c: ref Sys->Connection, secretin, secretout: array of byte): string
 			return sys->sprint("cannot open %s: %r", c.dir + "/secretout");
 	}
 	return nil;
+}
+
+#
+# ssl(3) refuses the same secret both ways under aes_256_gcm (it would
+# give both directions one key and one run of nonces), so a secret the
+# two ends share is made into one for each way: HMAC-SHA-384 keyed by
+# it, of a label naming the way.  The client sends under the first and
+# the server under the second.  The labels and the order are
+# InferNode's, so a Sticky and an InferNode host agree.
+#
+secrets(shared: array of byte, client: int): (array of byte, array of byte)
+{
+	c2s := hmacsha384(array of byte "infernode ssl client to server", shared);
+	s2c := hmacsha384(array of byte "infernode ssl server to client", shared);
+	if(client)
+		return (s2c, c2s);
+	return (c2s, s2c);
+}
+
+# RFC 2104 over Keyring's sha384 (block 128 bytes)
+hmacsha384(data, key: array of byte): array of byte
+{
+	if(kr == nil)
+		kr = load Keyring Keyring->PATH;
+	B: con 128;
+	if(len key > B){
+		k := array[Keyring->SHA384dlen] of byte;
+		kr->sha384(key, len key, k, nil);
+		key = k;
+	}
+	ipad := array[B] of {* => byte 16r36};
+	opad := array[B] of {* => byte 16r5c};
+	for(i := 0; i < len key; i++){
+		ipad[i] ^= key[i];
+		opad[i] ^= key[i];
+	}
+	inner := array[Keyring->SHA384dlen] of byte;
+	st := kr->sha384(ipad, B, nil, nil);
+	kr->sha384(data, len data, inner, st);
+	out := array[Keyring->SHA384dlen] of byte;
+	st = kr->sha384(opad, B, nil, nil);
+	kr->sha384(inner, len inner, out, st);
+	return out;
 }
 
 algs(): (list of string, list of string)

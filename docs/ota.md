@@ -1,0 +1,161 @@
+# Over-the-air updates (A/B slots)
+
+The Sticky updates itself without a cable: it writes the new kernel and root
+FS into a second slot of its flash, boots that slot on trial, and keeps it
+only once the new system is confirmed. If the new system does not come up,
+is never confirmed, or is cut off mid-trial, the next boot goes back to the
+old slot. `/data` is a partition of its own and is never touched.
+
+In keeping with Inferno, everything is a file:
+
+| File | What it is |
+|---|---|
+| `/dev/ota` | status: both slots, the two `otadata` entries, the trial boot and what has been written |
+| `/dev/otakernel` | the kernel of the slot that is **not** running; write `kernel.bin` here |
+| `/dev/otarootfs` | the root FS of that slot; write `rootfs.img` here |
+| `/dev/otactl` | commands: `commit [s]`, `confirm`, `rollback`, `cancel`, `check`, `reboot` |
+
+The device is `#O` (`os/esp32s3/ota.c`), bound after `/dev` at boot.
+
+## Flash layout
+
+Everything stays below 16 MB (the 24-bit cache window, see `flash.c`). The
+`data` partition is where it was in the one-slot table, so moving to this
+table keeps `/data`.
+
+| Partition | Offset | Size | |
+|---|---|---|---|
+| bootloader | `0x0` | | IDF second stage, built **with app rollback** (`scripts/mkbootloader.sh`) |
+| table | `0x8000` | 4 KB | `partitions.csv` |
+| `nvs` | `0x9000` | 16 KB | unused by the kernel (was 24 KB) |
+| `otadata` | `0xD000` | 8 KB | two 32-byte entries, one per sector: which slot boots |
+| `phy_init` | `0xF000` | 4 KB | |
+| `ota_0` | `0x10000` | 3 MB | kernel of slot 0 |
+| `ota_1` | `0x310000` | 3 MB | kernel of slot 1 |
+| `rootfs0` | `0x610000` | 4 MB | root FS of slot 0 |
+| `rootfs1` | `0xA10000` | 4 MB | root FS of slot 1 |
+| `data` | `0xE10000` | 1.94 MB | `/data` (unchanged) |
+
+Today the kernel is about 730 KB and the root FS about 1 MB, so both slots
+have room for the WiFi blobs and a bigger `rootimg/`.
+
+A slot is a **pair**: kernel `ota_N` mounts `rootfsN`. The root FS image only
+works with the kernel built with it (`rootsel.c` checks the qid count and
+sums compiled into the kernel), so the two always travel together. The
+kernel finds its slot from the cache MMU: the bootloader mapped the DROM
+page of the app it chose, and the partition holding that page is the running
+one.
+
+## Updating
+
+From any 9P server: another Inferno, the host in QEMU, or the small
+read-only server in `scripts/serve9p.py`:
+
+```sh
+# on the host, in the directory with the new kernel.bin and rootfs.img
+./scripts/serve9p.py -v out/ota            # 0.0.0.0:5640, read-only, no auth
+```
+
+```
+; mount -A tcp!192.168.0.10!5640 /n/host   # or 9P over the serial, docs/9p-serial.md
+; cat /n/host/kernel.bin >/dev/otakernel
+; cat /n/host/rootfs.img >/dev/otarootfs
+; echo commit >/dev/otactl
+ota: slot 1 ok: kernel 748336 bytes, rootfs 1042592 bytes; o proximo boot vai para o slot 1 em teste
+; echo reboot >/dev/otactl
+...
+ota: rodando o slot 1 (ota_1 0x310000, rootfs1 0xa10000) em teste
+ota: boot em teste; confirme em 600 s (echo confirm >/dev/otactl) ou ele volta para o slot 0
+; echo confirm >/dev/otactl
+ota: slot 1 confirmado
+```
+
+* The images must be written in order, from the start (`cat` does that).
+  Sectors are erased just ahead of the data, so only what the image needs
+  is erased.
+* `commit` reads both images back from the flash and checks them before it
+  touches `otadata`: the kernel's ESP image format, chip id, `esp_app_desc`,
+  XOR checksum and appended SHA-256; the root FS's `RFS1` header and the
+  sum of its data. A bad or partial image is refused with the reason.
+* `commit 300` sets the trial deadline in seconds (default 600, at most
+  3600); `commit 0` means no deadline.
+* `cancel` undoes a commit that has not booted yet.
+* `check` runs the same checks on the other slot without changing anything.
+* `cat /dev/otakernel` and `cat /dev/otarootfs` read the other slot back.
+
+## The trial boot and rollback
+
+The IDF bootloader does the switching, exactly as in ESP-IDF: each
+`otadata` entry has a sequence number, a state and a CRC, and the bootloader
+boots the slot of the valid entry with the highest sequence. `commit`
+writes a new entry for the other slot in state `NEW`, always into the sector
+that does **not** hold the active entry, so a power cut mid-write leaves the
+old entry intact. The bootloader turns `NEW` into `PENDING_VERIFY` when it
+boots it, and if the entry is still `PENDING_VERIFY` at the next boot it
+marks it `ABORTED` and boots the other slot.
+
+So a trial ends in one of these ways:
+
+| What happens | Result |
+|---|---|
+| `echo confirm >/dev/otactl` | the entry becomes `VALID`; the new slot stays |
+| no confirm before the deadline | a kproc reboots; the bootloader goes back |
+| power cut, reset or crash during the trial | the bootloader goes back at the next boot |
+| the kernel hangs before `main` | the bootloader's RTC watchdog (9 s) resets it; the bootloader goes back |
+| the kernel hangs later in the trial | the RTC watchdog, armed for the deadline plus 2 min, resets it |
+| the root FS is not the one built with the kernel | the kernel marks the slot `INVALID` and reboots at once |
+| `echo rollback >/dev/otactl` | marks the trial slot `INVALID` and reboots into the old one |
+
+Outside a trial, `rollback` switches to the other slot if both of its images
+check out (for example to go back to the previous version after confirming
+the new one).
+
+While a trial is running the other slot is the way back, so writing
+`/dev/otakernel` or `/dev/otarootfs` and `commit` are refused until the
+trial is confirmed.
+
+## Moving a unit to the A/B table
+
+The bootloader and the partition table are never written over the air (a bad
+write there has no way back). Moving from the one-slot table is one cable
+flash that keeps `/data`:
+
+```sh
+./scripts/mkbootloader.sh                 # the bootloader with rollback
+cd inferno-os/os/reterminal-sticky && make rootfs && make image && cd -
+./scripts/mkflash.sh
+KEEPDATA=1 ./scripts/flash.sh out/flash-inferno-rootfs.bin /dev/cu.usbmodemXXXX
+```
+
+`KEEPDATA=1` writes `0x0..0xE10000` and leaves the `data` partition alone.
+The unit boots slot 0 with blank `otadata`; the bootloader writes the first
+entry by itself. The same command is the recovery path if both slots ever
+end up bad.
+
+An old bootloader (built before `mkbootloader.sh` enabled rollback) still
+boots the A/B table, but never moves an entry out of `NEW`; the kernel
+notices and says so on the console (`o bootloader nao tem rollback`). The
+deadline reboot then has nothing to go back to, so flash the new bootloader.
+
+## Measured in QEMU
+
+`make image INITMOD=/dis/sh.dis QEMUETH=1`, network through slirp, host
+files from `scripts/serve9p.py`:
+
+| Step | Time |
+|---|---|
+| `cat kernel.bin >/dev/otakernel` (748 KB) | 12-17 s |
+| `cat rootfs.img >/dev/otarootfs` (1 MB) | 17-21 s |
+| `commit` (read back and check both) | 7-12 s |
+
+Tested paths: update and confirm; no confirm before the deadline (back to
+slot 0, entry `ABORTED`); `cancel`; kernel and root FS from different
+builds (entry `INVALID`, back at once); writing and `commit` refused during
+a trial; `rollback` during a trial; power cut during a trial (QEMU killed
+and restarted, back to slot 0); `rollback` outside a trial; `/data`
+preserved across all of it.
+
+The flash commands used to print a byte or two each on the console (the
+`w`/`p`/`<1236 4>` markers of the `/data` debugging rounds). An image is
+tens of thousands of commands, and at 115200 baud the markers alone made a
+write take 108 s instead of 15 s; the OTA writes run with them off.

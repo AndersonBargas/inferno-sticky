@@ -76,9 +76,8 @@ enum {
  * dummy-cycle re-tuning).  APB (UART) stays at 80 MHz; the epd.c SYSTIMER
  * does not depend on it either.
  *
- * 240 MHz is left out: IDF also touches the analog dbias via REGI2C
- * (g_*_dbias_pvt_240m, calibrated from efuse at boot) and without that the
- * voltage margin is not guaranteed.
+ * 240 MHz also raises the core voltage (dbias, from eFuse): see
+ * dbiasup() below.
  */
 enum {
 	SYSTEMBASE	= 0x600C0000,
@@ -440,53 +439,283 @@ setdiv(ulong base, int off, int mhz, int core)
 }
 
 /*
- * Change the CPU frequency between 80 and 160 MHz (the only two values
- * this port supports).  The MSPI (SPI0/1, where flash and PSRAM live) has
- * its own clock, selected by SPI_MEM_CORE_CLK_SEL from the PLL -- it does
- * NOT follow the CPU (see spimem_flash_ll_get_source_freq_mhz in IDF).  So
- * it is not touched: flash stays at 80 MHz and PSRAM at 40, and the switch
- * can be made with code running from IROM.
+ * Core voltage for 240 MHz.
  *
- * What IDF does extra for 160 MHz: open the LDO slaves
- * (RTC_CNTL_SLAVE_PD = 0x7>>2) and, only for 240, touch the analog dbias
- * via REGI2C (hence 240 stays out).  APB remains at 80 MHz, so the UART
- * does not change; delay()/microdelay() rescale by clockmhz.
+ * IDF raises the digital and RTC LDO outputs ("dbias") before it lets the
+ * CPU run at 240 MHz, and puts them back when it leaves (rtc_clk.c,
+ * rtc_clk_cpu_freq_to_pll_mhz).  The values are per chip: rtc_init.c
+ * (rtc_set_stored_dbias) computes them from calibration data burnt in
+ * eFuse BLOCK1 at the factory -- the dbias that made 240 MHz pass the PVT
+ * scan (DIG_DBIAS_HVT), the slopes of the two LDOs (K_RTC_LDO, K_DIG_LDO)
+ * and their voltage at dbias 20 (V_RTC_DBIAS20, V_DIG_DBIAS20).  Chips
+ * without that data (block version < 1.1) use IDF's defaults, 28 for
+ * both (about 1.2 V).
  *
- * Round 83: it became BIDIRECTIONAL because the "economico" energy profile
- * must really go down to 80 MHz (before it only went up, and the image
- * came out with `CPUMHZ=1`, which fell into `mhz != 160` and did nothing
- * -- silicon ran at 80 with the knob "on").  The period selector is
- * CPU_PERIOD_SEL: 0 = PLL/6 = 80 MHz, 1 = PLL/3 = 160 MHz (the PLL is 480
- * MHz); the 80 MHz fractional divider stays at the boot value, which
- * clockdump shows (`period=0`).  SOC_CLK and LDO stay open at both
- * frequencies -- going down turns nothing off, it only changes the
- * divider.
+ * This kernel never runs rtc_init, so at 80 and 160 MHz the LDOs stay
+ * where the ROM left them (that is what every round so far validated).
+ * dbiasup() saves those values, writes the 240 MHz ones and waits 40 us;
+ * dbiasdown() restores the saved values.  The regulator registers sit
+ * behind the internal analog I2C bus (block 0x6D, host 1); the ROM's
+ * rom_i2c_readReg_Mask/rom_i2c_writeReg_Mask drive it, called through
+ * psram_romcall because the ROM uses the windowed ABI.
+ *
+ * The arithmetic below is rtc_init.c's, unchanged (same names, same
+ * rounding), so the voltage is the one IDF would pick for this chip.
  */
-void
+enum {
+	EFUSEBASE	= 0x60007000,
+	EF_SYS3		= 0x50,		/* blk_version_minor [26:24] */
+	EF_SYS4		= 0x54,		/* k_rtc_ldo [19:13], k_dig_ldo [26:20], v_rtc_dbias20 lo5 [31:27] */
+	EF_SYS5		= 0x58,		/* v_rtc_dbias20 hi3 [2:0], v_dig_dbias20 [10:3], dig_dbias_hvt [15:11] */
+	EF_PART1D4	= 0x6C,		/* blk_version_major [1:0] */
+
+	I2C_DIG_REG	= 0x6D,
+	I2C_DIG_HOST	= 1,
+	I2C_EXT_RTC_DREG = 4,		/* bits [4:0] */
+	I2C_EXT_DIG_DREG = 6,		/* bits [4:0] */
+
+	ROM_I2C_READ_MASK  = 0x40005d54,	/* rom_i2c_readReg_Mask */
+	ROM_I2C_WRITE_MASK = 0x40005d6c,	/* rom_i2c_writeReg_Mask */
+
+	K_RTC_MID	= 198,		/* K_RTC_MID_MUL10000 */
+	K_DIG_MID	= 211,
+	V_RTC_MID	= 10181,	/* V_RTC_MID_MUL10000 */
+	V_DIG_MID	= 10841,
+
+	PLL_FREQ_SEL	= 1<<2,		/* SYSTEM_PLL_FREQ_SEL: 1 = 480 MHz */
+};
+
+extern ulong psram_romcall(void *fn, ulong *args, ulong *save);
+static ulong	dbargs[13];
+static ulong	dbsave[4];
+
+int	dbias240dig = 28, dbias240rtc = 28;	/* IDF defaults */
+int	dbiassrc;			/* 1 = from eFuse, 0 = defaults */
+int	dbiassavedig = -1, dbiassavertc = -1;	/* before dbiasup() */
+static int	dbiasready;
+static Lock	cpulock;
+#ifdef CPU240FORCE
+int	cpu240force = 1;	/* QEMU does not model PLL_FREQ_SEL */
+#else
+int	cpu240force;
+#endif
+
+static ulong
+efuse(int off)
+{
+	return *(volatile ulong*)(EFUSEBASE+off);
+}
+
+static int
+regi2cget(int reg)
+{
+	dbargs[0] = I2C_DIG_REG;
+	dbargs[1] = I2C_DIG_HOST;
+	dbargs[2] = reg;
+	dbargs[3] = 4;		/* msb */
+	dbargs[4] = 0;		/* lsb */
+	return psram_romcall((void*)ROM_I2C_READ_MASK, dbargs, dbsave) & 0x1F;
+}
+
+static void
+regi2cput(int reg, int v)
+{
+	dbargs[0] = I2C_DIG_REG;
+	dbargs[1] = I2C_DIG_HOST;
+	dbargs[2] = reg;
+	dbargs[3] = 4;
+	dbargs[4] = 0;
+	dbargs[5] = v & 0x1F;
+	psram_romcall((void*)ROM_I2C_WRITE_MASK, dbargs, dbsave);
+}
+
+/* sign-magnitude fields of BLOCK1 (bit 6 or 7 is the sign) */
+static int
+sm(ulong v, int signbit)
+{
+	if(v & (1UL<<signbit))
+		return -(int)(v & ((1UL<<signbit)-1));
+	return (int)v;
+}
+
+/* rtc_init.c, get_rtc_dbias_by_efuse */
+static int
+rtcdbias(int digdbias, int krtc, int kdig, int vrtc20, int vdig20)
+{
+	long vrtc, vdig, kr, kd, target, v;
+	int d;
+
+	vrtc = V_RTC_MID + vrtc20*10000/500;
+	vdig = V_DIG_MID + vdig20*10000/500;
+	kr = K_RTC_MID + krtc;
+	kd = K_DIG_MID + kdig;
+	target = vdig + kd*(digdbias - 20);
+	for(d = 15; d < 31; d++){
+		v = vrtc + kr*(d - 20);
+		if(v >= target - 250)
+			break;
+	}
+	return d;
+}
+
+/* rtc_init.c, rtc_set_stored_dbias: only the 240 MHz pair is needed */
+static void
+dbiascalc(void)
+{
+	ulong s3, s4, s5;
+	int minor, major, hvt, krtc, kdig, vrtc20, vdig20, dig1v3, d;
+	long vdig, kd;
+
+	if(dbiasready)
+		return;
+	dbiasready = 1;
+	s3 = efuse(EF_SYS3);
+	s4 = efuse(EF_SYS4);
+	s5 = efuse(EF_SYS5);
+	minor = (s3 >> 24) & 7;
+	major = efuse(EF_PART1D4) & 3;
+	if(!((major <= 1 && minor == 1) || major > 1 || (major == 1 && minor >= 2)))
+		return;		/* no PVT data: IDF defaults */
+	hvt = (s5 >> 11) & 0x1F;
+	if(hvt == 0)
+		return;
+	krtc = sm((s4 >> 13) & 0x7F, 6);
+	kdig = sm((s4 >> 20) & 0x7F, 6);
+	vrtc20 = sm(((s5 & 7) << 5) | ((s4 >> 27) & 0x1F), 7);
+	vdig20 = sm((s5 >> 3) & 0xFF, 7);
+	/* get_dig1v3_dbias_by_efuse: the ceiling (1.3 V) */
+	vdig = V_DIG_MID + vdig20*10000/500;
+	kd = K_DIG_MID + kdig;
+	for(dig1v3 = 15; dig1v3 < 31; dig1v3++)
+		if(vdig + kd*(dig1v3 - 20) >= 13000)
+			break;
+	d = hvt + 3;
+	if(d > dig1v3)
+		d = dig1v3;
+	dbias240dig = d;
+	dbias240rtc = rtcdbias(d, krtc, kdig, vrtc20, vdig20);
+	dbiassrc = 1;
+}
+
+static void
+dbiasup(void)
+{
+	dbiascalc();
+	dbiassavedig = regi2cget(I2C_EXT_DIG_DREG);
+	dbiassavertc = regi2cget(I2C_EXT_RTC_DREG);
+	/* raise only: never lower a rail the ROM left higher */
+	if(dbias240rtc > dbiassavertc)
+		regi2cput(I2C_EXT_RTC_DREG, dbias240rtc);
+	if(dbias240dig > dbiassavedig)
+		regi2cput(I2C_EXT_DIG_DREG, dbias240dig);
+	microdelay(40);
+}
+
+/*
+ * Put back what dbiasup() found.  A readback below 15 (the bottom of
+ * IDF's own search range) cannot be a working core voltage: it means the
+ * read did not happen (QEMU does not model the analog bus), so the rails
+ * stay at the 240 MHz values, which are higher and therefore safe.
+ */
+static void
+dbiasdown(void)
+{
+	if(dbiassavedig < 15 || dbiassavertc < 15)
+		return;
+	regi2cput(I2C_EXT_RTC_DREG, dbiassavertc);
+	regi2cput(I2C_EXT_DIG_DREG, dbiassavedig);
+	microdelay(40);
+}
+
+/* the fastest frequency cpuset() accepts: 240 with the PLL at 480 MHz */
+int
+cpumaxmhz(void)
+{
+	if((*(volatile ulong*)(SYSTEMBASE+CPU_PER_CONF) & PLL_FREQ_SEL) || cpu240force)
+		return 240;
+	return 160;
+}
+
+/*
+ * Change the CPU frequency: 80, 160 or 240 MHz.  Returns 0, or -1 for a
+ * frequency this port does not run.
+ *
+ * The MSPI (SPI0/1, where flash and PSRAM live) has its own clock,
+ * selected by SPI_MEM_CORE_CLK_SEL from the PLL -- it does NOT follow the
+ * CPU (see spimem_flash_ll_get_source_freq_mhz in IDF).  So it is not
+ * touched: flash stays at 80 MHz and PSRAM at 40, and the switch can be
+ * made with code running from IROM.  APB stays at 80 MHz at every CPU
+ * frequency, so the UART, the SPI of the panel, the LEDC of the buzzer
+ * and the SYSTIMER (the kernel clock) keep their pace.
+ *
+ * What depends on the CPU clock is delay()/microdelay(), and through
+ * them the bit-banged I2C of the touch and of the sensors: both
+ * implementations multiply by clockmhz (CCOUNTDELAY counts CPU cycles,
+ * the old loops scale their iteration count), and clockmhz changes in
+ * the same critical section as the divider, so the next wait is already
+ * right.  A wait that is in flight on the other side of the switch is
+ * off for that one call (longer when going down, shorter when going up);
+ * the I2C retries cover a single short edge.
+ *
+ * The period selector is CPU_PERIOD_SEL with the PLL at 480 MHz:
+ * 0 = PLL/6 = 80, 1 = PLL/3 = 160, 2 = PLL/2 = 240.  The order follows
+ * IDF: going up, raise the voltage (240 only) and open the LDO slaves
+ * first (CPU MHz / 80 slaves: SLAVE_PD = 7 >> n), then switch; going
+ * down, switch first, then lower.  SLAVE_PD is never closed below what
+ * the boot left (1, as round 63 validated at 160) -- 80 MHz keeps it.
+ *
+ * Round 83 made it bidirectional (80 <-> 160); 240 MHz is new here.
+ */
+int
 cpuset(int mhz)
 {
 	volatile ulong *per, *sys, *rtc;
 	ulong v, sel;
-	int old;
+	int old, pd;
 
-	if(mhz != 160 && mhz != 80)
-		return;
-	if(clockmhz == mhz)
-		return;
+	if(mhz != 80 && mhz != 160 && mhz != 240)
+		return -1;
 	per = (volatile ulong*)(SYSTEMBASE+CPU_PER_CONF);
 	sys = (volatile ulong*)(SYSTEMBASE+SYSCLK_CONF);
 	rtc = (volatile ulong*)(RTCBASE+RTC_DATE);	/* LDO slaves [18:13] */
-	if(mhz == 160){
+	if(mhz == 240 && (*per & PLL_FREQ_SEL) == 0 && !cpu240force){
+		print("cpu: PLL at 320 MHz, 240 MHz not available\n");
+		return -1;
+	}
+	ilock(&cpulock);
+	old = clockmhz;
+	if(old == mhz){
+		iunlock(&cpulock);
+		return 0;
+	}
+	sel = (mhz == 240) ? 2 : (mhz == 160) ? 1 : 0;
+	pd = 7 >> (mhz/80);			/* 3, 1, 0 */
+	if(mhz > old){
+		if(mhz == 240)
+			dbiasup();
 		v = *rtc;
-		*rtc = (v & ~(0x3FUL<<13)) | (1UL<<13);
+		if(((v >> 13) & 0x3F) > pd)
+			*rtc = (v & ~(0x3FUL<<13)) | ((ulong)pd<<13);
 	}
 	*sys = (*sys & ~(3UL<<10)) | (1UL<<10);		/* SOC_CLK = PLL */
-	sel = (mhz == 160) ? 1 : 0;			/* PLL/3 ou PLL/6 */
-	old = clockmhz;
 	*per = (*per & ~3UL) | sel;
 	clockmhz = mhz;
-	print("cpu: %d -> %d MHz (period=%lud, LDO=%lud, MSPI intocado)\n",
-		old, mhz, sel, (*rtc >> 13) & 0x3F);
+	if(mhz < old){
+		if(old == 240){
+			dbiasdown();
+			v = *rtc;
+			*rtc = (v & ~(0x3FUL<<13)) | (1UL<<13);	/* back to the boot's 1 */
+		}
+	}
+	iunlock(&cpulock);
+	if(mhz == 240 || old == 240)
+		print("cpu: %d -> %d MHz (period=%lud, LDO=%lud, dbias dig=%d rtc=%d %s, saved %d/%d)\n",
+			old, mhz, sel, (*rtc >> 13) & 0x3F, dbias240dig, dbias240rtc,
+			dbiassrc ? "efuse" : "default", dbiassavedig, dbiassavertc);
+	else
+		print("cpu: %d -> %d MHz (period=%lud, LDO=%lud)\n",
+			old, mhz, sel, (*rtc >> 13) & 0x3F);
+	return 0;
 }
 
 /*

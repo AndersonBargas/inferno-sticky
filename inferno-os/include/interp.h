@@ -375,6 +375,7 @@ extern	REG	R;
 extern	String	snil;
 extern	void	(*optab[256])(void);
 extern	void	(*comvec)(void);
+extern	void	freecode(void*);
 extern	void	(*dec[])(void);
 extern	Module*	modules;
 extern	int	mutator;

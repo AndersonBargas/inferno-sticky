@@ -14,6 +14,10 @@ the work tree live in `qemu/build/` and `qemu/build-src/`, both git-ignored.
 | patch 1 sha256 | `94d161870c4075207db1d4498dfaf69a9a5d308bb33e4362663978385869daeb` |
 | patch 2 | `patches/0002-esp32s3-gt911-touch.patch` |
 | patch 2 sha256 | `f80717572e6ded87f4e223831a764314f47ab5615a6aab61f11ec72fda06f64d` |
+| patch 3 | `patches/0003-ssi-psram-negative-address.patch` |
+| patch 3 sha256 | `7145fdf3be80472e7a635bc896aa27612342084325cc5046c28cd11a605ebdfc` |
+| patch 4 | `patches/0004-esp32s3-cache-flush-translated-code.patch` |
+| patch 4 sha256 | `e58f006be0ceeeeaef92b36e5a0a7d6e780e85fbdfaca03f2bd1624304f17220` |
 
 It is the same QEMU pin already installed in
 `.espressif/tools/qemu-xtensa/esp_develop_9.2.2_20260417` — but that binary does
@@ -46,6 +50,20 @@ Patch 2 adds the touch, at the GPIO level:
 7. `hw/xtensa/esp32s3.c` — instantiates `gt911` with the GPIO link and
    `pull_up=0x0c` (GPIO2/GPIO3).
 8. `hw/input/meson.build` — builds the new file.
+
+Patches 3 and 4 fix bugs in the stock models:
+
+9. `hw/misc/ssi_psram.c` — `psram_read_data`/`psram_write_data` checked only
+   the upper bound of the address, so a negative one (the kernel's PSRAM
+   probe sends one) indexed before the buffer.  On macOS that read garbage
+   quietly; a Linux x86-64 build segfaults right after `Loaded app`.
+10. `hw/misc/esp32s3_cache.c` — mapping a flash page refills its copy with a
+    host `memcpy`, which TCG does not see, so code translated from the page's
+    old contents kept running.  With A/B slots (docs/ota.md) that is a new
+    kernel written into a slot that already ran another one, then a reset:
+    QEMU ran pieces of the old kernel and crashed.  The fix flushes the
+    translated code when a flash page is mapped (silicon invalidates its
+    cache at reset).
 
 None of this touches the firmware: the kernel is still the same Sticky binary,
 and the hardware build is unchanged.

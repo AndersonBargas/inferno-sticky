@@ -30,6 +30,23 @@ struct AESstate
 void	setupAESstate(AESstate *s, uchar key[], int keybytes, uchar *ivec);
 void	aesCBCencrypt(uchar *p, int len, AESstate *s);
 void	aesCBCdecrypt(uchar *p, int len, AESstate *s);
+void	aesEncryptBlock(AESstate *s, uchar in[AESbsize], uchar out[AESbsize]);
+void	aesCTR32(AESstate *s, uchar ctr[AESbsize], uchar *p, ulong len);
+
+/* AES-GCM, NIST SP 800-38D (aesgcm.c, from InferNode) */
+typedef struct AESGCMstate AESGCMstate;
+struct AESGCMstate
+{
+	AESstate	a;
+	uchar	hkey[AESbsize];		/* GHASH subkey */
+	uchar	J0[AESbsize];		/* pre-counter block */
+};
+
+void	setupAESGCMstate(AESGCMstate *s, uchar *key, int keylen, uchar *iv, int ivlen);
+int	aesgcm_encrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad, uchar tag[16], AESGCMstate *s);
+int	aesgcm_decrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad, uchar tag[16], AESGCMstate *s);
+
+void	secureZero(void *p, ulong n);
 
 /*/////////////////////////////////////////////////////// */
 /* Blowfish Definitions */
@@ -183,6 +200,9 @@ DigestState* sha256(uchar*, ulong, uchar*, DigestState*);
 DigestState* sha384(uchar*, ulong, uchar*, DigestState*);
 DigestState* sha512(uchar*, ulong, uchar*, DigestState*);
 DigestState* hmac_md5(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
+DigestState* hmac_sha256(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
+DigestState* hmac_sha384(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
+DigestState* hmac_sha512(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
 DigestState* hmac_sha1(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
 char* md5pickle(MD5state*);
 MD5state* md5unpickle(char*);
@@ -389,3 +409,48 @@ int		okThumbprint(uchar *sha1, Thumbprint *ok);
 /* readcert.c */
 uchar	*readcert(char *filename, int *pcertlen);
 PEMChain *readcertchain(char *filename);
+
+/*
+ * X25519, P-256 and P-384 (x25519.c, ecc.c) and the RFC 6979 nonce of
+ * ECDSA (nonce.c), from InferNode, for cftunnel's TLS 1.3 and QUIC
+ */
+void	x25519(uchar out[32], uchar scalar[32], uchar point[32]);
+void	x25519_base(uchar out[32], uchar scalar[32]);
+
+typedef struct ECpoint ECpoint;
+struct ECpoint {
+	uchar x[32];
+	uchar y[32];
+};
+
+int	p256_keygen(uchar priv[32], ECpoint *pub);
+int	p256_ecdh(uchar shared[32], uchar priv[32], ECpoint *peerpub);
+int	p256_ecdsa_sign(uchar sig[64], uchar priv[32], uchar *hash, int hashlen);
+int	p256_ecdsa_verify(uchar sig[64], ECpoint *pub, uchar *hash, int hashlen);
+
+typedef struct ECpoint384 ECpoint384;
+struct ECpoint384 {
+	uchar x[48];
+	uchar y[48];
+};
+
+int	p384_ecdsa_sign(uchar sig[96], uchar priv[48], uchar *hash, int hashlen);
+int	p384_ecdsa_verify(uchar sig[96], ECpoint384 *pub, uchar *hash, int hashlen);
+int	p384_keygen(uchar priv[48], ECpoint384 *pub);
+int	p384_ecdh(uchar shared[48], uchar priv[48], ECpoint384 *peerpub);
+
+typedef struct Noncestate Noncestate;
+struct Noncestate
+{
+	int	hlen;
+	int	used;
+	uchar	k[SHA512dlen];
+	uchar	v[SHA512dlen];
+};
+int	noncehlen(int nbits);
+void	noncestart(Noncestate*, int hlen, uchar *x, int nx, uchar *h1, int nh, uchar *extra, int nextra);
+void	noncenext(Noncestate*, uchar *t, int n);
+void	nonceclear(Noncestate*);
+int	mpnoncestart(Noncestate*, mpint *x, mpint *m, mpint *q, uchar *extra, int nextra);
+int	mpnoncenext(Noncestate*, mpint *q, mpint *k);
+

@@ -16,8 +16,14 @@
 #
 # For a clean state (erases the old FS, NVS, everything):
 #   $(PY) -m esptool --chip esp32s3 --port <port> erase_flash
-# and then this script.  Not needed on the first flash of the new layout (the
-# old image was 4 MB; the rootfs partition starts at 0x410000).
+# and then this script.
+#
+# KEEPDATA=1 writes everything EXCEPT the `data' partition (/data): the
+# image is cut at the partition's offset (0xE10000).  It is the cable path
+# that keeps the user's files: the migration to the A/B table (docs/ota.md)
+# and the recovery of a unit whose two slots are bad.  It rewrites both
+# slots and otadata, so the unit boots slot 0.
+#   KEEPDATA=1 ./scripts/flash.sh out/flash-inferno-rootfs.bin /dev/cu.usbmodemXXXX
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 IMG=${1:-$ROOT/out/flash-inferno-rootfs.bin}
@@ -26,7 +32,17 @@ PY=$(echo "$ROOT"/.espressif/python_env/*/bin/python)
 
 test -f "$IMG" || { echo "uso: $0 [imagem.bin] [porta]" >&2; exit 1; }
 
+if [ "${KEEPDATA:-0}" != 0 ]; then
+	CSV=${CSV:-$ROOT/partitions.csv}
+	DOFF=$("$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --get data --field offset)
+	CUT=$(mktemp "${TMPDIR:-/tmp}/flash-keepdata.XXXXXX")
+	trap 'rm -f "$CUT"' EXIT
+	head -c $((DOFF)) "$IMG" > "$CUT"
+	echo "KEEPDATA: gravando so' 0x0..$DOFF (a particao data fica como esta')"
+	IMG=$CUT
+fi
+
 echo "gravando $IMG ($(wc -c <"$IMG" | tr -d ' ') bytes) em $PORT (0x0, 16MB, 921600)"
-exec "$PY" -m esptool --chip esp32s3 --port "$PORT" --baud 921600 \
+"$PY" -m esptool --chip esp32s3 --port "$PORT" --baud 921600 \
 	--before default_reset --after hard_reset \
 	write_flash --flash_mode dio --flash_size 16MB 0x0 "$IMG"

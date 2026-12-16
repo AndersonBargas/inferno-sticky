@@ -190,7 +190,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		fatal(sys->sprint("cannot make /chan/wmrect: %r"));
 
 	sync := chan of string;
-	argv = tl argv;
+	if(argv != nil)	# nil when wm is the INITMOD
+		argv = tl argv;
 	# Sem argv nao sobe cliente nenhum no boot: o wm so' pinta o root com
 	# a cor de fundo (makescreen) e fica no laco de eventos esperando
 	# clientes.  Para subir cliente no boot, INITMOD com um argv, ou
@@ -762,6 +763,15 @@ sanitizerect(r: Rect): Rect
 		w = scr.dx();
 	if(h > scr.dy())
 		h = scr.dy();
+	# Uma janela inteira alem do canto inferior direito e' o "minimizar"
+	# dos clientes wmclient (acme): eles nao tem unmap como o Tk e tiram
+	# a janela do caminho assim, voltando com outro reshape no untask.
+	# Encaixar na tela deixava a janela atravessada no canto.
+	if(r.min.x >= scr.max.x && r.min.y >= scr.max.y){
+		r.min = scr.max;
+		r.max = r.min.add((w, h));
+		return r;
+	}
 	# depois a origem, para o retangulo caber inteiro na tela
 	if(r.min.x < scr.min.x)
 		r.min.x = scr.min.x;
