@@ -179,6 +179,63 @@ confinit(void)
 	conf.nmach = 1;
 }
 
+/*
+ * Memory use for people (/dev/memstat, the `beat:' line, wm/memory).
+ *
+ * The allocator joins the two memories in a single pool, so /dev/memory
+ * says nothing about which one is filling up.  This splits it again by
+ * bank: with PSRAM, bank 0 is the free part of the internal SRAM and
+ * bank 1 the PSRAM; without it the only bank is SRAM.  "Used" is what
+ * the allocator has handed out (pool chunks, Proc, kernel stacks...),
+ * so the pools' own free space inside those chunks counts as used here.
+ */
+void
+memstat(ulong *sused, ulong *stotal, ulong *pused, ulong *ptotal)
+{
+	ulong free0, free1;
+
+	xbankfree(&free0, &free1);
+	if(psramok){
+		*stotal = bank0bytes;
+		*sused = bank0bytes - free0;
+		*ptotal = bank1bytes;
+		*pused = bank1bytes - free1;
+	}else{
+		*stotal = bank1bytes;
+		*sused = bank1bytes - (free0 + free1);
+		*ptotal = 0;
+		*pused = 0;
+	}
+}
+
+/*
+ * /dev/memstat: one line per memory, "used/total" of the allocator in KB
+ * and the fixed part that the allocator never sees:
+ *
+ *   sram 9/32K kernel 384K
+ *   psram 453/7792K fb 400K
+ *
+ * kernel = the rest of the 416 KB D/IRAM window (IRAM code, .data, .bss,
+ * boot stack); fb = the framebuffer reserve (in PSRAM, or at the top of
+ * the SRAM when there is no PSRAM, where the psram line reads 0/0K).
+ */
+int
+memstatstr(char *buf, int n)
+{
+	ulong su, st, pu, pt, fb, kern;
+
+	memstat(&su, &st, &pu, &pt);
+	fb = psramok ? PSRAM_FB_RESERVE : screenmemsize();
+	kern = (DRAM_TOP - DRAM_BASE) - st;
+	if(psramok)
+		return snprint(buf, n, "sram %lud/%ludK kernel %ludK\npsram %lud/%ludK fb %ludK\n",
+			(su+1023)/1024, st/1024, kern/1024,
+			(pu+1023)/1024, pt/1024, fb/1024);
+	kern -= fb;
+	return snprint(buf, n, "sram %lud/%ludK kernel %ludK fb %ludK\npsram 0/0K\n",
+		(su+1023)/1024, st/1024, kern/1024, fb/1024);
+}
+
 
 int	consoleprint = 1;
 int	kprintmute;		/* 1 = kernel print only to the ring (perf) */

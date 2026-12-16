@@ -43,7 +43,7 @@ It is not finished — the list below is deliberately blunt.
 | Area | What works |
 |---|---|
 | Kernel | boots from flash (entry in IRAM), 100 Hz SYSTIMER tick, level-1 interrupts, windowed-ABI spill/fill, kproc scheduler, alarms, `sleep` |
-| Memory | 8 MB octal PSRAM initialised by the kernel itself; 268 KB DRAM + 8064 KB PSRAM pool; boots on DRAM alone if PSRAM fails |
+| Memory | 8 MB octal PSRAM initialised by the kernel itself; one pool over the free internal SRAM and the PSRAM; boots on DRAM alone if PSRAM fails; `/dev/memstat` (`sram 33/56K kernel 360K`, `psram 973/7792K fb 400K`), the RAM and PSRAM bars of `wm/memory` and the `ram=`/`psram=` fields of `beat:` show used/total of each |
 | Display | SSD1677 800×480, 4 tones, init + grey-full + partial mono updates; SPI2 hardware path with bit-bang fallback |
 | Touch | GT911 probe, config, polling and wake; portrait→landscape mapping; verified with a real finger on glass |
 | Sensors | `/dev/rtc`, `/dev/th`, `/dev/imu`, `/dev/battery`, `/dev/buzzer`, `/dev/scan`, `/dev/i2cctl` (text interface) |
