@@ -35,6 +35,15 @@
  *
  * The window is built once at boot; flash is read-only for the kernel, so
  * there is no cache coherence to maintain.
+ *
+ * A/B slots (OTA, see ota.c and docs/ota.md): the table may hold two app
+ * partitions (`ota_0', `ota_1') and two root FS partitions (`rootfs0',
+ * `rootfs1').  Kernel and root FS go as a pair: the root FS image is only
+ * accepted by the kernel built with it (rootsel.c), so slot N's kernel
+ * mounts `rootfsN'.  The running slot is read from the cache MMU: the
+ * bootloader mapped the app's DROM page (entry 64) to the partition it
+ * chose, so the partition that holds that flash page is the running one.
+ * An old table (one `factory' app and one `rootfs') still boots as before.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -69,6 +78,11 @@ enum {
 int	flashok;			/* 1 = janela mapeada */
 ulong	flashrootoff;			/* offset of the rootfs partition */
 ulong	flashrootlen;			/* size of the partition */
+char	flashrootname[PARTLABEL+1];	/* its label: rootfs, rootfs0 or rootfs1 */
+
+ulong	flashappoff;			/* flash offset of the running app partition */
+ulong	flashapplen;
+int	flashappsub = -1;		/* its subtype: 0 factory, 0x10+N ota_N */
 
 static int	flasherr;		/* first error (do not try again) */
 
@@ -89,6 +103,18 @@ le32(uchar *p)
 int
 flashpart(char *label, ulong *offp, ulong *sizep)
 {
+	return flashfind(PTDATA, -1, label, offp, sizep, nil);
+}
+
+/*
+ * The general search: partition of `type' (0 app, 1 data) whose subtype
+ * is `sub' (-1 = any) and whose label is `label' (nil = any).  The
+ * subtype found goes to *subp (if not nil).  Same return codes as
+ * flashpart.
+ */
+int
+flashfind(int type, int sub, char *label, ulong *offp, ulong *sizep, int *subp)
+{
 	uchar *p;
 	char name[PARTLABEL+1];
 	int i;
@@ -99,17 +125,75 @@ flashpart(char *label, ulong *offp, ulong *sizep)
 			break;
 		if(p[0] != 0xaa || p[1] != 0x50)
 			break;
-		if(p[2] != PTDATA)
+		if(p[2] != type)
 			continue;
-		memmove(name, p+12, PARTLABEL);
-		name[PARTLABEL] = 0;
-		if(strcmp(name, label) != 0)
+		if(sub >= 0 && p[3] != sub)
 			continue;
+		if(label != nil){
+			memmove(name, p+12, PARTLABEL);
+			name[PARTLABEL] = 0;
+			if(strcmp(name, label) != 0)
+				continue;
+		}
 		*offp = le32(p+4);
 		*sizep = le32(p+8);
+		if(subp != nil)
+			*subp = p[3];
 		return 0;
 	}
 	return -2;
+}
+
+/*
+ * Which app partition is running: the one that holds the flash page the
+ * bootloader mapped for the app's DROM (cache MMU entry of DROM_BASE).
+ * Sets flashappoff/len/sub; flashappsub stays -1 if nothing matches.
+ */
+static void
+flashapp(void)
+{
+	volatile ulong *mmu;
+	ulong e, page, off, size;
+	uchar *p;
+	int i;
+
+	mmu = (volatile ulong*)MMUBASE;
+	e = mmu[(DROM_BASE & MMUVADDRMASK) >> 16];
+	if(e & (MMUINVALID|MMUTYPE))
+		return;
+	page = (e & 0x3fff) << 16;
+	p = (uchar*)(PARTWIN + PARTOFF);
+	for(i = 0; i < PARTMAX/32; i++, p += 32){
+		if(p[0] != 0xaa || p[1] != 0x50)
+			break;
+		if(p[2] != 0)		/* app */
+			continue;
+		off = le32(p+4);
+		size = le32(p+8);
+		if(page >= off && page - off < size){
+			flashappoff = off;
+			flashapplen = size;
+			flashappsub = p[3];
+			return;
+		}
+	}
+}
+
+/*
+ * The root FS that goes with the running kernel: `rootfsN' for slot
+ * ota_N, `rootfs' for a factory app (the old one-slot table).  A table
+ * with only `rootfs' serves any slot (an image written by hand).
+ */
+static int
+flashrootpart(ulong *offp, ulong *sizep)
+{
+	if(flashappsub >= 0x10 && flashappsub < 0x20){
+		snprint(flashrootname, sizeof flashrootname, "rootfs%d", flashappsub - 0x10);
+		if(flashpart(flashrootname, offp, sizep) == 0)
+			return 0;
+	}
+	strcpy(flashrootname, "rootfs");
+	return flashpart(flashrootname, offp, sizep);
 }
 
 /*
@@ -159,24 +243,29 @@ flashinit(void)
 	/* the partition table is on flash page 0 */
 	mmu[PARTENTRY] = 0;		/* pagina 0, tipo flash */
 	cacheinvalidate(PARTWIN, MMUPAGE);
-	e = flashpart("rootfs", &off, &size);
+	flashapp();
+	if(flashappsub >= 0)
+		print("flash: app em 0x%lux (%lud KB, %s%d)\n", flashappoff, flashapplen/1024,
+			flashappsub == 0 ? "factory" : "ota_",
+			flashappsub == 0 ? 0 : flashappsub - 0x10);
+	e = flashrootpart(&off, &size);
 	if(e != 0){
 		flasherr = e;
-		print("flash: particao 'rootfs' nao encontrada na tabela em %p: %d\n",
-			(void*)(PARTWIN+PARTOFF), e);
+		print("flash: particao '%s' nao encontrada na tabela em %p: %d\n",
+			flashrootname, (void*)(PARTWIN+PARTOFF), e);
 		return e;
 	}
 	if((off & (MMUPAGE-1)) != 0 || size == 0 || off > FLASHMAX ||
 	   size > FLASHMAX - off){
 		flasherr = -3;
-		print("flash: particao 'rootfs' em 0x%ux com %lud bytes: geometria invalida\n",
-			off, size);
+		print("flash: particao '%s' em 0x%ux com %lud bytes: geometria invalida\n",
+			flashrootname, off, size);
 		return -3;
 	}
 	if(size > FLASHWINMAX){
 		flasherr = -4;
-		print("flash: particao 'rootfs' com %lud KB nao cabe na janela de %lud KB\n",
-			size/1024, FLASHWINMAX/1024);
+		print("flash: particao '%s' com %lud KB nao cabe na janela de %lud KB\n",
+			flashrootname, size/1024, FLASHWINMAX/1024);
 		return -4;
 	}
 
@@ -184,8 +273,8 @@ flashinit(void)
 	flashrootlen = size;
 	flashmap(off, size);
 	flashok = 1;
-	print("flash: root FS na particao 0x%ux (%lud KB, %lud paginas de 64 KB) na janela %p\n",
-		off, size/1024, (size + MMUPAGE-1)/MMUPAGE, (void*)FLASHWIN);
+	print("flash: root FS na particao %s 0x%ux (%lud KB, %lud paginas de 64 KB) na janela %p\n",
+		flashrootname, off, size/1024, (size + MMUPAGE-1)/MMUPAGE, (void*)FLASHWIN);
 	return 0;
 }
 
