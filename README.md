@@ -93,7 +93,7 @@ It is not finished — the list below is deliberately blunt.
 | Sensors | `/dev/rtc`, `/dev/th`, `/dev/imu`, `/dev/battery`, `/dev/buzzer`, `/dev/scan`, `/dev/i2cctl` (text interface) |
 | SD / buzzer | `/dev/sd0data` (microSD, with `disk/kfs` and `dossrv`), buzzer on the LEDC; see [`docs/sd-buzzer.md`](docs/sd-buzzer.md) |
 | 9P | `mount`/`export` over the USB-C serial (`/dev/eia0`, RX by interrupt); see [`docs/9p-serial.md`](docs/9p-serial.md) |
-| IP stack | Inferno's `/net` (IPv4/IPv6, TCP, UDP, ICMP, ARP, DHCP, `dial`/`listen`); tested in QEMU on its `open_eth` card, including 9P over TCP both ways; the radio is not wired to it yet; see [`docs/network.md`](docs/network.md) |
+| IP stack | Inferno's `/net` (IPv4/IPv6, TCP, UDP, ICMP, ARP, DHCP, `dial`/`listen`); tested in QEMU on its `open_eth` card, including 9P over TCP both ways, and `mount -R`/`styxlisten -R`, which survive the network dropping and coming back ([`docs/9p-resilient.md`](docs/9p-resilient.md)); the radio is not wired to it yet; see [`docs/network.md`](docs/network.md) |
 | Security | `Keyring`, SSL (`#D`), `/dev/random`, `auth/*`, `factotum` and `ndb`; authenticated, encrypted `mount -k -C rc4_256` and `export -k` between Inferno nodes; see [`docs/auth.md`](docs/auth.md) |
 | Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md) |
 | Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery |

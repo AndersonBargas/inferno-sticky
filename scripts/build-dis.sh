@@ -45,6 +45,7 @@ test/spawntest.b                          rootimg/dis/spawntest.dis
 test/termtest.b                           rootimg/dis/termtest.dis
 test/ssltest.b                            rootimg/dis/ssltest.dis
 vt/vt.b                                   rootimg/dis/vt.dis
+lib/aan.b                                 rootimg/dis/lib/aan.dis
 lib/arg.b                                 rootimg/dis/lib/arg.dis
 lib/bufio.b                               rootimg/dis/lib/bufio.dis
 lib/daytime.b                             rootimg/dis/lib/daytime.dis

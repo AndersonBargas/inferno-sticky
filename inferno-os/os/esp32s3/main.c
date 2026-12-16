@@ -174,8 +174,15 @@ confinit(void)
 	 * (measured in QEMU: 13 -> 15 -> 16/16 and the loop stopped).  The
 	 * beat now shows `procs=N/16' for anyone checking.  32 slots = ~96 KB
 	 * of Proc + 8 KB of stack per created proc, in the 8 MB PSRAM.
+	 *
+	 * 32 -> 64 (resilient 9P, docs/9p-resilient.md): every Dis process
+	 * blocked in a system call holds a kernel proc, and a network
+	 * mount needs several at once (export's workers, the aan link's
+	 * readers, styxlisten, the mount driver).  A Sticky that serves and
+	 * mounts over TCP at the same time went past 32 and stalled at
+	 * "no procs".  The other 32 slots cost ~96 KB of PSRAM.
 	 */
-	conf.nproc = psramok ? 32 : 8;
+	conf.nproc = psramok ? 64 : 8;
 	conf.nmach = 1;
 }
 

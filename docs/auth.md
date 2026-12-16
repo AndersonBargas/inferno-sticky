@@ -173,7 +173,9 @@ styxlisten -k default 'tcp!*!5661' export /tmp/share
 mount -C rc4_256 -k default tcp!10.0.2.2!5661 /n/remote
 ```
 
-(`10.0.2.2` is the host as QEMU's user network shows it.) `ndb/cs`, `ndb/dns`
+(`10.0.2.2` is the host as QEMU's user network shows it.) On Wi-Fi, add `-R`
+to both (`styxlisten -R -k ...`, `mount -R -C ...`): the encrypted mount then
+survives the link dropping, see [`9p-resilient.md`](9p-resilient.md). `ndb/cs`, `ndb/dns`
 and the registry are not in the image yet, so use numeric addresses.
 
 ### Order matters on the serial line
