@@ -24,6 +24,7 @@ cmd/sh/sh.b                               rootimg/dis/sh.dis
 cmd/bind.b                                rootimg/dis/bind.dis
 cmd/cat.b                                 rootimg/dis/cat.dis
 cmd/date.b                                rootimg/dis/date.dis
+cmd/ps.b                                  rootimg/dis/ps.dis
 cmd/disk/kfs.b                            rootimg/dis/disk/kfs.dis
 cmd/disk/kfscmd.b                         rootimg/dis/disk/kfscmd.dis
 cmd/dossrv.b                              rootimg/dis/dossrv.dis
