@@ -123,11 +123,21 @@ enum
 	MAXLIT	= 250*1024,	/* L32R reaches 256 KB back */
 };
 
-/* RRR and RRI8 formats; every instruction here is 3 bytes */
+/* RRR and RRI8 formats (3 bytes); gen2() emits the 2-byte density forms */
+static void gen2(ulong);
+static void movi(int, long);
+static void addi(int, int, long);
+static void lsi(int, int, int, long);
 #define	RRR(op0,op1,op2,r,s,t)	gen((op0)|((t)<<4)|((s)<<8)|((r)<<12)|((op1)<<16)|((op2)<<20))
 #define	RRI8(op0,r,s,t,i)	gen((op0)|((t)<<4)|((s)<<8)|((r)<<12)|(((i)&0xFF)<<16))
 
-#define	ADD(r,s,t)	RRR(0,0,8,r,s,t)
+/*
+ * The instructions that have a 2-byte form in the code density option
+ * (the S3's LX7 has it) take it whenever the operands fit: ~17% less code.
+ * The choice depends only on the operands, so both passes agree.  Never
+ * used for an instruction that is patched later (branches, J, L32R).
+ */
+#define	ADD(r,s,t)	gen2(0xA|((t)<<4)|((s)<<8)|((r)<<12))	/* ADD.N */
 #define	SUB(r,s,t)	RRR(0,0,0xC,r,s,t)
 #define	AND(r,s,t)	RRR(0,0,1,r,s,t)
 #define	OR(r,s,t)	RRR(0,0,2,r,s,t)
@@ -138,7 +148,7 @@ enum
 #define	NEG(r,t)	RRR(0,0,6,r,0,t)
 #define	ABS(r,t)	RRR(0,0,6,r,1,t)
 #define	MULL(r,s,t)	RRR(0,2,8,r,s,t)
-#define	MOV(r,s)	OR(r,s,s)
+#define	MOV(r,s)	gen2(0xD|((r)<<4)|((s)<<8))	/* MOV.N */
 #define	SSL(s)		RRR(0,0,4,1,s,0)
 #define	SSR(s)		RRR(0,0,4,0,s,0)
 #define	SLL(r,s)	RRR(0,1,0xA,r,s,0)
@@ -147,16 +157,16 @@ enum
 #define	SLLI(r,s,sa)	RRR(0,1,(32-(sa))>>4,r,s,(32-(sa))&15)
 #define	SRAI(r,t,sa)	RRR(0,1,2|((sa)>>4),r,(sa)&15,t)
 #define	SRLI(r,t,sa)	RRR(0,1,4,r,sa,t)		/* sa < 16 */
-#define	MOVI(t,i)	RRI8(2,0xA,((i)>>8)&0xF,t,i)	/* -2048..2047 */
-#define	ADDI(t,s,i)	RRI8(2,0xC,s,t,i)		/* -128..127 */
+#define	MOVI(t,i)	movi(t,i)			/* -2048..2047 */
+#define	ADDI(t,s,i)	addi(t,s,i)			/* -128..127 */
 #define	ADDMI(t,s,i)	RRI8(2,0xD,s,t,(i)>>8)		/* multiple of 256 */
-#define	L32I(t,s,o)	RRI8(2,2,s,t,(o)>>2)		/* 0..1020 */
-#define	S32I(t,s,o)	RRI8(2,6,s,t,(o)>>2)
+#define	L32I(t,s,o)	lsi(2,t,s,o)			/* 0..1020 */
+#define	S32I(t,s,o)	lsi(6,t,s,o)
 #define	L8UI(t,s,o)	RRI8(2,0,s,t,o)		/* 0..255 */
 #define	S8I(t,s,o)	RRI8(2,4,s,t,o)
 #define	CALLX0(s)	RRR(0,0,0,0,s,0xC)
 #define	JX(s)		RRR(0,0,0,0,s,0xA)
-#define	RET		gen(0x000080)
+#define	RET		gen2(0xF00D)	/* RET.N */
 #define	NOP		gen(0x0020F0)
 /* BGEI as, 1 (b4const index 1 is the value 1) */
 #define	BGEI1(s,i)	gen(6|(2<<4)|(3<<6)|((s)<<8)|(1<<12)|(((i)&0xFF)<<16))
@@ -255,6 +265,43 @@ gen(ulong w)
 		code[pc+2] = w>>16;
 	}
 	pc += 3;
+}
+
+static void
+gen2(ulong w)
+{
+	if(pass){
+		code[pc] = w;
+		code[pc+1] = w>>8;
+	}
+	pc += 2;
+}
+
+static void
+movi(int t, long i)
+{
+	if(i >= -32 && i <= 95)		/* MOVI.N */
+		gen2(0xC|(((i>>4)&7)<<4)|(t<<8)|((i&15)<<12));
+	else
+		RRI8(2, 0xA, (i>>8)&0xF, t, i);
+}
+
+static void
+addi(int t, int s, long i)
+{
+	if(i == -1 || (i >= 1 && i <= 15))	/* ADDI.N */
+		gen2(0xB|((i == -1 ? 0 : i)<<4)|(s<<8)|(t<<12));
+	else
+		RRI8(2, 0xC, s, t, i);
+}
+
+static void
+lsi(int op, int t, int s, long o)
+{
+	if(o >= 0 && o <= 60 && (o&3) == 0)	/* L32I.N (8), S32I.N (9) */
+		gen2((op == 2 ? 8 : 9)|(t<<4)|(s<<8)|((o>>2)<<12));
+	else
+		RRI8(2, op, s, t, o>>2);
 }
 
 static void
