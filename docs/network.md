@@ -110,10 +110,39 @@ driver will be interrupt-driven.
 without an `ndb` entry. It needs multicast, which slirp does not carry: test
 it on a tap device (`NET=tap`). See [`mdns.md`](mdns.md).
 
-## Next: the radio as `#l`
+## The radio as `#l` (WiFi builds)
 
-Phase 2 registers the WiFi station as a second `addethercard` type. It has the
-same `transmit`/`etheriq` contract as `etheroe.c`, plus a `ctl` for the SSID and
-the key. The rest of `/net` stays the same. The network credentials never go
-into the repository: they are written to the card's ctl at run time, from
-`/data` or by hand.
+With `WIFI=3 WIFIPHY=1`, the WiFi station is the card `wifi`, `#l0`
+(`os/esp32s3/wifi/etherwifi.c`). The blob does the 802.11 side and moves
+Ethernet II frames: it calls our rx callback with each data frame, and
+`esp_wifi_internal_tx` takes the frames we send. The supplicant is
+`wifi/wpa.c` (WPA2-PSK).
+
+At boot the kernel reads the network from `/data/wifi`, two lines: the SSID
+and the passphrase. It associates, waits up to 20 s, and hands the link to
+`#l0`. The credentials stay on the device and never go into the repository.
+
+```
+; echo bind ether /net/ether0 > /net/ipifc/clone
+; ip/dhcp /net/ipifc/0
+; ip/ping -n 3 1.1.1.1
+; cat /net/ether0/stats                      # link 1 while associated
+```
+
+### Measured on the Sticky (round 29)
+
+| test | result |
+|---|---|
+| association | WPA2-PSK, CCMP pairwise, TKIP group, power save off |
+| DHCP | 192.168.1.128/24, default route via 192.168.1.1, in ~2 s |
+| `ip/ping` to the gateway and to 1.1.1.1 | 3/3 each |
+
+That test network isolates its clients from each other, so only outbound
+traffic was tested there. Still to do:
+
+* a DNS client in the root FS (there is no `ndb/dns` yet);
+* mDNS over WiFi (the multicast path is in place; it needs a network that
+  carries it);
+* the SSID and key through the card's `ctl`, instead of only at boot;
+* WPA3 (SAE), PMF and 64-hex PSKs;
+* modem power save. It loses the AP's beacons today, so it stays off.

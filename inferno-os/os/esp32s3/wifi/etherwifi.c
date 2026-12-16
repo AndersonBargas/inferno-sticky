@@ -103,6 +103,8 @@ etherwifi_up(void)
 	print("wifi: ether: rx callback -> 0x%ux\n", (uint)r);
 	if(r == 0)
 		registered = wctlr.up = 1;
+	if(wether != nil)
+		wether->link = wctlr.up;
 }
 
 /*
@@ -113,6 +115,8 @@ void
 etherwifi_link(int on)
 {
 	wctlr.up = on && registered;
+	if(wether != nil)
+		wether->link = wctlr.up;	/* "link" in /net/ether0/stats */
 }
 
 static void
