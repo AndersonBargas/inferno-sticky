@@ -250,10 +250,53 @@ isinternal(void *p)
 	return (uchar*)p >= iarena && (uchar*)p < iarena + IARENA;
 }
 
+/*
+ * The free list is kept in address order so neighbours coalesce, and a
+ * block is split when the rest is worth keeping.  The first version had
+ * neither: a freed 1 KB block went whole to the next 64 B request and a
+ * run of small frees could never serve a larger one, so the arena crept
+ * up until it was full and the MAC's buffers fell back to PSRAM, which it
+ * cannot DMA (the cftunnel link died after ~45 min, at 15872/16384).
+ */
+static ulong	ifreebytes;
+
+static void
+ifreeinsert(ulong *h)
+{
+	ulong **pp, *prev, *nx;
+
+	prev = nil;
+	for(pp = &ifree; *pp != nil && *pp < h; pp = (ulong**)&(*pp)[1])
+		prev = *pp;
+	nx = *pp;
+	h[1] = (ulong)nx;
+	*pp = h;
+	ifreebytes += h[0] + IHDR;
+	/* merge with the next block */
+	if(nx != nil && (uchar*)h + IHDR + h[0] == (uchar*)nx){
+		h[0] += IHDR + nx[0];
+		h[1] = nx[1];
+	}
+	/* merge with the previous block */
+	if(prev != nil && (uchar*)prev + IHDR + prev[0] == (uchar*)h){
+		prev[0] += IHDR + h[0];
+		prev[1] = h[1];
+		h = prev;
+	}
+	/* a free block at the top goes back to the bump area */
+	if((uchar*)h + IHDR + h[0] == iarena + iused){
+		for(pp = &ifree; *pp != h; pp = (ulong**)&(*pp)[1])
+			;
+		*pp = (ulong*)h[1];
+		ifreebytes -= IHDR + h[0];
+		iused = (uchar*)h - iarena;
+	}
+}
+
 void*
 osi_malloc_internal(ulong n)
 {
-	ulong *h, **pp;
+	ulong *h, *r, **pp;
 	int x;
 
 	if(n == 0)
@@ -263,7 +306,17 @@ osi_malloc_internal(ulong n)
 	for(pp = &ifree; *pp != nil; pp = (ulong**)&(*pp)[1])
 		if((*pp)[0] >= n){
 			h = *pp;
-			*pp = (ulong*)h[1];
+			ifreebytes -= IHDR + h[0];
+			if(h[0] >= n + IHDR + 16){
+				/* split: the tail stays free, in h's place */
+				r = (ulong*)((uchar*)h + IHDR + n);
+				r[0] = h[0] - n - IHDR;
+				r[1] = h[1];
+				*pp = r;
+				ifreebytes += IHDR + r[0];
+				h[0] = n;
+			}else
+				*pp = (ulong*)h[1];
 			h[1] = IMAGIC;
 			splx(x);
 			iallocs++;
@@ -285,8 +338,10 @@ osi_malloc_internal(ulong n)
 	}
 	splx(x);
 	ifallback++;
-	wifi_osi_log("heap: arena interna cheia (%lud/%d), %lud B vao para a PSRAM",
-		iused, IARENA, n);
+	if(ifallback <= 8 || (ifallback & 255) == 0)
+		wifi_osi_log("heap: arena interna cheia (%lud/%d, %lud livres em pedacos), "
+			"%lud B vao para a PSRAM (%lud vezes)",
+			iused, IARENA, ifreebytes, n, ifallback);
 	return osi_malloc(n);
 }
 
@@ -343,8 +398,7 @@ osi_free(void *p)
 			return;
 		}
 		x = splhi();
-		h[1] = (ulong)ifree;
-		ifree = h;
+		ifreeinsert(h);
 		splx(x);
 		return;
 	}

@@ -28,7 +28,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 IMG=${1:-$ROOT/out/flash-inferno-rootfs.bin}
 PORT=${2:-/dev/cu.usbmodem5CBC4437941}
-PY=$(echo "$ROOT"/.espressif/python_env/*/bin/python)
+PY=$(echo "${IDF_TOOLS_PATH:-$ROOT/.espressif}"/python_env/*/bin/python)
 
 test -f "$IMG" || { echo "uso: $0 [imagem.bin] [porta]" >&2; exit 1; }
 
