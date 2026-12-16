@@ -9,7 +9,8 @@
 # playing the edge: it builds inside a cloudflared checkout ($CLOUDFLARED,
 # cloned to /tmp/cloudflared if absent).  It makes a test root CA, which goes
 # into the image as /lib/cftunnel/test-ca.pem (not versioned), so the image is
-# rebuilt here: build-dis, make rootfs, make image QEMUETH=1, mkflash.
+# rebuilt here: build-dis, make rootfs, make image QEMUETH=1, mkflash; at the
+# end the test root is taken out and the root FS tables made again.
 #
 # Inside QEMU the guest reaches the host as 10.0.2.2; the edge listens on
 # 127.0.0.1:7844 (TCP and UDP), the echo origin on 127.0.0.1:8080, and the
@@ -66,4 +67,7 @@ for mode in $MODES; do
 	p=$(grep -c "TEST .*: PASS" /tmp/cftunnel-edge.log || true)
 	[ "$p" = "$n" ] || { fail=1; echo "($p of $n passed; logs in /tmp/cftunnel-{edge,qemu}.log)"; }
 done
+# leave the tree as it was: no test root in the image tables
+rm -f "$R/rootimg/lib/cftunnel/test-ca.pem"
+(cd "$R/inferno-os/os/reterminal-sticky" && make rootfs >/dev/null 2>&1)
 exit $fail
