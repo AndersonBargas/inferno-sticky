@@ -31,6 +31,7 @@
 /* wifi/wifi.c: sonda de registradores da fase P0 (§91); usa intrputs,
  * entao serve tanto no boot quanto aqui no ISR do despejo. */
 extern void	wifi_probe_dump(char *tag);
+extern void	wifi_regdump(char *tag);
 
 #ifndef WIFIPROF
 /*
@@ -181,6 +182,8 @@ prof_dump(Ureg *ur)
 	 * e o WDEV_RND (0x6003507c).  Esta e' a leitura "depois" da janela
 	 * de 5 s; a "antes" e' a `pos-powerup`/`pre-start` do boot. */
 	wifi_probe_dump(profdumped <= 1 ? "depois5s" : "depois10s");
+	if(profdumped <= 1)
+		wifi_regdump("depois5s");
 
 	/* teste do handshake: o registrador aceita escrita? o bit 0 aparece
 	 * depois de um tempo?  (le, forca bit 1, le de novo, espera 1 ms,

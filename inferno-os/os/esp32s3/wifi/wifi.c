@@ -271,6 +271,28 @@ wifi_probe_dump(char *tag)
 	intrputs(b);
 }
 
+/*
+ * The oracle dump (docs/wifi-oracle.md): the same register windows that
+ * tools/wifi-oracle prints from a working ESP-IDF stack, so the two logs
+ * can be diffed address by address.  intrputs: no lock, safe in the ISR.
+ */
+#include "regdump.h"
+
+void
+wifi_regdump(char *tag)
+{
+	char b[128];
+	ulong a;
+	int i;
+
+	for(i = 0; i < nelem(regwin); i++)
+		for(a = regwin[i][0]; a < regwin[i][1]; a += 16){
+			snprint(b, sizeof b, "REG %s %.8lux %.8lux %.8lux %.8lux %.8lux\n", tag, a,
+				REG32(a), REG32(a+4), REG32(a+8), REG32(a+12));
+			intrputs(b);
+		}
+}
+
 /* ------------------------------------------------------------------ */
 static void
 checklayout(void)
@@ -414,6 +436,7 @@ wifibringup(void)
 	 * fotografia dos registradores do MAC/PHY que o log vai mostrar se
 	 * o `hal_init` travar (o start nao volta para contar o resto) */
 	wifi_probe_dump("pre-start");
+	wifi_regdump("pre-start");
 #if WIFIINT
 	/*
 	 * WIFIINT=1 (experimento, §91.5): o bring-up roda no boot com
@@ -438,6 +461,7 @@ wifibringup(void)
 	print("wifi: esp_wifi_start -> 0x%ux (%s)\n", (uint)r,
 		r == 0 ? "ok" : "FALHOU");
 	wifi_probe_dump("pos-start");
+	wifi_regdump("pos-start");
 }
 
 
@@ -535,6 +559,7 @@ wifishiminit(void)
 	print("wifi: --- Fase P0: power-up do modem ---\n");
 	wifi_power_domain_on();
 	wifi_probe_dump("pos-powerup");
+	wifi_regdump("pos-powerup");
 
 	wifi_osi_log("chamando esp_wifi_init_internal (config %d palavras)",
 		CFG_WORDS);
