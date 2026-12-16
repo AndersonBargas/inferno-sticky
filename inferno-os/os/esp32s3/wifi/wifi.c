@@ -464,6 +464,7 @@ struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
 extern int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason;
 extern void	wpa_report(void);
 extern void	etherwifi_up(void);	/* etherwifi.c */
+int	wifi_inited;		/* esp_wifi_init_internal returned 0 */
 
 static int
 wifi_never(void *a);
@@ -799,11 +800,23 @@ wifishiminit(void)
 	 * (pos-powerup, pre-setmode, pre-start); com ele, o despejo de
 	 * 5 s/10 s traz as mesmas leituras durante a parada.
 	 */
+	/*
+	 * A fault in init/start resets the board and leaves the register
+	 * record in RTC memory (round 27 printed "!2" here and the console
+	 * died).  The next boot prints the record and skips the radio, so
+	 * the shell still comes up.
+	 */
+	if(faultrecseen){
+		wifi_osi_log("init skipped: the previous boot faulted (record above)");
+		return;
+	}
+	faultreboot = 1;
 	wifi_prof_start();
 	memset(a, 0, sizeof a);
 	a[0] = (ulong)wifi_init_config;
 	r = (int)wifi_callw((void*)esp_wifi_init_internal, a);
 	wifi_osi_log("esp_wifi_init_internal -> 0x%ux", (uint)r);
+	wifi_inited = r == 0;
 	{
 		extern int wpa_selftest(void);
 		wpa_selftest();
@@ -826,6 +839,7 @@ wifishiminit(void)
 	wifi_prof_stop();
 	wifi_probe_dump("fim");
 #endif
+	faultreboot = 0;
 #else
 	/* WIFI=1 is the Phase A shim only: no init call, so the link stays
 	 * at the minimum blob pull and the hardware image does not change. */

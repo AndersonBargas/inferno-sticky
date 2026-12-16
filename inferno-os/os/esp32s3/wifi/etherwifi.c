@@ -39,6 +39,7 @@ extern int	esp_wifi_internal_tx(int, void*, int);
 extern void	esp_wifi_internal_free_rx_buffer(void*);
 extern int	esp_wifi_internal_reg_rxcb(int, void*);
 extern void	wpacb_wifi_rx(void);		/* windowed entry, wpacb.S */
+extern int	wifi_inited;			/* wifi.c */
 
 enum {
 	IfSta	= 0,		/* WIFI_IF_STA */
@@ -174,6 +175,8 @@ wreset(Ether *e)
 {
 	uchar mac[Eaddrlen];
 
+	if(!wifi_inited)
+		return -1;
 	memset(mac, 0, sizeof mac);
 	if(blob((void*)esp_wifi_get_macaddr_internal, IfSta, (ulong)mac, 0) != 0 ||
 	   (mac[0]|mac[1]|mac[2]|mac[3]|mac[4]|mac[5]) == 0)
