@@ -16,7 +16,7 @@
 #   DISPAIR=1            with DISPROF, also count opcode pairs
 #   DISPROFMS=20000      when to dump the histogram (ms of uptime)
 #   QEMU=0               do not run QEMU (only build the image)
-#   JIT=1                compile the modules to Xtensa (libinterp/comp-xtensa.c)
+#   JIT=0                interpreted (the JIT is on by default; docs/dis-jit.md)
 #   HOTDEC=1             the inlined decode of the delivery image
 #   ICOUNT=2             deterministic clock in QEMU (see runqemu.sh)
 #

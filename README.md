@@ -214,7 +214,7 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `CPUMHZ=160` | CPU clock override (the default profile is already 160 MHz) |
 | `BATGUARD=1` / `BATLOW=n` | low-battery guard: below `n`% (default 15) keep the mono partial and defer the periodic grey full refresh; the state of charge comes from the BQ27220 cache, never from I2C in the refresh path |
 | `IDLEGC=1` | idle GC only when the heap changed and at most once a minute (G3 of [`docs/gc-options.md`](docs/gc-options.md)); on in the delivery image |
-| `JIT=1` | compile Dis modules to Xtensa when they load (`libinterp/comp-xtensa.c`, code in executable PSRAM); `echo 1 > /dev/jit` does the same at run time, `2` also logs each module; see [`docs/dis-jit.md`](docs/dis-jit.md) |
+| `JIT=0` | boot interpreted. The JIT (Dis modules compiled to Xtensa when they load, `libinterp/comp-xtensa.c`, code in executable PSRAM) is on by default; `echo 0 > /dev/jit` / `echo 1 > /dev/jit` switch it at run time, `2` also logs each module; see [`docs/dis-jit.md`](docs/dis-jit.md) |
 | `JITTEST=1` | boot self-test of executable PSRAM (build, run, rewrite and rerun a function) |
 | `HOTDEC=1` | inline the eight hot Dis address modes in the `xec()` loop (P3 of [`docs/dis-performance.md`](docs/dis-performance.md)); on in the delivery image |
 | `TOUCHWAKERETRY=n` | auto-rearm after `n` idle wakes (default 24); `1` forces the rearm path in QEMU for the stall tests |
@@ -236,7 +236,7 @@ The baseline measured on the former Mesa delivery image (boot stages, CPU,
 memory, latency, refresh counts) and the A/B of `IDLEGC`/`HOTDEC` live in
 [`docs/baseline.md`](docs/baseline.md). Its harness drove Mesa and left the
 tree with it; the Dis benchmark is still `./scripts/bench.sh` (`ICOUNT=2` gives
-QEMU a deterministic instruction clock for A/B runs, `JIT=1` compiles it).
+QEMU a deterministic instruction clock for A/B runs, `JIT=0` runs it interpreted).
 
 ## Run in QEMU
 
