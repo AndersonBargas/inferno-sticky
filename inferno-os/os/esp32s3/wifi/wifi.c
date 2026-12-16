@@ -677,6 +677,10 @@ wifi_afterboot(void)
 	 * sonda do console e' a `pre-start`.
 	 */
 	wifi_probe_dump("pos-boot");
+	{
+		extern void wifi_spill_bootcheck(void);
+		wifi_spill_bootcheck();
+	}
 	wifi_start_tasks();
 	print("wifi: --- Fase C: ppTask/timer kprocs iniciados ---\n");
 	wifi_blocktest();

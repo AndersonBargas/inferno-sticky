@@ -443,8 +443,12 @@ wifi_win_active(void)
 {
 	if(up == nil)
 		return 0;
-	/* a chain that wrapped to 0 has spilled at least window 0 */
-	return (getwb() & 15) != 0 || _winspillp[0] != 0;
+	/* a chain that wrapped to 0 has spilled at least window 0.  Only
+	 * a process's own table counts: the default table is shared (boot
+	 * context, ISRs, plain call0 processes), and round 11 found boot
+	 * leftovers there that made every process look windowed. */
+	return (getwb() & 15) != 0
+		|| (_winspillp != _winspilldef && _winspillp[0] != 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -663,4 +667,21 @@ wifi_timer_start(void)
 {
 	wifi_timer_stop = 0;
 	kproc("wifi.timer", wifi_timer_kproc, nil, 0);
+}
+
+/* boot is over: windowed chains of the boot context (up == nil) all
+ * returned, so whatever is left in the default spill table is a leak.
+ * Report and drop it. */
+void
+wifi_spill_bootcheck(void)
+{
+	ulong n;
+	int x;
+
+	x = splhi();
+	n = _winspilldef[0];
+	_winspilldef[0] = 0;
+	splx(x);
+	print("wifi: default spill table after boot: %lud entries%s\n", n,
+		n ? " (dropped: leaked by the boot bring-up)" : "");
 }
