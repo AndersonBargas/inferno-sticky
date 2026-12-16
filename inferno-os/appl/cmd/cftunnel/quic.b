@@ -23,8 +23,8 @@ ALPN: con "argotunnel";
 SNI: con "quic.cftunnel.com";
 
 # what we let the edge send
-RXSTREAMWIN: con 256*1024;
-RXCONNWIN: con 1024*1024;
+RXSTREAMWIN: con 128*1024;	# per stream; small: the Sticky has 8 MB of PSRAM for all
+RXCONNWIN: con 512*1024;
 MAXSTREAMS: con 100;
 IDLE: con 30000;	# ms; cloudflared's MaxIdleTimeout is 5 s past its pings
 PINGEVERY: con 5000;

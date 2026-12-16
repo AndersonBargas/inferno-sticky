@@ -25,7 +25,7 @@ Eflow: con 3;
 Ecancel: con 8;
 
 DEFWIN: con 65535;
-CONNWIN: con 1024*1024;	# our connection receive window
+CONNWIN: con 512*1024;	# our connection receive window (memory is short)
 MAXHDR: con 64*1024;	# a header block larger than this is refused
 PREFACE: con "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
