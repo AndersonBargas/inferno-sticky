@@ -84,7 +84,9 @@ The Sticky as a client of a 9P server on the host (here on port 5640):
 ; ls -l /tmp/h
 ```
 
-`-A` means no authentication. It is fine on a test network or a closed VLAN.
+`-A` means no authentication. Add `-R` on both ends (`mount -R`,
+`styxlisten -R`) for a mount that survives the link dropping: see
+[`9p-resilient.md`](9p-resilient.md). It is fine on a test network or a closed VLAN.
 Authenticated `mount` and `listen` need the Keyring module in the kernel, and
 that is a separate piece of work.
 
