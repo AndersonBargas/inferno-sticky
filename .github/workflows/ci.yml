@@ -1,6 +1,6 @@
 # Build from source and smoke test (docs/build.md).
 #
-#   build         espressif/idf:v5.5.6: limbo from source, headers, every
+#   build         ESP-IDF v5.5.6 (as in espressif/idf:v5.5.6): limbo from source, headers, every
 #                 .dis, IDF bootloader, kernel + flash image for both boards;
 #                 then the regenerated .dis/root FS tables must equal the
 #                 committed ones, and a second kernel build the same bytes.
@@ -24,9 +24,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  IMAGE: espressif/idf:v5.5.6
-
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -34,27 +31,43 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Pull the build image
+      # The same ESP-IDF v5.5.6 and tools as the espressif/idf:v5.5.6 image
+      # (scripts/docker-build.sh), installed in the workspace and cached:
+      # pulling the 5 GB image from Docker Hub hits its rate limit.
+      - name: ESP-IDF cache
+        id: idf
+        uses: actions/cache@v4
+        with:
+          path: |
+            esp-idf
+            .espressif
+          key: idf-v5.5.6-esp32s3-${{ runner.os }}-24.04-v1
+
+      - name: Host packages
         run: |
-          for i in 1 2 3 4; do
-            docker pull "$IMAGE" && exit 0
-            sleep $((i * 20))
-          done
-          exit 1
+          sudo apt-get update -q
+          sudo apt-get install -y -q bison ninja-build cmake
+
+      - name: Install ESP-IDF v5.5.6
+        if: steps.idf.outputs.cache-hit != 'true'
+        run: |
+          git clone -q -b v5.5.6 --depth 1 --recursive --shallow-submodules \
+            https://github.com/espressif/esp-idf.git esp-idf
+          IDF_TOOLS_PATH=$PWD/.espressif ./esp-idf/install.sh esp32s3
 
       - name: Build everything from source
-        run: ./scripts/docker-build.sh
+        run: |
+          . ./scripts/env.sh
+          ./scripts/build-all.sh
 
       - name: Regenerated files match the committed ones
-        run: |
-          sudo chown -R "$(id -u):$(id -g)" .
-          ./scripts/check-tree.sh
+        run: ./scripts/check-tree.sh
 
       - name: Reproducible kernel (second build, same bytes)
         run: |
           sha256sum out/*/kernel.bin out/*/rootfs.img | tee /tmp/first.sha
-          STEPS=kernel ./scripts/docker-build.sh > /tmp/second.log 2>&1 || { tail -50 /tmp/second.log; exit 1; }
-          sudo chown -R "$(id -u):$(id -g)" .
+          . ./scripts/env.sh
+          STEPS=kernel ./scripts/build-all.sh > /tmp/second.log 2>&1 || { tail -50 /tmp/second.log; exit 1; }
           sha256sum -c /tmp/first.sha
 
       - name: Summary
@@ -65,7 +78,8 @@ jobs:
             echo '| file | bytes | sha256 |'
             echo '|---|---|---|'
             for f in out/*/kernel.bin out/*/rootfs.img out/bootloader/bootloader/bootloader.bin; do
-              [ -f "$f" ] && echo "| \`$f\` | $(stat -c %s "$f") | \`$(sha256sum "$f" | cut -c1-16)…\` |"
+              [ -f "$f" ] || continue
+              echo "| \`$f\` | $(stat -c %s "$f") | \`$(sha256sum "$f" | cut -c1-16)…\` |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
 

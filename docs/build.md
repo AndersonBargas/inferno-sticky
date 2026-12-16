@@ -66,11 +66,15 @@ versionados (feitos com o limbo do Mac).
 
 ## O CI (`.github/workflows/ci.yml`)
 
-Roda em todo pull request, em push no `master` e manualmente:
+Roda em todo pull request, em push no `master` e manualmente. O CI não puxa
+a imagem Docker (o Docker Hub limita os downloads anônimos e a imagem tem
+5 GB): ele instala a mesma IDF v5.5.6 no workspace, como na seção abaixo, e
+guarda `esp-idf/` e `.espressif/` em cache. As versões do toolchain, do
+esptool e do Python saem do mesmo `tools.json` da IDF que a imagem usa.
 
 | job | o que faz |
 |---|---|
-| `build` | `docker-build.sh`, `check-tree.sh`, segunda compilação do kernel com comparação de sha256; publica `images` (kernels, rootfs, flash, bootloader, limbo, logs) |
+| `build` | `build-all.sh` com a IDF do cache, `check-tree.sh`, segunda compilação do kernel com comparação de sha256; publica `images` (kernels, rootfs, flash, bootloader, limbo, logs) |
 | `qemu` | compila o QEMU da Espressif com `qemu/patches`; fica em cache pelo hash dos patches e do `qemu/build.sh` (a primeira vez leva uns 15 min) |
 | `smoke` | QEMU do cache + imagens do `build`: smoke das duas placas; publica os logs e o screendump |
 
