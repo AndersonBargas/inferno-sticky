@@ -44,6 +44,8 @@ SUBTYPES = {
     'nvs_keys': 0x04, 'efuse': 0x05, 'undefined': 0x06,
     'esphttpd': 0x80, 'fat': 0x81, 'spiffs': 0x82, 'littlefs': 0x83,
 }
+# app ota_0..ota_15 (0x10..0x1f)
+SUBTYPES.update({'ota_%d' % i: 0x10 + i for i in range(16)})
 
 
 def die(msg):

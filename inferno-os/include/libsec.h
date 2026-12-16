@@ -409,3 +409,48 @@ int		okThumbprint(uchar *sha1, Thumbprint *ok);
 /* readcert.c */
 uchar	*readcert(char *filename, int *pcertlen);
 PEMChain *readcertchain(char *filename);
+
+/*
+ * X25519, P-256 and P-384 (x25519.c, ecc.c) and the RFC 6979 nonce of
+ * ECDSA (nonce.c), from InferNode, for cftunnel's TLS 1.3 and QUIC
+ */
+void	x25519(uchar out[32], uchar scalar[32], uchar point[32]);
+void	x25519_base(uchar out[32], uchar scalar[32]);
+
+typedef struct ECpoint ECpoint;
+struct ECpoint {
+	uchar x[32];
+	uchar y[32];
+};
+
+int	p256_keygen(uchar priv[32], ECpoint *pub);
+int	p256_ecdh(uchar shared[32], uchar priv[32], ECpoint *peerpub);
+int	p256_ecdsa_sign(uchar sig[64], uchar priv[32], uchar *hash, int hashlen);
+int	p256_ecdsa_verify(uchar sig[64], ECpoint *pub, uchar *hash, int hashlen);
+
+typedef struct ECpoint384 ECpoint384;
+struct ECpoint384 {
+	uchar x[48];
+	uchar y[48];
+};
+
+int	p384_ecdsa_sign(uchar sig[96], uchar priv[48], uchar *hash, int hashlen);
+int	p384_ecdsa_verify(uchar sig[96], ECpoint384 *pub, uchar *hash, int hashlen);
+int	p384_keygen(uchar priv[48], ECpoint384 *pub);
+int	p384_ecdh(uchar shared[48], uchar priv[48], ECpoint384 *peerpub);
+
+typedef struct Noncestate Noncestate;
+struct Noncestate
+{
+	int	hlen;
+	int	used;
+	uchar	k[SHA512dlen];
+	uchar	v[SHA512dlen];
+};
+int	noncehlen(int nbits);
+void	noncestart(Noncestate*, int hlen, uchar *x, int nx, uchar *h1, int nh, uchar *extra, int nextra);
+void	noncenext(Noncestate*, uchar *t, int n);
+void	nonceclear(Noncestate*);
+int	mpnoncestart(Noncestate*, mpint *x, mpint *m, mpint *q, uchar *extra, int nextra);
+int	mpnoncenext(Noncestate*, mpint *q, mpint *k);
+

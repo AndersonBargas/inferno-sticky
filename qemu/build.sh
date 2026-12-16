@@ -17,9 +17,18 @@
 #   - hw/gpio/esp32_gpio.c   enable/pull-up and wired-AND on GPIO_IN, with the
 #                            line handler the slave observes
 #   - hw/xtensa/esp32s3.c    instantiates the gt911
+#   0003-ssi-psram-negative-address.patch
+#   - hw/misc/ssi_psram.c    bounds check of a negative PSRAM address (a
+#                            Linux build segfaulted in the kernel's probe)
+#   0004-esp32s3-cache-flush-translated-code.patch
+#   - hw/misc/esp32s3_cache.c flush translated code when a flash page is
+#                            mapped (a slot rewritten by OTA ran stale code)
 #
 # Requirements (macOS/Homebrew): glib, pixman, sdl2, libgcrypt, ninja, meson.
 #   brew install glib pixman sdl2 libgcrypt ninja meson pkg-config
+# Linux (Debian/Ubuntu):
+#   apt install libglib2.0-dev libpixman-1-dev libsdl2-dev libgcrypt20-dev \
+#       libslirp-dev ninja-build meson pkg-config
 #
 # The pin is the same binary as in .espressif/tools/qemu-xtensa
 # (esp_develop_9.2.2_20260417).  The commit SHA is verified.

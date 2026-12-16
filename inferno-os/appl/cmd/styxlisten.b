@@ -10,6 +10,8 @@ include "dial.m";
 	dial: Dial;
 include "arg.m";
 include "sh.m";
+include "aan.m";
+	aan: Aan;
 
 Styxlisten: module {
 	init: fn(nil: ref Draw->Context, argv: list of string);
@@ -23,6 +25,7 @@ badmodule(p: string)
 
 verbose := 0;
 passhostnames := 0;
+aanopts: ref Aan->Opts;
 
 init(ctxt: ref Draw->Context, argv: list of string)
 {
@@ -44,7 +47,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		badmodule(Arg->PATH);
 
 	arg->init(argv);
-	arg->setusage("styxlisten [-a alg]... [-Atsv] [-k keyfile] address cmd [arg...]");
+	arg->setusage("styxlisten [-a alg]... [-ARtsv] [-k keyfile] address cmd [arg...]");
 
 	algs: list of string;
 	doauth := 1;
@@ -71,11 +74,20 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			synchronous = 1;
 		'A' =>
 			doauth = 0;
+		'R' =>
+			aan = load Aan Aan->PATH;
+			if (aan == nil)
+				badmodule(Aan->PATH);
+			if ((aerr := aan->init()) != nil)
+				error(aerr);
+			aanopts = aan->defaults();
 		* =>
 			arg->usage();
 		}
 	}
 	argv = arg->argv();
+	if (aanopts != nil)
+		aanopts.verbose = verbose;
 	if (len argv < 2)
 		arg->usage();
 	arg = nil;
@@ -119,23 +131,48 @@ listener(c: ref Dial->Connection, mfd: ref Sys->FD, authinfo: ref Keyring->Authi
 			sys->fprint(stderr(), "styxlisten: got connection from %s",
 					readfile(nc.dir + "/remote"));
 		dfd := dial->accept(nc);
-		if (dfd != nil) {
+		if (dfd == nil)
+			continue;
+		if (aan != nil)
+			spawn aanconn(nc, dfd, authinfo, mfd, algs);
+		else {
 			if(nc.cfd != nil)
 				sys->fprint(nc.cfd, "keepalive");
-			hostname: string;
-			if(passhostnames){
-				hostname = readfile(nc.dir + "/remote");
-				if(hostname != nil)
-					hostname = hostname[0:len hostname - 1];
-			}
-			if (algs == nil) {
-				sync := chan of int;
-				spawn exportproc(sync, mfd, nil, hostname, dfd);
-				<-sync;
-			} else
-				spawn authenticator(dfd, authinfo, mfd, algs, hostname);
+			serve(nc, dfd, authinfo, mfd, algs);
 		}
 	}
+}
+
+# -R: the connection is an aan link (lib/aan).  A new session is
+# served like a plain connection; a connection that resumes a session
+# goes back to that session's link and is not served again.
+aanconn(nc: ref Dial->Connection, dfd: ref Sys->FD, authinfo: ref Keyring->Authinfo,
+		mfd: ref Sys->FD, algs: list of string)
+{
+	(fd, err) := aan->accept(dfd, nc.cfd, aanopts);
+	if (fd == nil) {
+		if (verbose && err != nil)
+			sys->fprint(stderr(), "styxlisten: aan: %s\n", err);
+		return;
+	}
+	serve(nc, fd, authinfo, mfd, algs);
+}
+
+serve(nc: ref Dial->Connection, dfd: ref Sys->FD, authinfo: ref Keyring->Authinfo,
+		mfd: ref Sys->FD, algs: list of string)
+{
+	hostname: string;
+	if(passhostnames){
+		hostname = readfile(nc.dir + "/remote");
+		if(hostname != nil)
+			hostname = hostname[0:len hostname - 1];
+	}
+	if (algs == nil) {
+		sync := chan of int;
+		spawn exportproc(sync, mfd, nil, hostname, dfd);
+		<-sync;
+	} else
+		spawn authenticator(dfd, authinfo, mfd, algs, hostname);
 }
 
 # authenticate a connection and set the user id.

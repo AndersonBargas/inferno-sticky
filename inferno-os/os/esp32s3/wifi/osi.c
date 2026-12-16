@@ -204,11 +204,130 @@ osi_malloc(ulong n)
 	return p;
 }
 
+/*
+ * Internal (DRAM) allocations: the blob's _malloc_internal & co.  IDF
+ * gives these MALLOC_CAP_INTERNAL memory because the MAC's DMA
+ * descriptors and the static RX buffers live there; our malloc() hands
+ * out PSRAM (DRAM has ~24 KB free), and round 13 scanned 6 s with the
+ * MAC receiving nothing.  A static DRAM arena with a first-fit free list;
+ * if it runs out the allocation falls back to PSRAM, with a warning.
+ */
+enum {
+	IARENA	= 16*1024,
+	IHDR	= 8,		/* size word + magic word, keeps 8-byte alignment */
+	IMAGIC	= 0x494e5452,	/* 'INTR' */
+};
+void*	osi_realloc(void*, ulong);
+static uchar	iarena[IARENA] __attribute__((aligned(16)));
+static ulong	iused;		/* bump pointer */
+static ulong	*ifree;		/* free list: [0]=size [1]=next */
+static ulong	iallocs, ifallback, ipeak;
+
+static int
+isinternal(void *p)
+{
+	return (uchar*)p >= iarena && (uchar*)p < iarena + IARENA;
+}
+
+void*
+osi_malloc_internal(ulong n)
+{
+	ulong *h, **pp;
+	int x;
+
+	if(n == 0)
+		n = 1;
+	n = (n + 7) & ~7UL;
+	x = splhi();
+	for(pp = &ifree; *pp != nil; pp = (ulong**)&(*pp)[1])
+		if((*pp)[0] >= n){
+			h = *pp;
+			*pp = (ulong*)h[1];
+			h[1] = IMAGIC;
+			splx(x);
+			iallocs++;
+			return h + 2;
+		}
+	if(iused + IHDR + n <= IARENA){
+		h = (ulong*)(iarena + iused);
+		iused += IHDR + n;
+		if(iused > ipeak)
+			ipeak = iused;
+		h[0] = n;
+		h[1] = IMAGIC;
+		splx(x);
+		iallocs++;
+		if(iallocs <= 40)
+			wifi_osi_log("heap: interna %lud B em %p (arena %lud/%d)",
+				n, h + 2, iused, IARENA);
+		return h + 2;
+	}
+	splx(x);
+	ifallback++;
+	wifi_osi_log("heap: arena interna cheia (%lud/%d), %lud B vao para a PSRAM",
+		iused, IARENA, n);
+	return osi_malloc(n);
+}
+
+void*
+osi_calloc_internal(ulong n, ulong sz)
+{
+	void *p;
+
+	p = osi_malloc_internal(n * sz);
+	if(p != nil)
+		memset(p, 0, n * sz);
+	return p;
+}
+
+void*
+osi_zalloc_internal(ulong n)
+{
+	return osi_calloc_internal(1, n);
+}
+
+void*
+osi_realloc_internal(void *p, ulong n)
+{
+	void *q;
+	ulong old;
+
+	if(p == nil)
+		return osi_malloc_internal(n);
+	if(!isinternal(p))
+		return osi_realloc(p, n);
+	old = ((ulong*)p)[-2];
+	if(n <= old)
+		return p;
+	q = osi_malloc_internal(n);
+	if(q != nil){
+		memmove(q, p, old);
+		osi_free(p);
+	}
+	return q;
+}
+
 void
 osi_free(void *p)
 {
-	if(p != nil)
-		free(p);
+	ulong *h;
+	int x;
+
+	if(p == nil)
+		return;
+	if(isinternal(p)){
+		h = (ulong*)p - 2;
+		if(h[1] != IMAGIC){
+			wifi_osi_log("heap: free interno invalido %p", p);
+			return;
+		}
+		x = splhi();
+		h[1] = (ulong)ifree;
+		ifree = h;
+		splx(x);
+		return;
+	}
+	free(p);
 }
 
 void*
@@ -1241,12 +1360,51 @@ osi_task_get_max_priority(void)
 }
 
 /* ---- event loop ---------------------------------------------------- */
+static ulong	osi_evseen;
+/*
+ * No event loop: log the WiFi events the connect test cares about
+ * (wifi_event_t, IDF 5.5) and remember the last ones.
+ */
+int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
+
+extern void	etherwifi_link(int);	/* etherwifi.c */
+
 int
 osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
 {
-	USED(base, data, size, ticks);
-	warnonce(45, "event_post: nao ha event loop (Fase B); devolve OK");
-	USED(id);
+	uchar *d = data;
+
+	USED(base, size, ticks);
+	switch(id){
+	case 1:		/* SCAN_DONE */
+		wifi_ev_scandone++;
+		break;
+	case 4:		/* STA_CONNECTED: ssid[32] len bssid[6] channel authmode aid */
+		wifi_ev_connected++;
+		etherwifi_link(1);
+		if(d != nil)
+			wifi_osi_log("event: STA_CONNECTED \"%.*s\" channel %d authmode %d",
+				d[32] > 32 ? 32 : d[32], (char*)d, d[39], *(int*)(d+40));
+		break;
+	case 5:		/* STA_DISCONNECTED: ssid[32] len bssid[6] reason rssi */
+		wifi_ev_disconnected++;
+		etherwifi_link(0);
+		if(d != nil){
+			wifi_ev_reason = d[39];
+			if(wifi_ev_disconnected <= 8)
+				wifi_osi_log("event: STA_DISCONNECTED reason %d rssi %d",
+					d[39], (int)(signed char)d[40]);
+		}
+		break;
+	case 21:	/* STA_BEACON_TIMEOUT */
+		wifi_osi_log("event: STA_BEACON_TIMEOUT");
+		break;
+	default:
+		if(id < 32 && !(osi_evseen & (1UL<<id))){
+			osi_evseen |= 1UL<<id;
+			wifi_osi_log("event: id %d", id);
+		}
+	}
 	return ESP_OK;
 }
 
@@ -1611,6 +1769,7 @@ enum { CALDATASZ = 1904 };
 
 extern uchar	phy_init_params[128];		/* wifi/phyinit.c (gerado) */
 extern int	register_chipv7_phy(void*, void*, int);
+extern void	phy_bbpll_en_usb(int);
 extern void	phy_wifi_enable_set(uchar);	/* libphy/phy_reg.o (windowed) */
 extern void	*g_phyFuns;			/* libphy/phy_init.o */
 int		osi_read_mac(uchar*, uint);
@@ -1709,6 +1868,18 @@ osi_phy_enable(void)
 	SYSCON(WIFI_CLK_EN) |= CLK_PHY;
 	memset(phycaldata, 0, sizeof phycaldata);
 	osi_read_mac(phycaldata + 4, 0);	/* cal_data->mac (STA) */
+	/*
+	 * Keep the USB PHY on.  Our console is the USB-Serial-JTAG, and on
+	 * the S3 the PHY library turns the USB PHY off to help the radio
+	 * unless told otherwise.  IDF calls phy_bbpll_en_usb(true) right
+	 * here when CONFIG_ESP_PHY_ENABLE_USB is set, which is the default
+	 * on the S3 (esp_phy/src/phy_init.c, esp_phy/Kconfig).  Without it
+	 * the console went silent a few ms into the scan (rounds 2 and 3).
+	 */
+	memset(a, 0, sizeof a);
+	a[0] = 1;
+	wifi_callw((void*)phy_bbpll_en_usb, a);
+	wifi_osi_log("phy: phy_bbpll_en_usb(1)");
 	memset(a, 0, sizeof a);
 	a[0] = (ulong)phy_init_params;
 	a[1] = (ulong)phycaldata;
@@ -1733,6 +1904,10 @@ osi_phy_enable(void)
 	a[0] = 1;
 	wifi_callw((void*)phy_wifi_enable_set, a);
 	wifi_osi_log("phy: phy_wifi_enable_set(1)");
+	{
+		extern int wifi_mac_handshake(char*);
+		wifi_mac_handshake("after-phy");
+	}
 	phyup = 1;
 #endif
 }
@@ -1767,20 +1942,16 @@ osi_phy_update_country_info(char *country)
 void
 osi_wifi_reset_mac(void)
 {
-#ifdef WIFIRST1
-	/* Experimento (round 81): o IDF faz
-	 * periph_module_reset(PERIPH_WIFI_MODULE) = so' SYSTEM_WIFIMAC_RST
-	 * (BIT 2).  Nos pulsamos tambem WIFIBB (BIT 0) e FE (BIT 1) -- e o
-	 * FE/BB ja' estavam calibrados pela PHY, entao o pulso pode
-	 * derrubar o clock/handshake do MAC (0x60033d14 bit 0). */
-	wifi_osi_log("reset_mac: so' WIFIMAC (WIFIRST1)");
+	/*
+	 * IDF: periph_module_reset(PERIPH_WIFI_MODULE), which on the S3 is
+	 * SYSTEM_WIFIMAC_RST (BIT 2) alone (hal/esp32s3 clk_gate_ll.h).  The
+	 * blob calls this slot right AFTER _phy_enable, so pulsing WIFIBB
+	 * and FE too (as we used to) wiped the PHY calibration: round 15
+	 * showed the FE gain tables (0x60006014.., 0x60006184..) set by
+	 * the oracle and all zero here, and the radio heard nothing.
+	 */
 	SYSCON(WIFI_RST_EN) |= WIFIMAC_RST;
 	SYSCON(WIFI_RST_EN) &= ~WIFIMAC_RST;
-	wifi_osi_log("reset_mac: rst_en=0x%ux", SYSCON(WIFI_RST_EN));
-#else
-	SYSCON(WIFI_RST_EN) |= WIFIMAC_RST | WIFIBB_RST | FE_RST;
-	SYSCON(WIFI_RST_EN) &= ~(WIFIMAC_RST | WIFIBB_RST | FE_RST);
-#endif
 }
 
 void
@@ -1818,12 +1989,15 @@ osi_read_mac(uchar *mac, uint type)
 		return ESP_ERR_INVALID_ARG;
 	lo = *(volatile uint*)(EFUSE_BASE + EFUSE_MAC0);
 	hi = *(volatile uint*)(EFUSE_BASE + EFUSE_MAC1);
-	mac[0] = lo;
-	mac[1] = lo >> 8;
-	mac[2] = lo >> 16;
-	mac[3] = lo >> 24;
-	mac[4] = hi;
-	mac[5] = hi >> 8;
+	/* the efuse keeps the MAC byte-reversed; IDF's
+	 * esp_efuse_mac_get_default() turns it around.  Round 13's register
+	 * diff (0x60033000/04 against the IDF oracle) showed ours reversed. */
+	mac[0] = hi >> 8;
+	mac[1] = hi;
+	mac[2] = lo >> 24;
+	mac[3] = lo >> 16;
+	mac[4] = lo >> 8;
+	mac[5] = lo;
 	if(lo == 0 && (hi & 0xffff) == 0){
 		/* efuse ilegivel/vazia: MAC localmente administrada */
 		mac[0] = 0x02; mac[1] = 0x00; mac[2] = 0x00;

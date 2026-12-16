@@ -11,7 +11,9 @@ cd "$ROOT"
 
 PATHS="rootimg rootimg-console inferno-os/os/*/rootfs-*.c inferno-os/os/*/rootfs-*.h"
 # shellcheck disable=SC2086
-CHANGED=$(git status --porcelain --untracked-files=all -- $PATHS)
+# worktree against the index (so a staged merge counts as committed), plus
+# files git does not know yet
+CHANGED=$(git status --porcelain --untracked-files=all -- $PATHS | grep -v '^. ' || true)
 if [ -n "$CHANGED" ]; then
 	echo "check-tree: the build changed versioned files:" >&2
 	echo "$CHANGED" >&2

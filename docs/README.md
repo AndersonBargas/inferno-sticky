@@ -24,12 +24,15 @@ are translated; see the "Language" column below.
 | [`wifi-recon.md`](wifi-recon.md) | Feasibility study of running the Espressif WiFi/BLE blobs inside the kernel: inventories, the 120-slot OS vtable, memory and interrupt cost, alternatives, and the walking skeleton. | English summary; body pt-BR |
 | [`dis-performance.md`](dis-performance.md) | Dis interpreter cost model and QEMU measurements: the `vmachine()`/`xec()` loop, decode table, GC gate, allocation and syscall costs, the `bench.dis` micro-benchmark and the `DISPROF` instrumentation; what to optimize and what not to. | English summary; body pt-BR |
 | [`reterminal-perf.md`](reterminal-perf.md) | Memory-system round: kernel stacks in DRAM (`DRAMSTACK`), bigger caches (`CACHEBIG`), hot code in IRAM (`IRAMHOT`), QIO bootloader (`mkbootloader.sh`); the QEMU gate and the silicon A/B roteiro. | English body; pt-BR summary |
+| [`dis-jit.md`](dis-jit.md) | The Dis-to-Xtensa JIT (`comp-xtensa.c`): code in PSRAM executed through the instruction-bus alias, two-pass compiler ported from `comp-arm.c`, nil faults turned into Limbo exceptions, deterministic QEMU measurements. | English summary; body pt-BR |
 | [`gc-options.md`](gc-options.md) | How the Dis collector works today (refcount plus an incremental cycle collector) and the five options for this port, with measured costs and a recommended order. | English summary; body pt-BR |
 | [`infernode-notes.md`](infernode-notes.md) | Survey of the InferNode fork (JIT, GC fixes, allocator, diagnostics, boundary costs) and which lessons transfer to the ESP32-S3 port. | English summary; body pt-BR |
 | [`power-profiles.md`](power-profiles.md) | The three energy profiles (80/160/240 MHz, with the core voltage for 240 from eFuse), `/dev/power` and `/data/power`, and the settings programs (`wm/settings`, `settings`). | English |
+| [`cftunnel.md`](cftunnel.md) | The native Cloudflare Tunnel client (`cftunnel`): TLS 1.3, HTTP/2, HPACK, QUIC and Cap'n Proto in Limbo; usage, ingress, remote 9P access through the tunnel, the QEMU mock-edge tests and limits. | English |
 | [`roadmap.md`](roadmap.md) | Phases from the first boot to networking, memory and display; open items and the project's working principles. | English |
 | [`limbo-host.md`](limbo-host.md) | Building the Limbo compiler on the host (macOS arm64), generating headers, and cross-compiling `libinterp` for the ESP32-S3. | English |
 | [`auth.md`](auth.md) | Authentication, factotum and ndb: what the Keyring/SSL build carries, where keys live, and a step-by-step authenticated, encrypted mount between the Sticky and a hosted Inferno over the serial line (both directions). | English |
+| [`9p-resilient.md`](9p-resilient.md) | `mount -R` / `styxlisten -R`: the aan link that keeps a 9P mount (plain or `-C` encrypted) alive across network drops, how it combines with `-P`, its wire format and the QEMU drop tests. | English |
 | [`UPSTREAM.md`](UPSTREAM.md) | The exact Inferno 4e base commit this tree is derived from. | n/a |
 | [`inferno-os-vs-upstream.patch`](inferno-os-vs-upstream.patch) | Complete diff of `inferno-os/` against the upstream base commit (large; useful for reviewing what the port changed). | n/a |
 | [`img/`](img/) | Screenshots of the emulated panel and of the touch flow. | n/a |
@@ -50,7 +53,7 @@ are translated; see the "Language" column below.
   `limbo-host.md` if you need to rebuild Limbo.
 - **Understanding the UI:** `design-language.md` → `ux-design.md` for the
   interaction rationale → `port-plan.md` §56/§61/§83 for the measurements.
-- **Understanding Dis performance / GC:** `dis-performance.md` → `gc-options.md` → `infernode-notes.md` for the outside comparison; the `DISPROF` knobs are in the Makefile and `scripts/bench.sh` runs the benchmark.
+- **Understanding Dis performance / GC:** `dis-performance.md` → `dis-jit.md` → `gc-options.md` → `infernode-notes.md` for the outside comparison; the `DISPROF` knobs are in the Makefile and `scripts/bench.sh` runs the benchmark.
 - **Understanding the kernel:** `port-plan.md` §10–§89 in order; the section
   numbers are cited directly from the source comments.
 - **Working on the emulator:** `qemu-display.md` → `qemu/README.md` → the

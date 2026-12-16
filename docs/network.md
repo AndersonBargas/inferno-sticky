@@ -17,7 +17,7 @@ puts in the esp32s3 machine.
 |---|---|
 | `#I` (`os/ip/devip.c` and the rest of `os/ip`) | the IP stack, bound on `/net` at boot |
 | `#l` (`os/esp32s3/devether.c`, `etherif.h`) | ethernet-like cards: `/net/ether0` with `clone`, `addr`, `stats`, `ifstats` |
-| `os/esp32s3/etheroe.c` | the QEMU `open_eth` card (only in `QEMUETH=1` images; it does not exist on the chip) |
+| `os/esp32s3/etheroe.c` | the QEMU `open_eth` card (only in `QEMUETH=1` images; it does not exist on the chip); keeps the MAC QEMU gives it and passes multicast once a group is joined |
 | `os/port/dial.c` | the kernel's `dial`/`announce`/`listen`, behind `sys->dial` and friends (they were stubs before) |
 | `os/esp32s3/random.c` | kernel random numbers from the hardware RNG (`RNG_DATA_REG`); the IP stack picks ports and sequence numbers with it |
 | `conf.c` of the board | `ipdevtab`, `etherdevtab`, the media (`ethermediumlink`, `loopbackmediumlink`) and `ipprotoinit` (TCP, UDP, ipifc, ICMP, ICMPv6) |
@@ -84,7 +84,9 @@ The Sticky as a client of a 9P server on the host (here on port 5640):
 ; ls -l /tmp/h
 ```
 
-`-A` means no authentication. It is fine on a test network or a closed VLAN.
+`-A` means no authentication. Add `-R` on both ends (`mount -R`,
+`styxlisten -R`) for a mount that survives the link dropping: see
+[`9p-resilient.md`](9p-resilient.md). It is fine on a test network or a closed VLAN.
 Authenticated `mount` and `listen` need the Keyring module in the kernel, and
 that is a separate piece of work.
 
@@ -101,10 +103,46 @@ The throughput is QEMU's, not the stack's. The `open_eth` driver is polled once
 per clock tick (10 ms), and the Dis VM runs slowly under emulation. The radio
 driver will be interrupt-driven.
 
-## Next: the radio as `#l`
+### Names instead of addresses
 
-Phase 2 registers the WiFi station as a second `addethercard` type. It has the
-same `transmit`/`etheriq` contract as `etheroe.c`, plus a `ctl` for the SSID and
-the key. The rest of `/net` stays the same. The network credentials never go
-into the repository: they are written to the card's ctl at run time, from
-`/data` or by hand.
+`ndb/mdns` answers for `<sysname>.local` and publishes services such as
+`_styx._tcp`; with `ndb/cs` running, `mount tcp!sticky.local!564 /n/x` works
+without an `ndb` entry. It needs multicast, which slirp does not carry: test
+it on a tap device (`NET=tap`). See [`mdns.md`](mdns.md).
+
+## The radio as `#l` (WiFi builds)
+
+With `WIFI=3 WIFIPHY=1`, the WiFi station is the card `wifi`, `#l0`
+(`os/esp32s3/wifi/etherwifi.c`). The blob does the 802.11 side and moves
+Ethernet II frames: it calls our rx callback with each data frame, and
+`esp_wifi_internal_tx` takes the frames we send. The supplicant is
+`wifi/wpa.c` (WPA2-PSK).
+
+At boot the kernel reads the network from `/data/wifi`, two lines: the SSID
+and the passphrase. It associates, waits up to 20 s, and hands the link to
+`#l0`. The credentials stay on the device and never go into the repository.
+
+```
+; echo bind ether /net/ether0 > /net/ipifc/clone
+; ip/dhcp /net/ipifc/0
+; ip/ping -n 3 1.1.1.1
+; cat /net/ether0/stats                      # link 1 while associated
+```
+
+### Measured on the Sticky (round 29)
+
+| test | result |
+|---|---|
+| association | WPA2-PSK, CCMP pairwise, TKIP group, power save off |
+| DHCP | 192.168.1.128/24, default route via 192.168.1.1, in ~2 s |
+| `ip/ping` to the gateway and to 1.1.1.1 | 3/3 each |
+
+That test network isolates its clients from each other, so only outbound
+traffic was tested there. Still to do:
+
+* a DNS client in the root FS (there is no `ndb/dns` yet);
+* mDNS over WiFi (the multicast path is in place; it needs a network that
+  carries it);
+* the SSID and key through the card's `ctl`, instead of only at boot;
+* WPA3 (SAE), PMF and 64-hex PSKs;
+* modem power save. It loses the AP's beacons today, so it stays off.

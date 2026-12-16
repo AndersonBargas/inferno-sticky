@@ -1,0 +1,206 @@
+# cftunnel: Cloudflare Tunnel on the Sticky
+
+`cftunnel` is a Cloudflare Tunnel client written in Limbo. It does the part of
+`cloudflared` that a small machine needs: it dials the Cloudflare edge, registers
+a connection for a named tunnel, and serves what the edge sends. With it the
+Sticky can be reached from anywhere through `https://<your hostname>`, or through
+`cloudflared access tcp`, without opening a port on the local network.
+
+The original `cloudflared` is a ~40 MB Go binary and cannot run here. `cftunnel`
+speaks the same protocol natively, in about 125 KB of Dis:
+
+| piece | file | what it does |
+|---|---|---|
+| `cftunnel` | `appl/cmd/cftunnel/cftunnel.b` | token, registration (Cap'n Proto RPC), ingress rules, origins, reconnects |
+| HTTP/2 | `appl/cmd/cftunnel/h2.b` | the HTTP/2 transport (RFC 9113): the edge is the client, the Sticky the server |
+| HPACK | `appl/cmd/cftunnel/hpack.b` | header compression (RFC 7541) with Huffman |
+| QUIC | `appl/cmd/cftunnel/quic.b` | QUIC v1 (RFC 9000/9001/9002): packet protection, streams, flow control, ACKs, loss recovery, NewReno, key update |
+| TLS 1.3 | `appl/cmd/cftunnel/cftls.b` | TLS 1.3 client (RFC 8446) for both transports; X.509 chain checked against `/lib/cftunnel/ca.pem` |
+| Cap'n Proto | `appl/lib/capnp.b` | reader and builder for the tunnel's RPC messages |
+
+The cryptography is in the kernel's `Keyring` (C): AES-128-GCM, X25519, ECDSA
+P-256 and P-384 (from InferNode), SHA-256 and HMAC. RSA signatures go through
+`IPints`.
+
+## Quick start: no account, a shell in the browser
+
+Without a token `cftunnel` asks Cloudflare for a *quick tunnel*, as
+`cloudflared tunnel --url` does: `api.trycloudflare.com` hands out a temporary
+tunnel and a random `https://….trycloudflare.com` address. With the
+`inferno_shell` service, that address opens a terminal page in the browser;
+after the password it is an Inferno `sh` on the Sticky.
+
+```
+; echo 'a long password' > /data/cftunnel.pass     # once; 8 characters or more
+; ndb/dns; ndb/cs                                   # names, for api.trycloudflare.com
+; cftunnel inferno_shell &
+cftunnel: your quick tunnel is at https://words-words-words.trycloudflare.com
+```
+
+Open that address, type the password, and type commands at the `>` prompt
+(up and down walk the history). The address is public, so the password is what
+keeps others out: a wrong one costs 2 s, and 30 s after five in a row. The
+shell runs with `cftunnel`'s name space, in a process group of its own that
+is killed when the page closes. Quick tunnels get a new address each time and carry no
+uptime guarantee; Cloudflare's terms apply.
+
+`inferno_shell` works the same behind a named tunnel (a route to the service
+`inferno_shell`, or `-r host=inferno_shell`); put such a hostname behind a
+Cloudflare Access policy as well.
+
+## Getting a token
+
+In the Cloudflare dashboard (Zero Trust, Networks, Tunnels) create a tunnel of
+type *Cloudflared*, and copy the token from the install command it shows (the
+long string after `--token`). With `cloudflared` on another computer,
+`cloudflared tunnel token <name>` prints it too.
+
+Keep it in `/data`, which survives reboots:
+
+```
+; echo 'eyJhIjoi...' > /data/cftunnel.token
+```
+
+The token is a secret: whoever has it can serve your hostnames.
+
+## Running it
+
+```
+; cftunnel -f /data/cftunnel.token &
+```
+
+Options:
+
+| option | meaning |
+|---|---|
+| `-f file` / `-t token` | the tunnel token; without one, a quick tunnel |
+| `-c n` | connections to the edge, 1 to 4 (default 2 with a token, one per region; 1 for a quick tunnel). `cloudflared` opens 4; each costs about 140 KB of heap here |
+| `-P file` | the password file of `inferno_shell` (default `/data/cftunnel.pass`) |
+| `-q addr` | the quick-tunnel service (for a test edge) |
+| `-p auto\|quic\|http2` | the transport; `auto` (default) tries QUIC and falls back to HTTP/2 after three QUIC attempts that never registered, as `cloudflared` does when UDP is blocked |
+| `-r host=service` | a local ingress rule (repeatable); the last argument, if any, is the catch-all service |
+| `-i n` | the first connection index (default 0); `-i` plus `-c` stays within 0 to 3 |
+| `-e addr` | a specific edge address (`tcp!198.41.192.7!7844`); by default the edge list of region1/region2 is walked |
+| `-v` | verbose; `-v -v` also traces every QUIC packet |
+| `-C file` | other roots to trust (for a test edge) |
+| `-n` | no TLS (for a test edge only) |
+
+The edge addresses are numeric (`198.41.192.x`, `198.41.200.x`, port 7844), so a
+named tunnel needs no DNS; a quick tunnel needs `ndb/dns` and `ndb/cs` for
+`api.trycloudflare.com`.
+
+Set the clock (from the RTC or the network) before starting: certificate
+validity dates are only checked when the clock reads 2025 or later, so with an
+unset clock an expired certificate would go unnoticed.
+
+## Ingress: what gets served
+
+Routes configured in the dashboard (*Public hostnames*) reach `cftunnel` as
+remote configuration and take precedence over local `-r` rules. Each rule maps a
+hostname (and optionally a path) to a service:
+
+| service | what happens |
+|---|---|
+| `http://host:port` | the request goes to that HTTP server (on the Sticky: `http://127.0.0.1:port`) |
+| `tcp://host:port`, `ssh://host:port`, `rdp://`, `smb://` | WebSocket bridged to a TCP connection: for `cloudflared access tcp/ssh` and the browser SSH of Cloudflare Access |
+| `http_status:N` | answers with status N |
+| `hello_world` | a test page from the Sticky |
+| `inferno_shell` | a terminal page and, over its WebSocket, an Inferno shell after a password (see above) |
+
+WARP private-network TCP (requests that name their own destination) is served
+too.
+
+For `127.0.0.1` to exist inside Inferno, bind the loopback interface once:
+
+```
+; echo bind loopback /dev/null > /net/ipifc/clone
+; echo add 127.0.0.1 255.0.0.0 > /net/ipifc/1/ctl
+```
+
+## Remote access to the Sticky
+
+Inferno has no `sshd`. Its remote access is 9P: you mount the Sticky's
+namespace (files, devices, `/prog`) from another machine. Over a tunnel:
+
+On the Sticky, export the namespace with authentication (see [`auth.md`](auth.md)
+for the keys) and point the tunnel at it:
+
+```
+; styxlisten -k default 'tcp!*!564' export / &
+; cftunnel -f /data/cftunnel.token -r sticky9p.example.com=tcp://127.0.0.1:564 &
+```
+
+On the other computer:
+
+```
+$ cloudflared access tcp --hostname sticky9p.example.com --url localhost:5640
+```
+
+and, from Inferno (`emu`) there:
+
+```
+; mount -k default -C rc4_256 tcp!127.0.0.1!5640 /n/sticky
+; ls /n/sticky/prog
+```
+
+Put the hostname behind a Cloudflare Access policy as well, so only you get
+through the edge.
+
+## Testing without a Cloudflare account
+
+`scripts/cftunnel/test.sh` boots the image in QEMU against a mock edge
+(`scripts/cftunnel/mockedge`), which uses `cloudflared`'s own Cap'n Proto code
+to play the edge's side: it registers the connection, pushes a remote
+configuration, and sends HTTP (a 200 KB echo), WebSocket and TCP requests, over
+plain HTTP/2, HTTP/2 on TLS 1.3, and QUIC; the `quick` mode also plays
+`api.trycloudflare.com` and logs in to `inferno_shell` (a wrong password, then
+`echo`):
+
+```
+$ ./scripts/cftunnel/test.sh            # all four modes
+$ ./scripts/cftunnel/test.sh quic
+$ TESTS=cfg,big SECS=90 ./scripts/cftunnel/test.sh quic   # 1 MB download
+```
+
+It needs Go and the QEMU of `qemu/build.sh` (the OTA layout needs its patches),
+and clones `cloudflared` into `/tmp/cloudflared` (or uses
+`$CLOUDFLARED`). The mock edge's root goes into the image as
+`/lib/cftunnel/test-ca.pem`, which is not versioned.
+
+Measured in QEMU (emulated CPU, slirp network, so far slower than the device):
+
+| mode | 200 KB POST echo | 1 MB GET |
+|---|---|---|
+| HTTP/2, plain | 3.7 s | |
+| HTTP/2 on TLS 1.3 | 17 s | |
+| QUIC | 18 s | 26 to 55 s |
+
+## On the real edge
+
+Tested on the Sticky over WiFi (2026-12-16):
+
+- A quick tunnel with `inferno_shell` registers over QUIC (`gru11`) and the page
+  opens from the `trycloudflare.com` address. The name took about 3.5 minutes to
+  appear in DNS; asking earlier caches a negative answer for a while.
+- A named tunnel with `-f /data/cftunnel.token` opens its two default
+  connections over QUIC to both regions (`gru11`, `gru22`), and the dashboard
+  shows the tunnel as Healthy.
+- The edge only accepts the key-exchange groups `cloudflared` offers
+  (X25519MLKEM768 and P-256), not plain X25519; `cftls` offers P-256.
+
+## Memory
+
+Flow control bounds what waits in memory: the edge may send 128 KB per stream
+and 512 KB per connection ahead of what the local service has read (QUIC; on
+HTTP/2, 64 KB per stream and 512 KB per connection). Outgoing data waits in
+8 KB pieces for the congestion window, and sent packets are kept until they are
+acknowledged. In QEMU one idle connection and the loaded modules take about
+500 KB of heap; each further connection about 140 KB.
+
+## Limits
+
+- One cipher suite, `TLS_AES_128_GCM_SHA256`, and X25519 key exchange: what the
+  Cloudflare edge picks first. No session resumption and no 0-RTT.
+- QUIC: no connection migration, no path MTU discovery (datagrams stay at 1200
+  bytes), no DATAGRAM frames (so no UDP/ICMP proxying for WARP).
+- No post-quantum key exchange (`cloudflared --post-quantum`).

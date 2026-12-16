@@ -9,8 +9,9 @@ para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
 ```sh
 ./scripts/docker-build.sh                 # tudo, nas duas placas (~2 min)
 ./scripts/check-tree.sh                   # o que foi regenerado bate com o git?
-./scripts/docker-build.sh ./scripts/smoke-qemu.sh esp32s3-devkitc
-./scripts/smoke-qemu.sh reterminal-sticky # precisa do QEMU com a tela (qemu/build.sh)
+./qemu/build.sh                           # QEMU com os patches (uma vez)
+./scripts/smoke-qemu.sh esp32s3-devkitc
+./scripts/smoke-qemu.sh reterminal-sticky
 ```
 
 ## O que o build faz
@@ -42,12 +43,14 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
 - **Kernel reprodutível**: o CI compila o kernel duas vezes e compara o
   sha256 de `kernel.bin` e `rootfs.img`. Não há data, hora nem caminho
   absoluto dentro deles.
-- **Smoke test no QEMU** (`scripts/smoke-qemu.sh`):
-  - `esp32s3-devkitc`, no QEMU de fábrica da imagem: o boot chega à VM Dis,
-    o shell da UART responde a `echo` e a um `ls | wc`.
-  - `reterminal-sticky`, no QEMU com o SSD1677 e o GT911
-    (`qemu/build.sh`): o `vt` sobe e atualiza o painel, `wm` digitado na UART
-    abre a toolbar e o About, e sai um screendump em `out/smoke/`.
+- **Smoke test no QEMU** (`scripts/smoke-qemu.sh`), sempre no QEMU com os
+  patches de `qemu/patches` (`qemu/build.sh`). O QEMU de fábrica da imagem
+  não serve mais: o layout de OTA depende dos patches 0003 e 0004, e a tela
+  do Sticky dos patches 0001 e 0002.
+  - `esp32s3-devkitc`: o boot chega à VM Dis, e o shell da UART responde a
+    `echo` e a um `ls | wc`.
+  - `reterminal-sticky`: o `vt` sobe e atualiza o painel, `wm` digitado na
+    UART abre a toolbar e o About, e sai um screendump em `out/smoke/`.
   - Os dois falham com `panic`, `link typecheck`, `Broken:`, `exception`
     ou `fatal` no log da UART.
 
@@ -67,9 +70,9 @@ Roda em todo pull request, em push no `master` e manualmente:
 
 | job | o que faz |
 |---|---|
-| `build` | `docker-build.sh`, `check-tree.sh`, segunda compilação do kernel com comparação de sha256, smoke do devkitc; publica `images` (kernels, rootfs, flash, bootloader, limbo, logs) |
+| `build` | `docker-build.sh`, `check-tree.sh`, segunda compilação do kernel com comparação de sha256; publica `images` (kernels, rootfs, flash, bootloader, limbo, logs) |
 | `qemu` | compila o QEMU da Espressif com `qemu/patches`; fica em cache pelo hash dos patches e do `qemu/build.sh` (a primeira vez leva uns 15 min) |
-| `smoke-sticky` | QEMU do cache + imagem do `build`: smoke do Sticky; publica o log e o screendump |
+| `smoke` | QEMU do cache + imagens do `build`: smoke das duas placas; publica os logs e o screendump |
 
 ## Montar o mesmo ambiente sem Docker
 
@@ -80,7 +83,6 @@ Docker, o mesmo ambiente sai assim:
 sudo apt-get install -y build-essential bison git python3 python3-venv cmake ninja-build
 git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git esp-idf
 IDF_TOOLS_PATH=$PWD/.espressif ./esp-idf/install.sh esp32s3
-IDF_TOOLS_PATH=$PWD/.espressif ./esp-idf/tools/idf_tools.py install qemu-xtensa
 . ./scripts/env.sh
 ./scripts/build-all.sh && ./scripts/check-tree.sh
 ```
@@ -103,5 +105,6 @@ sudo apt-get install -y libglib2.0-dev libpixman-1-dev libsdl2-dev \
 - `hostbuild/hostinc/{Linux,MacOSX}/386/include/lib9.h` é a cópia do
   `lib9.h` do Inferno upstream (commit `36616fe5`) que o `build-limbo.sh` usa
   quando `inferno-os/<host>/` não existe, o caso normal num clone.
-- O bootloader sai do `hello_world` da IDF v5.5.6 com DIO a 80 MHz, o mesmo
-  que `scripts/mkbootloader.sh` sempre gerou.
+- O bootloader sai de `scripts/mkbootloader.sh` (IDF v5.5.6, DIO a 80 MHz,
+  rollback de OTA). Ele grava a hora da compilação, então não entra na
+  comparação de sha256; o kernel e o root FS entram.

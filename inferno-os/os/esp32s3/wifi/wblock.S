@@ -46,20 +46,6 @@
 	.word	wifi_osi_lastslot
 .Ltrprint_p:
 	.word	wifi_trace_print
-.Lsavejt_p:
-	.word	.Lsavejt
-.Lrestjt_p:
-	.word	.Lrestjt
-.Lsavejt:
-	.word	.Lsave0, .Lsave1, .Lsave2, .Lsave3
-	.word	.Lsave4, .Lsave5, .Lsave6, .Lsave7
-	.word	.Lsave8, .Lsave9, .Lsave10, .Lsave11
-	.word	.Lsave12, .Lsave13, .Lsave14, .Lsave15
-.Lrestjt:
-	.word	.Lrest0, .Lrest0, .Lrest2, .Lrest2
-	.word	.Lrest4, .Lrest4, .Lrest6, .Lrest6
-	.word	.Lrest8, .Lrest8, .Lrest10, .Lrest10
-	.word	.Lrest12, .Lrest12, .Lrest14, .Lrest14
 
 
 /* ------------------------------------------------------------------ */
@@ -113,274 +99,159 @@ wbt_tramp:
 /*
  * void wifi_win_block(Wsave *s)
  *
- * a2 = s (call0).  Salva as janelas 0..wb (de cima para baixo, terminando
- * em WINDOWBASE=0), troca para a pilha privada e chama s->fn(s) em call0.
- * Quando o processo for acordado, restaura tudo e retorna para o chamador
- * (a implementacao call0 da vtable).
+ * a2 = s (call0).  Saves the WHOLE physical register file (64 registers =
+ * 16 units of 4) in s->regs, together with WINDOWSTART, WINDOWBASE and PS,
+ * switches to WINDOWBASE=0 on the private stack and calls s->fn(s) in
+ * call0.  When the process is woken, it puts the register file and
+ * WINDOWSTART back exactly as they were and returns to the caller (the
+ * call0 vtable implementation).
+ *
+ * Saving the whole file, rather than "windows 0..wb, every other unit",
+ * makes no assumption about the frames: a chain that wrapped (deeper than
+ * the 16 units, with windows already spilled to the spill table), call4
+ * or call12 frames, an odd WINDOWBASE.  Windows that were spilled stay in
+ * the process's own spill table (trap.S) and are filled by the normal
+ * underflow when the chain returns, because WINDOWSTART comes back as it
+ * was.  The old version forced the windows 0..wb live and restored stale
+ * registers over windows that had been spilled -- round 9's code-64 fault
+ * (fill with a mismatched WINDOWBASE).
+ *
+ * All of it runs with INTLEVEL=15 and PS.WOE=0, so ROTW and the loads and
+ * stores raise no window exceptions.  Group k = units k..k+3 = a0..a15 at
+ * WINDOWBASE=k, stored at s->regs[k] (offset 128 + 64*k); the four groups
+ * are k = wb, wb+4, wb+8, wb+12 (mod 16).
  */
+	.macro	SAVEG
+	wsr	a15, excsave6
+	wsr	a14, excsave5
+	rsr	a15, windowbase
+	slli	a15, a15, 6
+	rsr	a14, excsave4
+	add	a15, a15, a14
+	addi	a15, a15, 127
+	addi	a15, a15, 1		/* &s->regs[WINDOWBASE] */
+	s32i	a0, a15, 0
+	s32i	a1, a15, 4
+	s32i	a2, a15, 8
+	s32i	a3, a15, 12
+	s32i	a4, a15, 16
+	s32i	a5, a15, 20
+	s32i	a6, a15, 24
+	s32i	a7, a15, 28
+	s32i	a8, a15, 32
+	s32i	a9, a15, 36
+	s32i	a10, a15, 40
+	s32i	a11, a15, 44
+	s32i	a12, a15, 48
+	s32i	a13, a15, 52
+	rsr	a14, excsave5
+	s32i	a14, a15, 56
+	rsr	a14, excsave6
+	s32i	a14, a15, 60
+	.endm
+
+	.macro	RESTG
+	rsr	a15, windowbase
+	slli	a15, a15, 6
+	rsr	a14, excsave4
+	add	a15, a15, a14
+	addi	a15, a15, 127
+	addi	a15, a15, 1
+	l32i	a0, a15, 0
+	l32i	a1, a15, 4
+	l32i	a2, a15, 8
+	l32i	a3, a15, 12
+	l32i	a4, a15, 16
+	l32i	a5, a15, 20
+	l32i	a6, a15, 24
+	l32i	a7, a15, 28
+	l32i	a8, a15, 32
+	l32i	a9, a15, 36
+	l32i	a10, a15, 40
+	l32i	a11, a15, 44
+	l32i	a12, a15, 48
+	l32i	a13, a15, 52
+	l32i	a14, a15, 56
+	l32i	a15, a15, 60
+	.endm
+
 	.globl	wifi_win_block
 	.type	wifi_win_block, @function
 	.align	4
 wifi_win_block:
 	wsr	a2, excsave4		/* s */
-	rsil	a3, 15			/* PS antigo; interrupcoes desligadas */
-	rsr	a2, excsave4
-	s32i	a3, a2, 72		/* s->ps */
+	rsil	a3, 15			/* old PS; interrupts off */
+	s32i	a3, a2, 72		/* s->ps (WOE=1) */
+	rsr	a4, ps
+	movi	a5, 1
+	slli	a5, a5, 18		/* PS.WOE */
+	or	a4, a4, a5
+	xor	a4, a4, a5
+	wsr	a4, ps
+	rsync
 	rsr	a3, windowbase
 	s32i	a3, a2, 64		/* s->wb */
-	/* Marca 0..wb como vivas ANTES do laco de derrame (ver §87.2). */
-	l32i	a4, a2, 68		/* mask */
-	wsr	a4, windowstart
-	l32r	a4, .Lsavejt_p
-	addx4	a3, a3, a4
-	l32i	a3, a3, 0
-	jx	a3
+	rsr	a3, windowstart
+	s32i	a3, a2, 88		/* s->wsorig */
+	/* a2..a5 of this call0 frame are dead scratch from here on */
+	SAVEG
+	rotw	4
+	SAVEG
+	rotw	4
+	SAVEG
+	rotw	4
+	SAVEG
+	rotw	4			/* back at wb */
 
-/* salva de W para 0; cada bloco cai no de baixo (k-2) */
-	.align	4
-.Lsave15:
-	SAVEK	15
-	movi	a15, 13
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave13
-	.align	4
-.Lsave14:
-	SAVEK	14
-	movi	a15, 12
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave12
-	.align	4
-.Lsave13:
-	SAVEK	13
-	movi	a15, 11
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave11
-	.align	4
-.Lsave12:
-	SAVEK	12
-	movi	a15, 10
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave10
-	.align	4
-.Lsave11:
-	SAVEK	11
-	movi	a15, 9
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave9
-	.align	4
-.Lsave10:
-	SAVEK	10
-	movi	a15, 8
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave8
-	.align	4
-.Lsave9:
-	SAVEK	9
-	movi	a15, 7
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave7
-	.align	4
-.Lsave8:
-	SAVEK	8
-	movi	a15, 6
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave6
-	.align	4
-.Lsave7:
-	SAVEK	7
-	movi	a15, 5
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave5
-	.align	4
-.Lsave6:
-	SAVEK	6
-	movi	a15, 4
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave4
-	.align	4
-.Lsave5:
-	SAVEK	5
-	movi	a15, 3
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave3
-	.align	4
-.Lsave4:
-	SAVEK	4
-	movi	a15, 2
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave2
-	.align	4
-.Lsave3:
-	SAVEK	3
-	movi	a15, 1
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave1
-	.align	4
-.Lsave2:
-	SAVEK	2
-	movi	a15, 0
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave0
-	.align	4
-.Lsave1:
-	SAVEK	1
-	movi	a15, 0
-	wsr	a15, windowbase
-	rsync
-	j	.Lsave0
-	.align	4
-.Lsave0:
-	SAVEK	0
-	/* cai no switch */
-
-/* ---- troca para WINDOWBASE=0, pilha privada, chama o helper -------- */
-.Lswitch:
-	/* as janelas 2..wb ficam guardadas em memoria: marca so' a 0 como
-	 * viva, senao a proxima chamada windowed de OUTRO processo estoura
-	 * para dentro delas e empilha derrames que nunca seriam desempilhados
-	 * (a pilha LIFO do §69.4 e' global). */
+	/* WINDOWBASE=0, only window 0 live, WOE back on, private stack */
 	movi	a15, 1
 	wsr	a15, windowstart
 	movi	a15, 0
 	wsr	a15, windowbase
 	rsync
+	rsr	a15, ps
+	movi	a2, 1
+	slli	a2, a2, 18
+	or	a15, a15, a2
+	wsr	a15, ps
+	rsync
 	rsr	a2, excsave4
 	l32i	a1, a2, 80		/* s->ssp */
-	s32i	a2, a1, 0		/* o helper pode bloquear; s fica na pilha */
+	s32i	a2, a1, 0		/* the helper may block; keep s */
 	l32i	a3, a2, 84		/* s->fn */
 	callx0	a3
-	/* acordou: interrupcoes de novo desligadas para restaurar */
+
+	/* woken: interrupts off, WOE off, put everything back */
 	rsil	a2, 15
+	rsr	a3, ps
+	movi	a4, 1
+	slli	a4, a4, 18
+	or	a3, a3, a4
+	xor	a3, a3, a4
+	wsr	a3, ps
+	rsync
 	l32i	a2, a1, 0		/* s */
 	wsr	a2, excsave4
-	/* Marca TODAS as janelas 0..wb como vivas ANTES de mexer no
-	 * WINDOWBASE: ir para uma janela cujo bit esta' limpo e' tratado
-	 * como underflow pelo hardware. */
-	l32i	a3, a2, 68		/* mask */
-	wsr	a3, windowstart
-	/* A restauracao SEMPRE comeca na janela 0 e sobe de 2 em 2 ate'
-	 * wb: cada bloco restaura a janela k e passa para k+2, e o bloco
-	 * final (k == wb) restaura a janela toda e faz o ret. */
-	j	.Lrest0
-
-/* ------------------------------------------------------------------ */
-/* Restauracao.  Bloco k (k < wb): restaura a0..a7 da janela k e sobe
- * para k+2.  Janela 0: restaura a0,a1,a12..a15 (kernel call0).  Bloco
- * final (k == wb): restaura a janela inteira, WINDOWSTART e PS, e ret.
- * So' usa a8..a15 (mortos nessas janelas). */
-	.macro	RESTK k, nxt
-	.align	4
-.Lrest\k:
-	rsr	a8, excsave4
-	l32i	a9, a8, 64
-	movi	a10, \k
-	beq	a9, a10, .Lfin\k
-	addi	a8, a8, 4*\k
-	l32i	a14, a8, 0
-	l32i	a0, a14, 0
-	l32i	a1, a14, 4
-	l32i	a2, a14, 8
-	l32i	a3, a14, 12
-	l32i	a4, a14, 16
-	l32i	a5, a14, 20
-	l32i	a6, a14, 24
-	l32i	a7, a14, 28
-	movi	a8, \k+2
-	wsr	a8, windowbase
+	l32i	a3, a2, 64		/* s->wb */
+	wsr	a3, windowbase
 	rsync
-	j	.Lrest\nxt
-	.endm
-
-/*
- * Janela 0: o kernel e' call0 -- a12..a15 sao callee-saved e a4 e' o
- * `save` do psram_romcall (escrito a mao; ele usa a4 DEPOIS do callx8,
- * contando com o isolamento da janela).  a2 e' morto depois do callx8
- * (`mov a2, a10`), entao serve de rascunho para trocar o WINDOWBASE.
- */
-	.align	4
-.Lrest0:
+	rotw	4
+	RESTG
+	rotw	4
+	RESTG
+	rotw	4
+	RESTG
+	rotw	4			/* at wb: this group last */
+	RESTG
+	/* a8 of this call0 frame is dead scratch (caller-saved) */
 	rsr	a8, excsave4
-	l32i	a9, a8, 64
-	beqz	a9, .Lfin0
-	l32i	a14, a8, 0
-	l32i	a0, a14, 0
-	l32i	a1, a14, 4
-	l32i	a4, a14, 16
-	l32i	a12, a14, 48
-	l32i	a13, a14, 52
-	l32i	a15, a14, 60
-	l32i	a14, a14, 56
-	movi	a2, 2
-	wsr	a2, windowbase
-	rsync
-	j	.Lrest2
-
-	RESTK	2, 4
-	RESTK	4, 6
-	RESTK	6, 8
-	RESTK	8, 10
-	RESTK	10, 12
-	RESTK	12, 14
-	RESTK	14, 16
-/* inalcancavel: wb<=14 e o bloco 14 ja' desvia para .Lfin14 */
-.Lrest16:
-	j	.Lrest0
-
-/* blocos finais: restauram a janela wb inteira e voltam */
-	.macro	FINK k
-	.align	4
-.Lfin\k:
-	l32i	a9, a8, 68		/* mask */
-	wsr	a9, windowstart
-	addi	a8, a8, 4*\k
-	l32i	a14, a8, 0
-	l32i	a0, a14, 0
-	l32i	a1, a14, 4
-	l32i	a2, a14, 8
-	l32i	a3, a14, 12
-	l32i	a4, a14, 16
-	l32i	a5, a14, 20
-	l32i	a6, a14, 24
-	l32i	a7, a14, 28
-	l32i	a8, a14, 32
-	l32i	a9, a14, 36
-	l32i	a10, a14, 40
-	l32i	a11, a14, 44
-	l32i	a12, a14, 48
-	l32i	a13, a14, 52
-	l32i	a15, a14, 60
-	l32i	a14, a14, 56
+	l32i	a8, a8, 88		/* s->wsorig */
+	wsr	a8, windowstart
 	rsr	a8, excsave4
-	l32i	a8, a8, 72		/* ps */
+	l32i	a8, a8, 72		/* s->ps, WOE=1 */
 	wsr	a8, ps
 	rsync
 	ret
-	.endm
-
-	FINK	0
-	FINK	2
-	FINK	4
-	FINK	6
-	FINK	8
-	FINK	10
-	FINK	12
-	FINK	14
-
-/* ------------------------------------------------------------------ */
 	.size	wifi_win_block, . - wifi_win_block
 
 
@@ -408,29 +279,34 @@ wifi_trace_slot:			/* entrada do slot */
 wifi_trace_slot_out:			/* saida do slot */
 	movi	a15, 1
 .Ltrbody:
-	addi	a1, a1, -16
+	/*
+	 * a0 and a2..a7 go on the stack, not in a global save area: the
+	 * MAC interrupt calls slots too, and with one shared area an ISR
+	 * landing between the save and the restore handed the task the
+	 * ISR's arguments (round 18: _queue_recv got handle 0x1 and took a
+	 * LoadProhibited).
+	 */
+	addi	a1, a1, -32
 	s32i	a0, a1, 0		/* o callx0 do emissor clobbera a0 */
-	l32r	a13, .Ltrsave_p
-	s32i	a2, a13, 0
-	s32i	a3, a13, 4
-	s32i	a4, a13, 8
-	s32i	a5, a13, 12
-	s32i	a6, a13, 16
-	s32i	a7, a13, 20
+	s32i	a2, a1, 4
+	s32i	a3, a1, 8
+	s32i	a4, a1, 12
+	s32i	a5, a1, 16
+	s32i	a6, a1, 20
+	s32i	a7, a1, 24
 	l32r	a2, .Ltrslot_p
 	l32i	a2, a2, 0
 	mov	a3, a12
 	mov	a4, a15
 	l32r	a14, .Ltrprint_p
 	callx0	a14
-	l32r	a13, .Ltrsave_p
-	l32i	a2, a13, 0
-	l32i	a3, a13, 4
-	l32i	a4, a13, 8
-	l32i	a5, a13, 12
-	l32i	a6, a13, 16
-	l32i	a7, a13, 20
+	l32i	a2, a1, 4
+	l32i	a3, a1, 8
+	l32i	a4, a1, 12
+	l32i	a5, a1, 16
+	l32i	a6, a1, 20
+	l32i	a7, a1, 24
 	l32i	a0, a1, 0
-	addi	a1, a1, 16
+	addi	a1, a1, 32
 	ret
 	.size	wifi_trace_slot_out, . - wifi_trace_slot

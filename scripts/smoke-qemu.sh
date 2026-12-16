@@ -5,13 +5,15 @@
 #   ./scripts/smoke-qemu.sh esp32s3-devkitc   [out/esp32s3-devkitc/flash.bin]
 #   ./scripts/smoke-qemu.sh reterminal-sticky [out/reterminal-sticky/flash.bin]
 #
-# esp32s3-devkitc: the shell is the init and reads the UART; Espressif's
-#   stock QEMU is enough (the one in the espressif/idf image, or QEMU=...).
-#   Types two commands and expects their output.
-# reterminal-sticky: the glass console (vt) needs the SSD1677/GT911 models,
-#   so QEMU must be the patched build (qemu/build.sh; QEMU=... to point at
-#   it).  Types `wm' on the UART and expects the window manager to start
-#   the toolbar and the About window; saves a screendump next to the log.
+# Both need the patched QEMU (qemu/build.sh, or QEMU=...): the OTA layout
+# relies on qemu/patches/0003 and 0004, and the Sticky's glass console on
+# the SSD1677/GT911 models.
+#
+# esp32s3-devkitc: the shell is the init and reads the UART.  Types two
+#   commands and expects their output.
+# reterminal-sticky: types `wm' on the UART and expects the window manager
+#   to start the toolbar and the About window; saves a screendump next to
+#   the log.
 #
 # Fails on a kernel panic, a Dis exception, a link typecheck, or when the
 # expected lines do not show up.  The log goes to out/smoke/<board>.log.
@@ -36,6 +38,10 @@ expect() {
 	fi
 }
 
+QEMU=${QEMU:-$ROOT/qemu/build/bin/qemu-system-xtensa}
+export QEMU
+test -x "$QEMU" || { echo "smoke: $QEMU missing (./qemu/build.sh)" >&2; exit 1; }
+
 FAIL=0
 case "$BOARD" in
 esp32s3-devkitc)
@@ -53,9 +59,6 @@ esp32s3-devkitc)
 	expect "ls through a pipe"           '^ +[0-9]+$'
 	;;
 reterminal-sticky)
-	QEMU=${QEMU:-$ROOT/qemu/build/bin/qemu-system-xtensa}
-	export QEMU
-	test -x "$QEMU" || { echo "smoke: $QEMU missing (./qemu/build.sh)" >&2; exit 1; }
 	python3 "$ROOT/scripts/vt-session.py" --img "$IMG" \
 		--at 18 --send 'wm' --shotat 55 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true

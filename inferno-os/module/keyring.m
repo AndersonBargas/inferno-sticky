@@ -100,6 +100,18 @@ Keyring: module
 		# all the state is hidden
 	};
 
+	# expanded AES-GCM key + IV (from InferNode)
+	AESGCMstate: adt
+	{
+		x:	int;		# dummy for C compiler for runt.h
+	};
+
+	# P-256 elliptic curve point
+	ECpoint: adt
+	{
+		x:	int;		# dummy for C compiler for runt.h
+	};
+
 	# expanded DES key + state for chaining
 	DESstate: adt
 	{
@@ -211,6 +223,34 @@ Keyring: module
 
 	aessetup: fn(key: array of byte, ivec: array of byte): ref AESstate;
 	aescbc: fn(state: ref AESstate, buf: array of byte, n: int, direction: int);
+
+	# AES-GCM (NIST SP 800-38D): the state holds the key and one IV;
+	# encrypt returns (ciphertext, tag), decrypt nil if the tag is wrong
+	aesgcmsetup: fn(key: array of byte, iv: array of byte): ref AESGCMstate;
+	aesgcmencrypt: fn(state: ref AESGCMstate, dat: array of byte, aad: array of byte):
+		(array of byte, array of byte);
+	aesgcmdecrypt: fn(state: ref AESGCMstate, dat: array of byte, aad: array of byte,
+		tag: array of byte): array of byte;
+
+	# X25519 (RFC 7748): 32-byte scalars and points; x25519 is nil for
+	# an all-zero result
+	x25519:      fn(scalar: array of byte, point: array of byte): array of byte;
+	x25519_base: fn(scalar: array of byte): array of byte;
+
+	# P-256 ECDH and ECDSA; signatures are r || s (64 bytes), points
+	# SEC1 uncompressed (65 bytes)
+	p256_keygen:       fn(): (array of byte, ref ECpoint);
+	p256_ecdh:         fn(priv: array of byte, pub: ref ECpoint): array of byte;
+	p256_ecdsa_sign:   fn(priv: array of byte, hash: array of byte): array of byte;
+	p256_ecdsa_verify: fn(pub: ref ECpoint, hash: array of byte, sig: array of byte): int;
+	p256_make_point:   fn(pubkey: array of byte): ref ECpoint;
+	p256_point_bytes:  fn(pub: ref ECpoint): array of byte;
+
+	# P-384: pub is 04 || x || y (97 bytes), signatures r || s (96 bytes)
+	p384_ecdsa_sign:   fn(priv: array of byte, hash: array of byte): array of byte;
+	p384_ecdsa_verify: fn(pubkey: array of byte, hash: array of byte, sig: array of byte): int;
+	p384_keygen: fn(): (array of byte, array of byte);
+	p384_ecdh:   fn(priv: array of byte, pub: array of byte): array of byte;
 
 	DESbsize: con 8;
 

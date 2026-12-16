@@ -3,12 +3,12 @@
 #   build         espressif/idf:v5.5.6: limbo from source, headers, every
 #                 .dis, IDF bootloader, kernel + flash image for both boards;
 #                 then the regenerated .dis/root FS tables must equal the
-#                 committed ones, and the devkitc image is booted in the
-#                 stock Espressif QEMU (shell on the UART).
+#                 committed ones, and a second kernel build the same bytes.
 #   qemu          Espressif QEMU + qemu/patches (SSD1677 panel, GT911 touch),
 #                 cached by the hash of the patches and qemu/build.sh.
-#   smoke-sticky  the reTerminal Sticky image in that QEMU: vt boots, `wm'
-#                 starts the toolbar and About; screendump as an artifact.
+#   smoke         both images in that QEMU: the devkitc shell answers on
+#                 the UART; on the Sticky vt boots and `wm' starts the
+#                 toolbar and About (screendump as an artifact).
 name: ci
 
 on:
@@ -57,9 +57,6 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" .
           sha256sum -c /tmp/first.sha
 
-      - name: Smoke test, esp32s3-devkitc (stock QEMU)
-        run: ./scripts/docker-build.sh ./scripts/smoke-qemu.sh esp32s3-devkitc
-
       - name: Summary
         if: always()
         run: |
@@ -82,7 +79,6 @@ jobs:
             out/bootloader/bootloader/bootloader.bin
             out/host/limbo
             out/host/build-dis.log
-            out/smoke/
           if-no-files-found: warn
           retention-days: 14
 
@@ -113,10 +109,12 @@ jobs:
       - name: Check the SSD1677 device
         run: |
           sudo apt-get install -y -q libsdl2-2.0-0 libslirp0 >/dev/null 2>&1 || true
-          echo "info mtree" | qemu/build/bin/qemu-system-xtensa -machine esp32s3 \
-            -display none -S -monitor stdio | grep ssd1677
+          # the monitor quits on its own; timeout in case it does not
+          printf 'info mtree\nquit\n' | timeout 60 qemu/build/bin/qemu-system-xtensa \
+            -machine esp32s3 -display none -S -monitor stdio > /tmp/mtree.txt || true
+          grep ssd1677 /tmp/mtree.txt
 
-  smoke-sticky:
+  smoke:
     needs: [build, qemu]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -140,12 +138,16 @@ jobs:
           name: images
           path: out
 
+      - name: Smoke test, esp32s3-devkitc (UART shell)
+        run: ./scripts/smoke-qemu.sh esp32s3-devkitc
+
       - name: Smoke test, reterminal-sticky (vt, then wm)
+        if: success() || failure()
         run: ./scripts/smoke-qemu.sh reterminal-sticky
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smoke-reterminal-sticky
+          name: smoke
           path: out/smoke/
           retention-days: 14

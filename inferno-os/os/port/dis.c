@@ -1251,7 +1251,10 @@ disinit(void *a)
 	}
 
 	p = schedmod(root);
-	print("disinit: root=%s prog=%p nprog=%d entry=%p entryoff=%d\n", root->name, root->prog, root->nprog, root->entry, root->entry-root->prog);
+	if(root->compiled)	/* prog/entry: native code (JIT), entry offset in bytes */
+		print("disinit: root=%s compiled code=%p nprog=%d entry=%p (+%lud bytes)\n", root->name, root->prog, root->nprog, root->entry, (ulong)root->entry-(ulong)root->prog);
+	else
+		print("disinit: root=%s prog=%p nprog=%d entry=%p entryoff=%d\n", root->name, root->prog, root->nprog, root->entry, root->entry-root->prog);
 
 	memmove(p->osenv, up->env, sizeof(Osenv));
 	o = p->osenv;

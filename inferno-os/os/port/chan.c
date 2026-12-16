@@ -342,6 +342,10 @@ cunique(Chan *c)
 		cclose(c);
 		c = nc;
 	}
+	if(c->umh != nil){
+		putmhead(c->umh);
+		c->umh = nil;
+	}
 
 	return c;
 }
@@ -837,12 +841,6 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 
 	c = cunique(c);
 
-	if(c->umh != nil){	//BUG
-		print("walk umh\n");
-		putmhead(c->umh);
-		c->umh = nil;
-	}
-
 	cnameclose(c->name);
 	c->name = cname;
 
@@ -1136,9 +1134,13 @@ namec(char *aname, int amode, int omode, ulong perm)
 		m = nil;
 		if(!nomount)
 			domount(&c, &m);
-		if(c->umh != nil)
-			putmhead(c->umh);
+		if(waserror()){
+			putmhead(m);
+			nexterror();
+		}
+		c = cunique(c);
 		c->umh = m;
+		poperror();
 		break;
 
 	case Aremove:
@@ -1152,7 +1154,12 @@ namec(char *aname, int amode, int omode, ulong perm)
 			domount(&c, &m);
 
 		/* our own copy to open or remove */
+		if(waserror()){
+			putmhead(m);
+			nexterror();
+		}
 		c = cunique(c);
+		poperror();
 
 		/* now it's our copy anyway, we can put the name back */
 		cnameclose(c->name);
@@ -1165,11 +1172,6 @@ namec(char *aname, int amode, int omode, ulong perm)
 
 		case Aopen:
 		case Acreate:
-if(c->umh != nil){
-	print("cunique umh\n");
-	putmhead(c->umh);
-	c->umh = nil;
-}
 
 			/* only save the mount head if it's a multiple element union */
 			if(m && m->mount && m->mount->next)

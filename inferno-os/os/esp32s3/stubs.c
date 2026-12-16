@@ -278,12 +278,6 @@ fpinit(void)
 {
 }
 
-void*
-compile(void *m, int size, void *ml)
-{
-	USED(m); USED(size); USED(ml);
-	return nil;
-}
 
 
 
@@ -320,8 +314,6 @@ newdyncode(void *m)
 	return nil;
 }
 
-/* JIT dispatch; never called (modules are not compiled) */
-void (*comvec)(void);
 
 int
 access(char *name, int mode)

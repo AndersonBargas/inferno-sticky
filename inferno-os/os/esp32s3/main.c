@@ -174,8 +174,15 @@ confinit(void)
 	 * (measured in QEMU: 13 -> 15 -> 16/16 and the loop stopped).  The
 	 * beat now shows `procs=N/16' for anyone checking.  32 slots = ~96 KB
 	 * of Proc + 8 KB of stack per created proc, in the 8 MB PSRAM.
+	 *
+	 * 32 -> 64 (resilient 9P, docs/9p-resilient.md): every Dis process
+	 * blocked in a system call holds a kernel proc, and a network
+	 * mount needs several at once (export's workers, the aan link's
+	 * readers, styxlisten, the mount driver).  A Sticky that serves and
+	 * mounts over TCP at the same time went past 32 and stalled at
+	 * "no procs".  The other 32 slots cost ~96 KB of PSRAM.
 	 */
-	conf.nproc = psramok ? 32 : 8;
+	conf.nproc = psramok ? 64 : 8;
 	conf.nmach = 1;
 }
 
@@ -246,7 +253,12 @@ extern ulong _stack_top;
 extern void rootfsinit(void);
 extern int rootfsfull;
 extern void quotefmtinstall(void);
+/* compile Dis modules to Xtensa at load time (JIT=1, /dev/jit) */
+#ifdef JIT
+int	cflag = JIT;
+#else
 int	cflag;
+#endif
 int	keepbroken;
 ulong	bootps;			/* PS that the bootloader/ROM handed the app */
 
@@ -303,8 +315,13 @@ main(void)
 	 * is why DROM lives in entry 64 (0x3C400020) and not at 0x3C010020,
 	 * which collides with the 2nd IROM page.  The bootloader maps DROM,
 	 * but we rewrite the entry (harmless if already right) so we do not
-	 * depend on mapping order -- see docs/port-plan.md §50. */
-	*(volatile ulong*)(0x600C5000 + 4*(DROM_BASE>>16 & 0x1ff)) = 1;
+	 * depend on mapping order -- see docs/port-plan.md §50.
+	 * With A/B slots (OTA) the app is not always at 0x10000: the
+	 * bootloader maps the page of the slot it chose, so the entry is
+	 * rewritten only when it is not a valid flash mapping (bit 14 =
+	 * invalid, bit 15 = PSRAM); flash.c reads it to find the slot. */
+	if(*(volatile ulong*)(0x600C5000 + 4*(DROM_BASE>>16 & 0x1ff)) & (3<<14))
+		*(volatile ulong*)(0x600C5000 + 4*(DROM_BASE>>16 & 0x1ff)) = 1;
 	uartputc(*(volatile uchar*)DROM_BASE == 0x32 ? 'Y' : 'N');
 	/* Do NOT read bytes from IRAM: 0x4037xxxx only accepts 4-byte access.
 	 * (The entry is now _startup in IRAM; reading *(uchar*)_startup gives
@@ -387,6 +404,9 @@ main(void)
 	print("cpu: %d MHz (flash 80 / psram 40 intocados)\n", clockmhz);
 	uartputc('6'); uartputc('\n');
 	perfmark("clock");
+#ifdef JITTEST
+	jittest();
+#endif
 #ifdef WINTEST
 	/* synthetic register-window test: 24 nested call8 on top of
 	 * psram_romcall (with the clock still masked).
@@ -398,6 +418,10 @@ main(void)
 	}
 #endif
 #endif
+
+	/* a fault that killed the console last boot left a record in RTC
+	 * memory (intr.c); print it before anything can fault again */
+	faultrecprint();
 
 #ifdef WIFI
 	/* WiFi shim (round 71, see docs/port-plan.md §70): builds the 120-slot
@@ -446,6 +470,12 @@ main(void)
 #ifdef FLASHWRTEST
 	flashwrprobe();
 #endif
+	/*
+	 * A/B slots (ota.c): which slot runs, the otadata entries and, on a
+	 * trial boot, the self-test (root FS refused -> back to the other
+	 * slot at once) and the RTC watchdog for the deadline.
+	 */
+	otainit();
 	/*
 	 * BUGFIX round 81: flashwr touches PS/SPI1; print the interrupt state
 	 * at the point where it ends.  `islo()' reads INTLEVEL from PS: 1 =
@@ -576,6 +606,10 @@ kdemoproc(void *arg)
 	/* the energy profile saved by the settings program (profile.c) */
 	if(fsd >= 0)
 		profload();
+	/* OTA (#O): /dev/ota, /dev/otactl, /dev/otakernel, /dev/otarootfs */
+	if(kbind("#O", "/dev", MAFTER) < 0)
+		print("bind #O /dev: %s\n", up->env->errstr);
+	otastart();
 	kproc("uart", uartkproc, nil, 0);
 	/* the board's devices: power button, panel, touch, sensors, buttons
 	 * (os/<board>/board.c) */
