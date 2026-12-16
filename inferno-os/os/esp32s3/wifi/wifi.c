@@ -413,13 +413,14 @@ checklayout(void)
  * dizer onde parou; o scan em si depende da PHY (WIFIPHY) e dos timers.
  *
  * `wifi_ap_record_t` (IDF 5.5): bssid[6] em +0, ssid[33] em +6, primary
- * em +39, second em +40, rssi (int8) em +44, authmode em +48.  O struct
- * tem ~92 B; usamos 128 por registro para nao depender de padding.
+ * em +39, second em +40, rssi (int8) em +44, authmode em +48.  The blob
+ * writes the array with its own stride, sizeof(wifi_ap_record_t) = 92 in
+ * IDF 5.5 (round 20 read record 1 at 128 and got an empty one).
  */
 enum {
 	WIFI_MODE_NULL	= 0,
 	WIFI_MODE_STA	= 1,
-	APRECSZ		= 128,
+	APRECSZ		= 92,
 	NAP		= 16,
 	AP_SSID		= 6,
 	AP_RSSI		= 44,
@@ -440,7 +441,7 @@ wifiscan_test(void)
 {
 	ulong a[6];
 	ushort num;
-	int r, i, tries;
+	int r, i, tries, last;
 	uchar *rec;
 	Rendez rz;
 
@@ -471,19 +472,19 @@ wifiscan_test(void)
 	 * numero de APs -- o `tsleep` cede a CPU para o kproc do timer e
 	 * para a ppTask.
 	 */
+	/* let the whole scan run (13 channels): round 20 read the list at
+	 * the first AP and got 1 of the oracle's 5 */
 	num = 0;
-	for(tries = 0; tries < 60; tries++){
+	last = -1;
+	for(tries = 0; tries < 40; tries++){
 		num = 0;
 		memset(a, 0, sizeof a);
 		a[0] = (ulong)&num;
 		r = (int)wifi_callw((void*)esp_wifi_scan_get_ap_num, a);
-		if(tries == 0 || num != 0 || (tries % 10) == 0)
+		if(tries == 0 || num != last || (tries % 10) == 0)
 			print("wifi: scan_get_ap_num -> 0x%ux, %d APs (%d.%01ds)\n",
 				(uint)r, (int)num, tries/10, (tries%10)*10);
-		if(num != 0)
-			break;
-		if(tries == 5)
-			wifi_regdump("mid-scan");	/* same point as the oracle's */
+		last = num;
 		tsleep(&rz, wifi_never, nil, 100);
 	}
 	wpacb_report();
