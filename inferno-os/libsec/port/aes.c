@@ -63,6 +63,39 @@ setupAESstate(AESstate *s, uchar key[], int keybytes, uchar *ivec)
 	// else rijndaelKeySetup was invalid
 }
 
+/* one block under the encryption key (AES-GCM's H and tag) */
+void
+aesEncryptBlock(AESstate *s, uchar in[AESbsize], uchar out[AESbsize])
+{
+	rijndaelEncrypt(s->ekey, s->rounds, in, out);
+}
+
+/*
+ * Counter mode with a 32-bit big-endian counter in the last four bytes
+ * of ctr, as GCM has it: p ^= AES(ctr), AES(ctr+1), ...  ctr is
+ * advanced past the last block used.
+ */
+void
+aesCTR32(AESstate *s, uchar ctr[AESbsize], uchar *p, ulong len)
+{
+	uchar ks[AESbsize];
+	ulong i, n;
+	int j;
+
+	while(len > 0){
+		rijndaelEncrypt(s->ekey, s->rounds, ctr, ks);
+		n = len < AESbsize ? len : AESbsize;
+		for(i = 0; i < n; i++)
+			p[i] ^= ks[i];
+		p += n;
+		len -= n;
+		for(j = AESbsize-1; j >= AESbsize-4; j--)
+			if(++ctr[j] != 0)
+				break;
+	}
+	secureZero(ks, sizeof(ks));
+}
+
 // Define by analogy with desCBCencrypt;  AES modes are not standardized yet.
 // Because of the way that non-multiple-of-16 buffers are handled,
 // the decryptor must be fed buffers of the same size as the encryptor.

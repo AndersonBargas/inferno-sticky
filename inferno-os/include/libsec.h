@@ -30,6 +30,23 @@ struct AESstate
 void	setupAESstate(AESstate *s, uchar key[], int keybytes, uchar *ivec);
 void	aesCBCencrypt(uchar *p, int len, AESstate *s);
 void	aesCBCdecrypt(uchar *p, int len, AESstate *s);
+void	aesEncryptBlock(AESstate *s, uchar in[AESbsize], uchar out[AESbsize]);
+void	aesCTR32(AESstate *s, uchar ctr[AESbsize], uchar *p, ulong len);
+
+/* AES-GCM, NIST SP 800-38D (aesgcm.c, from InferNode) */
+typedef struct AESGCMstate AESGCMstate;
+struct AESGCMstate
+{
+	AESstate	a;
+	uchar	hkey[AESbsize];		/* GHASH subkey */
+	uchar	J0[AESbsize];		/* pre-counter block */
+};
+
+void	setupAESGCMstate(AESGCMstate *s, uchar *key, int keylen, uchar *iv, int ivlen);
+int	aesgcm_encrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad, uchar tag[16], AESGCMstate *s);
+int	aesgcm_decrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad, uchar tag[16], AESGCMstate *s);
+
+void	secureZero(void *p, ulong n);
 
 /*/////////////////////////////////////////////////////// */
 /* Blowfish Definitions */
@@ -183,6 +200,9 @@ DigestState* sha256(uchar*, ulong, uchar*, DigestState*);
 DigestState* sha384(uchar*, ulong, uchar*, DigestState*);
 DigestState* sha512(uchar*, ulong, uchar*, DigestState*);
 DigestState* hmac_md5(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
+DigestState* hmac_sha256(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
+DigestState* hmac_sha384(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
+DigestState* hmac_sha512(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
 DigestState* hmac_sha1(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
 char* md5pickle(MD5state*);
 MD5state* md5unpickle(char*);

@@ -22,6 +22,7 @@ struct OneWay
 	int	slen;			/* secret data length */
 	uchar	*secret;		/* secret */
 	ulong	mid;		/* message id */
+	uchar	iv[12];		/* aes_256_gcm: the nonce of record 0 */
 };
 
 enum
@@ -32,6 +33,7 @@ enum
 	Sencrypting=	2,
 	Sdigesting=	4,
 	Sdigenc=	Sencrypting|Sdigesting,
+	Saead=		8,	/* aes_256_gcm: sealed records, no MAC of its own */
 
 	/* encryption algorithms */
 	Noencryption=	0,
@@ -39,7 +41,16 @@ enum
 	DESECB=		2,
 	RC4=		3,
 	IDEACBC=	4,
-	IDEAECB=		5
+	IDEAECB=		5,
+	AESGCM=		6,
+
+	/* aes_256_gcm, as InferNode's devssl has it */
+	Minsecret=	32,	/* bytes of secret each way, at the least */
+	Gcmkeylen=	32,
+	Gcmivlen=	12,
+	Gcmtaglen=	16,
+	Maxrecord=	(1<<15) - 1,	/* a record's length, as its header has it */
+	Maxmid=		0xFFFFFFFFUL,	/* records each way under one key */
 };
 
 typedef struct Dstate Dstate;
@@ -112,6 +123,9 @@ static void	ensure(Dstate*, Block**, int);
 static void	consume(Block**, uchar*, int);
 static void	setsecret(OneWay*, uchar*, int);
 static Block*	encryptb(Dstate*, Block*, int);
+static Block*	sealb(Dstate*, Block*);
+static Block*	openb(Dstate*, Block*, int);
+static void	initGCMkey(OneWay*);
 static Block*	decryptb(Dstate*, Block*);
 static Block*	digestb(Dstate*, Block*, int);
 static void	checkdigestb(Dstate*, Block*);
@@ -355,8 +369,18 @@ sslclose(Chan *c)
 		if(s->c)
 			cclose(s->c);
 		free(s->user);
+		if(s->in.secret)
+			secureZero(s->in.secret, s->in.slen);
+		if(s->out.secret)
+			secureZero(s->out.secret, s->out.slen);
 		free(s->in.secret);
 		free(s->out.secret);
+		if(s->encryptalg == AESGCM){
+			if(s->in.state)
+				secureZero(s->in.state, sizeof(AESGCMstate));
+			if(s->out.state)
+				secureZero(s->out.state, sizeof(AESGCMstate));
+		}
 		free(s->in.state);
 		free(s->out.state);
 		free(s);
@@ -498,6 +522,8 @@ sslbread(Chan *c, long n, ulong offset)
 		/* read in the whole message */
 		ensure(s.s, &s.s->unprocessed, 2);
 		consume(&s.s->unprocessed, count, 2);
+		if(s.s->state == Saead && (count[0] & 0x80) == 0)
+			error("ssl record with a padded header");
 		if(count[0] & 0x80){
 			len = ((count[0] & 0x7f)<<8) | count[1];
 			ensure(s.s, &s.s->unprocessed, len);
@@ -522,6 +548,11 @@ sslbread(Chan *c, long n, ulong offset)
 		}
 		qlock(&s.s->in.ctlq);
 		switch(s.s->state){
+		case Saead:
+			if(s.s->in.mid >= Maxmid)
+				error("ssl: too many records on one key");
+			s.s->processed = openb(s.s, s.s->processed, len);
+			break;
 		case Sencrypting:
 			s.s->processed = decryptb(s.s, s.s->processed);
 			break;
@@ -665,7 +696,20 @@ sslbwrite(Chan *c, Block *b, ulong offset)
 		}
 
 		rv += m;
-		if(m != n){
+		if(s.s->state == Saead){
+			/* room for the header and the tag the record will have */
+			if(s.s->out.mid >= Maxmid)
+				error("ssl: too many records on one key");
+			h = 2;
+			nb = allocb(m + h + Gcmtaglen);
+			memmove(nb->wp + h, bb.b->rp, m);
+			nb->wp += m + h;
+			bb.b->rp += m;
+			if(BLEN(bb.b) == 0){
+				freeb(bb.b);
+				bb.b = 0;
+			}
+		} else if(m != n){
 			nb = allocb(m + h + pad);
 			memmove(nb->wp + h, bb.b->rp, m);
 			nb->wp += m + h;
@@ -697,6 +741,9 @@ sslbwrite(Chan *c, Block *b, ulong offset)
 		}
 
 		switch(s.s->state){
+		case Saead:
+			nb = sealb(s.s, nb);
+			break;
 		case Sencrypting:
 			nb = encryptb(s.s, nb, offset);
 			break;
@@ -896,6 +943,7 @@ Encalg encrypttab[] =
 	{ "rc4_40", 1, RC4, initRC4key_40, },
 	{ "ideacbc", 8, IDEACBC, initIDEAkey, },
 	{ "ideaecb", 8, IDEAECB, initIDEAkey, },
+	{ "aes_256_gcm", 1, AESGCM, initGCMkey, },	/* alone: see sslwrite */
 	{ 0 }
 };
 
@@ -905,6 +953,8 @@ parseencryptalg(char *p, Dstate *s)
 	Encalg *ea;
 
 	for(ea = encrypttab; ea->name; ea++){
+		if(ea->alg == AESGCM)
+			continue;	/* never with another: see sslwrite */
 		if(strcmp(p, ea->name) == 0){
 			s->encryptalg = ea->alg;
 			s->blocklen = ea->blocklen;
@@ -1050,6 +1100,29 @@ sslwrite(Chan *c, void *a, long n, vlong offset)
 			goto out;
 		}
 
+		if(strcmp(p, "aes_256_gcm") == 0){
+			/*
+			 * Each direction its own secret: the same both ways
+			 * would give both directions one key and one run of
+			 * nonces, and let a record sent come back as one
+			 * received.  ssl->secrets() makes the two from one.
+			 */
+			if(s.s->in.secret == 0 || s.s->out.secret == 0)
+				error("ssl: a secret each way is needed");
+			if(s.s->in.slen < Minsecret || s.s->out.slen < Minsecret)
+				error("ssl: secret too short; 32 bytes each way at the least");
+			if(s.s->in.slen == s.s->out.slen && memcmp(s.s->in.secret, s.s->out.secret, s.s->in.slen) == 0)
+				error("ssl: the same secret both ways");
+			s.s->hf = 0;
+			initGCMkey(&s.s->in);
+			initGCMkey(&s.s->out);
+			s.s->encryptalg = AESGCM;
+			s.s->state = Saead;
+			s.s->diglen = Gcmtaglen;
+			s.s->maxpad = s.s->max = Maxrecord - Gcmtaglen;
+			goto out;
+		}
+
 		if(s.s->in.secret && s.s->out.secret == 0)
 			setsecret(&s.s->out, s.s->in.secret, s.s->in.slen);
 		if(s.s->out.secret && s.s->in.secret == 0)
@@ -1142,6 +1215,102 @@ Dev ssldevtab = {
 	devremove,
 	sslwstat,
 };
+
+/*
+ * aes_256_gcm (from InferNode's devssl, the same record format): the
+ * key and the nonce of a direction come from its secret by HKDF
+ * (RFC 5869) with SHA-384: PRK = HMAC(0^48, secret), and the key and
+ * the nonce of record 0 the first 32 and next 12 bytes of
+ * HMAC(PRK, info || 1).  Record n's nonce is that nonce with n,
+ * big-endian, exclusive-ored into its last eight bytes, as TLS 1.3's.
+ * The record's two-byte header is the associated data; the 16-byte tag
+ * follows the ciphertext and is counted in the header's length.
+ */
+static char gcminfo[] = "infernode ssl aes_256_gcm";
+
+static void
+initGCMkey(OneWay *w)
+{
+	uchar salt[SHA384dlen], prk[SHA384dlen], okm[SHA384dlen], info[sizeof(gcminfo)];
+	int n;
+
+	if(w->state != nil)
+		secureZero(w->state, sizeof(AESGCMstate));
+	free(w->state);
+	w->state = malloc(sizeof(AESGCMstate));
+	if(w->state == nil)
+		error(Enomem);
+	memset(salt, 0, sizeof(salt));
+	hmac_sha384(w->secret, w->slen, salt, sizeof(salt), prk, nil);
+	n = strlen(gcminfo);
+	memmove(info, gcminfo, n);
+	info[n++] = 1;
+	hmac_sha384(info, n, prk, sizeof(prk), okm, nil);
+	setupAESGCMstate(w->state, okm, Gcmkeylen, okm+Gcmkeylen, Gcmivlen);
+	memmove(w->iv, okm+Gcmkeylen, Gcmivlen);
+	secureZero(prk, sizeof(prk));
+	secureZero(okm, sizeof(okm));
+}
+
+/* record n's nonce: the direction's, n exclusive-ored into its end */
+static void
+gcmnonce(OneWay *w)
+{
+	AESGCMstate *g;
+	uvlong n;
+	int i;
+
+	g = w->state;
+	memmove(g->J0, w->iv, Gcmivlen);
+	n = w->mid;
+	for(i = 0; i < 8; i++)
+		g->J0[Gcmivlen-1-i] ^= n >> (8*i);
+	g->J0[12] = 0;
+	g->J0[13] = 0;
+	g->J0[14] = 0;
+	g->J0[15] = 1;
+}
+
+/* seal a record: header, then data, which become ciphertext and tag */
+static Block*
+sealb(Dstate *s, Block *b)
+{
+	OneWay *w;
+	int n;
+
+	w = &s->out;
+	n = BLEN(b) - 2;
+	b = padblock(b, -Gcmtaglen);
+	gcmnonce(w);
+	if(aesgcm_encrypt(b->rp + 2, n, b->rp, 2, b->wp, w->state) < 0)
+		error("ssl: record too long");
+	b->wp += Gcmtaglen;
+	return b;
+}
+
+/* open a record of len bytes, its ciphertext and tag */
+static Block*
+openb(Dstate *s, Block *b, int len)
+{
+	OneWay *w;
+	uchar hdr[2];
+	int n;
+
+	w = &s->in;
+	if(len < Gcmtaglen || b == nil)
+		error("ssl message too short");
+	b = pullupblock(b, len);
+	if(b == nil)
+		error("ssl message too short");
+	n = len - Gcmtaglen;
+	hdr[0] = 0x80 | (len>>8);
+	hdr[1] = len;
+	gcmnonce(w);
+	if(aesgcm_decrypt(b->rp, n, hdr, 2, b->rp + n, w->state) < 0)
+		error("bad digest");
+	b->wp = b->rp + n;
+	return b;
+}
 
 static Block*
 encryptb(Dstate *s, Block *b, int offset)
