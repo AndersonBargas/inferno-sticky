@@ -34,14 +34,8 @@ Arena: adt
 	tagsz: string;
 	taghw:	string;
 	tagiu:	string;
-	extra:	string;	# /dev/memstat: the part outside the allocator
 };
 a := array[10] of Arena;
-
-# Sticky: /dev/memstat splits the allocator by memory (internal SRAM
-# and PSRAM); its lines come first, as "RAM" and "PSRAM", above the
-# kernel pools of /dev/memory.
-nsys := 0;
 
 mem_cfg := array[] of {
 	"canvas .c -width 240 -height 45",
@@ -78,10 +72,8 @@ realinit(ctxt: ref Draw->Context)
 	spawn ticker(tick);
 
 	mfd := sys->open("/dev/memory", sys->OREAD);
-	sfd := sys->open("/dev/memstat", sys->OREAD);
 
-	nsys = getstat(sfd, 1);
-	n := nsys + getmem(mfd);
+	n := getmem(mfd);
 	maxx := initdraw(n);
 
 	pid: int;
@@ -98,7 +90,6 @@ realinit(ctxt: ref Draw->Context)
 		tkclient->wmctl(t, s);
 	pid = <-tick =>
 		update(mfd);
-		getstat(sfd, 0);
 		for(i := 0; i < n; i++) {
 			if(a[i].limit <= 0)
 				continue;
@@ -120,8 +111,6 @@ realinit(ctxt: ref Draw->Context)
 			cmd(t, s);
 			s = sys->sprint(".c itemconfigure %s -text '%s", a[i].tagsz, sizestr(a[i].size));
 			cmd(t, s);
-			if(i < nsys)
-				continue;
 			s = sys->sprint(".c itemconfigure %s -text '%s", a[i].tagiu, sizestr(a[i].allocs-a[i].frees));
 			cmd(t, s);
 		}
@@ -162,10 +151,7 @@ initdraw(n: int): int
 		cmd(t, s);
 		s = sys->sprint(".c create text %d %d -anchor w -text '%s", maxx, y - 2, string a[i].size);
 		a[i].tagsz = cmd(t, s);
-		if(i < nsys)
-			s = sys->sprint(".c create text 175 %d -anchor e -text '%s", y - 2, a[i].extra);
-		else
-			s = sys->sprint(".c create text 120 %d -fill red -anchor w -text '%d", y - 2, a[i].allocs-a[i].frees);
+		s = sys->sprint(".c create text 120 %d -fill red -anchor w -text '%d", y - 2, a[i].allocs-a[i].frees);
 		a[i].tagiu = cmd(t, s);
 		a[i].y = y;
 		y += 20;
@@ -191,7 +177,7 @@ update(mfd: ref Sys->FD): int
 	if(n <= 0)
 		exit;
 	(nil, l) := sys->tokenize(string buf[0:n], "\n");
-	i := nsys;
+	i := 0;
 	while(l != nil) {
 		s := hd l;
 		a[i].size = int s[0:];
@@ -211,7 +197,7 @@ getmem(mfd: ref Sys->FD): int
 	if(n <= 0)
 		exit;
 	(nil, l) := sys->tokenize(string buf[0:n], "\n");
-	i := nsys;
+	i := 0;
 	while(l != nil) {
 		s := hd l;
 		a[i].size = int s[0:];
@@ -224,56 +210,6 @@ getmem(mfd: ref Sys->FD): int
 		a[i].name = s[7*12:];
 		i++;
 		l = tl l;
-	}
-	return i - nsys;
-}
-
-#
-# /dev/memstat, one line per memory:
-#	sram 9/32K kernel 384K
-#	psram 453/7792K fb 400K
-# Each becomes an arena whose bar is used/total of the allocator, with
-# the first fixed part (kernel, framebuffer) as text in the middle.  A memory
-# with total 0 (no PSRAM) is left out.  first: fill the names and the
-# limits; afterwards only the use changes.
-#
-sbuf := array[256] of byte;
-
-getstat(fd: ref Sys->FD, first: int): int
-{
-	if(fd == nil)
-		return 0;
-	sys->seek(fd, big 0, Sys->SEEKSTART);
-	n := sys->read(fd, sbuf, len sbuf);
-	if(n <= 0)
-		return 0;
-	(nil, l) := sys->tokenize(string sbuf[0:n], "\n");
-	i := 0;
-	for(; l != nil && i < len a; l = tl l){
-		(nf, f) := sys->tokenize(hd l, " /K");
-		if(nf < 3)
-			continue;
-		name := hd f;
-		used := int hd tl f;
-		total := int hd tl tl f;
-		if(total <= 0)
-			continue;
-		if(first){
-			case name {
-			"sram" =>	a[i].name = "RAM";
-			"psram" =>	a[i].name = "PSRAM";
-			* =>	a[i].name = name;
-			}
-			a[i].limit = total * 1024;
-			# only the first fixed part fits between the use and
-			# the total; the file has them all
-			f = tl tl tl f;
-			if(f != nil && tl f != nil)
-				a[i].extra = "+" + hd f + " " + hd tl f + "K";
-		}
-		a[i].size = used * 1024;
-		a[i].hw = used * 1024;
-		i++;
 	}
 	return i;
 }
