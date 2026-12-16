@@ -89,7 +89,10 @@ enum {
 	MAXTEMP10	= 3731,		/* +100,0 C */
 
 	CHGMA		= 20,		/* |i| abaixo disto e' repouso */
-	NTRY		= 2,		/* tentativas no probe do boot */
+	NTRY		= 4,		/* tentativas no probe do boot */
+	RETRYMS		= 20,		/* entre tentativas: deixa o gauge acordar */
+	CACHEMS		= 1000,		/* leituras completas: no maximo 1 por segundo */
+	REPROBEMS	= 5000,		/* sem gauge: tenta de novo a cada 5 s */
 };
 
 int	bqok;				/* o gauge respondeu e faz sentido */
@@ -148,13 +151,50 @@ bqtestread(Bq27220 *b)
 }
 #endif
 
+/*
+ * TI (SLUUBD4A 6.3): read-only standard commands need no wait, but the
+ * host should not issue them more than twice per second, or the gauge
+ * can reset on its watchdog.  A full read is 8 commands, and the
+ * /dev/battery readers (the console's status line, Mesa's energy card)
+ * poll it; the last good read is reused for CACHEMS.
+ */
+static Bq27220	bqlast;
+static ulong	bqlastms;
+static int	bqlastok;
+
+static ulong
+bqnow(void)
+{
+	return TK2MS(MACHP(0)->ticks);
+}
+
+static int bq27220read0(Bq27220*);
+
 int
 bq27220read(Bq27220 *b)
 {
-	int v, t, cur, soc, rem, full, design, flags, r;
+	int r;
 
 	if(b == nil)
 		return I2CDATA;
+	if(bqlastok && bqnow() - bqlastms < CACHEMS){
+		*b = bqlast;
+		return 0;
+	}
+	r = bq27220read0(b);
+	if(r == 0){
+		bqlast = *b;
+		bqlastms = bqnow();
+		bqlastok = 1;
+	}
+	return r;
+}
+
+static int
+bq27220read0(Bq27220 *b)
+{
+	int v, t, cur, soc, rem, full, design, flags, r;
+
 #ifdef BQTEST
 	return bqtestread(b);
 #else
@@ -209,13 +249,33 @@ bqchargestr(Bq27220 *b)
  *
  *   voltage=4120mV percent=78 current=-120mA status=discharging
  */
+/*
+ * Sem gauge no boot: tenta de novo, no maximo a cada REPROBEMS, quando
+ * alguem le o /dev/battery.  O gauge pode ter estado em SLEEP/ocupado no
+ * probe, e antes so' um "rescan" manual o trazia de volta.
+ */
+static ulong	bqprobems;
+
+static int
+bqready(void)
+{
+	if(bqok)
+		return 1;
+	if(bqprobems != 0 && bqnow() - bqprobems < REPROBEMS)
+		return 0;
+	bqprobems = bqnow();
+	if(bqprobems == 0)
+		bqprobems = 1;
+	return bq27220init() == 0;
+}
+
 char*
 bq27220str(char *buf, int n)
 {
 	Bq27220 b;
 	int r;
 
-	if(!bqok)
+	if(!bqready())
 		return nil;
 	if((r = bq27220read(&b)) < 0){
 		USED(r);
@@ -236,7 +296,7 @@ bq27220fullstr(char *buf, int n)
 	Bq27220 b;
 	int c, r;
 
-	if(!bqok)
+	if(!bqready())
 		return nil;
 	if((r = bq27220read(&b)) < 0){
 		USED(r);
@@ -268,7 +328,7 @@ bq27220init(void)
 		if((r = bq27220read(&b)) == 0)
 			break;
 		if(r == I2CERR || r == I2CTMO)
-			delay(2);
+			delay(RETRYMS);
 	}
 	if(i == NTRY){
 		if(r == I2CTMO)

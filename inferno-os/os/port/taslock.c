@@ -52,6 +52,15 @@ lock(Lock *l)
 	l->pc = pc;
 }
 
+/*
+ * While set, unlock() does not hand the CPU to a higher-priority process
+ * it just readied; the switch happens at the next tick or sleep instead.
+ * The WiFi glue (esp32s3/wifi/osi.c) sets it around wakeup() calls made
+ * from inside the blob: a sched() there, under the blob's windowed
+ * frames, leaves the window spill table inconsistent.
+ */
+int	nopreempt;
+
 void
 ilock(Lock *l)
 {
@@ -106,7 +115,7 @@ unlock(Lock *l)
 	coherence();
 	if(up){
 		up->pri = p;
-		if(up->state == Running && anyhigher())
+		if(up->state == Running && !nopreempt && anyhigher())
 			sched();
 	}
 }

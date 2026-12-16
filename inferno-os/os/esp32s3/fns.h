@@ -250,6 +250,7 @@ int	i2cread(int, int, int, int, void*, int);
 int	i2cwrite(int, int, int, int, void*, int);
 void	i2cbusreset(int);
 void	i2cslow(int, int);
+void	i2cstretch(int, int);
 void	i2cscan(void);
 char*	i2cscanstr(void);
 void	i2cpinconf(int, int, int);
