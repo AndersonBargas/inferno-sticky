@@ -144,7 +144,10 @@ jobs:
       - name: QEMU runtime libraries
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q libsdl2-2.0-0 libslirp0 libpixman-1-0 libglib2.0-0t64 libgcrypt20
+          # the same set the qemu job builds with, so every library it
+          # linked (SDL pulls in sndio, pulse, ...) is present
+          sudo apt-get install -y -q libglib2.0-dev libpixman-1-dev libsdl2-dev \
+            libgcrypt20-dev libslirp-dev
 
       - uses: actions/download-artifact@v4
         with:
