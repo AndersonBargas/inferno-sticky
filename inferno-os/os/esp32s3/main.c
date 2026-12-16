@@ -487,6 +487,9 @@ kdemoproc(void *arg)
 	 * is what the writable FS needs. */
 	fsr = kbind("#R", "/tmp", MREPL|MCREATE);
 	fsd = kbind("#P", "/data", MREPL|MCREATE);
+	/* /fd (#d): auth/mkauthinfo, getauthinfo and others write to /fd/1 */
+	if(kbind("#d", "/fd", MREPL) < 0)
+		print("bind #d /fd: %s\n", up->env->errstr);
 	/*
 	 * The screen scale (/data/scale: 1 = 800x480, 2 = 400x240) must be
 	 * set before devdraw attaches the screen, and binding #i attaches

@@ -1258,7 +1258,8 @@ buildrowgen(uchar *fb, int w, int h, int y, int plane, uchar *row, int *nlev)
 		if(plane == 0){
 			if(lvl < 2)
 				row[x>>3] |= 1<<b;
-			nlev[lvl]++;
+			if(nlev != nil)		/* nil: levels already counted */
+				nlev[lvl]++;
 		}else{
 			if((lvl & 1) == 0)
 				row[x>>3] |= 1<<b;

@@ -108,7 +108,7 @@ ptrpendflush(c: ref Client)
 	}
 	ptrpend = nl;
 	if(n > 0)
-		sys->print("wm: %d evento(s) de ponteiro guardados para o cliente %d\n", n, c.id);
+		sys->print("wm: %d pointer event(s) held for client %d\n", n, c.id);
 }
 
 ptrpenddrop(id: int)
@@ -171,19 +171,19 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		raise "fail:no image";
 	}
 	wmclient->win.startinput("kbd" :: "ptr" :: nil);
-	sys->print("wm: janela e entrada ok\n");
+	sys->print("wm: window and input ok\n");
 
 	wmctxt := win.ctxt;
-	sys->print("wm: antes makescreen\n");
+	sys->print("wm: before makescreen\n");
 	screen = makescreen(win.image);
 	sys->print("wm: makescreen ok\n");
 
-	sys->print("wm: antes wmsrv init\n");
+	sys->print("wm: before wmsrv init\n");
 	(clientwm, join, req) := wmsrv->init();
 	sys->print("wm: wmsrv init ok\n");
 	clientctxt := ref Draw->Context(ctxt.display, nil, clientwm);
 
-	sys->print("wm: antes file2chan\n");
+	sys->print("wm: before file2chan\n");
 	wmrectIO := sys->file2chan("/chan", "wmrect");
 	if(wmrectIO == nil) sys->print("wm: file2chan nil\n"); else sys->print("wm: file2chan ok\n");
 	if(wmrectIO == nil)
@@ -256,7 +256,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		}
 		buttons = 0;
 	(c, rc) := <-join =>
-		sys->print("wm: join cliente id=%d\n", c.id);
+		sys->print("wm: join client id=%d\n", c.id);
 		rc <-= nil;
 		# new client; inform it of the available screen rectangle.
 		# XXX do we need to do this now we've got wmrect?
@@ -296,7 +296,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		sys->print("wm: req id=%d n=%d %s\n", c.id, len data, string data[0:nn]);
 		err := handlerequest(win, wmctxt, c, string data);
 		if(err != nil)
-			sys->print("wm: handlerequest erro: %s\n", err);
+			sys->print("wm: handlerequest error: %s\n", err);
 		n := len data;
 		if(err != nil)
 			n = -1;
@@ -498,6 +498,12 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		if(z == nil)
 			return "no such client";
 		z.ctl <-= str->quoted(tl tl args);
+	"exit" =>
+		# Sticky: the toolbar's Exit item.  Only the controller may end
+		# the window system.
+		if(c != controller)
+			return "you are not in control";
+		wmexit(c);
 	"endcontrol" =>
 		if(c != controller)
 			return "invalid request";
@@ -510,6 +516,31 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		controller.ctl <-= "request " + string c.id + " " + req;
 	}
 	return nil;
+}
+
+# Sticky: leave the window system.  Every other client is asked to exit
+# (wm/sh, acme and Memory run in their own process groups and kill
+# them), then the wm kills its own group: itself, the toolbar, the Log
+# and the About.  The sends do not block, so a client that is busy
+# cannot hold the exit up.  The VT that launched the wm sees it die and
+# takes the glass back.
+wmexit(ctlr: ref Client)
+{
+	sys->print("wm: exit (pid %d)\n", sys->pctl(0, nil));
+	for(z := wmsrv->top(); z != nil; z = z.znext){
+		if(z == ctlr)
+			continue;
+		alt {
+		z.ctl <-= "exit" =>
+			;
+		* =>
+			sys->print("wm: client %d busy, not told to exit\n", z.id);
+		}
+	}
+	fd := sys->open("/prog/" + string sys->pctl(0, nil) + "/ctl", Sys->OWRITE);
+	if(fd == nil || sys->fprint(fd, "killgrp") < 0)
+		sys->print("wm: exit: killgrp: %r\n");
+	exit;
 }
 
 Fix: con 1000;
@@ -525,7 +556,7 @@ reshaped(win: ref Wmclient->Window)
 	my := Fix;
 	if(oldr.dy() > 0)
 		my = newr.dy() * Fix / oldr.dy();
-	sys->print("wm: antes makescreen\n");
+	sys->print("wm: before makescreen\n");
 	screen = makescreen(win.image);
 	sys->print("wm: makescreen ok\n");
 	for(z := wmsrv->top(); z != nil; z = z.znext){
@@ -675,7 +706,7 @@ maximizerect(c: ref Client, tag: string): Rect
 		w := c.window(tag);
 		if(w != nil){
 			maxstates = ref Maxstate(c.id, tag, w.r) :: maxstates;
-			sys->print("wm: max id=%d tag=%q guarda %s\n", c.id, tag, r2s(w.r));
+			sys->print("wm: max id=%d tag=%q saves %s\n", c.id, tag, r2s(w.r));
 		}
 	}
 	return maxrect();
@@ -686,7 +717,7 @@ unmaximizerect(c: ref Client, tag: string): Rect
 	if((m := maxof(c, tag)) != nil){
 		r := m.r;
 		forgetmax(c, tag);
-		sys->print("wm: unmax id=%d tag=%q restaura %s\n", c.id, tag, r2s(r));
+		sys->print("wm: unmax id=%d tag=%q restores %s\n", c.id, tag, r2s(r));
 		return r;
 	}
 	if((w := c.window(tag)) != nil)
@@ -701,7 +732,7 @@ maxctl(c: ref Client, tag: string, domax: int): string
 {
 	w := c.window(tag);
 	if(w == nil){
-		sys->print("wm: max id=%d tag=%q: janela nao existe\n", c.id, tag);
+		sys->print("wm: max id=%d tag=%q: no such window\n", c.id, tag);
 		return "no such tag";
 	}
 	if(domax && maxof(c, tag) != nil){
@@ -984,7 +1015,7 @@ command(ctxt: ref Draw->Context, args: list of string, sync: chan of string)
 		}
 	}
 	sync <-= nil;
-	sys->print("command: chamando %s\n", cmd);
+	sys->print("command: calling %s\n", cmd);
 	c->init(ctxt, args);
-	sys->print("command: retornou %s\n", cmd);
+	sys->print("command: returned %s\n", cmd);
 }

@@ -1115,7 +1115,11 @@ vmachine(void*)
 	int cycles;
 
 	startup();
+#ifdef VMDEBUG
+	/* off by default: it went out on the UART just as a program opened
+	 * /dev/eia0, and the peer read it as the start of the 9P stream */
 	print("vmachine: startup runhd=%p vmq=%p\n", isched.runhd, isched.vmq);
+#endif
 
 	while(waserror()) {
 		if(up->type != Interp)

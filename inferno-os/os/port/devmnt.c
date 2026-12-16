@@ -180,6 +180,19 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	k = devtab[c->type]->read(c, msg, 8192+IOHDRSZ, c->offset);
 	if(k <= 0)
 		error("EOF receiving fversion reply");
+	/*
+	 * A byte stream such as a serial line (/dev/eia0) can hand back the
+	 * reply in pieces: read on until the size in its first four bytes is
+	 * there, as mntrpcread does for every later message.
+	 */
+	while(k < BIT32SZ || k < GBIT32(msg)){
+		if(k >= BIT32SZ && GBIT32(msg) > 8192+IOHDRSZ)
+			break;
+		l = devtab[c->type]->read(c, msg+k, 8192+IOHDRSZ-k, c->offset);
+		if(l <= 0)
+			error("EOF receiving fversion reply");
+		k += l;
+	}
 
 	lock(c);
 	c->offset += k;

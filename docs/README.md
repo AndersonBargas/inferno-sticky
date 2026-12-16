@@ -28,6 +28,7 @@ are translated; see the "Language" column below.
 | [`infernode-notes.md`](infernode-notes.md) | Survey of the InferNode fork (JIT, GC fixes, allocator, diagnostics, boundary costs) and which lessons transfer to the ESP32-S3 port. | English summary; body pt-BR |
 | [`roadmap.md`](roadmap.md) | Phases from the first boot to networking, memory and display; open items and the project's working principles. | English |
 | [`limbo-host.md`](limbo-host.md) | Building the Limbo compiler on the host (macOS arm64), generating headers, and cross-compiling `libinterp` for the ESP32-S3. | English |
+| [`auth.md`](auth.md) | Authentication, factotum and ndb: what the Keyring/SSL build carries, where keys live, and a step-by-step authenticated, encrypted mount between the Sticky and a hosted Inferno over the serial line (both directions). | English |
 | [`UPSTREAM.md`](UPSTREAM.md) | The exact Inferno 4e base commit this tree is derived from. | n/a |
 | [`inferno-os-vs-upstream.patch`](inferno-os-vs-upstream.patch) | Complete diff of `inferno-os/` against the upstream base commit (large; useful for reviewing what the port changed). | n/a |
 | [`img/`](img/) | Screenshots of the emulated panel and of the touch flow. | n/a |

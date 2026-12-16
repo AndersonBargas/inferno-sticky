@@ -15,6 +15,9 @@ extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab,
 	envdevtab, drawdevtab, pointerdevtab, sensorsdevtab, buttonsdevtab,
 	ramfsdevtab, datafsdevtab, mntdevtab, uartdevtab, sddevtab,
 	ipdevtab, etherdevtab;
+#ifdef KEYRING
+extern Dev ssldevtab;
+#endif
 
 Dev *devtab[] =
 {
@@ -35,6 +38,10 @@ Dev *devtab[] =
 	&ipdevtab,	/* #I: the IP stack, bound on /net */
 	&etherdevtab,	/* #l: ethernet-like interfaces (WiFi station; open_eth in QEMU) */
 	&mntdevtab,	/* #M: 9P client; mount(2) of any server, local or remote */
+	&dupdevtab,	/* #d: /fd, the process's open files (/fd/0, /fd/1, ...) */
+#ifdef KEYRING
+	&ssldevtab,	/* #D: SSL record layer; encrypts and signs an authenticated channel */
+#endif
 	&pipedevtab,	/* #|: pipes; the shell uses them in `{cmd}' and `cmd | cmd'
 			 * (without it: `panic: devno | 0x7c') */
 	nil
