@@ -957,6 +957,13 @@ dispatch(req: ref Req)
 		rest = rest[3:];
 	case scheme {
 	"http" =>
+		# the dashboard only takes URLs, so http://inferno_shell names
+		# the built-in web shell there
+		(hn, nil) := str->splitl(rest, ":/");
+		if(hn == "inferno_shell"){
+			webshell(req);
+			return;
+		}
 		httpproxy(req, rest);
 	"tcp" or "ssh" or "rdp" or "smb" =>
 		if(req.kind != Kws){

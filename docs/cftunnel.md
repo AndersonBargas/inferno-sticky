@@ -44,9 +44,11 @@ shell runs with `cftunnel`'s name space, in a process group of its own that
 is killed when the page closes. Quick tunnels get a new address each time and carry no
 uptime guarantee; Cloudflare's terms apply.
 
-`inferno_shell` works the same behind a named tunnel (a route to the service
-`inferno_shell`, or `-r host=inferno_shell`); put such a hostname behind a
-Cloudflare Access policy as well.
+`inferno_shell` works the same behind a named tunnel: in the dashboard, a
+published application route of type HTTP with the URL `http://inferno_shell`
+(the dashboard only takes URLs, and its routes replace the local `-r` rules),
+or `-r host=inferno_shell` when the tunnel is configured locally. Put such a
+hostname behind a Cloudflare Access policy as well.
 
 ## Getting a token
 
@@ -105,7 +107,7 @@ hostname (and optionally a path) to a service:
 | `tcp://host:port`, `ssh://host:port`, `rdp://`, `smb://` | WebSocket bridged to a TCP connection: for `cloudflared access tcp/ssh` and the browser SSH of Cloudflare Access |
 | `http_status:N` | answers with status N |
 | `hello_world` | a test page from the Sticky |
-| `inferno_shell` | a terminal page and, over its WebSocket, an Inferno shell after a password (see above) |
+| `inferno_shell` (or `http://inferno_shell`) | a terminal page and, over its WebSocket, an Inferno shell after a password (see above) |
 
 WARP private-network TCP (requests that name their own destination) is served
 too.
