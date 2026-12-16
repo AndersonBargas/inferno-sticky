@@ -174,6 +174,27 @@ warnonce(int slot, char *msg)
 	wifi_osi_log("slot %d %s: %s", slot, wifi_osi_name[slot], msg);
 }
 
+/*
+ * wakeup() from inside a blob call (a slot of the vtable): no preemption
+ * in the unlock, see nopreempt in port/taslock.c.  The cftunnel run
+ * faulted with code 0x40 (window spill table) returning from
+ * _queue_send_from_isr: the wakeup in q_push had switched processes
+ * under pp_post's windowed frames.
+ */
+extern int	nopreempt;
+
+static void
+wwakeup(Rendez *r)
+{
+	int s;
+
+	s = splhi();
+	nopreempt++;
+	wakeup(r);
+	nopreempt--;
+	splx(s);
+}
+
 /* ---- ponte para a ROM (ABI windowed) -------------------------------- */
 extern ulong psram_romcall(void *fn, ulong *args, ulong *save);
 
@@ -687,7 +708,7 @@ osi_semphr_give(void *v)
 	}
 	if(s->cnt < s->max)
 		s->cnt++;
-	wakeup(&s->r);
+	wwakeup(&s->r);
 	return 1;
 }
 
@@ -746,7 +767,7 @@ osi_mutex_unlock(void *v)
 	}
 	s->owner = nil;
 	s->cnt = 1;
-	wakeup(&s->r);
+	wwakeup(&s->r);
 	return 1;
 }
 
@@ -896,7 +917,7 @@ q_push(Q *q, void *item, int front)
 	}
 	memmove(slot, item, q->isz);
 	q->cnt++;
-	wakeup(&q->r);
+	wwakeup(&q->r);
 	return 1;
 }
 
@@ -1031,7 +1052,7 @@ osi_event_group_set_bits(void *v, uint bits)
 		return 0;
 	}
 	e->bits |= bits;
-	wakeup(&e->r);
+	wwakeup(&e->r);
 	return e->bits;
 }
 

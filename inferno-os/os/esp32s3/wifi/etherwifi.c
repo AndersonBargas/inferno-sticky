@@ -40,6 +40,7 @@ extern void	esp_wifi_internal_free_rx_buffer(void*);
 extern int	esp_wifi_internal_reg_rxcb(int, void*);
 extern void	wpacb_wifi_rx(void);		/* windowed entry, wpacb.S */
 extern int	wifi_inited;			/* wifi.c */
+extern int	nopreempt;			/* port/taslock.c */
 
 enum {
 	IfSta	= 0,		/* WIFI_IF_STA */
@@ -76,6 +77,12 @@ etherwifi_rx(void *buf, ushort len, void *eb)
 	Ether *e;
 	Block *b;
 
+	/*
+	 * etheriq() wakes the reader of the conversation; that must not
+	 * switch processes here, under the blob's windowed frames (see
+	 * nopreempt in port/taslock.c)
+	 */
+	nopreempt++;
 	e = wether;
 	if(e != nil && buf != nil && len >= ETHERHDRSIZE && len <= Maxframe){
 		b = iallocb(len);
@@ -88,6 +95,7 @@ etherwifi_rx(void *buf, ushort len, void *eb)
 			wctlr.rxdrop++;
 	}else
 		wctlr.rxdrop++;
+	nopreempt--;
 	if(eb != nil)
 		blob((void*)esp_wifi_internal_free_rx_buffer, (ulong)eb, 0, 0);
 	return 0;
