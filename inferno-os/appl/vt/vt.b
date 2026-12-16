@@ -259,9 +259,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	# Welcome rows: the shell prompt (printed by sh to stderr) appends
 	# right after them.
-	addtext(st, "Inferno 4e · console no vidro");
-	addtext(st, "toque no texto: teclado pt-BR · ↑↓: histórico");
-	addtext(st, "wm: janelas");
+	addtext(st, "Inferno 4e · console");
+	addtext(st, "tap the text: keyboard · ↑↓: history");
+	addtext(st, "wm: window manager");
 
 	# First frame before the slow I/O: the user sees the console while
 	# sh loads, and the panel's first refresh is this screen.
@@ -351,16 +351,16 @@ startshell(st: ref State): int
 	pout := array[2] of ref Sys->FD;
 
 	if(sys->pipe(pin) < 0){
-		addtext(st, "vt: pipe de entrada: " + errstr());
+		addtext(st, "vt: input pipe: " + errstr());
 		return 0;
 	}
 	if(sys->pipe(pout) < 0){
-		addtext(st, "vt: pipe de saida: " + errstr());
+		addtext(st, "vt: output pipe: " + errstr());
 		return 0;
 	}
 	if(sys->dup(pin[0].fd, 0) < 0 || sys->dup(pout[1].fd, 1) < 0
 	   || sys->dup(pout[1].fd, 2) < 0){
-		addtext(st, "vt: dup dos pipes: " + errstr());
+		addtext(st, "vt: dup of pipes: " + errstr());
 		return 0;
 	}
 
@@ -370,7 +370,7 @@ startshell(st: ref State): int
 
 	sh := load Sh Sh->PATH;
 	if(sh == nil){
-		addtext(st, "vt: nao carrega " + Sh->PATH + ": " + errstr());
+		addtext(st, "vt: cannot load " + Sh->PATH + ": " + errstr());
 		return 0;
 	}
 	spawn shellrun(st, sh);
@@ -390,7 +390,7 @@ shellrun(st: ref State, sh: Sh)
 		# then forces interactive mode even though fd 0 is a pipe.
 		sh->init(nil, "sh" :: "-i" :: nil);
 		st.shellok = 0;
-		st.outch <-= "\nvt: sh terminou (exit); use wm para sair do console\n";
+		st.outch <-= "\nvt: sh exited; type wm to leave the console\n";
 	} exception e {
 	"*" =>
 		st.shellok = 0;
@@ -842,7 +842,7 @@ submit(st: ref State)
 	if(st.shellok)
 		st.inch <-= line + "\n";
 	else
-		addtext(st, "vt: shell nao esta' rodando (reinicio necessario)");
+		addtext(st, "vt: shell not running (reboot needed)");
 }
 
 # The app owns /dev/pointer and /dev/keyboard while it runs, and both are
@@ -886,11 +886,11 @@ launch(st: ref State, cmd: string)
 	path := "/dis/wm/wmstart.dis";
 	app := load App path;
 	if(app == nil){
-		addtext(st, "vt: nao carrega " + path + ": " + errstr());
+		addtext(st, "vt: cannot load " + path + ": " + errstr());
 		drawbody(st);
 		return;
 	}
-	addtext(st, "vt: subindo " + path);
+	addtext(st, "vt: starting " + path);
 	drawbody(st);
 	if(Trace)
 		dbg(st, "handoff: " + path);
@@ -1194,7 +1194,7 @@ drawkey(st: ref State, b: array of byte, x0, y0, x1, y1: int, code: int)
 	Kdel =>
 		puttext(b, KbW, KbH, cx - txtw("del")/2, ty, st.glyphpx, "del", Ink);
 	Kspace =>
-		puttext(b, KbW, KbH, cx - txtw("espaço")/2, ty, st.glyphpx, "espaço", Ink);
+		puttext(b, KbW, KbH, cx - txtw("space")/2, ty, st.glyphpx, "space", Ink);
 	Kenter =>
 		# return arrow: down on the right, left along the foot,
 		# arrowhead pointing left

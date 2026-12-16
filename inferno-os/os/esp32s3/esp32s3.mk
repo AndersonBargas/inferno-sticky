@@ -77,7 +77,7 @@ endif
 #                autoteste do SPI2 roda de qualquer jeito)
 #   EPDUS=1      esperas pelo SYSTIMER em vez do laco de delay()
 #   EPDQUIET=ms  janela de silencio antes de mandar a imagem (100)
-#   EPDWIN=0     partial mono manda o quadro inteiro (padrao 1: so' as linhas que mudaram)
+#   EPDWIN=1     partial mono manda so' as linhas que mudaram (padrao 0: o quadro inteiro; o 1 deixou texto quebrado no vidro)
 #   EPDSKIPFILL=0 mantem FILL_OLD/FILL_NEW em todo refresh (1 = so' no 1o)
 # Botoes fisicos (GPIO4/5/6, ver docs/port-plan.md §73 e buttons.c):
 #   BUTTONSTEST=1  roteiro sintetico do driver no QEMU (sem botoeira)
