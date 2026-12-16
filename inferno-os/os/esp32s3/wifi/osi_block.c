@@ -174,12 +174,45 @@ wifi_block_helper(Wsave *s)
 	s->result = r ? 1 : 0;
 }
 
+/*
+ * Per-process window spill tables (trap.S).  A table is a 64-byte header
+ * (count in word 0) and 128 entries of 64 bytes.  `_winspillp` points at
+ * the running process's table; sched() calls winspill_switch() before
+ * resuming a process.  Processes with no Wsave use the default table.
+ */
+enum {
+	SPILLN		= 128,
+	SPILLSZ		= 64 + SPILLN*64,
+};
+extern ulong	*_winspillp;
+extern ulong	_winspilldef[];
+static ulong	*wsspill[NWSAVE];
+
+void
+winspill_switch(Proc *p)
+{
+	int i;
+
+	/* the scheduler runs at WINDOWBASE=0; a process resumed here is
+	 * either plain call0 (only window 0 live) or resumes inside
+	 * wifi_win_block, which writes its own WINDOWSTART back */
+	asm volatile("movi a8, 1; wsr a8, windowstart; rsync" ::: "a8");
+
+	for(i = 0; i < nwsave; i++)
+		if(wsprocs[i] == p){
+			_winspillp = wsspill[i];
+			return;
+		}
+	_winspillp = _winspilldef;
+}
+
 static Wsave*
 wsave_new(void)
 {
 	Wsave *s;
 	uchar *stk;
-	int i;
+	ulong *sp, n;
+	int i, x;
 
 	if(nwsave >= NWSAVE)
 		return nil;
@@ -191,14 +224,35 @@ wsave_new(void)
 		free(s);
 		return nil;
 	}
+	sp = mallocz(SPILLSZ, 1);
+	if(sp == nil){
+		free(stk);
+		free(s);
+		return nil;
+	}
 	for(i = 0; i < 16; i++)
 		s->wptr[i] = &s->regs[i][0];
 	s->ssp = ((ulong)(stk + WSSTACK) & ~15UL) - 32;
 	s->fn = wifi_block_helper;
 	s->magic = WSMAGIC;
+	/* this process may already have windows spilled in the default
+	 * table (spilled before its first block): they are its own, since
+	 * any other process leaves the default table balanced when it is
+	 * switched out.  Move them to the new table and switch to it. */
+	x = splhi();
+	if(_winspillp == _winspilldef){
+		n = _winspilldef[0];
+		if(n > SPILLN)
+			n = SPILLN;
+		memmove(sp, _winspilldef, 64 + n*64);
+		_winspilldef[0] = 0;
+		_winspillp = sp;
+	}
+	wsspill[nwsave] = sp;
 	wsprocs[nwsave] = up;
 	wsaves[nwsave] = s;
 	nwsave++;
+	splx(x);
 	return s;
 }
 
@@ -324,6 +378,26 @@ wifi_hook_trace(char tag, ulong wb, ulong ws)
 	intrputs(b);
 }
 
+/* a sched() inside a windowed chain that the hook cannot take: the
+ * process will come back at the wrong WINDOWBASE.  Say so, once each. */
+ulong	wifi_sched_caller;
+
+static void
+wifi_win_fallback(char *why, ulong wb)
+{
+	static int n;
+	char b[96];
+	ulong ps;
+
+	if(n >= 10)
+		return;
+	n++;
+	asm volatile("rsr %0, ps" : "=r"(ps));
+	snprint(b, sizeof b, "[wifi] sched hook fallback (%s) wb=%lud ps=%#lux up=%p from %#lux\n",
+		why, wb, ps, up, wifi_sched_caller);
+	intrputs(b);
+}
+
 int
 wifi_win_sched(void)
 {
@@ -332,14 +406,17 @@ wifi_win_sched(void)
 
 	if(up == nil)
 		return -1;
-	wb = getwb();
-	if(wb == 0 || (wb & 1) != 0 || wb > 14)
-		return -1;
+	wb = getwb();		/* any WINDOWBASE: wifi_win_block saves the
+				 * whole register file */
 	s = wsave_of();
-	if(s == nil)
+	if(s == nil){
+		wifi_win_fallback("nowsave", wb);
 		return -1;
-	if(s->busy)		/* ja' estamos dentro do hook (recursao) */
+	}
+	if(s->busy){		/* ja' estamos dentro do hook (recursao) */
+		wifi_win_fallback("busy", wb);
 		return -1;
+	}
 	s->busy = 1;
 	s->result = 0;
 	s->wb = wb;
@@ -354,10 +431,24 @@ wifi_win_sched(void)
 	return 0;
 }
 
+/*
+ * Is the running process inside a windowed chain?  WINDOWBASE != 0 is
+ * not enough: a chain deeper than the 16 register units wraps, and can
+ * sit at WINDOWBASE 0 with its older windows live (WINDOWSTART) or
+ * spilled (the process's spill table).  A process at rest in call0 has
+ * WINDOWBASE 0 and nothing spilled.
+ */
 int
 wifi_win_active(void)
 {
-	return up != nil && (getwb() & 15) != 0;
+	if(up == nil)
+		return 0;
+	/* a chain that wrapped to 0 has spilled at least window 0.  Only
+	 * a process's own table counts: the default table is shared (boot
+	 * context, ISRs, plain call0 processes), and round 11 found boot
+	 * leftovers there that made every process look windowed. */
+	return (getwb() & 15) != 0
+		|| (_winspillp != _winspilldef && _winspillp[0] != 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -558,14 +649,32 @@ int		wifi_timer_ticks;
 void
 wifi_timer_kproc(void *arg)
 {
+	int pri;
+	static int warned;
+
 	USED(arg);
 	wifi_wsave_prepare();
+	pri = up->pri;
 	for(;;){
 		if(wifi_timer_stop)
 			break;
 		wifi_timer_poll();
 		wifi_timer_ticks++;
-		tsleep(&wtimer_r, wifi_never, nil, 2);
+		/*
+		 * Round 22: this loop held the CPU for good.  It came back from
+		 * the blob's callbacks at PriLock (0), the top priority: a
+		 * lock released out of order leaves the priority of the last
+		 * lock() behind (taslock.c), so every other process starved.
+		 * No lock is held here, so put the base priority back.
+		 */
+		if(up->pri != pri){
+			if(!warned++)
+				print("wifi: timer kproc came back at pri %d, reset to %d\n", up->pri, pri);
+			up->pri = pri;
+		}
+		/* at least one tick: tsleep(2 ms) is 0 ticks at HZ 100 and
+		 * returned at once (tfn: ticks >= twhen), a busy loop */
+		tsleep(&wtimer_r, wifi_never, nil, MS2HZ);
 	}
 	for(;;)
 		sleep(&wtimer_r, wifi_never, nil);
@@ -576,4 +685,42 @@ wifi_timer_start(void)
 {
 	wifi_timer_stop = 0;
 	kproc("wifi.timer", wifi_timer_kproc, nil, 0);
+}
+
+/* boot is over: windowed chains of the boot context (up == nil) all
+ * returned, so whatever is left in the default spill table is a leak.
+ * Report and drop it. */
+void
+wifi_spill_bootcheck(void)
+{
+	ulong n;
+	int x;
+
+	x = splhi();
+	n = _winspilldef[0];
+	_winspilldef[0] = 0;
+	splx(x);
+	print("wifi: default spill table after boot: %lud entries%s\n", n,
+		n ? " (dropped: leaked by the boot bring-up)" : "");
+}
+
+/* ISR-safe: every process that ever blocked inside the blob, its state,
+ * where it sleeps and its spill table (called from the WIFIPROF dump) */
+void
+wifi_wsave_dump_isr(void)
+{
+	int i;
+	char b[160];
+	Proc *p;
+	Wsave *w;
+
+	for(i = 0; i < nwsave; i++){
+		p = wsprocs[i];
+		w = wsaves[i];
+		snprint(b, sizeof b, "[wifi] prof: wsave %d proc %p %s state %d pc %#lux r %p | s.r %p s.ms %d busy %d wb %lud | spill %lud\n",
+			i, p, p != nil ? p->text : "?", p != nil ? p->state : -1,
+			p != nil ? p->pc : 0, p != nil ? p->r : nil,
+			w->r, w->ms, w->busy, w->wb, wsspill[i] != nil ? wsspill[i][0] : 0);
+		intrputs(b);
+	}
 }

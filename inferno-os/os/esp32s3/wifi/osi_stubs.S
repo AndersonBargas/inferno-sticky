@@ -130,10 +130,10 @@
 	.word	osi_log_write	/* pool  82 = slot  83 _log_write */
 	.word	osi_log_writev	/* pool  83 = slot  84 _log_writev */
 	.word	osi_log_timestamp	/* pool  84 = slot  85 _log_timestamp */
-	.word	osi_malloc	/* pool  85 = slot  86 _malloc_internal */
-	.word	osi_realloc	/* pool  86 = slot  87 _realloc_internal */
-	.word	osi_calloc	/* pool  87 = slot  88 _calloc_internal */
-	.word	osi_zalloc	/* pool  88 = slot  89 _zalloc_internal */
+	.word	osi_malloc_internal	/* pool  85 = slot  86 _malloc_internal */
+	.word	osi_realloc_internal	/* pool  86 = slot  87 _realloc_internal */
+	.word	osi_calloc_internal	/* pool  87 = slot  88 _calloc_internal */
+	.word	osi_zalloc_internal	/* pool  88 = slot  89 _zalloc_internal */
 	.word	osi_malloc	/* pool  89 = slot  90 _wifi_malloc */
 	.word	osi_realloc	/* pool  90 = slot  91 _wifi_realloc */
 	.word	osi_calloc	/* pool  91 = slot  92 _wifi_calloc */

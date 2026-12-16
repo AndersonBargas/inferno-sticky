@@ -98,6 +98,20 @@ sched(void)
 		extern int wifi_win_active(void);
 		extern int wifi_win_sched(void);
 
+		extern ulong wifi_sched_caller;
+
+		wifi_sched_caller = (ulong)__builtin_return_address(0);
+		/*
+		 * A process switch requested from interrupt level while the
+		 * interrupted process is inside the blob (unlock() calls
+		 * sched() when a higher-priority process is ready, and the
+		 * clock ISR unlocks the alarm list): skip it.  It is only a
+		 * preemption (state Running); the process gives up the CPU at
+		 * its next block.  Switching here took the windows from under
+		 * the ISR frame and the process came back at WINDOWBASE 0.
+		 */
+		if(up != nil && wifi_win_active() && up->state == Running && !islo())
+			return;
 		if(up != nil && wifi_win_active() && wifi_win_sched() == 0)
 			return;
 	}
@@ -113,6 +127,15 @@ sched(void)
 		gotolabel(&m->sched);
 	}
 	up = runproc();
+#ifdef WIFI
+	{
+		/* each windowed process has its own window spill table
+		 * (esp32s3/trap.S, wifi/osi_block.c) */
+		extern void winspill_switch(Proc*);
+
+		winspill_switch(up);
+	}
+#endif
 	up->state = Running;
 	up->mach = MACHP(m->machno);	/* m might be a fixed address; use MACHP */
 	m->proc = up;
@@ -831,3 +854,40 @@ rptproc(char *s, int t, void *o, int (*active)(void*), int (*ck)(void*, int), vo
 	kproc(s, rproc, r, KPDUP);
 	return r;
 }
+
+#ifdef WIFI
+/*
+ * ISR-safe snapshot of the scheduler for the WiFi profile dump: every
+ * live process (pid, name, state, priority, saved pc, wait point) and
+ * each non-empty run queue.  No locks: it is a diagnostic.
+ */
+void
+procdumpisr(void (*puts)(char*))
+{
+	char b[160];
+	Proc *p, *q;
+	int i, n;
+
+	snprint(b, sizeof b, "[sched] up %p nrdy %d occupied %#lux\n", up, nrdy, occupied);
+	puts(b);
+	p = procalloc.arena;
+	for(i = 0; p != nil && i < conf.nproc; i++, p++){
+		if(p->state == Dead)
+			continue;
+		snprint(b, sizeof b, "[sched]  pid %lud %s %s pri %d pc %#lux r %p tw %lud\n",
+			p->pid, p->text != nil ? p->text : "?",
+			p->state < nelem(statename) ? statename[p->state] : "?",
+			p->pri, p->pc, p->r, p->twhen);
+		puts(b);
+	}
+	for(i = 0; i < Nrq; i++){
+		if(runq[i].head == nil)
+			continue;
+		n = snprint(b, sizeof b, "[sched]  runq %d:", i);
+		for(q = runq[i].head; q != nil && n < (int)sizeof b - 24; q = q->rnext)
+			n += snprint(b+n, sizeof b - n, " %lud", q->pid);
+		snprint(b+n, sizeof b - n, "\n");
+		puts(b);
+	}
+}
+#endif
