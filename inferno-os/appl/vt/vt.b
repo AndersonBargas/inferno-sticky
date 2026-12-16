@@ -37,7 +37,7 @@ implement Vt;
 # (keys are committed immediately: they are the user's feedback).
 #
 # Two tones, 1 px hairline under the ruler, targets >= 32 logical px
-# (6.9 mm).  UI strings are pt-BR; comments are English.
+# (6.9 mm).  UI strings and comments are English.
 #
 
 include "sys.m";
@@ -45,7 +45,7 @@ include "sys.m";
 
 include "draw.m";
 	draw: Draw;
-	Display, Image, Point, Rect, Pointer: import draw;
+	Display, Font, Image, Point, Rect, Pointer: import draw;
 
 include "sh.m";
 
@@ -61,17 +61,30 @@ App: module
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
-# --- geometry (logical 400x240; the panel doubles every pixel) ----------
-W:		con 400;
-H:		con 240;
+# --- geometry ---------------------------------------------------------
+#
+# The chrome (ruler and keyboard) is designed on a 400x240 base and drawn
+# U times larger: U is 1 at screen scale 2 (400x240 logical screen) and 2
+# at scale 1 (800x480, the panel itself), so the keys keep their 6.9 mm.
+# The text body uses the whole screen with its own cell: the embedded
+# 6x13 glyphs at scale 2, a font rasterised at start at scale 1.
+BW:		con 400;	# chrome base
+BH:		con 240;
 RulerH:		con 16;		# the ruler band: clock, battery, kbd icon
-BodyY:		con 17;		# first text row (1 px gap under the rule)
-CellW:		con 6;		# monospaced cell (embedded bitmap)
-CellH:		con 13;
+BCW:		con 6;		# embedded bitmap cell (chrome, and text at U=1)
+BCH:		con 13;
 TextX:		con 2;		# text margin
-MaxCol:		con 66;		# 66 * 6 = 396 usable columns
-RowsFull:	con 17;		# 17 * 13 = 221 -> 17..237
-RowsKbd:	con 7;		# with the keyboard up: 7 * 13 = 91 -> 17..107
+TextFont:	con "/fonts/lucm/latin1.9.font";	# text at scale 1
+ScaleFile:	con "/data/scale";
+EpdCtl:		con "/dev/epdctl";
+
+SW, SH:		int;		# the screen
+U:		int;		# chrome magnification
+TCW, TCH:	int;		# text cell
+BodyY:		int;		# first text row (1 px gap under the rule)
+MaxCol:		int;		# columns that fit
+RowsFull:	int;		# text rows without the keyboard
+RowsKbd:	int;		# text rows above the keyboard
 MaxRows:	con 512;	# scrollback ring, in visual rows
 MaxCmd:		con 512;	# runes in the input line
 MaxPart:	con 8192;	# runes in one output line (cat guard)
@@ -141,11 +154,15 @@ State: adt {
 	scroll:		int;		# visual rows back from the tail (0 = live)
 	esc:		int;		# ANSI escape state (0 = none)
 
-	# the glyph bitmap, expanded to black/paper bytes (6 per glyph row)
+	# the glyph bitmaps, expanded to black/paper bytes: the embedded
+	# 6x13 set for the chrome, and the text set (TCW x TCH cells)
 	glyphpx:	array of byte;
-	rowbuf:		array of byte;	# one 400x13 text row
-	rulerbuf:	array of byte;	# 400x16 ruler
-	kbbuf:		array of byte;	# 384x128 keyboard
+	textpx:		array of byte;
+	rowbuf:		array of byte;	# one SW x TCH text row
+	rulerbuf:	array of byte;	# 400x16 ruler (base)
+	kbbuf:		array of byte;	# 384x128 keyboard (base)
+	rulerbig:	array of byte;	# U > 1: the ruler magnified
+	kbbig:		array of byte;	# U > 1: the keyboard magnified
 
 	# keyboard
 	keyboard:	int;
@@ -209,6 +226,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		return;
 
 	st := ref State;
+	# The screen scale must be set before the screen is attached.
+	setscale();
 	st.display = Display.allocate(nil);
 	if(st.display == nil)
 		return;
@@ -216,9 +235,14 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	st.paper = st.display.rgb(Paper, Paper, Paper);
 
 	st.glyphpx = glyphpixels();
-	st.rowbuf = array[W*CellH] of byte;
-	st.rulerbuf = array[W*RulerH] of byte;
+	geometry(st);
+	st.rowbuf = array[SW*TCH] of byte;
+	st.rulerbuf = array[BW*RulerH] of byte;
 	st.kbbuf = array[KbW*KbH] of byte;
+	if(U > 1){
+		st.rulerbig = array[BW*U*RulerH*U] of byte;
+		st.kbbig = array[KbW*U*KbH*U] of byte;
+	}
 
 	# Keep a private handle on the console before fd 0/1/2 become pipes.
 	st.dbgfd = sys->open("/dev/cons", Sys->OWRITE);
@@ -615,7 +639,7 @@ ptrhandle(st: ref State, p: ref Pointer)
 		return;
 	}
 	if(b && st.downb){
-		if(abs(p.xy.x - st.down.x) > TapPx || abs(p.xy.y - st.down.y) > TapPx)
+		if(abs(p.xy.x - st.down.x) > TapPx*U || abs(p.xy.y - st.down.y) > TapPx*U)
 			st.moved = 1;
 		return;
 	}
@@ -633,9 +657,10 @@ release(st: ref State, p: ref Pointer)
 
 	# Vertical swipe on the text body: down = older, up = newer.  A swipe
 	# that starts on the keyboard is not a scroll (the keys own it).
-	onkbd := st.keyboard && st.down.y >= KbY && st.down.y < H
-		&& st.down.x >= KbX && st.down.x < KbX+KbW;
-	if(abs(dy) >= SwipePx && abs(dy) > abs(dx) && !onkbd){
+	dn := Point(st.down.x/U, st.down.y/U);	# chrome base coordinates
+	onkbd := st.keyboard && dn.y >= KbY && dn.y < BH
+		&& dn.x >= KbX && dn.x < KbX+KbW;
+	if(abs(dy) >= SwipePx*U && abs(dy) > abs(dx) && !onkbd){
 		if(dy < 0)
 			scrollby(st, -ScrollLines);
 		else
@@ -663,8 +688,9 @@ release(st: ref State, p: ref Pointer)
 	}
 }
 
-hittarget(st: ref State, p: Point): (int, int)
+hittarget(st: ref State, sp: Point): (int, int)
 {
+	p := Point(sp.x/U, sp.y/U);	# chrome base coordinates
 	if(p.y < RulerH)
 		return (TgtRuler, 0);
 	if(st.keyboard && p.y >= KbY && p.y < KbY+KbH
@@ -823,6 +849,46 @@ echoerase(st: ref State)
 # Enter: the display line is completed and the shell gets the cooked line.
 # `wm` is a VT builtin: it hands the glass to another UI (the way out of
 # the console on a device with no UART keyboard).
+# "scale" shows the screen scale; "scale 1" / "scale 2" saves it in
+# /data/scale and reboots: the screen size is fixed once /dev/draw has
+# attached it, and the vt applies the file at the next start.
+scalecmd(st: ref State, arg: string)
+{
+	cur := 2;
+	if(SW > BW)
+		cur = 1;
+	if(arg == ""){
+		addtext(st, sys->sprint("scale %d (%dx%d); scale 1|2 changes it (reboots)", cur, SW, SH));
+		drawbody(st);
+		return;
+	}
+	if(arg != "1" && arg != "2"){
+		addtext(st, "scale: use 1 (800x480) or 2 (400x240)");
+		drawbody(st);
+		return;
+	}
+	fd := sys->create(ScaleFile, Sys->OWRITE, 8r666);
+	if(fd == nil || sys->fprint(fd, "%s\n", arg) < 0){
+		addtext(st, "scale: cannot write " + ScaleFile + ": " + errstr());
+		drawbody(st);
+		return;
+	}
+	fd = nil;
+	if(int arg == cur){
+		addtext(st, "scale " + arg + " saved");
+		drawbody(st);
+		return;
+	}
+	addtext(st, "scale " + arg + ": rebooting");
+	drawbody(st);
+	sys->sleep(2500);	# let the panel show it
+	ctl := sys->open(EpdCtl, Sys->OWRITE);
+	if(ctl == nil || sys->fprint(ctl, "reboot") < 0){
+		addtext(st, "scale: reboot failed: " + errstr() + "; saved for the next boot");
+		drawbody(st);
+	}
+}
+
 submit(st: ref State)
 {
 	line := st.echo;
@@ -837,6 +903,10 @@ submit(st: ref State)
 	cmd := trim(line);
 	if(cmd == "wm"){
 		launch(st, cmd);
+		return;
+	}
+	if(cmd == "scale" || (len cmd > 6 && cmd[0:6] == "scale ")){
+		scalecmd(st, trim(cmd[5:]));
 		return;
 	}
 	if(st.shellok)
@@ -1013,25 +1083,25 @@ drawruler(st: ref State)
 	fillbuf(b, Paper);
 	# The keyboard icon doubles as the target: tapping the ruler toggles
 	# the keyboard (the design requires controls not to depend on a glyph).
-	putbox(b, W, RulerH, 4, 3, 18, 12, Ink);
-	putrect(b, W, RulerH, 7, 5, 15, 6, Ink);
-	putrect(b, W, RulerH, 7, 8, 8, 9, Ink);
-	putrect(b, W, RulerH, 10, 8, 11, 9, Ink);
-	putrect(b, W, RulerH, 13, 8, 14, 9, Ink);
-	x := puttext(b, W, RulerH, 24, 1, st.glyphpx, "vt", Ink);
+	putbox(b, BW, RulerH, 4, 3, 18, 12, Ink);
+	putrect(b, BW, RulerH, 7, 5, 15, 6, Ink);
+	putrect(b, BW, RulerH, 7, 8, 8, 9, Ink);
+	putrect(b, BW, RulerH, 10, 8, 11, 9, Ink);
+	putrect(b, BW, RulerH, 13, 8, 14, 9, Ink);
+	x := puttext(b, BW, RulerH, 24, 1, st.glyphpx, "vt", Ink);
 	if(st.scroll > 0)
-		x = puttext(b, W, RulerH, x+8, 1, st.glyphpx, "↑" + string st.scroll, Ink);
+		x = puttext(b, BW, RulerH, x+8, 1, st.glyphpx, "↑" + string st.scroll, Ink);
 	if(st.clk != nil && st.clk != ""){
-		cx := W - 6 - txtw(st.clk);
+		cx := BW - 6 - txtw(st.clk);
 		if(st.batt != nil && st.batt != "")
-			puttext(b, W, RulerH, cx - 8 - txtw(st.batt), 1, st.glyphpx, st.batt, Ink);
-		puttext(b, W, RulerH, cx, 1, st.glyphpx, st.clk, Ink);
+			puttext(b, BW, RulerH, cx - 8 - txtw(st.batt), 1, st.glyphpx, st.batt, Ink);
+		puttext(b, BW, RulerH, cx, 1, st.glyphpx, st.clk, Ink);
 	}else if(st.batt != nil && st.batt != ""){
-		puttext(b, W, RulerH, W - 6 - txtw(st.batt), 1, st.glyphpx, st.batt, Ink);
+		puttext(b, BW, RulerH, BW - 6 - txtw(st.batt), 1, st.glyphpx, st.batt, Ink);
 	}
 	# 1 px rule under the ruler (the design's hairline)
-	putrect(b, W, RulerH, 0, RulerH-1, W, RulerH, Ink);
-	st.img.writepixels(Rect((0, 0), (W, RulerH)), b);
+	putrect(b, BW, RulerH, 0, RulerH-1, BW, RulerH, Ink);
+	blitbase(st, Rect((0, 0), (BW, RulerH)), b, st.rulerbig);
 }
 
 # The whole text area (and the keyboard, when up).  Called when the layout
@@ -1055,7 +1125,7 @@ drawbody(st: ref State)
 
 	# Paper over everything below the ruler: the 1-2 px margins the rows
 	# do not cover and the keyboard area.
-	st.img.draw(Rect((0, BodyY), (W, H)), st.paper, nil, (0, 0));
+	st.img.draw(Rect((0, BodyY), (SW, SH)), st.paper, nil, (0, 0));
 	for(i := 0; i < rows; i++)
 		drawrow(st, i, top, cur);
 	if(st.keyboard)
@@ -1072,11 +1142,11 @@ drawrow(st: ref State, i, top: int, cur: array of string)
 	fillbuf(b, Paper);
 	idx := top + i;
 	if(idx >= 0 && idx < st.n){
-		puttext(b, W, CellH, TextX, 0, st.glyphpx, rowat(st, idx), Ink);
+		puttextg(b, SW, TCH, TextX, 0, st.textpx, TCW, TCH, rowat(st, idx), Ink);
 	}else if(idx >= st.n && idx < st.n+len cur){
 		k := idx - st.n;
 		if(k >= 0 && k < len cur)
-			puttext(b, W, CellH, TextX, 0, st.glyphpx, cur[k], Ink);
+			puttextg(b, SW, TCH, TextX, 0, st.textpx, TCW, TCH, cur[k], Ink);
 		if(k == len cur - 1 && st.scroll == 0){
 			# static cursor: a 2 px bar after the echo.  No blink: on
 			# e-ink a blinking cursor is a refresh per blink.
@@ -1089,13 +1159,13 @@ drawrow(st: ref State, i, top: int, cur: array of string)
 				col = 0;
 			if(col > MaxCol)
 				col = MaxCol;
-			cx := TextX + col*CellW;
-			if(cx > W-4)
-				cx = W-4;
-			putrect(b, W, CellH, cx, 1, cx+2, CellH, Ink);
+			cx := TextX + col*TCW;
+			if(cx > SW-4)
+				cx = SW-4;
+			putrect(b, SW, TCH, cx, 1, cx+2*U, TCH, Ink);
 		}
 	}
-	st.img.writepixels(Rect((0, BodyY + i*CellH), (W, BodyY + (i+1)*CellH)), b);
+	st.img.writepixels(Rect((0, BodyY + i*TCH), (SW, BodyY + (i+1)*TCH)), b);
 }
 
 # Immediate repaint after a key.  If new output is pending the layout may
@@ -1150,7 +1220,7 @@ showkbd(st: ref State)
 		buildkbd(st);
 		st.kbdstate = state;
 	}
-	st.img.writepixels(Rect((KbX, KbY), (KbX+KbW, KbY+KbH)), st.kbbuf);
+	blitbase(st, Rect((KbX, KbY), (KbX+KbW, KbY+KbH)), st.kbbuf, st.kbbig);
 }
 
 buildkbd(st: ref State)
@@ -1549,25 +1619,25 @@ puttext(b: array of byte, w, h, x, y: int, px: array of byte, s: string, v: int)
 	if(n <= 0)
 		return 0;
 	for(i := 0; i < n; i++){
-		gx := x + i*CellW;
-		if(gx >= w || gx+CellW <= 0)
+		gx := x + i*BCW;
+		if(gx >= w || gx+BCW <= 0)
 			continue;
-		base := glyphslot(s[i])*CellH*CellW;
-		if(v == Ink && gx >= 0 && gx+CellW <= w && y >= 0 && y+CellH <= h){
+		base := glyphslot(s[i])*BCH*BCW;
+		if(v == Ink && gx >= 0 && gx+BCW <= w && y >= 0 && y+BCH <= h){
 			# whole cell inside: px already holds Ink/Paper, copy rows
-			for(r := 0; r < CellH; r++){
-				src := base + r*CellW;
-				b[(y+r)*w+gx:] = px[src:src+CellW];
+			for(r := 0; r < BCH; r++){
+				src := base + r*BCW;
+				b[(y+r)*w+gx:] = px[src:src+BCW];
 			}
 			continue;
 		}
-		for(r := 0; r < CellH; r++){
+		for(r := 0; r < BCH; r++){
 			yy := y + r;
 			if(yy < 0 || yy >= h)
 				continue;
 			off := yy*w + gx;
-			src := base + r*CellW;
-			for(c := 0; c < CellW; c++){
+			src := base + r*BCW;
+			for(c := 0; c < BCW; c++){
 				if(gx+c < 0 || gx+c >= w)
 					continue;
 				if(px[src+c] == byte 0)
@@ -1575,13 +1645,178 @@ puttext(b: array of byte, w, h, x, y: int, px: array of byte, s: string, v: int)
 			}
 		}
 	}
-	return x + n*CellW;
+	return x + n*BCW;
+}
+
+# A run of cw x ch cells from the glyph set px (the text body).
+puttextg(b: array of byte, w, h, x, y: int, px: array of byte, cw, ch: int, s: string, v: int): int
+{
+	n := len s;
+	for(i := 0; i < n; i++){
+		gx := x + i*cw;
+		if(gx < 0 || gx+cw > w || y < 0 || y+ch > h)
+			continue;
+		base := glyphslot(s[i])*ch*cw;
+		for(r := 0; r < ch; r++){
+			src := base + r*cw;
+			b[(y+r)*w+gx:] = px[src:src+cw];
+		}
+	}
+	return x + n*cw;
+}
+
+# Write a buffer built on the chrome base at rectangle r (base
+# coordinates), magnified U times into mag.
+blitbase(st: ref State, r: Rect, b: array of byte, mag: array of byte)
+{
+	if(U == 1){
+		st.img.writepixels(r, b);
+		return;
+	}
+	w := r.dx();
+	h := r.dy();
+	bw := w*U;
+	for(y := 0; y < h; y++){
+		o := y*U*bw;
+		src := y*w;
+		for(x := 0; x < w; x++){
+			v := b[src+x];
+			mag[o + x*U] = v;
+			mag[o + x*U + 1] = v;
+		}
+		mag[o+bw:] = mag[o:o+bw];
+	}
+	st.img.writepixels(Rect(r.min.mul(U), r.max.mul(U)), mag[0:bw*h*U]);
+}
+
+# Apply /data/scale before the screen is attached.  No file, an old
+# kernel without /dev/epdctl or a bad value: the kernel's default stays.
+setscale()
+{
+	fd := sys->open(ScaleFile, Sys->OREAD);
+	if(fd == nil)
+		return;
+	buf := array[8] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return;
+	v := trim(string buf[0:n]);
+	if(v != "1" && v != "2")
+		return;
+	ctl := sys->open(EpdCtl, Sys->OWRITE);
+	if(ctl != nil)
+		sys->fprint(ctl, "scale %s", v);
+}
+
+# Screen size, chrome magnification and the text cell.
+geometry(st: ref State)
+{
+	r := st.img.r;
+	SW = r.dx();
+	SH = r.dy();
+	U = SW / BW;
+	if(U < 1)
+		U = 1;
+	st.textpx = st.glyphpx;
+	TCW = BCW;
+	TCH = BCH;
+	if(U > 1){
+		(px, cw, ch) := fontpixels(st, TextFont);
+		if(px != nil){
+			st.textpx = px;
+			TCW = cw;
+			TCH = ch;
+		}
+	}
+	BodyY = (RulerH + 1) * U;
+	MaxCol = (SW - 2*TextX) / TCW;
+	RowsFull = (SH - BodyY) / TCH;
+	RowsKbd = (KbY*U - BodyY) / TCH;
+}
+
+# The rune of each glyph slot (the inverse of glyphslot).
+slotrunes(): array of int
+{
+	rs := array[124] of int;
+	for(i := 0; i < len rs; i++)
+		rs[i] = '?';
+	for(r := 32; r < 127; r++)
+		rs[r-32] = r;
+	for(r = 16rA0; r < 16r100; r++){
+		k := glyphslot(r);
+		if(k >= 95)
+			rs[k] = r;
+	}
+	rs[122] = 16r2191;
+	rs[123] = 16r2193;
+	return rs;
+}
+
+# Rasterise a font into the glyph-slot layout: each slot drawn on paper
+# in an off-screen GREY8 image and read back as Ink/Paper bytes.  The
+# cell is the font height by the widest glyph.  Arrows the font lacks
+# are drawn as lines.  nil if the font does not open.
+fontpixels(st: ref State, path: string): (array of byte, int, int)
+{
+	f := Font.open(st.display, path);
+	if(f == nil)
+		return (nil, 0, 0);
+	rs := slotrunes();
+	cw := 0;
+	for(i := 0; i < len rs; i++){
+		w := f.width(string rs[i]);
+		if(w > cw && w < 3*f.height)
+			cw = w;
+	}
+	ch := f.height;
+	if(cw <= 0 || ch <= 0)
+		return (nil, 0, 0);
+	n := len rs;
+	img := st.display.newimage(Rect((0, 0), (cw*n, ch)), Draw->GREY8, 0, Draw->White);
+	if(img == nil)
+		return (nil, 0, 0);
+	ink := st.display.black;
+	for(i = 0; i < n; i++)
+		img.text(Point(i*cw, 0), ink, Point(0, 0), f, string rs[i]);
+	raw := array[cw*n*ch] of byte;
+	if(img.readpixels(img.r, raw) != len raw)
+		return (nil, 0, 0);
+	px := array[n*ch*cw] of byte;
+	for(i = 0; i < n; i++)
+		for(y := 0; y < ch; y++)
+			for(x := 0; x < cw; x++){
+				v := byte Paper;
+				if(int raw[y*cw*n + i*cw + x] < 128)
+					v = byte Ink;
+				px[(i*ch + y)*cw + x] = v;
+			}
+	# arrows: a stem and a head, if the font left the cell empty
+	for(k := 122; k <= 123; k++){
+		empty := 1;
+		for(j := 0; j < ch*cw && empty; j++)
+			if(px[k*ch*cw + j] == byte Ink)
+				empty = 0;
+		if(!empty)
+			continue;
+		c := k*ch*cw;
+		mx := cw/2;
+		for(y := 2; y < ch-2; y++)
+			px[c + y*cw + mx] = byte Ink;
+		for(d := 1; d <= 3 && mx-d >= 0 && mx+d < cw; d++){
+			hy := 2 + d;
+			if(k == 123)
+				hy = ch-3 - d;
+			px[c + hy*cw + mx-d] = byte Ink;
+			px[c + hy*cw + mx+d] = byte Ink;
+		}
+	}
+	return (px, cw, ch);
 }
 
 # Width of a run in pixels (fixed cell).
 txtw(s: string): int
 {
-	return len s * CellW;
+	return len s * BCW;
 }
 
 # --- the embedded monospaced glyph set -----------------------------------
@@ -1711,11 +1946,11 @@ glyphpixels(): array of byte
 		4,0,0,0,0,4,4,4,4,4,4,21,14,4,
 		0,0,
 	};
-	px := array[len glyphs * CellW] of byte;
+	px := array[len glyphs * BCW] of byte;
 	for(i := 0; i < len glyphs; i++){
 		bits := glyphs[i];
-		base := i*CellW;
-		for(c := 0; c < CellW; c++)
+		base := i*BCW;
+		for(c := 0; c < BCW; c++)
 			if((bits & (1 << c)) != 0)
 				px[base+c] = byte Ink;
 			else

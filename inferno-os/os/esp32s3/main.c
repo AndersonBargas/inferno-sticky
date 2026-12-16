@@ -415,9 +415,16 @@ exit(int inpanic)
 		;
 }
 
+/*
+ * Software system reset: RTC_CNTL_OPTIONS0_REG bit 31 (SW_SYS_RST) resets
+ * the digital core and the CPUs; the ROM and the bootloader run again,
+ * PSRAM and the flash contents (/data) survive.
+ */
 void
 reboot(void)
 {
+	splhi();
+	*(volatile ulong*)0x60008000 |= 1UL<<31;
 	for(;;)
 		;
 }
