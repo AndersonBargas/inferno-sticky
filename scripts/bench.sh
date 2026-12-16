@@ -16,6 +16,9 @@
 #   DISPAIR=1            with DISPROF, also count opcode pairs
 #   DISPROFMS=20000      when to dump the histogram (ms of uptime)
 #   QEMU=0               do not run QEMU (only build the image)
+#   JIT=1                compile the modules to Xtensa (libinterp/comp-xtensa.c)
+#   HOTDEC=1             the inlined decode of the delivery image
+#   ICOUNT=2             deterministic clock in QEMU (see runqemu.sh)
 #
 # The log goes to out/bench-<mode>.log and the hot lines also to stdout.
 set -e
@@ -47,6 +50,8 @@ MK="INITMOD=/dis/bench.dis"
 [ -n "${DISPROF:-}" ] && MK="$MK DISPROF=$DISPROF"
 [ -n "${DISPAIR:-}" ] && MK="$MK DISPAIR=$DISPAIR"
 [ -n "${DISPROFMS:-}" ] && MK="$MK DISPROFMS=$DISPROFMS"
+[ -n "${JIT:-}" ] && MK="$MK JIT=$JIT"
+[ -n "${HOTDEC:-}" ] && MK="$MK HOTDEC=$HOTDEC"
 
 cd "$ROOT/inferno-os/os/${BOARD:-reterminal-sticky}"
 make rootfs >/dev/null

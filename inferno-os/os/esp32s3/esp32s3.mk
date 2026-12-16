@@ -281,6 +281,15 @@ endif
 ifdef HOTDEC
 CFLAGS += -DHOTDEC=$(HOTDEC)
 endif
+# JIT=1: compile Dis modules to Xtensa when they load (libinterp/comp-xtensa.c);
+# /dev/jit switches it at run time (0 off, 1 on, 2 also prints each module)
+ifdef JIT
+CFLAGS += -DJIT=$(JIT)
+endif
+# JITTEST=1: boot self-test of executable PSRAM (jitmem.c)
+ifdef JITTEST
+CFLAGS += -DJITTEST=$(JITTEST)
+endif
 ifdef BATGUARD
 CFLAGS += -DBATGUARD=$(BATGUARD)
 endif
@@ -392,6 +401,7 @@ ifneq ($(KEYRING),0)
 LI += keyring ipint crypt
 CFLAGS += -DKEYRING=1
 endif
+LI += comp-xtensa
 LI_OBJ = $(LI:%=libinterp/%.o)
 
 # libsec, libmp and libkeyring go in as archives: the linker takes only
@@ -450,7 +460,7 @@ wtest.o: wtest.c
 
 # SoC objects; the board Makefile lists its own in BOARDOBJ (board.o,
 # conf.o, the root FS tables and its drivers).
-SOCOBJ = boarddef.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o perf.o profile.o psram.o flash.o flashwr.o ota.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
+SOCOBJ = boarddef.o jitmem.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o perf.o profile.o psram.o flash.o flashwr.o ota.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
 AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 
 # iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot
@@ -516,7 +526,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)
+IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(JIT)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo

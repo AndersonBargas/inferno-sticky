@@ -253,7 +253,12 @@ extern ulong _stack_top;
 extern void rootfsinit(void);
 extern int rootfsfull;
 extern void quotefmtinstall(void);
+/* compile Dis modules to Xtensa at load time (JIT=1, /dev/jit) */
+#ifdef JIT
+int	cflag = JIT;
+#else
 int	cflag;
+#endif
 int	keepbroken;
 ulong	bootps;			/* PS that the bootloader/ROM handed the app */
 
@@ -399,6 +404,9 @@ main(void)
 	print("cpu: %d MHz (flash 80 / psram 40 intocados)\n", clockmhz);
 	uartputc('6'); uartputc('\n');
 	perfmark("clock");
+#ifdef JITTEST
+	jittest();
+#endif
 #ifdef WINTEST
 	/* synthetic register-window test: 24 nested call8 on top of
 	 * psram_romcall (with the clock still masked).

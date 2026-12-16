@@ -568,7 +568,10 @@ freemod(Module *m)
 		free(m->type);
 	}
 	free(m->name);
-	free(m->prog);
+	if(m->compiled)
+		freecode(m->prog);
+	else
+		free(m->prog);
 	free(m->path);
 	free(m->pctab);
 	if(m->ldt != nil){

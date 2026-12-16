@@ -31,6 +31,15 @@ SECS=$2
 Q=$(echo "$ROOT"/.espressif/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa)
 
 PSRAM=${PSRAM:-8}
+# ICOUNT=n: deterministic virtual clock, one guest instruction = 2^n ns
+# (ICOUNT=2 is ~250 MIPS, close to the S3 at 240 MHz with CPI ~1).  The
+# times the guest measures then count Xtensa instructions instead of the
+# host's wall clock, so A/B runs give the same number every time (no
+# cache or PSRAM latency is modelled).  Much slower to run.
+IC=
+if [ -n "$ICOUNT" ]; then
+	IC="-icount shift=$ICOUNT,sleep=off"
+fi
 NIC=
 if [ "$NET" = tap ]; then
 	NIC="-nic tap,model=open_eth,ifname=${TAP:-tap0},script=no,downscript=no${MAC:+,mac=$MAC}"
@@ -48,11 +57,11 @@ fi
 # exec (not "&") so QEMU inherits stdin: with "cmd &" in a script,
 # stdin becomes /dev/null and the guest shell never receives keys.
 if [ "$PSRAM" != 0 ]; then
-	exec "$Q" -nographic -machine esp32s3 -m "${PSRAM}M" $NIC \
+	exec "$Q" -nographic -machine esp32s3 -m "${PSRAM}M" $IC $NIC \
 		-drive "file=$IMG,if=mtd,format=raw" \
 		-global driver=ssi_psram,property=is_octal,value=true \
 		-global driver=timer.esp32s3.timg,property=wdt_disable,value=true
 fi
-exec "$Q" -nographic -machine esp32s3 $NIC \
+exec "$Q" -nographic -machine esp32s3 $IC $NIC \
 	-drive "file=$IMG,if=mtd,format=raw" \
 	-global driver=timer.esp32s3.timg,property=wdt_disable,value=true

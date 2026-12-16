@@ -1,0 +1,164 @@
+# Dis JIT para Xtensa (ESP32-S3)
+
+> **English summary — the body of this document is in Portuguese.**
+>
+> **What it is.** A Dis-to-Xtensa compiler (`libinterp/comp-xtensa.c`), a
+> port of upstream `comp-arm.c`, that compiles each module when it loads.
+> Generated code lives in PSRAM and runs at the instruction-bus alias of the
+> same pages (`os/esp32s3/jitmem.c`); the cache MMU is shared by both buses,
+> so no IRAM is needed. This replaces the old verdict in
+> `dis-performance.md` ("no JIT possible: 4 KB of IRAM").
+>
+> **How to use it.** It is linked into every kernel and off by default.
+> `make image JIT=1` turns it on from boot; `echo 1 > /dev/jit` turns it on
+> at run time for the modules loaded afterwards (`2` also prints each module,
+> its size and compile time, and where a compiled module raised an error).
+>
+> **What it gives.** With QEMU's deterministic clock (`ICOUNT=2`), loops,
+> calls, array and byte work run 7.5–8.8x faster than the interpreter;
+> allocation-heavy work 1.2–1.6x (the C allocator dominates). `sh`, `wm`,
+> the menu and `acme` run compiled in QEMU; `jitcheck.dis` (exceptions,
+> case, strings, channels, alt, spawn, lists, adts) gives the same results
+> compiled. Executable PSRAM was confirmed on the Sticky (`JITTEST=1`); the
+> JIT itself still has to be measured on silicon.
+>
+> **Costs.** About 23 bytes of code per Dis instruction (the 12-byte `Inst`
+> array is freed): 1.25 MB of PSRAM for the 46 modules of a vt + wm + acme
+> session. Compiling takes ~4 µs per Dis instruction.
+>
+> **Semantics change.** A nil dereference in compiled code raises
+> "dereference of nil", as Inferno specifies. The interpreter on this port
+> reads near address 0xFFFFFFFF instead and carries on; that masked a
+> `tl nil` in `wm.b` (fixed here).
+
+## 1. Por que agora dá
+
+O estudo de 2026-11 (`dis-performance.md §1.6 e §5`) descartou o JIT porque a
+IRAM livre era 4 KB e o S3 não tem MPU para W^X. Mas a MMU do cache do S3 é
+**compartilhada** entre o barramento de dados e o de instruções: a entrada
+é `(vaddr & 0x1FFFFFF) >> 16`, então a página de PSRAM que o `psram.c`
+mapeia em `0x3C800000+n` também aparece em `0x42800000+n`. É o mesmo
+mecanismo que a IDF usa em `CONFIG_SPIRAM_FETCH_INSTRUCTIONS`.
+
+O código é escrito pelo endereço de dados e executado pelo de instruções,
+depois de sincronizar os caches (`jitexec()`):
+
+1. *write-back* das linhas do D-cache do intervalo (o I-cache lê a PSRAM,
+   não o D-cache);
+2. *invalidate* das linhas do I-cache no endereço de instruções.
+
+As duas operações são os registradores de "sync" do EXTMEM (endereço,
+tamanho, bit de início, espera o *done*). `JITTEST=1` faz o teste no boot:
+gera `addi a2,a2,42; ret`, executa, reescreve no mesmo lugar e executa de
+novo. Passou no QEMU e no Sticky (`f(1)=43`, depois `8`).
+
+## 2. Como o compilador funciona
+
+`comp-xtensa.c` segue o `comp-arm.c` do Inferno: duas passadas por módulo
+(a primeira mede, a segunda gera), um *punt* para o operador C do
+interpretador em tudo que não é gerado inline, e macros no fim de cada
+módulo para `frame`, `ret`, `mcall`, `case`, contagem de referências e os
+erros. O resto do Inferno já sabe conviver com módulos compilados e
+interpretados ao mesmo tempo (`xec.c`, `exception.c`, `devprog.c`).
+
+**Layout de um bloco**: `[literais][palavra de volta][código]`. O `L32R`
+só alcança para trás (256 KB), então os literais vêm antes do código. A
+palavra de volta guarda a distância até o início da alocação, para o
+`freecode()` liberar um bloco a partir do endereço de código (`heap.c` e
+`load.c` usam `freecode` para `t->initialize` e `m->prog` compilados).
+
+**Registradores** (ABI `call0`): `a12` = `&R`, `a13` = `R.FP`, `a14` =
+`R.MP` (preservados pelas funções C), `a2`–`a10` de rascunho, `a11` só para
+endereços de operandos com deslocamento grande, `a0` é o link de `CALL0`.
+`comvec`, gerado uma vez, é a entrada a partir do `xec()`: salva `a0` e
+`a12`–`a14` na pilha C, grava o endereço da própria saída em `R.xpc` e
+salta para `R.PC`.
+
+**Saltos**: os desvios condicionais para instruções Dis usam a forma longa
+(desvio curto invertido sobre um `J`), para que o tamanho seja igual nas
+duas passadas. Um módulo com mais de 120 KB de código (o `J` alcança
+±128 KB) é gerado de novo em modo *far*, com todo salto via `L32R`+`JX`;
+o `sh` (153 KB) usa esse modo. Acima de 250 KB no total o módulo fica
+interpretado.
+
+**Inline** hoje: `movw/movb/movl/lea/movpc`, aritmética e lógica de
+`word`/`byte`, `mulw`, deslocamentos, todos os desvios de `word` e `byte`,
+`jmp`, `call`, `frame`, `ret`, `mcall`/`mframe` com imediato, `case`,
+`goto`, `movp`/`headp`/`tail` (com contagem de referência e cor do GC),
+`movm`/`headm`, `lena`/`lenc`/`lenl`, `indc`/`indw`/`indb`/`indl`/`indf`/`indx`
+(com verificação de limites), `cvtbw`/`cvtwb`/`cvtwl`/`cvtlw`. O resto
+(alocação, strings, canais, `big`, `real`, divisão) é *punt*. Todo *punt*
+de instrução grava `R.PC`, para uma exceção levantada pelo operador C
+achar o tratador certo.
+
+**Escalonamento**: cada desvio para trás desconta `R.IC` e devolve o
+processador ao `xec()` quando a fatia acaba, como o interpretador.
+
+**nil**: um acesso por ponteiro nil no código gerado lê perto de
+`0xFFFFFFFF` e dá *LoadProhibited*. O `_exc` do `trap.S` reconhece uma
+falha de carga/escrita com `EPC` em `0x42800000`–`0x42FFFFFF`, guarda o PC
+e volta (`rfe`) para `jitresume`, que aponta `R.PC`/`R.FP` e levanta
+"dereference of nil" como exceção Limbo. Os acessos com teste explícito
+(`indc`, `tail`, `headp`, `headm`, arrays) chamam a macro de erro direto.
+
+**Depuração**: `m->pctab` guarda o deslocamento nativo de cada pc Dis
+(serve também ao `devprog`/`devprof`). Com `/dev/jit` em 2, cada erro em
+código compilado imprime `jit: <erro> in <Módulo> at dis pc N`.
+
+## 3. Medições (QEMU, `ICOUNT=2`, `bench.dis` escala 10)
+
+`ICOUNT=2` (novo no `runqemu.sh`) dá ao QEMU um relógio virtual de 4 ns por
+instrução: os tempos passam a contar instruções Xtensa e repetem
+exatamente de uma execução para outra. Não modela cache nem PSRAM, então
+compara caminhos de código, não prevê o silício.
+
+| teste | interpretador | interpretador + HOTDEC | JIT | ganho (JIT vs. interp.) |
+|---|---|---|---|---|
+| arith | 2.380 ms | 2.630 ms | 270 ms | 8,8x |
+| call | 1.850 ms | 1.920 ms | 210 ms | 8,8x |
+| index | 4.440 ms | 4.980 ms | 590 ms | 7,5x |
+| bytes | 3.610 ms | 4.050 ms | 420 ms | 8,6x |
+| obj (`ref T`) | 1.130 ms | 1.180 ms | 830 ms | 1,4x |
+| alloc (`array[100]`) | 1.240 ms | 1.310 ms | 820 ms | 1,5x |
+| str (`sprint`) | 3.410 ms | 3.470 ms | 2.940 ms | 1,2x |
+| gc | 230 ms | 240 ms | 140 ms | 1,6x |
+| print / spawn | 40 / 110 ms | 40 / 100 ms | 50 / 100 ms | — |
+
+As somas de verificação (`sum=`) são as mesmas nos três. (Contando
+instruções, o `HOTDEC` sai um pouco pior; o ganho dele medido antes era de
+tempo de parede, ver `baseline.md`.)
+
+Uma sessão vt → `wm` → menu → `acme` no QEMU com tela compila 46 módulos,
+1,25 MB de código no total; `beat` mostrava `psram=3036/7792K`. A
+compilação custa ~4 µs por instrução Dis com o relógio do `ICOUNT`
+(`jitcheck`: 760 instruções em 3,2 ms).
+
+## 4. Como testar
+
+```sh
+# conferência: mesma saída interpretado e compilado
+cd inferno-os/os/reterminal-sticky && make image JIT=2 INITMOD=/dis/sh.dis
+# no sh: jitcheck   (deve terminar com "jitcheck: all ok")
+
+# bench determinístico, A/B
+JIT=1 ICOUNT=2 ./scripts/bench.sh qemu 10 400
+ICOUNT=2 ./scripts/bench.sh qemu 10 900
+
+# no aparelho
+JIT=1 ./scripts/bench.sh image 1      # out/flash-bench.bin
+# ou, num kernel qualquer: echo 1 > /dev/jit antes de abrir os programas
+```
+
+## 5. Próximos passos
+
+* **Medir no silício** (`bench.sh image` com e sem `JIT=1`) e ligar `JIT=1`
+  na imagem de entrega se o ganho se confirmar.
+* **Alocador**: alocação e strings ganham pouco porque o tempo está no
+  `poolalloc`/`destroy` em C. A *free-list* por tamanho (G5A de
+  `gc-options.md`) ajuda interpretado e compilado.
+* **Tamanho do código**: instruções de 2 bytes (densidade) e menos `punt`
+  de operandos baixariam os ~23 bytes por instrução Dis.
+* **Mais inline**: `big` (soma, comparação), `slice`, `consp`/`headw`.
+* **Interpretador**: o acesso a nil não levanta exceção quando interpretado
+  (lê memória perto de `0xFFFFFFFF`). O mesmo desvio de falha do `trap.S`
+  poderia cobrir o laço do `xec()`.

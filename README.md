@@ -214,6 +214,8 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `CPUMHZ=160` | CPU clock override (the default profile is already 160 MHz) |
 | `BATGUARD=1` / `BATLOW=n` | low-battery guard: below `n`% (default 15) keep the mono partial and defer the periodic grey full refresh; the state of charge comes from the BQ27220 cache, never from I2C in the refresh path |
 | `IDLEGC=1` | idle GC only when the heap changed and at most once a minute (G3 of [`docs/gc-options.md`](docs/gc-options.md)); on in the delivery image |
+| `JIT=1` | compile Dis modules to Xtensa when they load (`libinterp/comp-xtensa.c`, code in executable PSRAM); `echo 1 > /dev/jit` does the same at run time, `2` also logs each module; see [`docs/dis-jit.md`](docs/dis-jit.md) |
+| `JITTEST=1` | boot self-test of executable PSRAM (build, run, rewrite and rerun a function) |
 | `HOTDEC=1` | inline the eight hot Dis address modes in the `xec()` loop (P3 of [`docs/dis-performance.md`](docs/dis-performance.md)); on in the delivery image |
 | `TOUCHWAKERETRY=n` | auto-rearm after `n` idle wakes (default 24); `1` forces the rearm path in QEMU for the stall tests |
 | `DRAMSTACK=0` | put kernel stacks back in the PSRAM pool (default `1`: stacks come from the internal DRAM while it has room); see [`docs/reterminal-perf.md`](docs/reterminal-perf.md) |
@@ -233,7 +235,8 @@ window tests (`IRQTEST`, `WINTEST`). Each one is documented next to its definiti
 The baseline measured on the former Mesa delivery image (boot stages, CPU,
 memory, latency, refresh counts) and the A/B of `IDLEGC`/`HOTDEC` live in
 [`docs/baseline.md`](docs/baseline.md). Its harness drove Mesa and left the
-tree with it; the Dis benchmark is still `./scripts/bench.sh`.
+tree with it; the Dis benchmark is still `./scripts/bench.sh` (`ICOUNT=2` gives
+QEMU a deterministic instruction clock for A/B runs, `JIT=1` compiles it).
 
 ## Run in QEMU
 
@@ -295,6 +298,7 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 | [`docs/ux-design.md`](docs/ux-design.md) | (former Mesa UI) UX decisions, e-ink latency budget, layout, interaction model |
 | [`docs/wifi-recon.md`](docs/wifi-recon.md) | feasibility study of running the Espressif WiFi/BLE blobs inside the kernel |
 | [`docs/dis-performance.md`](docs/dis-performance.md) | Dis interpreter cost model, `bench.dis` and the `DISPROF` measurements |
+| [`docs/dis-jit.md`](docs/dis-jit.md) | the Dis-to-Xtensa JIT: executable PSRAM, code layout, what is inlined, measurements |
 | [`docs/baseline.md`](docs/baseline.md) | the measured baseline: boot stages, CPU/RAM/PSRAM, latency, e-paper, stability and the A/B wins |
 | [`docs/gc-options.md`](docs/gc-options.md) | how the Dis collector works here and which GC options are worth it |
 | [`docs/infernode-notes.md`](docs/infernode-notes.md) | what the InferNode fork did (JIT, GC, allocator) and what transfers |

@@ -348,3 +348,9 @@ void	idlehands(void);	/* clock.c: waiti until the next interrupt (IDLEWAIT) */
 #define	cycles()	(0)
 #define	procrestore(p)	USED(p)
 #define	procsave(p)	USED(p)
+/* jitmem.c */
+int	isjitmem(void*);
+void*	jitexec(void*, ulong);
+void*	jitdata(void*);
+ulong	jitibus(void*);
+void	jittest(void);
