@@ -63,7 +63,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	(t, menubut) := tkclient->toplevel(ctxt, "", "About Inferno", Tkclient->Resize);
 	sys->print("about: toplevel ok\n");
 
-	sys->print("about: antes do sysctl\n");
+	sys->print("about: before sysctl\n");
 	tkcmds := tkcfg(rf("/dev/sysctl"));
 	sys->print("about: sysctl ok\n");
 	for (i := 0; i < len tkcmds; i++)

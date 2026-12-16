@@ -1,5 +1,7 @@
 /*
- * Escrita na particao `data' do flash -- round 78.
+ * Escrita na particao `data' do flash -- round 78.  (Desde a OTA, as
+ * mesmas operacoes valem para qualquer regiao acima do bootloader e da
+ * tabela: flashrgn*, usadas pelo ota.c.)
  *
  * O kernel deste port e' XIP: codigo no IROM, dados na DRAM/PSRAM, e ate'
  * agora a flash era so' leitura (o root FS vem pela janela da MMU do
@@ -115,6 +117,13 @@ static ulong	safestack[512] __attribute__((aligned(16)));
 static uchar	flashprobe[64] __attribute__((aligned(4)));
 static uchar	flashproberd[64] __attribute__((aligned(4)));
 
+/*
+ * 1 = print the one-byte markers of each command (the datafs debugging
+ * of rounds 78-85: `w'/`p'/... here and `<123 64>' in flashwr_safe).  The region operations of ota.c turn them off: an
+ * image is tens of thousands of commands.
+ */
+int	flashmarks = 1;		/* l.s reads it too (flashwr_safe) */
+
 static int
 flashmark(ulong cmd)
 {
@@ -165,7 +174,8 @@ flashcmd(int mode, ulong cmd, int cmdlen, ulong addr, int addrlen,
 	romargs[12] = wr;
 
 	mk = flashmark(cmd);
-	uartputc(mk);
+	if(flashmarks)
+		uartputc(mk);
 	t0 = wr ? perfnowus() : 0;
 	ps = splhi();
 #if FLASHSAFE
@@ -188,7 +198,8 @@ flashcmd(int mode, ulong cmd, int cmdlen, ulong addr, int addrlen,
 		flashwipseen = flashwipstall;
 		timeoutlog("flashwip", (ulong)(perfnowus() - t0), (int)flashwipstall);
 	}
-	uartputc(mk >= 'a' && mk <= 'z' ? mk - 32 : mk);
+	if(flashmarks)
+		uartputc(mk >= 'a' && mk <= 'z' ? mk - 32 : mk);
 }
 
 static ulong
@@ -265,52 +276,89 @@ flashwrinit(void)
 }
 
 /*
- * Apaga os setores que cobrem [off, off+n) da particao.  `off' e' o
- * offset DENTRO da particao.  A imagem do mkflash.sh ja' vem com a
- * particao em 0xFF (apagada); o erase so' e' preciso para reaproveitar
- * setores (a compactacao do datafs faz isso).
+ * Region operations (OTA, round of 2026-12-16).  The same commands as the
+ * `data' partition, on any region [base, base+len) of the flash: ota.c
+ * writes the other A/B slot and the `otadata' sectors with them.  The
+ * policy of WHICH region may be written lives in ota.c; here only the
+ * hard limits: never below FLASHGUARD (second-stage bootloader and the
+ * partition table), never above 16 MB, and every operation inside the
+ * region it names.
+ *
+ * flashio/romargs are shared, so the operations are serialised by
+ * flashlk (the datafs and an OTA write can run in two procs).  At boot,
+ * before the first proc (up == nil), there is nobody to race with.
  */
-int
-flashwrerase(ulong off, ulong n)
+enum {
+	FLASHGUARD	= 0x9000,	/* bootloader (0x0) + partition table (0x8000) */
+	FLASHTOP	= 0x1000000,	/* 24-bit addresses (16 MB) */
+};
+
+static QLock	flashlk;
+
+static void
+flashlock(int marks)
+{
+	if(up != nil)
+		qlock(&flashlk);
+	flashmarks = marks;
+}
+
+static void
+flashunlock(void)
+{
+	flashmarks = 1;
+	if(up != nil)
+		qunlock(&flashlk);
+}
+
+static int
+rgnok(ulong base, ulong len, ulong off, ulong n)
+{
+	if(base < FLASHGUARD || base >= FLASHTOP || len > FLASHTOP - base)
+		return 0;
+	if(off > len || n > len - off)
+		return 0;
+	return 1;
+}
+
+/*
+ * Erase the sectors that cover [off, off+n) of the region.  `off' and `n'
+ * are multiples of the 4 KB sector.
+ */
+static int
+rgnerase(int marks, ulong base, ulong len, ulong off, ulong n)
 {
 	ulong a;
 
-	if(!flashwrok)
+	if(n == 0 || !rgnok(base, len, off, n))
 		return -1;
-	if(n == 0 || off > flashwrlen || n > flashwrlen - off)
+	if(base % SECTORSIZE || off % SECTORSIZE || n % SECTORSIZE)
 		return -1;
-	if(off % SECTORSIZE || n % SECTORSIZE)
-		return -1;
-
+	flashlock(marks);
 	for(a = off; a < off+n; a += SECTORSIZE){
 		flashcmd(MODE_SLOWRD, CMD_WREN, 8, 0, 0, 0, nil, 0, nil, 0, 1);
-		flashcmd(MODE_SLOWRD, CMD_SE, 8, flashwrbase + a, 24, 0,
+		flashcmd(MODE_SLOWRD, CMD_SE, 8, base + a, 24, 0,
 			nil, 0, nil, 0, 1);
 	}
+	flashunlock();
 	return 0;
 }
 
 /*
- * Programa n bytes em [off, off+n) da particao.  A regiao TEM que estar
- * apagada (0xFF): page program so' apaga bits.  Vai em blocos de ate' 64
- * bytes (o data_buf do SPI_MEM) e nunca atravessa pagina de 256.
+ * Program n bytes at [off, off+n) of the region.  The bytes MUST be erased
+ * (0xFF): page program only clears bits.  Chunks of up to 64 bytes (the
+ * SPI_MEM data_buf) that never cross a 256-byte page.
  */
-int
-flashwrprog(ulong off, void *va, ulong n)
+static int
+rgnprog(int marks, ulong base, ulong len, ulong off, void *va, ulong n)
 {
 	uchar *p;
-	ulong off0, n0, left, chunk, a;
+	ulong left, chunk, a;
 
-	if(!flashwrok)
+	if(!rgnok(base, len, off, n))
 		return -1;
-	if(off > flashwrlen || n > flashwrlen - off)
-		return -1;
-	if(n == 0)
-		return 0;
-
-	off0 = off;
-	n0 = n;
 	p = va;
+	flashlock(marks);
 	while(n > 0){
 		a = off & ~(PAGESIZE-1);
 		left = PAGESIZE - (off - a);
@@ -323,47 +371,105 @@ flashwrprog(ulong off, void *va, ulong n)
 		memset(flashio, 0xff, sizeof flashio);
 		memmove(flashio, p, chunk);
 		flashcmd(MODE_SLOWRD, CMD_WREN, 8, 0, 0, 0, nil, 0, nil, 0, 1);
-		flashcmd(MODE_SLOWRD, CMD_PP, 8, flashwrbase + off, 24, 0,
+		flashcmd(MODE_SLOWRD, CMD_PP, 8, base + off, 24, 0,
 			flashio, chunk*8, nil, 0, 1);
 
 		off += chunk;
 		p += chunk;
 		n -= chunk;
 	}
-	USED(off0);
-	USED(n0);
+	flashunlock();
 	return 0;
 }
 
 /*
- * Le' n bytes de [off, off+n) da particao.  Vai por comando (0x03), em
- * blocos de 64 bytes: nada de cache no caminho, entao o que se le' e' o
- * que esta' no chip (ver o comentario do topo sobre a janela/0xFF).
- * A ROM escreve o MISO em flashio (DRAM) e a copia para `va' so' depois
- * que os caches voltam.
+ * Read n bytes at [off, off+n) of the region by command (0x03), 60 bytes
+ * at a time: no cache in the path, so what comes back is what is in the
+ * chip (see the comment at the top about the window and 0xFF).  The ROM
+ * writes the MISO into flashio (DRAM) and the copy to `va' happens only
+ * after the caches are back.
  */
-int
-flashwrread(ulong off, void *va, ulong n)
+static int
+rgnread(int marks, ulong base, ulong len, ulong off, void *va, ulong n)
 {
 	uchar *p, chunk;
+	int lead;
 
-	if(!flashwrok)
+	/* reading the table/bootloader is harmless: only the write guard */
+	if(base >= FLASHTOP || len > FLASHTOP - base || off > len || n > len - off)
 		return -1;
-	if(off > flashwrlen || n > flashwrlen - off)
-		return -1;
-
+	/*
+	 * 2026-12-16: on the silicon the FIRST byte of a READ comes back
+	 * with a bit flipped now and then ('G' -> 'O', 'p' -> 't'), which
+	 * made the datafs replay stop in the middle of the log and lose
+	 * files and writes.  Each read now starts 4 bytes early and drops
+	 * them, so the byte that can come back wrong is never used.
+	 */
 	p = va;
+	flashlock(marks);
 	while(n > 0){
-		chunk = n < MAXPROG ? n : MAXPROG;
+		lead = base + off >= 4 ? 4 : base + off;
+		chunk = n < MAXPROG-4 ? n : MAXPROG-4;
 		memset(flashio, 0, sizeof flashio);
-		flashcmd(MODE_SLOWRD, CMD_READ, 8, flashwrbase + off, 24, 0,
-			nil, 0, flashio, chunk*8, 0);
-		memmove(p, flashio, chunk);
+		flashcmd(MODE_SLOWRD, CMD_READ, 8, base + off - lead, 24, 0,
+			nil, 0, flashio, (chunk+lead)*8, 0);
+		memmove(p, flashio+lead, chunk);
 		off += chunk;
 		p += chunk;
 		n -= chunk;
 	}
+	flashunlock();
 	return 0;
+}
+
+int
+flashrgnerase(ulong base, ulong len, ulong off, ulong n)
+{
+	return rgnerase(0, base, len, off, n);
+}
+
+int
+flashrgnprog(ulong base, ulong len, ulong off, void *va, ulong n)
+{
+	return rgnprog(0, base, len, off, va, n);
+}
+
+int
+flashrgnread(ulong base, ulong len, ulong off, void *va, ulong n)
+{
+	return rgnread(0, base, len, off, va, n);
+}
+
+/*
+ * The `data' partition (datafs): the same operations on its region.
+ * `off' is the offset INSIDE the partition.  The mkflash.sh image already
+ * comes with the partition at 0xFF (erased); erase is only needed to
+ * reuse sectors (the datafs compaction does that).
+ */
+int
+flashwrerase(ulong off, ulong n)
+{
+	if(!flashwrok)
+		return -1;
+	return rgnerase(1, flashwrbase, flashwrlen, off, n);
+}
+
+int
+flashwrprog(ulong off, void *va, ulong n)
+{
+	if(!flashwrok)
+		return -1;
+	if(n == 0)
+		return off <= flashwrlen ? 0 : -1;
+	return rgnprog(1, flashwrbase, flashwrlen, off, va, n);
+}
+
+int
+flashwrread(ulong off, void *va, ulong n)
+{
+	if(!flashwrok)
+		return -1;
+	return rgnread(1, flashwrbase, flashwrlen, off, va, n);
 }
 
 /*

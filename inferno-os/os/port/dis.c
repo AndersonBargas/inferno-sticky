@@ -1115,7 +1115,11 @@ vmachine(void*)
 	int cycles;
 
 	startup();
+#ifdef VMDEBUG
+	/* off by default: it went out on the UART just as a program opened
+	 * /dev/eia0, and the peer read it as the start of the 9P stream */
 	print("vmachine: startup runhd=%p vmq=%p\n", isched.runhd, isched.vmq);
+#endif
 
 	while(waserror()) {
 		if(up->type != Interp)
@@ -1247,7 +1251,10 @@ disinit(void *a)
 	}
 
 	p = schedmod(root);
-	print("disinit: root=%s prog=%p nprog=%d entry=%p entryoff=%d\n", root->name, root->prog, root->nprog, root->entry, root->entry-root->prog);
+	if(root->compiled)	/* prog/entry: native code (JIT), entry offset in bytes */
+		print("disinit: root=%s compiled code=%p nprog=%d entry=%p (+%lud bytes)\n", root->name, root->prog, root->nprog, root->entry, (ulong)root->entry-(ulong)root->prog);
+	else
+		print("disinit: root=%s prog=%p nprog=%d entry=%p entryoff=%d\n", root->name, root->prog, root->nprog, root->entry, root->entry-root->prog);
 
 	memmove(p->osenv, up->env, sizeof(Osenv));
 	o = p->osenv;

@@ -150,11 +150,16 @@ strtoll(char *s, char **end, int base)
 	return strtol(s, end, base);
 }
 
-ulong
-genrandom(void)
+#ifndef KEYRING
+/* without libsec (KEYRING=0) nothing fills this; with it, libsec's
+ * genrandom (X9.17 seeded from /dev/random) must win: a stub here made
+ * every key and nonce zero and genprime loop forever */
+void
+genrandom(uchar *p, int n)
 {
-	return 0;
+	USED(p); USED(n);
 }
+#endif
 
 
 
@@ -273,12 +278,6 @@ fpinit(void)
 {
 }
 
-void*
-compile(void *m, int size, void *ml)
-{
-	USED(m); USED(size); USED(ml);
-	return nil;
-}
 
 
 
@@ -315,8 +314,6 @@ newdyncode(void *m)
 	return nil;
 }
 
-/* JIT dispatch; never called (modules are not compiled) */
-void (*comvec)(void);
 
 int
 access(char *name, int mode)

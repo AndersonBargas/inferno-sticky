@@ -492,7 +492,11 @@ xlate(address: string, now: int): (list of string, string)
 
 querydns(name: string, rtype: string): (list of string, string)
 {
-	fd := sys->open(mntpt+"/dns", Sys->ORDWR);
+	# names under .local belong to multicast DNS (ndb/mdns), same protocol as dns
+	server := "/dns";
+	if(islocal(name))
+		server = "/mdns/query";
+	fd := sys->open(mntpt+server, Sys->ORDWR);
 	if(fd == nil)
 		return (nil, nil);
 	if(sys->fprint(fd, "%s %s", name, rtype) < 0)
@@ -510,6 +514,20 @@ querydns(name: string, rtype: string): (list of string, string)
 		rl = hd tl tl fld :: rl;
 	}
 	return (reverse(rl), nil);
+}
+
+islocal(name: string): int
+{
+	if(len name > 0 && name[len name-1] == '.')
+		name = name[0:len name-1];
+	n := len ".local";
+	if(len name < n)
+		return 0;
+	s := name[len name-n:];
+	for(i := 0; i < n; i++)
+		if(s[i] >= 'A' && s[i] <= 'Z')
+			s[i] += 'a'-'A';
+	return s == ".local";
 }
 
 dblook(attr: string, val: string, rattr: string): list of string
@@ -583,7 +601,9 @@ find(e: string, l: list of string) : int
 
 isipnet(s: string) : int
 {
-	return s == "net" || s == "tcp" || s == "udp" || s == "il";
+	# icmp too, so ip/ping by name gets an address: otherwise the name went
+	# to /net/icmp/clone as is and the connect never resolved
+	return s == "net" || s == "tcp" || s == "udp" || s == "il" || s == "icmp";
 }
 
 xlatesvc(proto: string, s: string): string

@@ -22,12 +22,92 @@ Three fixes were needed:
    `getcallerpc`, `NaN`, `__readflm`, `__setflm`, `FPcontrol`, `FPinit`, `md5`
    — implemented in `hostbuild/compat.c`.
 
+`md5` matters: Limbo hashes each function's type into the 32-bit signature
+that the Dis loader compares at link time (`link typecheck`). Until December
+2026 `compat.c` had a stub that returned a zero digest, so every signature
+was 0 (or 0x66). The `.dis` files and the kernel headers agreed with each
+other, but the type check did nothing and no `.dis` from any other Inferno
+(nor a kernel built with a correct limbo) could link. `compat.c` now has a
+real MD5; **rebuild `hostbuild/limbo` and rerun `gen-headers.sh`** before
+building a kernel, or `make` stops with a message about zero signatures.
+
+## Compiler fixes taken from InferNode (December 2026)
+
+`inferno-os/limbo` carries eight code-generation fixes from
+[InferNode](https://github.com/infernode-os/infernode) (MIT), applied from the
+`limbo/` part of each commit:
+
+| InferNode commit | fix |
+|---|---|
+| df517297 | on LP64 hosts (`long` of 64 bits) negative `big` constants all got the same symbol and the same value; this is what made the old Mac `hostbuild/limbo` compile `lib/bufio` and `lib/string` differently from a 386 limbo |
+| 9f096691 | `ref T` with no initializer emits `newz`; `heap()` (libinterp/heap.c) zero-fills the cell too |
+| 2be7f5f4 | `x ** 0`, the most negative `big` over -1 (SIGFPE in the compiler), an inlined nil |
+| 8971ac40 | a `ref fn` of a module's own function no longer pollutes the link table of equal module types |
+| 71cc5703 | `a[i] = f()` makes the call before finding the element (f could free `a`) |
+| d1375e59 | an inlined call's temporary argument outlives the element read through it |
+| d9996465 | generated code keeps no address into a heap object across what can free it (recv/send/alt/load, order of evaluation) |
+| 595ffce4 | a pointer global past 64 KB of module data ("big offset") |
+
+Plus one local fix: `limbo -t` printed a signature with the top bit set
+sign-extended to 64 bits on LP64 hosts (`0xffffffffb54d9eb5`); it now prints the
+32 bits, as the 386 limbo does.
+
+InferNode's own `.dis` files and headers are **not** usable here: its Dis is
+64-bit (`IBY2WD = sizeof(void*)`). Only the compiler sources were taken; the
+target layout stays 32-bit. Its SHA-256 signature section (`HASSIGS`) was not
+taken.
+
+## Build the compiler: `hostbuild/build-limbo.sh`
+
+```sh
+# native (macOS or Linux); copy MacOSX/386 or Linux/386 from inferno-os upstream first
+./hostbuild/build-limbo.sh                         # -> hostbuild/limbo
+OUT=/tmp/limbo ./hostbuild/build-limbo.sh          # elsewhere
+# the versioned hostbuild/limbo (macOS arm64) was cross-built from Linux with zig:
+CC="zig cc -target aarch64-macos" AR="zig ar" HOSTINC=MacOSX/386 ./hostbuild/build-limbo.sh
+```
+
+Checked before the fixes: a Linux x86-64 build of the old sources compiled the
+133 versioned `.dis` byte for byte as the 386 limbo had (apart from the source
+path at the end of each file), except `lib/bufio` and `lib/string`, the
+negative-`big` bug of df517297.
+
+## Linux x86-64
+
+The upstream tree builds a 32-bit Linux limbo with `mk` (needs
+`gcc-multilib`); its `md5` comes from libsec, so the signatures are right:
+
+```sh
+git clone --depth 1 https://github.com/inferno-os/inferno-os.git /opt/inferno
+cd /opt/inferno
+sed -i 's|^ROOT=.*|ROOT=/opt/inferno|; s|^SYSHOST=.*|SYSHOST=Linux|; s|^OBJTYPE=.*|OBJTYPE=386|' mkconfig
+mkdir -p Linux/386/lib
+export PATH=/opt/inferno/Linux/386/bin:$PATH
+for d in lib9 libbio libmath libsec libmp limbo; do (cd $d && mk install); done
+# -> /opt/inferno/Linux/386/bin/limbo
+```
+
+The `module/` directories of the two trees are the same (the Sticky only
+adds `wm.m`), so this compiler serves both.
+
+## Rebuild the root FS programs
+
+Every versioned `.dis` in `rootimg/` and `rootimg-console/` has its source
+in `inferno-os/appl` (the list is in `scripts/build-dis.sh`):
+
+```sh
+LIMBO=/opt/inferno/Linux/386/bin/limbo ./hostbuild/gen-headers.sh
+LIMBO=/opt/inferno/Linux/386/bin/limbo ./scripts/build-dis.sh
+cd inferno-os/os/reterminal-sticky && make rootfs && make image
+```
+
 The result is `hostbuild/limbo` (arm64, ~400 KB).
 
 ## Generate the headers
 
 ```sh
-./hostbuild/gen-headers.sh
+./hostbuild/gen-headers.sh                       # uses hostbuild/limbo
+LIMBO=/path/to/limbo ./hostbuild/gen-headers.sh  # or another compiler
 ```
 
 It writes into `inferno-os/libinterp/`: `runt.h` (interfaces of all modules,

@@ -31,6 +31,7 @@
 /* wifi/wifi.c: sonda de registradores da fase P0 (§91); usa intrputs,
  * entao serve tanto no boot quanto aqui no ISR do despejo. */
 extern void	wifi_probe_dump(char *tag);
+extern void	wifi_regdump(char *tag);
 
 #ifndef WIFIPROF
 /*
@@ -78,6 +79,9 @@ wifi_prof_start(void)
 	profn = 0;
 	profdumped = 0;
 	profstart = MACHP(0)->ticks;
+	faultprofbuf = profbuf;		/* fault record (intr.c) */
+	faultprofn = &profn;
+	faultprofsz = NPROF;
 	wifi_prof_on = 1;
 	intrputs("[wifi] prof: ligado (100 Hz, anel 512)\n");
 }
@@ -181,6 +185,8 @@ prof_dump(Ureg *ur)
 	 * e o WDEV_RND (0x6003507c).  Esta e' a leitura "depois" da janela
 	 * de 5 s; a "antes" e' a `pos-powerup`/`pre-start` do boot. */
 	wifi_probe_dump(profdumped <= 1 ? "depois5s" : "depois10s");
+	if(profdumped <= 1)
+		wifi_regdump("depois5s");
 
 	/* teste do handshake: o registrador aceita escrita? o bit 0 aparece
 	 * depois de um tempo?  (le, forca bit 1, le de novo, espera 1 ms,
@@ -197,6 +203,39 @@ prof_dump(Ureg *ur)
 			"1ms=%p\n", (void*)v0, (void*)v1, (void*)v2);
 		intrputs(buf);
 		*(volatile ulong*)0x60033d14 = v0;
+	}
+	/* interrupt state: a MAC interrupt that never drains would freeze
+	 * everything without a fault (the level-1 dispatcher gives up after
+	 * 64 rounds and is entered again at once) */
+	{
+		extern void (*wifi_osi_isr[32])(void*);
+		int l;
+
+		snprint(buf, sizeof buf, "[wifi] prof: int en=%p pend=%p "
+			"stuck=%lud spurious=%lud ps=%p up=%p\n",
+			(void*)intrgetenable(), (void*)intrgetpending(),
+			intrstuck, intrspurious, (void*)ur->ps, (void*)up);
+		intrputs(buf);
+		for(l = 0; l < 32; l++)
+			if(wifi_osi_isr[l] != nil){
+				snprint(buf, sizeof buf, "[wifi] prof: "
+					"int line %d isr=%p count=%lud\n", l,
+					(void*)wifi_osi_isr[l], intrcount(l));
+				intrputs(buf);
+			}
+	}
+	{
+		extern void wifi_wsave_dump_isr(void);
+		extern void *wifi_lastq;
+		extern int wifi_osi_lastslot;
+		wifi_wsave_dump_isr();
+		{
+			extern void procdumpisr(void (*)(char*));
+			procdumpisr(intrputs);
+		}
+		snprint(buf, sizeof buf, "[wifi] prof: lastq %p lastslot %d\n",
+			wifi_lastq, wifi_osi_lastslot);
+		intrputs(buf);
 	}
 	/* janelas do bloco do MAC em volta do handshake */
 	prof_macwin("c00", 0x60033c00, 8);

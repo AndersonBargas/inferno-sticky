@@ -78,15 +78,18 @@ int	uartintrok;
 static uchar	rxring[Ringsize];
 static ulong	rxr, rxw;		/* ring indices, free-running */
 
+int	consslow;	/* fatalfault: wait longer for the USB endpoint */
+
 static void
 usbputc(int c)
 {
-	int i;
+	int i, n;
 
-	for(i = 0; i < 400; i++)
+	n = consslow ? 2000000 : 400;
+	for(i = 0; i < n; i++)
 		if(USBJ_CONF & USBJ_FREE)
 			break;
-	if(i == 400)
+	if(i == n)
 		return;
 	USBJ_EP1 = c & 0xff;
 	USBJ_CONF = USBJ_WRDONE;
@@ -319,8 +322,10 @@ uartrawmode(int on)
 	if(on){
 		if(uartiq == nil)
 			uartiq = qopen(8*1024, 0, nil, nil);
-		else
+		else{
 			qreopen(uartiq);
+			qflush(uartiq);	/* qreopen keeps what the last session left */
+		}
 		s = splhi();
 		rxr = rxw;
 		while((STATUS & 0x3ff) != 0)

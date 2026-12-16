@@ -52,12 +52,15 @@ void	uartpoll(void);
 void	uartkproc(void*);
 void	fbdump(void);
 void	delay(int);
-void	cpuset(int);
+int	cpuset(int);		/* 80, 160 or 240 MHz; -1 if unsupported */
+int	cpumaxmhz(void);	/* 240, or 160 if the PLL is at 320 MHz */
 void	clockdump(void);
 extern int clockmhz;
 ulong	clockuptimems(void);		/* ms since clockinit (uptime of /dev/power) */
 ulong	screenmemsize(void);
 uchar*	screenfb(int*, int*);
+int	screensetscale(int);
+extern int	scrscale;
 int	epdinit(void);
 void	epdkproc(void*);
 int	epdbusy(void);		/* dirty/refresh in progress */
@@ -124,8 +127,12 @@ int	flashinit(void);
 int	flashread(ulong, void*, ulong);
 void*	flashat(ulong);
 int	flashpart(char*, ulong*, ulong*);
+int	flashfind(int, int, char*, ulong*, ulong*, int*);
 extern int	flashok;
 extern ulong	flashrootoff, flashrootlen;
+extern char	flashrootname[];
+extern ulong	flashappoff, flashapplen;
+extern int	flashappsub;
 
 /*
  * flashwr.c: writes to the `data' partition (SPI1).  Offsets INSIDE the
@@ -136,6 +143,12 @@ int	flashwrread(ulong, void*, ulong);
 int	flashwrprog(ulong, void*, ulong);
 int	flashwrerase(ulong, ulong);
 int	flashwrprobe(void);
+int	flashrgnerase(ulong, ulong, ulong, ulong);
+/* ota.c: A/B slots, /dev/ota* */
+void	otainit(void);
+void	otastart(void);
+int	flashrgnprog(ulong, ulong, ulong, void*, ulong);
+int	flashrgnread(ulong, ulong, ulong, void*, ulong);
 extern int	flashwrok;
 extern ulong	flashwrbase, flashwrlen, flashwrid;
 void	uartputs(char*, int);
@@ -175,6 +188,11 @@ void	perfdraw(int, ulong, ulong, long, int);
 /* xalloc.c: free bytes per memory bank (baseline metrics) */
 void	xbankfree(ulong*, ulong*);
 
+/* main.c: allocator use of the internal SRAM and of the PSRAM, in bytes,
+ * and the /dev/memstat text built from it (devsensors.c, beat.c) */
+void	memstat(ulong*, ulong*, ulong*, ulong*);
+int	memstatstr(char*, int);
+
 /* os/port/dis.c: time the Dis VM spent with no runnable prog (baseline) */
 extern uvlong	disidleus;
 
@@ -204,6 +222,8 @@ void	wintestkproc(void*);
 extern	int	wintestfail;
 
 void	watchdog(void);
+void	wdtarm(void);
+void	faultregs(ulong, ulong, ulong*);
 void	kproctramp(void);
 extern void (*screenputs)(char*, int);
 
@@ -291,20 +311,22 @@ extern int	bqok;
 extern int	bqpct;		/* last state of charge (%, -1 = unknown) */
 
 /*
- * profile.c: energy profile (eco / equilibrado / desempenho) and the
- * knobs it really changes -- CPU (80/160 MHz), beat period, touch wake
- * interval and epd silence window.  /dev/power (devsensors.c) lets Mesa's
- * card 09 read the profile and uptime and write a new profile.  See
- * docs/port-plan.md §83.
+ * profile.c: energy profile (saver / balanced / performance) and the
+ * knobs it really changes -- CPU (80/160/240 MHz), beat period, touch
+ * wake interval and epd silence window.  /dev/power (devsensors.c) reads
+ * profstr() and passes writes to profctl(); profload() applies
+ * /data/power at boot.  See docs/power-profiles.md.
  */
 enum {
-	ProfEco,
-	ProfBal,
-	ProfPerf,
+	ProfEco,	/* saver */
+	ProfBal,	/* balanced */
+	ProfPerf,	/* performance */
 	Nprof,
 };
 int	profinit(void);			/* apply the default profile (ProfBal) */
-int	profset(char*);			/* "eco" | "equilibrado" | "desempenho" */
+void	profload(void);			/* apply /data/power (init kproc, after the binds) */
+int	profset(char*);			/* "saver" | "balanced" | "performance" (and the old names) */
+char*	profctl(char*);			/* one /dev/power command; nil or the error */
 char*	profnth(int);			/* name of profile n */
 int	profidx(char*);			/* index of the name, -1 if it does not exist */
 char*	profstr(char*, int);		/* profile=... cpu=... beat=... ... */
@@ -329,3 +351,12 @@ void	idlehands(void);	/* clock.c: waiti until the next interrupt (IDLEWAIT) */
 #define	cycles()	(0)
 #define	procrestore(p)	USED(p)
 #define	procsave(p)	USED(p)
+int	faultrecprint(void);
+extern	int	faultreboot, faultrecseen, *faultslot, *faultprofn, faultprofsz;
+extern	ulong	*faultprofbuf;
+/* jitmem.c */
+int	isjitmem(void*);
+void*	jitexec(void*, ulong);
+void*	jitdata(void*);
+ulong	jitibus(void*);
+void	jittest(void);

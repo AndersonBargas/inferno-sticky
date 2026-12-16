@@ -16,7 +16,7 @@ and the GT911 touch controller are emulated at the register/GPIO level.
 
 | | |
 |---|---|
-| SoC | ESP32-S3 (dual-core Xtensa LX7), 160 MHz by default, 240 MHz capable |
+| SoC | ESP32-S3 (dual-core Xtensa LX7), 160 MHz by default, 80/240 MHz by power profile |
 | Memory | 512 KB SRAM + 8 MB octal PSRAM; 32 MB flash (16 MB used by the image) |
 | Display | 800×480 4-tone e-ink, **SSD1677** controller (some units ship an SSD2677), SPI2 |
 | Touch | **GT911** capacitive controller, bit-banged I²C (SCL=GPIO2, SDA=GPIO3) |
@@ -31,6 +31,50 @@ to Dis bytecode. This repository contains the whole Inferno 4e source tree plus
 the `os/esp32s3` port, the console, the host-side build tools, and the QEMU
 device models.
 
+## Memory map
+
+The ESP32-S3 has two working memories: the internal **SRAM** and the external
+**PSRAM**. "IRAM" and "DRAM" are not more memories: they are two address
+windows onto the same SRAM (IRAM when the CPU fetches code, DRAM when it reads
+data). The **flash** holds the kernel code (run in place through the cache),
+the root FS and `/data`; it is not RAM. The ROM and the 16 KB of RTC memory are
+not used for data.
+
+```
+SRAM 512K
+├─ cache 96K .............. flash and PSRAM cache
+└─ D/IRAM window 416K
+   ├─ kernel ~356K ........ IRAM code, .data, .bss, boot stack (fixed)
+   └─ bank 0: ~60K ─┐
+                    ├──► xalloc (one allocator over both banks)
+PSRAM 8192K         │         │
+├─ framebuffer 400K │         ├─► pool main   kernel: Dis code, Prog, channels...
+└─ bank 1: 7792K ───┘         ├─► pool heap   Limbo objects, garbage-collected
+                              ├─► pool image  draw/wm images (cap 2 MB)
+                              └─► directly: Proc, kproc stacks
+```
+
+`xalloc` joins the two banks into one allocator. The three Inferno pools ask
+it for chunks (64 KB for main and heap, 16 KB for image) and split those
+chunks among their own blocks, so a pool is not tied to one memory. Plain
+`xalloc` hands out PSRAM first; kernel stacks ask for SRAM first because it is
+faster.
+
+How the numbers add up (one reading of the QEMU image with `wm`, acme and
+Memory open):
+
+| where | reading | meaning |
+|---|---|---|
+| `/dev/memstat` | `sram 41/60K kernel 356K` | 41 KB of bank 0 handed out by xalloc; 356 + 60 = the 416 KB window |
+| | `psram 1460/7792K fb 400K` | 1460 KB of bank 1 handed out; 400 + 7792 = 8192 KB |
+| `wm/memory` | main 776K, heap 230K, image 242K | what each pool has allocated: 1248 KB |
+
+Banks used (41 + 1460 = 1501 KB) minus pools (1248 KB) is about 250 KB: the
+Procs and kernel stacks that come straight from xalloc, plus the free space
+inside chunks the pools already hold. The 7852K limit that `wm/memory` shows
+for main and heap is a cap, not a reservation: both draw on the same PSRAM, so
+what is really left is the PSRAM line (7792 − 1460 KB, about 6.3 MB here).
+
 ## Status
 
 The port is usable on hardware today: it boots, runs the shell, and drives the
@@ -43,14 +87,19 @@ It is not finished — the list below is deliberately blunt.
 | Area | What works |
 |---|---|
 | Kernel | boots from flash (entry in IRAM), 100 Hz SYSTIMER tick, level-1 interrupts, windowed-ABI spill/fill, kproc scheduler, alarms, `sleep` |
-| Memory | 8 MB octal PSRAM initialised by the kernel itself; 268 KB DRAM + 8064 KB PSRAM pool; boots on DRAM alone if PSRAM fails |
+| Memory | 8 MB octal PSRAM initialised by the kernel itself; one pool over the free internal SRAM and the PSRAM; boots on DRAM alone if PSRAM fails; `/dev/memstat` (`sram 33/56K kernel 360K`, `psram 973/7792K fb 400K`) and the `ram=`/`psram=` fields of `beat:` show used/total of each; see [Memory map](#memory-map) |
 | Display | SSD1677 800×480, 4 tones, init + grey-full + partial mono updates; SPI2 hardware path with bit-bang fallback |
 | Touch | GT911 probe, config, polling and wake; portrait→landscape mapping; verified with a real finger on glass |
 | Sensors | `/dev/rtc`, `/dev/th`, `/dev/imu`, `/dev/battery`, `/dev/buzzer`, `/dev/scan`, `/dev/i2cctl` (text interface) |
 | SD / buzzer | `/dev/sd0data` (microSD, with `disk/kfs` and `dossrv`), buzzer on the LEDC; see [`docs/sd-buzzer.md`](docs/sd-buzzer.md) |
 | 9P | `mount`/`export` over the USB-C serial (`/dev/eia0`, RX by interrupt); see [`docs/9p-serial.md`](docs/9p-serial.md) |
-| IP stack | Inferno's `/net` (IPv4/IPv6, TCP, UDP, ICMP, ARP, DHCP, `dial`/`listen`); tested in QEMU on its `open_eth` card, including 9P over TCP both ways; the radio is not wired to it yet; see [`docs/network.md`](docs/network.md) |
-| Power | U3 power latch armed on battery, three energy profiles (`eco`, `balanced`, `performance`), 160 MHz default |
+| IP stack | Inferno's `/net` (IPv4/IPv6, TCP, UDP, ICMP, ARP, DHCP, `dial`/`listen`); tested in QEMU on its `open_eth` card, including 9P over TCP both ways, and `mount -R`/`styxlisten -R`, which survive the network dropping and coming back ([`docs/9p-resilient.md`](docs/9p-resilient.md)); the radio is not wired to it yet; see [`docs/network.md`](docs/network.md) |
+| Discovery | `ndb/mdns`: mDNS/DNS-SD responder and querier; `<sysname>.local` names resolve through `ndb/cs`, `_styx._tcp` services are published and browsed through `/net/mdns`, and found services can feed `ndb/registry`; works with Bonjour and Avahi; tested in QEMU on a tap bridge; see [`docs/mdns.md`](docs/mdns.md) |
+| Security | `Keyring`, SSL (`#D`), `/dev/random`, `auth/*`, `factotum` and `ndb`; authenticated, encrypted `mount -k -C rc4_256` and `export -k` between Inferno nodes; see [`docs/auth.md`](docs/auth.md) |
+| Cloudflare Tunnel | `cftunnel`, a native `cloudflared`: TLS 1.3, HTTP/2 and QUIC in Limbo; serves HTTP, WebSocket (`cloudflared access tcp/ssh`) and TCP origins through the edge; tested in QEMU against a mock edge; see [`docs/cftunnel.md`](docs/cftunnel.md) |
+| Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md) |
+| Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery |
+| Updates | over the air with A/B slots (kernel + root FS as a pair) and rollback by the IDF bootloader: `/dev/ota`, `/dev/otactl`, `/dev/otakernel`, `/dev/otarootfs`; a trial boot that is not confirmed goes back to the old slot; see [`docs/ota.md`](docs/ota.md) |
 | Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
 | Console | `/dis/vt.dis`: the boot lands on a 66x17 text console drawn straight on the glass (embedded 6x13 glyphs, no font file), running the interactive shell over pipes, with a pt-BR on-screen keyboard, scrollback and `wm` handoff |
 | QEMU | full-fidelity SSD1677 panel and GT911 touch emulation; **the same `kernel.bin`** as the hardware, plus scripted taps and screenshots |
@@ -116,21 +165,27 @@ changes. `hostbuild/limbo` (the host Limbo compiler) is not vendored; see
 Build the flash image and write it to the device:
 
 ```sh
-./scripts/mkflash.sh    # bootloader + partition table + app + rootfs -> 16 MB image
+./scripts/mkflash.sh    # bootloader + partition table + slot 0 (app + rootfs) -> 16 MB image
 # or, with the flash in QIO (bootloader built with CONFIG_ESPTOOLPY_FLASHMODE_QIO):
 ./scripts/mkbootloader.sh qio && FLASHMODE=qio ./scripts/mkflash.sh
 ./scripts/flash.sh out/flash-inferno-rootfs.bin /dev/cu.usbmodemXXXX
 ```
 
-`scripts/flash.sh` writes from offset `0x0` and therefore erases `/data`. To
-update only the kernel and the read-only root FS, keep the device's data
-partition and write the two pieces directly (offsets from `partitions.csv`):
+`scripts/flash.sh` writes from offset `0x0` and therefore erases `/data`.
+`KEEPDATA=1` writes everything except the `data` partition, so the files in
+`/data` survive (it is also the one-time cable step from the old one-slot
+table to the A/B table):
 
 ```sh
-esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX --baud 921600 write_flash \
-    0x10000  inferno-os/os/reterminal-sticky/kernel.bin \
-    0x410000 inferno-os/os/reterminal-sticky/rootfs.img
+./scripts/mkbootloader.sh     # once: the bootloader with app rollback
+./scripts/mkflash.sh
+KEEPDATA=1 ./scripts/flash.sh out/flash-inferno-rootfs.bin /dev/cu.usbmodemXXXX
 ```
+
+After that, updates do not need the cable: the device writes the new kernel
+and root FS into its other slot through `/dev/otakernel` and
+`/dev/otarootfs`, boots it on trial, and goes back by itself unless the new
+system is confirmed. See [`docs/ota.md`](docs/ota.md).
 
 ### Build flags
 
@@ -154,10 +209,14 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `WIFIPHY=0/1/2` | no PHY (QEMU) / real `register_chipv7_phy` (silicon) / fake `g_phyFuns` (QEMU) |
 | `DISPROF=1` | Dis interpreter profiling: instruction rate and opcode mix (`DISPAIR` adds pairs) |
 | `BEAT=1` | kernel heartbeat and stall warnings on the console |
+| `KEYRING=0` | leave out `Keyring`/`IPints`/`Crypt`, `devssl`, libsec and libmp (about 71 KB of flash and 33 KB of DRAM); the default is `KEYRING=1` |
 | `LATEINIT=1` | initialise touch and sensors after the first frame, off the pixel-critical path |
 | `CPUMHZ=160` | CPU clock override (the default profile is already 160 MHz) |
 | `BATGUARD=1` / `BATLOW=n` | low-battery guard: below `n`% (default 15) keep the mono partial and defer the periodic grey full refresh; the state of charge comes from the BQ27220 cache, never from I2C in the refresh path |
 | `IDLEGC=1` | idle GC only when the heap changed and at most once a minute (G3 of [`docs/gc-options.md`](docs/gc-options.md)); on in the delivery image |
+| `JIT=0` | boot interpreted. The JIT (Dis modules compiled to Xtensa when they load, `libinterp/comp-xtensa.c`, code in executable PSRAM) is on by default; `echo 0 > /dev/jit` / `echo 1 > /dev/jit` switch it at run time, `2` also logs each module; see [`docs/dis-jit.md`](docs/dis-jit.md) |
+| `JITTEST=1` | boot self-test of executable PSRAM (build, run, rewrite and rerun a function) |
+| `JITPROF=1` | print the code the JIT generates per module and per Dis opcode; `jitload` compiles a set of modules and `scripts/jitprof.py` sums the log (docs/dis-jit.md §5) |
 | `HOTDEC=1` | inline the eight hot Dis address modes in the `xec()` loop (P3 of [`docs/dis-performance.md`](docs/dis-performance.md)); on in the delivery image |
 | `TOUCHWAKERETRY=n` | auto-rearm after `n` idle wakes (default 24); `1` forces the rearm path in QEMU for the stall tests |
 | `DRAMSTACK=0` | put kernel stacks back in the PSRAM pool (default `1`: stacks come from the internal DRAM while it has room); see [`docs/reterminal-perf.md`](docs/reterminal-perf.md) |
@@ -177,7 +236,8 @@ window tests (`IRQTEST`, `WINTEST`). Each one is documented next to its definiti
 The baseline measured on the former Mesa delivery image (boot stages, CPU,
 memory, latency, refresh counts) and the A/B of `IDLEGC`/`HOTDEC` live in
 [`docs/baseline.md`](docs/baseline.md). Its harness drove Mesa and left the
-tree with it; the Dis benchmark is still `./scripts/bench.sh`.
+tree with it; the Dis benchmark is still `./scripts/bench.sh` (`ICOUNT=2` gives
+QEMU a deterministic instruction clock for A/B runs, `JIT=0` runs it interpreted).
 
 ## Run in QEMU
 
@@ -239,10 +299,12 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 | [`docs/ux-design.md`](docs/ux-design.md) | (former Mesa UI) UX decisions, e-ink latency budget, layout, interaction model |
 | [`docs/wifi-recon.md`](docs/wifi-recon.md) | feasibility study of running the Espressif WiFi/BLE blobs inside the kernel |
 | [`docs/dis-performance.md`](docs/dis-performance.md) | Dis interpreter cost model, `bench.dis` and the `DISPROF` measurements |
+| [`docs/dis-jit.md`](docs/dis-jit.md) | the Dis-to-Xtensa JIT: executable PSRAM, code layout, what is inlined, measurements |
 | [`docs/baseline.md`](docs/baseline.md) | the measured baseline: boot stages, CPU/RAM/PSRAM, latency, e-paper, stability and the A/B wins |
 | [`docs/gc-options.md`](docs/gc-options.md) | how the Dis collector works here and which GC options are worth it |
 | [`docs/infernode-notes.md`](docs/infernode-notes.md) | what the InferNode fork did (JIT, GC, allocator) and what transfers |
 | [`docs/roadmap.md`](docs/roadmap.md) | phases, open items and the principles behind them |
+| [`docs/cftunnel.md`](docs/cftunnel.md) | the Cloudflare Tunnel client: protocol pieces, usage, remote 9P access, tests |
 | [`docs/limbo-host.md`](docs/limbo-host.md) | building Limbo on the host and compiling Dis for the target |
 | [`docs/UPSTREAM.md`](docs/UPSTREAM.md) | the exact Inferno 4e base commit |
 
@@ -260,6 +322,15 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
   compaction policy.
 - **Network without radio** — 9P over UART/USB as the cheap path, independent
   of the WiFi work.
+
+Wishlist:
+
+- **AOT for the Dis JIT** — compile the modules of the root FS to Xtensa at
+  build time and run that code from flash, through the cache: no PSRAM for
+  code and no compile time at load. The JIT stays for everything that does
+  not come with the build (programs over 9P, updated modules). Needs a
+  relocated literal pool in RAM next to the code; see
+  [`docs/dis-jit.md`](docs/dis-jit.md) §5.
 
 Longer-term ideas live in [`docs/roadmap.md`](docs/roadmap.md).
 

@@ -11,10 +11,17 @@
 #include "../port/error.h"
 #include "interp.h"
 
+extern void keyringmodinit(void);
+extern void cryptmodinit(void);
+
 void
 modinit(void)
 {
 	sysmodinit();
 	drawmodinit();
 	tkmodinit();
+#ifdef KEYRING
+	keyringmodinit();	/* Keyring (and IPints): authentication, certificates */
+	cryptmodinit();		/* Crypt: hashes, ciphers, RSA/DSA/ElGamal for factotum */
+#endif
 }

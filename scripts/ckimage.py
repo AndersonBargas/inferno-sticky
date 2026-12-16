@@ -9,13 +9,15 @@ header e' o entry do ELF, que e' o primeiro byte do segmento IROM, e que os
 bytes do segmento batem com a secao `.irom` do ELF.
 
 Com --part, le' a tabela de particoes gerada pelo hostbuild/genparts.py:
-confere o MD5 da tabela, imprime-a, usa o offset real da particao `factory'
-nas checagens de congruencia de 64 KB e confere que a imagem do app cabe
-nela (4 MB agora; ver docs/port-plan.md §67).
+confere o MD5 da tabela, imprime-a, usa o offset real da primeira particao
+de app (`ota_0', ou `factory' numa tabela antiga) nas checagens de
+congruencia de 64 KB e confere que a imagem do app cabe nela (3 MB por slot
+agora; ver docs/ota.md).
 
 Com --fs, valida a imagem do root FS ('RFS1') que vai para a particao
 `rootfs': magic/versao, tamanho, e a soma dos bytes da area de dados -- a
-mesma que o kernel confere no boot (os/esp32s3/rootsel.c).
+mesma que o kernel confere no boot (os/esp32s3/rootsel.c).  A particao e'
+a `rootfs0' (tabela A/B) ou a `rootfs' (tabela antiga).
 
 As regras vem de components/bootloader_support/src/esp_image_format.c e
 bootloader_utility.c:
@@ -42,8 +44,8 @@ IMG_HDR_LEN = 24
 APP_DESC_MAGIC = 0xABCD5432
 APP_DESC_MIN = 256
 ESP32S3_CHIP_ID = 9
-PART_OFFSET = 0x10000          # default: partition 'factory' do partitions.csv
-APP_MAX = 0x400000             # particao 'factory' (4 MB, ver partitions.csv)
+PART_OFFSET = 0x10000          # default: 1a particao de app do partitions.csv
+APP_MAX = 0x300000             # `ota_0' (3 MB, ver partitions.csv)
 FS_MAGIC = 0x52465331          # 'RFS1'
 FS_VERSION = 2
 FS_HDRSIZE = 64
@@ -180,7 +182,9 @@ def main():
         for p in parts:
             if p["type"] == 0 and app_part is None:
                 app_part = p
-            if p["name"] == "rootfs":
+            # one-slot table: `rootfs'; A/B table (OTA): `rootfs0' goes
+            # with the first app partition (`ota_0')
+            if p["name"] in ("rootfs", "rootfs0") and fs_part is None:
                 fs_part = p
         if app_part is None:
             err("tabela sem particao de app (type 0)")
@@ -313,7 +317,7 @@ def main():
     # ---- contra o ELF --------------------------------------------------
     if fs_path:
         if part_path and fs_part is None:
-            err("tabela sem particao 'rootfs'")
+            err("tabela sem particao 'rootfs0' (ou 'rootfs')")
         check_fs(fs_path, fs_part["size"] if fs_part else None)
 
     if elf_path:

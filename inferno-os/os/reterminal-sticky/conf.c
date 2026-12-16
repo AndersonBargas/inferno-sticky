@@ -13,8 +13,11 @@
 
 extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab, srvdevtab,
 	envdevtab, drawdevtab, pointerdevtab, sensorsdevtab, buttonsdevtab,
-	ramfsdevtab, datafsdevtab, mntdevtab, uartdevtab, sddevtab,
+	ramfsdevtab, datafsdevtab, otadevtab, mntdevtab, uartdevtab, sddevtab,
 	ipdevtab, etherdevtab;
+#ifdef KEYRING
+extern Dev ssldevtab;
+#endif
 
 Dev *devtab[] =
 {
@@ -28,6 +31,7 @@ Dev *devtab[] =
 	&buttonsdevtab,	/* #B: /dev/buttons (events from the 3 buttons) */
 	&ramfsdevtab,	/* #R: RAM FS (the boot mounts it on /tmp) */
 	&datafsdevtab,	/* #P: log-structured FS on the `data' partition (/data) */
+	&otadevtab,	/* #O: OTA, /dev/ota* (A/B slots, ota.c) */
 	&rootdevtab,
 	&XXXdevtab,
 	&uartdevtab,	/* #t: /dev/eia0, UART0 (the USB-C port) as a raw line */
@@ -35,6 +39,10 @@ Dev *devtab[] =
 	&ipdevtab,	/* #I: the IP stack, bound on /net */
 	&etherdevtab,	/* #l: ethernet-like interfaces (WiFi station; open_eth in QEMU) */
 	&mntdevtab,	/* #M: 9P client; mount(2) of any server, local or remote */
+	&dupdevtab,	/* #d: /fd, the process's open files (/fd/0, /fd/1, ...) */
+#ifdef KEYRING
+	&ssldevtab,	/* #D: SSL record layer; encrypts and signs an authenticated channel */
+#endif
 	&pipedevtab,	/* #|: pipes; the shell uses them in `{cmd}' and `cmd | cmd'
 			 * (without it: `panic: devno | 0x7c') */
 	nil
@@ -44,6 +52,9 @@ extern void ethermediumlink(void), loopbackmediumlink(void);
 #ifdef QEMUETH
 extern void etheroelink(void);
 #endif
+#if defined(WIFI) && WIFI >= 3
+extern void etherwifilink(void);	/* the station as #l (wifi/etherwifi.c) */
+#endif
 
 void
 links(void)
@@ -52,6 +63,9 @@ links(void)
 	loopbackmediumlink();
 #ifdef QEMUETH
 	etheroelink();
+#endif
+#if defined(WIFI) && WIFI >= 3
+	etherwifilink();
 #endif
 }
 

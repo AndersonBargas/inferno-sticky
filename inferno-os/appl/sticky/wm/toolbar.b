@@ -41,13 +41,6 @@ MAXCONSOLELINES:	con 1024;
 showlog:	int;	# -L: nao iconifica a janela do Log (bom para depurar boot)
 startsh:	int;	# -S: sobe /dis/wm/sh.dis junto com a barra
 
-# Auto-tail da janela do Log.  conatend = 1: a janela acompanha o fim
-# (auto-scroll).  Se o usuario rola para o historico (barra, setas ou
-# botoes), vai a 0 e as linhas que chegam so' contam em conpending -- o
-# botao "fim (N novas)" aparece e volta ao fim quando tocado.
-conatend:	int;
-conpending:	int;
-
 # execute this if no menu items have been created
 # by the init script.
 #
@@ -55,9 +48,12 @@ conpending:	int;
 # but the Sticky's root has no /dis/sh/std.dis: `load std' failed, the
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
-# `menu' inserts at the top, so the items read shell, acme, memoria.
+# `menu' inserts at the top, so the items read shell, acme, memory,
+# settings.
 defaultscript :=
-	"{menu memoria {wm/memory &}; menu acme {acme &}; menu shell {wm/sh &}}";
+	"{menu settings {wm/settings &}; menu memory {wm/memory &}; menu acme {acme &}; menu shell {wm/sh &}}";
+
+Exitcmd: con "wm-exit";
 
 tbtop: ref Tk->Toplevel;
 screenr: Rect;
@@ -198,6 +194,17 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	s = <-tbtop.wreq =>
 		wmctl(tbtop, s);
 	s := <-exec =>
+		if(s == Exitcmd){
+			# a request to the wm itself, not a shell command
+			if(sys->fprint(tbtop.ctxt.connfd, "exit") < 0)
+				sys->print("toolbar: exit: %r\n");
+			# The toolbar has its own process group, which the wm's
+			# killgrp does not reach.  Left alive it kept /dev/pointer
+			# open (fd 0), and the vt could not read the touch screen
+			# again after the wm ended.
+			kill(sys->pctl(0, nil), "killgrp");
+			exit;
+		}
 		# guard against parallel access to the shctxt environment
 		if (donesetup){
 			{
@@ -261,7 +268,10 @@ wmctl(top: ref Tk->Toplevel, c: string)
 		;
 	"delclient" =>
 		# delclient id
-		deiconify(hd tl args);
+		# The client is gone: drop its button, with no untask to send
+		# (the wm answered that with "no such client").
+		tk->cmd(tbtop, "destroy .toolbar." + hd tl args);
+		cmd(tbtop, "update");
 	"rect" =>
 		tkclient->wmctl(top, c);
 		layout(top);
@@ -353,6 +363,9 @@ setup(shctxt: ref Context, finished: chan of int)
 	e := tk->cmd(tbtop, ".m type 0");
 	if (e == nil || (len e > 0 && e[0] == '!'))
 		ctxt.run(shell->stringlist2list(defaultscript::nil), 0);
+	# Sticky: Exit, always the last item, ends the window system and
+	# gives the glass back to the console (see wmexit in wm.b).
+	cmd(tbtop, ".m add command -label Exit -command {send exec " + Exitcmd + "}");
 	sys->print("toolbar: menu last index=%q\n", tk->cmd(tbtop, ".m index end"));
 	cmd(tbtop, "update");
 	finished <-= 1;
@@ -540,30 +553,14 @@ bufferproc(in, out: chan of string)
 con_cfg := array[] of
 {
 	"frame .cons",
-	# Barra de rolagem de 48 px (o default do 4e e' 12): no trilho = 1
-	# pagina, nas setas = 1 linha, arrastar = proporcional.  E' o controle
-	# de toque que funciona: o clique em botao do Tk nao dispara o invoke
-	# neste port e o toque no texto nao chega (ver port-plan §66).
-	"scrollbar .cons.scroll -width 48 -command {send scroll t}",
-	"text .cons.t -width 43w -height 22w -bg white "+
+	"scrollbar .cons.scroll -command {.cons.t yview}",
+	"text .cons.t -width 60w -height 15w -bg white "+
 		"-fg black -font /fonts/misc/latin1.6x13.font "+
-		"-yscrollcommand {send scroll s}",
+		"-yscrollcommand {.cons.scroll set}",
 	"pack .cons.scroll -side left -fill y",
 	"pack .cons.t -fill both -expand 1",
-	# Botoes grandes (filhos diretos de .cons, 30 px de altura, largura
-	# toda): "1 pagina acima" e "fim (N novas)".  O clique real funciona
-	# (validado no clicktest do §66.7); o toque sintetico de 40 ms em QEMU
-	# nao serve de prova porque os pares press/release se atrapalham.
-	"button .cons.up -text {^ 1 pagina} -height 30 -command {send scroll p}",
-	"pack .cons.up -side bottom -fill x",
-	"button .cons.fim -text {fim} -height 30 -command {send scroll e}",
-	"pack .cons.fim -side bottom -fill x",
 	"pack .cons -expand 1 -fill both",
 	"pack propagate . 0",
-	# O teclado do wm chega pelo cliente; o Tk entrega as teclas ao widget
-	# com "grab" de teclado.  O grab fica no toplevel (e nao no texto)
-	# para um caractere digitado nao entrar no log.
-	"focus .",
 	"update"
 };
 nlines := 0;		# transcript length
@@ -608,43 +605,21 @@ consoleproc(ctxt: ref Draw->Context, sync: chan of string)
 	for(i := 0; i < len con_cfg; i++)
 		cmd(top, con_cfg[i]);
 
-	# Rolagem e auto-tail: a barra, as setas e o botao "fim" mandam
-	# strings neste canal (o Tk "send" e' bufferizado, nao trava).
-	scrollch := chan of string;
-	tk->namechan(top, scrollch, "scroll");
-	conbindkeys(top);
-
-	# A janela do Log tem de caber no painel: 400x240 com a barra (32 px)
-	# embaixo.  Antes ela era dimensionada pelo texto (60w x 15w) e saia
-	# 449x194 em x=-49 (metade fora da tela).  Agora e' 400x204 em (0,0):
-	# a area visivel acima da barra, ~11 linhas do latin1.6x13.
+	# Sticky: the stock window is sized by its text (60w x 15w) and comes
+	# out wider than the 400 px screen, half of it off the glass.  Same
+	# widgets, but the window fills the area above the bar.
 	cmd(top, ". configure -x " + string top.screenr.min.x +
 			" -y " + string top.screenr.min.y +
 			" -width " + string (top.screenr.dx() - 2) +
-			" -height " + string (top.screenr.dy() - 36));
-
-	# O console do kernel (/dev/log, anel de 16 KB): um thread bloqueia
-	# lendo e manda cada pedaco para o laco Tk.  Nada de poll/sleep --
-	# Sys->sleep nao volta neste port (sem timer) e a leitura do device
-	# dorme no kernel ate' o proximo print.
-	conatend = 1;
-	logch := chan of string;
-	spawn logmon(logch);
+			" -height " + string (top.screenr.dy() - 36) + "; update");
 
 	tkclient->startinput(top, "ptr"::"kbd"::nil);
 	tkclient->onscreen(top, "onscreen");
-	# sem este update o pack fica no tamanho natural (516x133) e a janela
-	# de 400x204 so' mostra a parte de cima: o texto e a barra de baixo
-	# nao acompanham o tamanho real da janela
-	cmd(top, "update");
-	if(showlog)
-		cmd(top, "update");	# -L: fica visivel desde o boot
-	else{
-		tkclient->wmctl(top, "task");	# vira o botao "Log" da barra
-		# O `. unmap' la' dentro vira um pedido de janela ("delete .")
-		# que este laco trataria mais tarde.  Aqui ele e' drenado agora:
-		# o About so' pode nascer quando a janela do Log ja' saiu do vidro
-		# (ver o comentario no init), e o `-L' nao precisa disso.
+	if(!showlog){
+		tkclient->wmctl(top, "task");
+		# Sticky: handle the `delete .' the iconify queued now, so the
+		# About (spawned after the second sync) is never covered by this
+		# window for a moment.
 		drain(top);
 	}
 	sync <-= nil;
@@ -672,10 +647,6 @@ consoleproc(ctxt: ref Draw->Context, sync: chan of string)
 		conout(top, data, wc);
 		if(wc != nil)
 			tkclient->wmctl(top, "untask");
-		sc := <-scrollch =>
-			conscroll(top, sc);
-		s := <-logch =>
-			conouttext(top, s);
 	}
 }
 
@@ -685,150 +656,19 @@ conout(top: ref Tk->Toplevel, data: array of byte, wc: Sys->Rwrite)
 		return;
 
 	s := string data;
+	tk->cmd(top, ".cons.t insert end '"+ s);
 	alt{
 	wc <-= (len data, nil) =>;
 	* =>;
 	}
-	conouttext(top, s);
-}
 
-# Poe texto no widget e rola para o fim.  O tk->quote e' obrigatorio: as
-# linhas do kernel trazem chaves, barra invertida e %, que quebram o
-# comando do text sem escape (o "'"+s antigo so' funcionava com texto
-# simples).
-conouttext(top: ref Tk->Toplevel, s: string)
-{
-	n: int;
-
-	if(len s == 0)
-		return;
-
-	tk->cmd(top, ".cons.t insert end " + tk->quote(s));
-
-	n = 0;
 	for(i := 0; i < len s; i++)
 		if(s[i] == '\n')
-			n++;
-	nlines += n;
+			nlines++;
 	if(nlines > MAXCONSOLELINES){
-		cmd(top, ".cons.t delete 1.0 " + string (nlines/4) + ".0");
+		cmd(top, ".cons.t delete 1.0 " + string (nlines/4) + ".0; update");
 		nlines -= nlines / 4;
 	}
 
-	if(conatend){
-		tk->cmd(top, ".cons.t see end; update");
-	}else{
-		# o usuario esta' lendo o historico: nao pula para o fim; so'
-		# conta as linhas novas e atualiza o botao
-		conpending += n;
-		conpendingupdate(top);
-		tk->cmd(top, "update");
-	}
-}
-
-# Teclas de rolagem.  As "setas" sao as teclas de view do Inferno
-# (module/keyboard.m: Spec|0x10 + 2 = 0xe002 e' Up, 0xe003 Down, 0xe006
-# Pgup, 0xe007 Pgdown, 0xe000 Home, 0xe001 End): e' o que o wm entrega ao
-# cliente focado quando os botoes (GPIO4/5/6) injetarem setas.  As letras
-# u/d/p/n/h/e sao atalhos de uma tecla so' e o caminho de teste pelo
-# console -- o console entrega *bytes*, nao runas (ver port-plan §65).
-conbindkeys(top: ref Tk->Toplevel)
-{
-	names := array[] of { "u", "d", "p", "n", "h", "e" };
-	codes := array[] of { 16rE002, 16rE003, 16rE006, 16rE007, 16rE000, 16rE001 };
-
-	for(i := 0; i < len names; i++){
-		cmd(top, "bind . <Key-" + runestr(codes[i]) +
-			"> {send scroll " + names[i] + "}");
-		cmd(top, "bind . <Key-" + names[i] + "> {send scroll " + names[i] + "}");
-	}
-}
-
-# runa -> string UTF-8 (o Tk le a sequencia de tecla como runas)
-runestr(c: int): string
-{
-	buf := array[Sys->UTFmax] of byte;
-	n := sys->char2byte(c, buf, 0);
-	if(n <= 0)
-		return "";
-	return string buf[0:n];
-}
-
-# 1 se o fim do texto esta' visivel (a janela esta' no fim)
-conatendf(top: ref Tk->Toplevel): int
-{
-	(nil, f) := sys->tokenize(cmd(top, ".cons.t yview"), " ");
-	if(f == nil || tl f == nil)
-		return 1;
-	last := hd tl f;
-	return last == "1.0" || last == "1";
-}
-
-conpendingupdate(top: ref Tk->Toplevel)
-{
-	if(conpending > 0){
-		cmd(top, ".cons.fim configure -text " +
-			tk->quote("fim (" + string conpending + " novas)"));
-		sys->print("log: %d linha(s) nova(s) acima\n", conpending);
-	}else
-		cmd(top, ".cons.fim configure -text {fim}");
-}
-
-conscroll(top: ref Tk->Toplevel, c: string)
-{
-	if(len c < 1)
-		return;
-	# uma linha por rolagem do usuario no console: e' a prova de que o
-	# toque chegou ao cliente (o /dev/log nao ve isto: e' print do Dis)
-	if(c[0] != 's')
-		sys->print("log: rolagem %q\n", c);
-	case c[0] {
-	's' =>
-		# veio do -yscrollcommand do texto: so' reposiciona o slider
-		cmd(top, ".cons.scroll set " + c[1:]);
-		return;
-	't' =>
-		# veio da barra de rolagem (toque): aplica no texto
-		cmd(top, ".cons.t yview " + c[1:]);
-	'u' =>	cmd(top, ".cons.t yview scroll -1 units");
-	'd' =>	cmd(top, ".cons.t yview scroll 1 units");
-	'p' =>	cmd(top, ".cons.t yview scroll -1 pages");
-	'n' =>	cmd(top, ".cons.t yview scroll 1 pages");
-	'h' =>	cmd(top, ".cons.t yview moveto 0.0");
-	'e' =>	cmd(top, ".cons.t yview moveto 1.0");
-	* =>
-		return;
-	}
-	# Depois de rolar: no fim volta ao auto-tail; no historico o botao
-	# "fim" mostra quantas linhas novas chegaram.
-	if(conatendf(top)){
-		conatend = 1;
-		conpending = 0;
-		cmd(top, ".cons.t see end");
-	}else
-		conatend = 0;
-	conpendingupdate(top);
-	cmd(top, "update");
-}
-
-# Leitor do /dev/log.  O device bloqueia quando nao ha' nada novo, entao
-# este thread so' acorda quando o kernel imprime.  A leitura comeca no
-# byte mais antigo do anel: abrir a janela depois do boot mostra o boot.
-logmon(out: chan of string)
-{
-	fd := sys->open("/dev/log", Sys->OREAD);
-	if(fd == nil){
-		out <-= sys->sprint("log: /dev/log: %r\n");
-		return;
-	}
-	buf := array[1024] of byte;
-	for(;;){
-		n := sys->read(fd, buf, len buf);
-		if(n <= 0){
-			if(n < 0)
-				out <-= sys->sprint("log: %r\n");
-			break;
-		}
-		out <-= string buf[0:n];
-	}
+	tk->cmd(top, ".cons.t see end; update");
 }

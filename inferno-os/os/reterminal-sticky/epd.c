@@ -90,6 +90,8 @@
 #define	EPDWIN	0	/* 1: mono partials send only the changed rows (left text broken on the glass, 2026-12-16) */
 #endif
 #ifndef EPDQUIETMAX
+#define	EPDFBW	(BOARD_PANEL_W/scrscale)	/* logical framebuffer (screen.c) */
+#define	EPDFBH	(BOARD_PANEL_H/scrscale)
 #define	EPDQUIETMAX	400	/* teto do silencio aprendido (63.4: o
 				 * usuario preferiu 400 a 900) */
 #endif
@@ -221,8 +223,6 @@ enum {
 	PANELW	= BOARD_PANEL_W,
 	PANELH	= BOARD_PANEL_H,
 	ROWBYTES = PANELW/8,	/* 100 bytes por linha, por plano */
-	EPDFBW	= BOARD_SCREEN_W,		/* framebuffer logico (screen.c) */
-	EPDFBH	= BOARD_SCREEN_H,
 	PLANESZ	= ROWBYTES*PANELH,	/* 48000 bytes por plano */
 
 	/* comando REV: 0x07 = SSD2677 (nao tem SDO, responde no SDA);
@@ -1189,10 +1189,10 @@ buildmonorow(uchar *src, uchar *prev, int plane, uchar *row)
 	p = src;
 	q = prev;
 	for(j = 0; j < ROWBYTES; j++){
-		l = p[0]>>6; pl = q[0]>>6; c0 = l == pl ? 0 : (l == 3 ? 2 : 1);
-		l = p[1]>>6; pl = q[1]>>6; c1 = l == pl ? 0 : (l == 3 ? 2 : 1);
-		l = p[2]>>6; pl = q[2]>>6; c2 = l == pl ? 0 : (l == 3 ? 2 : 1);
-		l = p[3]>>6; pl = q[3]>>6; c3 = l == pl ? 0 : (l == 3 ? 2 : 1);
+		l = p[0]>>6; pl = q[0]>>6; c0 = (l == 3)<<1 | (pl == 3);
+		l = p[1]>>6; pl = q[1]>>6; c1 = (l == 3)<<1 | (pl == 3);
+		l = p[2]>>6; pl = q[2]>>6; c2 = (l == 3)<<1 | (pl == 3);
+		l = p[3]>>6; pl = q[3]>>6; c3 = (l == 3)<<1 | (pl == 3);
 		row[j] = tab[(c0<<6)|(c1<<4)|(c2<<2)|c3];
 		p += 4;
 		q += 4;
@@ -1258,7 +1258,8 @@ buildrowgen(uchar *fb, int w, int h, int y, int plane, uchar *row, int *nlev)
 		if(plane == 0){
 			if(lvl < 2)
 				row[x>>3] |= 1<<b;
-			nlev[lvl]++;
+			if(nlev != nil)		/* nil: levels already counted */
+				nlev[lvl]++;
 		}else{
 			if((lvl & 1) == 0)
 				row[x>>3] |= 1<<b;
@@ -1269,6 +1270,31 @@ buildrowgen(uchar *fb, int w, int h, int y, int plane, uchar *row, int *nlev)
 			acc -= PANELW;
 			sx++;
 		}
+	}
+}
+
+/*
+ * Scale 1: one framebuffer pixel per panel pixel, 8 per byte.  Same
+ * coding as buildmonorow: the new plane is white unless the pixel turned
+ * black, the old plane is white unless it turned white.
+ */
+static void
+buildmonorow1(uchar *src, uchar *prev, int plane, uchar *row)
+{
+	int j, k, l, pl, b;
+
+	for(j = 0; j < ROWBYTES; j++){
+		b = 0;
+		for(k = 0; k < 8; k++){
+			l = src[k]>>6;
+			pl = prev[k]>>6;
+			b <<= 1;
+			if(plane ? pl == 3 : l == 3)	/* true level, as buildmonorow */
+				b |= 1;
+		}
+		row[j] = b;
+		src += 8;
+		prev += 8;
 	}
 }
 
@@ -1551,7 +1577,7 @@ nolowclean:
 		if(fy1 > fy0){
 			py0 = fy0*PANELH/h;
 			py1 = fy1*PANELH/h;
-			win = ramsync && epdwarm;
+			win = ramsync && epdwarm && w*2 == PANELW;
 		}
 	}
 #endif
@@ -1631,7 +1657,9 @@ nolowclean:
 				break;
 			src = ref + (y*h/PANELH)*w;
 			t1 = nowus();
-			if(part)
+			if(part && w == PANELW)
+				buildmonorow1(src, prevfb + (y*h/PANELH)*w, pass, row);
+			else if(part)
 				buildmonorow(src, prevfb + (y*h/PANELH)*w, pass, row);
 			else if(fast)
 				buildrowfast(src, pass, row, (pass == 0 && countlev) ? nlev : nil);
@@ -2153,9 +2181,16 @@ buildmonotabs(void)
 			 * o flash da tela toda).  Mudou: velho = !novo, entao
 			 * o LUT aciona ate' o alvo.
 			 */
-			if(c != 1)
+			/*
+			 * 2026-12-16: c is now (new white)<<1 | (old white),
+			 * the true levels in both planes.  The old coding
+			 * (unchanged = white in both) drove every unchanged
+			 * black pixel as white->white: the text that stayed on
+			 * the glass faded a little at each partial.
+			 */
+			if(c & 2)
 				nb |= 3 << sh;
-			if(c != 2)
+			if(c & 1)
 				ob |= 3 << sh;
 		}
 		mnew[i] = nb;

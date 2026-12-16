@@ -15,7 +15,10 @@
 #include "../port/error.h"
 
 extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab, srvdevtab,
-	envdevtab, ramfsdevtab, datafsdevtab, mntdevtab, uartdevtab;
+	envdevtab, ramfsdevtab, datafsdevtab, otadevtab, mntdevtab, uartdevtab;
+#ifdef KEYRING
+extern Dev ssldevtab;
+#endif
 
 Dev *devtab[] =
 {
@@ -25,10 +28,15 @@ Dev *devtab[] =
 	&envdevtab,
 	&ramfsdevtab,	/* #R: RAM FS (the boot mounts it on /tmp) */
 	&datafsdevtab,	/* #P: log-structured FS on the `data' partition (/data) */
+	&otadevtab,	/* #O: OTA, /dev/ota* (A/B slots, ota.c) */
 	&rootdevtab,
 	&XXXdevtab,
 	&uartdevtab,	/* #t: /dev/eia0, UART0 (the USB-C port) as a raw line */
 	&mntdevtab,	/* #M: 9P client; mount(2) of any server, local or remote */
+	&dupdevtab,	/* #d: /fd, the process's open files (/fd/0, /fd/1, ...) */
+#ifdef KEYRING
+	&ssldevtab,	/* #D: SSL record layer; encrypts and signs an authenticated channel */
+#endif
 	&pipedevtab,	/* #|: pipes; the shell uses them in `{cmd}' and `cmd | cmd'
 			 * (without it: `panic: devno | 0x7c') */
 	nil

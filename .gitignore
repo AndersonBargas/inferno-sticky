@@ -62,3 +62,6 @@ inferno-os/os/*/iramhot.ld
 hostbuild/*.err
 hostbuild/*.fail
 hostbuild/obj/
+
+# cftunnel tests: the mock edge root, made by scripts/cftunnel/test.sh
+rootimg/lib/cftunnel/test-ca.pem
