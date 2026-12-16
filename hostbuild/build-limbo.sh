@@ -8,9 +8,9 @@
 #   CC="zig cc -target aarch64-macos" AR="zig ar" HOSTINC=MacOSX/386 \
 #       ./hostbuild/build-limbo.sh                 # cross: macOS arm64 from Linux
 #
-# HOSTINC names the directory under inferno-os whose include/lib9.h is
-# used (MacOSX/386 or Linux/386); those directories are not versioned
-# here: copy them from https://github.com/inferno-os/inferno-os.
+# HOSTINC names the host directory whose include/lib9.h is used
+# (MacOSX/386 or Linux/386): inferno-os/$HOSTINC if present, otherwise the
+# copy in hostbuild/hostinc/$HOSTINC.
 # INCPATH is the default -I of the compiler (the module/ it reads
 # include "sys.m" from); scripts/build-dis.sh and gen-headers.sh pass -I
 # anyway.
@@ -27,8 +27,13 @@ esac
 INCPATH=${INCPATH:-/Users/anderson/repos/esp32/inferno-os/module}
 YACC=${YACC:-bison -y}
 
-if [ ! -f "$R/$HOSTINC/include/lib9.h" ]; then
-	echo "build-limbo: $R/$HOSTINC/include/lib9.h missing (copy $HOSTINC from inferno-os upstream)" >&2
+# lib9.h of the host: inferno-os/<HOSTINC>/include if a full upstream copy
+# is there, else the one kept in hostbuild/hostinc (upstream inferno-os
+# 36616fe5, unchanged).
+HINC=$R/$HOSTINC/include
+[ -f "$HINC/lib9.h" ] || HINC=$H/hostinc/$HOSTINC/include
+if [ ! -f "$HINC/lib9.h" ]; then
+	echo "build-limbo: no lib9.h for $HOSTINC (inferno-os/$HOSTINC or hostbuild/hostinc/$HOSTINC)" >&2
 	exit 1
 fi
 
@@ -39,7 +44,7 @@ trap 'rm -rf "$O"' EXIT
 # declaration goes first on the include path.
 mkdir -p "$O/fixinc"
 sed 's/^extern[ 	]*double[ 	]*strtod(char \*/extern double strtod(const char */' "$R/include/mathi.h" > "$O/fixinc/mathi.h"
-CF="-c -O1 -w -fcommon -std=gnu89 -I$O/fixinc -I$R/$HOSTINC/include -I$R/include -I$O"
+CF="-c -O1 -w -fcommon -std=gnu89 -I$O/fixinc -I$HINC -I$R/include -I$O"
 
 cc1() {
 	$CC $CF "$@"

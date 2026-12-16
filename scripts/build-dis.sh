@@ -168,6 +168,6 @@ echo "$LIST" | while read src dst; do
 	case "$dst" in *"$ONLY"*) ;; *) continue;; esac
 	mkdir -p "$(dirname "$ROOT/$dst")"
 	dir=$(dirname "$A/$src")
-	(cd "$dir" && "$LIMBO" -w -I"$M" -I. -o "$ROOT/$dst" "$(basename "$src")")
+	(cd "$dir" && ROOT="$ROOT/inferno-os" "$LIMBO" -w -I"$M" -I. -o "$ROOT/$dst" "$(basename "$src")")
 	echo "$dst"
 done

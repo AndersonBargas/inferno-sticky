@@ -1,0 +1,151 @@
+# Build from source and smoke test (docs/build.md).
+#
+#   build         espressif/idf:v5.5.6: limbo from source, headers, every
+#                 .dis, IDF bootloader, kernel + flash image for both boards;
+#                 then the regenerated .dis/root FS tables must equal the
+#                 committed ones, and the devkitc image is booted in the
+#                 stock Espressif QEMU (shell on the UART).
+#   qemu          Espressif QEMU + qemu/patches (SSD1677 panel, GT911 touch),
+#                 cached by the hash of the patches and qemu/build.sh.
+#   smoke-sticky  the reTerminal Sticky image in that QEMU: vt boots, `wm'
+#                 starts the toolbar and About; screendump as an artifact.
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: espressif/idf:v5.5.6
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pull the build image
+        run: |
+          for i in 1 2 3 4; do
+            docker pull "$IMAGE" && exit 0
+            sleep $((i * 20))
+          done
+          exit 1
+
+      - name: Build everything from source
+        run: ./scripts/docker-build.sh
+
+      - name: Regenerated files match the committed ones
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" .
+          ./scripts/check-tree.sh
+
+      - name: Reproducible kernel (second build, same bytes)
+        run: |
+          sha256sum out/*/kernel.bin out/*/rootfs.img | tee /tmp/first.sha
+          STEPS=kernel ./scripts/docker-build.sh > /tmp/second.log 2>&1 || { tail -50 /tmp/second.log; exit 1; }
+          sudo chown -R "$(id -u):$(id -g)" .
+          sha256sum -c /tmp/first.sha
+
+      - name: Smoke test, esp32s3-devkitc (stock QEMU)
+        run: ./scripts/docker-build.sh ./scripts/smoke-qemu.sh esp32s3-devkitc
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### Build'
+            echo '| file | bytes | sha256 |'
+            echo '|---|---|---|'
+            for f in out/*/kernel.bin out/*/rootfs.img out/bootloader/bootloader/bootloader.bin; do
+              [ -f "$f" ] && echo "| \`$f\` | $(stat -c %s "$f") | \`$(sha256sum "$f" | cut -c1-16)…\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: images
+          path: |
+            out/reterminal-sticky/
+            out/esp32s3-devkitc/
+            out/bootloader/bootloader/bootloader.bin
+            out/host/limbo
+            out/host/build-dis.log
+            out/smoke/
+          if-no-files-found: warn
+          retention-days: 14
+
+  qemu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: QEMU cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: qemu/build
+          key: qemu-${{ runner.os }}-24.04-${{ hashFiles('qemu/patches/*', 'qemu/build.sh') }}
+
+      - name: Build dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libglib2.0-dev libpixman-1-dev libsdl2-dev \
+            libgcrypt20-dev libslirp-dev ninja-build meson pkg-config
+
+      - name: Build the patched QEMU
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./qemu/build.sh "$RUNNER_TEMP/qemu-work"
+
+      - name: Check the SSD1677 device
+        run: |
+          sudo apt-get install -y -q libsdl2-2.0-0 libslirp0 >/dev/null 2>&1 || true
+          echo "info mtree" | qemu/build/bin/qemu-system-xtensa -machine esp32s3 \
+            -display none -S -monitor stdio | grep ssd1677
+
+  smoke-sticky:
+    needs: [build, qemu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore QEMU
+        uses: actions/cache/restore@v4
+        with:
+          path: qemu/build
+          key: qemu-${{ runner.os }}-24.04-${{ hashFiles('qemu/patches/*', 'qemu/build.sh') }}
+          fail-on-cache-miss: true
+
+      - name: QEMU runtime libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libsdl2-2.0-0 libslirp0 libpixman-1-0 libglib2.0-0t64 libgcrypt20
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: out
+
+      - name: Smoke test, reterminal-sticky (vt, then wm)
+        run: ./scripts/smoke-qemu.sh reterminal-sticky
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-reterminal-sticky
+          path: out/smoke/
+          retention-days: 14

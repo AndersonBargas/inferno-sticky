@@ -1,0 +1,107 @@
+# Build reprodutível e CI
+
+Tudo o que vai para a flash sai do fonte com um comando, no mesmo ambiente
+que o CI usa: a imagem Docker `espressif/idf:v5.5.6` (Ubuntu 24.04 com o
+toolchain Xtensa `esp-14.2.0_20260121`, esptool 4.12.0, cmake, ninja, gcc,
+bison e o QEMU da Espressif `esp_develop_9.2.2_20260417`). A imagem existe
+para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
+
+```sh
+./scripts/docker-build.sh                 # tudo, nas duas placas (~2 min)
+./scripts/check-tree.sh                   # o que foi regenerado bate com o git?
+./scripts/docker-build.sh ./scripts/smoke-qemu.sh esp32s3-devkitc
+./scripts/smoke-qemu.sh reterminal-sticky # precisa do QEMU com a tela (qemu/build.sh)
+```
+
+## O que o build faz
+
+`scripts/build-all.sh` roda os passos em ordem (`STEPS="limbo headers dis
+bootloader kernel"` escolhe quais; `BOARDS=` escolhe as placas):
+
+| passo | script | saída |
+|---|---|---|
+| limbo | `hostbuild/build-limbo.sh` | `out/host/limbo`, nativo, do fonte em `inferno-os/limbo` |
+| headers | `hostbuild/gen-headers.sh` | `inferno-os/libinterp/{runt,sysmod,...}.h` (não versionados) |
+| dis | `scripts/build-dis.sh` | todo `.dis` de `rootimg/` e `rootimg-console/` (versionados) |
+| bootloader | `scripts/mkbootloader.sh dio` | `out/bootloader/bootloader/bootloader.bin` (IDF, DIO 80 MHz) |
+| kernel | `make rootfs`, `make image`, `scripts/mkflash.sh` | `out/<placa>/{kernel.bin,kernel.elf,rootfs.img,flash.bin}` |
+
+O `limbo` versionado em `hostbuild/limbo` (Mac arm64) continua servindo para
+o build nativo no Mac, mas o build reprodutível não depende dele: o
+compilador é sempre recompilado do fonte e os headers e os `.dis` saem desse
+compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
+(o erro `link typecheck` no boot).
+
+## O que é conferido
+
+- **`.dis` e tabelas do root FS** (`scripts/check-tree.sh`): depois do build,
+  `rootimg*/dis/**/*.dis` e `inferno-os/os/<placa>/rootfs-*.[ch]` têm de sair
+  idênticos aos versionados. Uma diferença quer dizer que alguém versionou um
+  `.dis` de outro compilador, de um fonte antigo, ou esqueceu de versionar.
+  A correção é rodar `./scripts/docker-build.sh` e versionar o resultado.
+- **Kernel reprodutível**: o CI compila o kernel duas vezes e compara o
+  sha256 de `kernel.bin` e `rootfs.img`. Não há data, hora nem caminho
+  absoluto dentro deles.
+- **Smoke test no QEMU** (`scripts/smoke-qemu.sh`):
+  - `esp32s3-devkitc`, no QEMU de fábrica da imagem: o boot chega à VM Dis,
+    o shell da UART responde a `echo` e a um `ls | wc`.
+  - `reterminal-sticky`, no QEMU com o SSD1677 e o GT911
+    (`qemu/build.sh`): o `vt` sobe e atualiza o painel, `wm` digitado na UART
+    abre a toolbar e o About, e sai um screendump em `out/smoke/`.
+  - Os dois falham com `panic`, `link typecheck`, `Broken:`, `exception`
+    ou `fatal` no log da UART.
+
+## Caminho do fonte dentro do `.dis`
+
+O compilador grava no fim de cada `.dis` o caminho do fonte `.b`. Antes ele
+era absoluto (`/Users/anderson/...`, `/tmp/ext/sticky/...`), então o mesmo
+fonte gerava bytes diferentes em cada máquina. O `build-dis.sh` agora passa
+`ROOT=<repo>/inferno-os` ao limbo, que grava o caminho relativo à raiz do
+Inferno (`/appl/cmd/cat.b`), como no Inferno original. Fora esse caminho, o
+limbo compilado no Linux x86-64 gerou os mesmos bytes que os `.dis`
+versionados (feitos com o limbo do Mac).
+
+## O CI (`.github/workflows/ci.yml`)
+
+Roda em todo pull request, em push no `master` e manualmente:
+
+| job | o que faz |
+|---|---|
+| `build` | `docker-build.sh`, `check-tree.sh`, segunda compilação do kernel com comparação de sha256, smoke do devkitc; publica `images` (kernels, rootfs, flash, bootloader, limbo, logs) |
+| `qemu` | compila o QEMU da Espressif com `qemu/patches`; fica em cache pelo hash dos patches e do `qemu/build.sh` (a primeira vez leva uns 15 min) |
+| `smoke-sticky` | QEMU do cache + imagem do `build`: smoke do Sticky; publica o log e o screendump |
+
+## Montar o mesmo ambiente sem Docker
+
+O build nativo do Mac (`scripts/env.sh`, README) continua igual. No Linux sem
+Docker, o mesmo ambiente sai assim:
+
+```sh
+sudo apt-get install -y build-essential bison git python3 python3-venv cmake ninja-build
+git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git esp-idf
+IDF_TOOLS_PATH=$PWD/.espressif ./esp-idf/install.sh esp32s3
+IDF_TOOLS_PATH=$PWD/.espressif ./esp-idf/tools/idf_tools.py install qemu-xtensa
+. ./scripts/env.sh
+./scripts/build-all.sh && ./scripts/check-tree.sh
+```
+
+Os scripts procuram o toolchain, o Python do esptool e o QEMU em
+`$IDF_TOOLS_PATH` (o `.espressif/` do workspace, ou `/opt/esp` na imagem).
+
+O QEMU com a tela e o toque (`qemu/build.sh`) precisa, no Ubuntu:
+
+```sh
+sudo apt-get install -y libglib2.0-dev libpixman-1-dev libsdl2-dev \
+    libgcrypt20-dev libslirp-dev ninja-build meson pkg-config
+./qemu/build.sh
+```
+
+## Observações
+
+- No Linux, o Docker grava `out/` e os arquivos regenerados como root.
+  `DOCKER_USER=1 ./scripts/docker-build.sh` roda com o seu usuário.
+- `hostbuild/hostinc/{Linux,MacOSX}/386/include/lib9.h` é a cópia do
+  `lib9.h` do Inferno upstream (commit `36616fe5`) que o `build-limbo.sh` usa
+  quando `inferno-os/<host>/` não existe, o caso normal num clone.
+- O bootloader sai do `hello_world` da IDF v5.5.6 com DIO a 80 MHz, o mesmo
+  que `scripts/mkbootloader.sh` sempre gerou.
