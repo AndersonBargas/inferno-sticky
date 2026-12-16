@@ -1,0 +1,30 @@
+#
+# /lib/ndb/local -- the Sticky's network database (ndb(6), attrdb)
+#
+# Read-only, in the root FS.  Site settings that change per unit live in
+# /data/lib/ndb/local (persistent; see os/esp32s3/ramfs.c), which is
+# listed first so that its entries win.
+#
+database=
+	file=/data/lib/ndb/local
+	file=/lib/ndb/local
+	file=/lib/ndb/inferno
+	file=/lib/ndb/common
+
+#
+# default site-wide resources: the signer (certificate authority, runs
+# auth/signer or logind+keyfs), the file server and the registry.
+# Replace the names, or override them in /data/lib/ndb/local.
+#
+infernosite=
+	SIGNER=signer
+	FILESERVER=fileserver
+	registry=registry
+
+#
+# the Sticky itself, and an example peer for docs/auth.md
+#
+sys=sticky
+	dom=sticky
+sys=signer
+	dom=signer

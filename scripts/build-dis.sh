@@ -67,6 +67,51 @@ sticky/wm/wm.b                            rootimg/dis/wm/wm.dis
 sticky/wm/wmlog.b                         rootimg/dis/wm/wmlog.dis
 sticky/wm/wmsh.b                          rootimg/dis/wm/wmsh.dis
 sticky/wm/wmstart.b                       rootimg/dis/wm/wmstart.dis
+# authentication, factotum and ndb (docs/auth.md)
+cmd/getauthinfo.b                         rootimg/dis/getauthinfo.dis
+cmd/listen.b                              rootimg/dis/listen.dis
+cmd/styxlisten.b                          rootimg/dis/styxlisten.dis
+cmd/auth/createsignerkey.b                rootimg/dis/auth/createsignerkey.dis
+cmd/auth/changelogin.b                    rootimg/dis/auth/changelogin.dis
+cmd/auth/dsagen.b                         rootimg/dis/auth/dsagen.dis
+cmd/auth/getpk.b                          rootimg/dis/auth/getpk.dis
+cmd/auth/keyfs.b                          rootimg/dis/auth/keyfs.dis
+cmd/auth/keysrv.b                         rootimg/dis/auth/keysrv.dis
+cmd/auth/logind.b                         rootimg/dis/auth/logind.dis
+cmd/auth/mkauthinfo.b                     rootimg/dis/auth/mkauthinfo.dis
+cmd/auth/passwd.b                         rootimg/dis/auth/passwd.dis
+cmd/auth/rsagen.b                         rootimg/dis/auth/rsagen.dis
+cmd/auth/signer.b                         rootimg/dis/auth/signer.dis
+cmd/auth/factotum/factotum.b              rootimg/dis/auth/factotum.dis
+cmd/auth/factotum/feedkey.b               rootimg/dis/auth/feedkey.dis
+cmd/auth/factotum/rpc.b                   rootimg/dis/auth/rpc.dis
+cmd/auth/factotum/proto/authquery.b       rootimg/dis/auth/proto/authquery.dis
+cmd/auth/factotum/proto/infauth.b         rootimg/dis/auth/proto/infauth.dis
+cmd/auth/factotum/proto/p9any.b           rootimg/dis/auth/proto/p9any.dis
+cmd/auth/factotum/proto/pass.b            rootimg/dis/auth/proto/pass.dis
+cmd/auth/factotum/proto/rsa.b             rootimg/dis/auth/proto/rsa.dis
+cmd/auth/factotum/proto/keyreps.b         rootimg/dis/lib/spki/keyreps.dis
+cmd/ndb/query.b                           rootimg/dis/ndb/query.dis
+cmd/ndb/mkhash.b                          rootimg/dis/ndb/mkhash.dis
+lib/attrdb.b                              rootimg/dis/lib/attrdb.dis
+lib/attrhash.b                            rootimg/dis/lib/attrhash.dis
+lib/auth.b                                rootimg/dis/lib/auth.dis
+lib/auth9.b                               rootimg/dis/lib/auth9.dis
+lib/factotum.b                            rootimg/dis/lib/factotum.dis
+lib/login.b                               rootimg/dis/lib/login.dis
+lib/msgio.b                               rootimg/dis/lib/msgio.dis
+lib/oldauth.b                             rootimg/dis/lib/oldauth.dis
+lib/rand.b                                rootimg/dis/lib/rand.dis
+lib/random.b                              rootimg/dis/lib/random.dis
+lib/sexprs.b                              rootimg/dis/lib/sexprs.dis
+lib/ssl.b                                 rootimg/dis/lib/ssl.dis
+lib/styxpersist.b                         rootimg/dis/lib/styxpersist.dis
+lib/styxservers.b                         rootimg/dis/lib/styxservers.dis
+lib/encoding/base16.b                     rootimg/dis/lib/encoding/base16.dis
+lib/encoding/base64.b                     rootimg/dis/lib/encoding/base64.dis
+lib/spki/spki.b                           rootimg/dis/lib/spki/spki.dis
+lib/styxconv/new2old.b                    rootimg/dis/lib/styxconv/new2old.dis
+lib/styxconv/ostyx.b                      rootimg/dis/lib/styxconv/ostyx.dis
 tiny/sh.b                                 rootimg-console/dis/sh.dis
 cmd/echo.b                                rootimg-console/dis/echo.dis
 lib/bufio.b                               rootimg-console/dis/lib/bufio.dis
@@ -77,7 +122,7 @@ lib/string.b                              rootimg-console/dis/lib/string.dis
 '
 
 echo "$LIST" | while read src dst; do
-	[ -n "$src" ] || continue
+	case "$src" in ""|"#"*) continue;; esac
 	case "$dst" in *"$ONLY"*) ;; *) continue;; esac
 	mkdir -p "$(dirname "$ROOT/$dst")"
 	dir=$(dirname "$A/$src")

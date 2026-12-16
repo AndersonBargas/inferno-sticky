@@ -541,6 +541,12 @@ rootfs:
 	mkdir -p $(WS)/rootimg/dev $(WS)/rootimg/prog $(WS)/rootimg/chan \
 		$(WS)/rootimg/env $(WS)/rootimg/mnt $(WS)/rootimg/tmp \
 		$(WS)/rootimg/data
+	# mount points for authentication (docs/auth.md): factotum and keyfs
+	# serve on /mnt/factotum and /mnt/keys, keys live under /usr and
+	# /keydb (bound to /data or /tmp at run time), /n for mounts
+	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys \
+		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/usr \
+		$(WS)/rootimg/keydb
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
 	# fontpacks (round 79): `mkfontpack.py --dir <dir>' junta cada .font
