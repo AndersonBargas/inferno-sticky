@@ -293,29 +293,6 @@ freedyncode(void *m)
 	USED(m);
 }
 
-Chan*
-kdial(char *dest, char *local, char *dir)
-{
-	USED(dest); USED(local); USED(dir);
-	return nil;
-}
-
-int
-kannounce(char *addr, Chan *c)
-{
-	USED(addr); USED(c);
-	return -1;
-}
-
-int
-klisten(char *dir, Chan *c)
-{
-	USED(dir); USED(c);
-	return -1;
-}
-
-
-
 int
 dynloadable(void *m)
 {

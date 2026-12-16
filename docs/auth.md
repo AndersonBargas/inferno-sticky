@@ -147,14 +147,34 @@ algorithms in `#D/clone`'s `encalgs` and `hashalgs` (or only those given with
 `-C`), prints `export: client authenticated as <user>` on its standard error and
 then serves the namespace as the authenticated user.
 
+### Over IP
+
+With the IP stack up (see [`network.md`](network.md)), the same commands take a
+network address in place of `/dev/eia0`, and the ordering caveat below does not
+apply:
+
+```
+# host, in emu
+styxlisten -k default 'tcp!*!5661' export /tmp/share
+```
+
+```
+# Sticky
+mount -C rc4_256 -k default tcp!10.0.2.2!5661 /n/remote
+```
+
+(`10.0.2.2` is the host as QEMU's user network shows it.) `ndb/cs`, `ndb/dns`
+and the registry are not in the image yet, so use numeric addresses.
+
 ### Order matters on the serial line
 
 Until a program opens `/dev/eia0`, bytes arriving on UART0 go to the console
 (and are echoed). Start the Sticky's `mount` or `export` before the host side
 starts talking, or the first protocol bytes end up in the shell.
 
-Both steps were verified in QEMU with a hosted `emu` on the other end of the
-serial line (the Sticky's UART on a TCP socket in place of `socat`).
+Steps 2 to 4 were verified in QEMU with a hosted `emu` on the other end of the
+serial line (the Sticky's UART on a TCP socket in place of `socat`), and the
+IP variant on QEMU's `open_eth` card.
 
 ## factotum
 

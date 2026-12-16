@@ -78,6 +78,7 @@ endif
 #                autoteste do SPI2 roda de qualquer jeito)
 #   EPDUS=1      esperas pelo SYSTIMER em vez do laco de delay()
 #   EPDQUIET=ms  janela de silencio antes de mandar a imagem (100)
+#   EPDWIN=1     partial mono manda so' as linhas que mudaram (padrao 0: o quadro inteiro; o 1 deixou texto quebrado no vidro)
 #   EPDSKIPFILL=0 mantem FILL_OLD/FILL_NEW em todo refresh (1 = so' no 1o)
 # Botoes fisicos (GPIO4/5/6, ver docs/port-plan.md §73 e buttons.c):
 #   BUTTONSTEST=1  roteiro sintetico do driver no QEMU (sem botoeira)
@@ -96,6 +97,9 @@ CFLAGS += -DEPDQUIET=$(EPDQUIET)
 endif
 ifdef EPDQUIETMAX
 CFLAGS += -DEPDQUIETMAX=$(EPDQUIETMAX)
+endif
+ifdef EPDWIN
+CFLAGS += -DEPDWIN=$(EPDWIN)
 endif
 ifdef EPDPARTIAL
 CFLAGS += -DEPDPARTIAL=$(EPDPARTIAL)
@@ -352,7 +356,7 @@ endif
 # nunca voltava).  O talarm vem de la'; o stub saiu do stubs.c.
 # A board with a display adds devdraw and devpointer through BOARDPORT
 # (they need its screen.h).
-PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache $(BOARDPORT)
+PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache netif netaux dial $(BOARDPORT)
 ifneq ($(KEYRING),0)
 PORT += devssl
 endif
@@ -404,6 +408,22 @@ SECLINK = $(LIBKERN_OBJ)
 endif
 
 PORT_OBJ = $(PORT:%=port/%.o)
+
+# The IP stack (os/ip): devip (#I, bound on /net), IPv4/IPv6, TCP, UDP,
+# ICMP, ARP and the ether/loopback media.  The protocol table is in the
+# board's conf.c (ipprotoinit).
+IP = devip ip ipv6 ipaux iproute arp netlog ptclbsum iprouter plan9 \
+	nullmedium pktmedium loopbackmedium ethermedium netdevmedium \
+	tcp udp ipifc icmp icmp6
+IP_OBJ = $(IP:%=ip/%.o)
+PORT_OBJ += $(IP_OBJ)
+
+# QEMUETH=1: the open_eth card of Espressif's QEMU as #l0 (etheroe.c).
+# QEMU only: the card does not exist on the silicon.
+ifdef QEMUETH
+CFLAGS += -DQEMUETH=$(QEMUETH)
+ETHEROE = etheroe.o
+endif
 KERN_ARCH = 386 arm mips power sparc spim thumb
 LIBKERN_EXCL = $(ROOT)/libkern/netmkaddr.c $(ROOT)/libkern/strtoll.c $(ROOT)/libkern/snprint.c \
   $(foreach a,$(KERN_ARCH),$(ROOT)/libkern/frexp-$(a).c $(ROOT)/libkern/nan-$(a).c $(ROOT)/libkern/vlrt-$(a).c \
@@ -424,7 +444,7 @@ wtest.o: wtest.c
 
 # SoC objects; the board Makefile lists its own in BOARDOBJ (board.o,
 # conf.o, the root FS tables and its drivers).
-SOCOBJ = boarddef.o devuart.o random.o i2c.o klog.o beat.o perf.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
+SOCOBJ = boarddef.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o perf.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
 AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 
 # iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot
@@ -490,7 +510,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(KEYRING)
+IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -540,7 +560,7 @@ rootfs:
 	# /dev/draw.  Recreate them here, before mkroot.py walks the tree.
 	mkdir -p $(WS)/rootimg/dev $(WS)/rootimg/prog $(WS)/rootimg/chan \
 		$(WS)/rootimg/env $(WS)/rootimg/mnt $(WS)/rootimg/tmp \
-		$(WS)/rootimg/data
+		$(WS)/rootimg/data $(WS)/rootimg/net $(WS)/rootimg/n
 	# mount points for authentication (docs/auth.md): factotum and keyfs
 	# serve on /mnt/factotum and /mnt/keys, keys live under /usr and
 	# /keydb (bound to /data or /tmp at run time), /n for mounts
@@ -557,6 +577,10 @@ rootfs:
 
 port/%.o: $(ROOT)/os/port/%.c
 	@mkdir -p port
+	$(CC) $(CFLAGS) -c $< -o $@
+
+ip/%.o: $(ROOT)/os/ip/%.c
+	@mkdir -p ip
 	$(CC) $(CFLAGS) -c $< -o $@
 
 libdraw/%.o: $(ROOT)/libdraw/%.c

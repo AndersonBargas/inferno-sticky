@@ -394,8 +394,13 @@ uartkproc(void *arg)
 	uartintrinit();
 	for(;;){
 		uartpoll();
-		delay(2);
-		sched();
+		/*
+		 * Sleep a clock tick instead of delay(2)+sched(): with the
+		 * clock running, the busy delays of the polling kprocs were
+		 * most of the CPU and the Dis VM got the crumbs.  RX has
+		 * its interrupt; this loop only drains and runs the checks.
+		 */
+		tsleep(&up->sleep, return0, nil, 10);
 		beatcheck();	/* beat.c: the heartbeat rides on this loop */
 		/*
 		 * Watchdog of the epd refresh: if the panel kproc got stuck in a phase

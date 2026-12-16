@@ -13,7 +13,8 @@
 
 extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab, srvdevtab,
 	envdevtab, drawdevtab, pointerdevtab, sensorsdevtab, buttonsdevtab,
-	ramfsdevtab, datafsdevtab, mntdevtab, uartdevtab, sddevtab;
+	ramfsdevtab, datafsdevtab, mntdevtab, uartdevtab, sddevtab,
+	ipdevtab, etherdevtab;
 #ifdef KEYRING
 extern Dev ssldevtab;
 #endif
@@ -34,6 +35,8 @@ Dev *devtab[] =
 	&XXXdevtab,
 	&uartdevtab,	/* #t: /dev/eia0, UART0 (the USB-C port) as a raw line */
 	&sddevtab,	/* #H: /dev/sd0data, the microSD card (SPI, shares the panel bus) */
+	&ipdevtab,	/* #I: the IP stack, bound on /net */
+	&etherdevtab,	/* #l: ethernet-like interfaces (WiFi station; open_eth in QEMU) */
 	&mntdevtab,	/* #M: 9P client; mount(2) of any server, local or remote */
 	&dupdevtab,	/* #d: /fd, the process's open files (/fd/0, /fd/1, ...) */
 #ifdef KEYRING
@@ -44,7 +47,30 @@ Dev *devtab[] =
 	nil
 };
 
+extern void ethermediumlink(void), loopbackmediumlink(void);
+#ifdef QEMUETH
+extern void etheroelink(void);
+#endif
+
 void
 links(void)
 {
+	ethermediumlink();
+	loopbackmediumlink();
+#ifdef QEMUETH
+	etheroelink();
+#endif
 }
+
+/* the IP protocols, in the order devip initialises them (mkdevc does
+ * this table in the other ports) */
+#include "../ip/ip.h"
+extern void tcpinit(Fs*), udpinit(Fs*), ipifcinit(Fs*), icmpinit(Fs*), icmp6init(Fs*);
+void (*ipprotoinit[])(Fs*) = {
+	tcpinit,
+	udpinit,
+	ipifcinit,
+	icmpinit,
+	icmp6init,
+	nil,
+};

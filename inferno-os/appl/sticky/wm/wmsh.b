@@ -30,6 +30,6 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		sys->fprint(sys->fildes(2), "wmsh: cannot load /dis/wm/wm.dis: %r\n");
 		return;
 	}
-	sys->print("wmsh: wm + toolbar -S (shell na janela)\n");
+	sys->print("wmsh: wm + toolbar -S (shell in a window)\n");
 	wm->init(ctxt, "wm" :: "/dis/wm/toolbar.dis" :: "-S" :: nil);
 }

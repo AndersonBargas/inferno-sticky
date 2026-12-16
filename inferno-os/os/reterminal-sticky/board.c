@@ -86,10 +86,8 @@ touchtestkproc(void *arg)
 	mousetrack(0, px[nelem(px)-1], py[nelem(px)-1], 0);
 	print("touch: TESTE sintetico terminou\n");
 	/* kproc must not return: kproctramp does `j 1b` and the CPU stays stuck */
-	for(;;){
-		delay(100);
-		sched();
-	}
+	for(;;)
+		tsleep(&up->sleep, return0, nil, 60000);
 }
 #endif
 
@@ -208,9 +206,7 @@ lateinitkproc(void *arg)
 	sensorsinit();
 	perfmark("sens");
 	/* kproc must not return (kproctramp does `j 1b`) */
-	for(;;){
-		delay(100);
-		sched();
-	}
+	for(;;)
+		tsleep(&up->sleep, return0, nil, 60000);
 }
 #endif	/* LATEINIT */

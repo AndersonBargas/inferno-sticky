@@ -443,15 +443,13 @@ powerkproc(void *arg)
 	USED(arg);
 	beat = 0;
 	for(i = 0; i < BOOTGRACEMS/POLLMS; i++){
-		delay(POLLMS);
-		sched();
+		tsleep(&up->sleep, return0, nil, POLLMS);
 	}
 	released = 0;
 	n = 0;
 	i = 0;
 	for(;;){
-		delay(POLLMS);
-		sched();
+		tsleep(&up->sleep, return0, nil, POLLMS);
 		/*
 		 * Keeper: rearma o latch a cada 500 ms.  E' idempotente (D=1 e
 		 * uma borda de CP) e cobre o caso de o U3 perder o estado num
@@ -487,8 +485,7 @@ powerkproc(void *arg)
 		powerdown();
 		/* se nao caiu (USB), nao repete: fica quieto ate' o proximo boot */
 		for(;;){
-			delay(1000);
-			sched();
+			tsleep(&up->sleep, return0, nil, 1000);
 		}
 	}
 }

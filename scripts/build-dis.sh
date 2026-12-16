@@ -119,6 +119,44 @@ lib/env.b                                 rootimg-console/dis/lib/env.dis
 lib/filepat.b                             rootimg-console/dis/lib/filepat.dis
 lib/readdir.b                             rootimg-console/dis/lib/readdir.dis
 lib/string.b                              rootimg-console/dis/lib/string.dis
+# acme (the wm toolbar starts it)
+acme/acme.b                               rootimg/dis/acme.dis
+acme/acme.b                               rootimg/dis/acme/acme.dis
+acme/buff.b                               rootimg/dis/acme/buff.dis
+acme/col.b                                rootimg/dis/acme/col.dis
+acme/dat.b                                rootimg/dis/acme/dat.dis
+acme/disk.b                               rootimg/dis/acme/disk.dis
+acme/ecmd.b                               rootimg/dis/acme/ecmd.dis
+acme/edit.b                               rootimg/dis/acme/edit.dis
+acme/elog.b                               rootimg/dis/acme/elog.dis
+acme/exec.b                               rootimg/dis/acme/exec.dis
+acme/file.b                               rootimg/dis/acme/file.dis
+acme/frame.b                              rootimg/dis/acme/frame.dis
+acme/fsys.b                               rootimg/dis/acme/fsys.dis
+acme/graph.b                              rootimg/dis/acme/graph.dis
+acme/gui.b                                rootimg/dis/acme/gui.dis
+acme/look.b                               rootimg/dis/acme/look.dis
+acme/regx.b                               rootimg/dis/acme/regx.dis
+acme/row.b                                rootimg/dis/acme/row.dis
+acme/scrl.b                               rootimg/dis/acme/scrl.dis
+acme/styxaux.b                            rootimg/dis/acme/styxaux.dis
+acme/text.b                               rootimg/dis/acme/text.dis
+acme/time.b                               rootimg/dis/acme/time.dis
+acme/util.b                               rootimg/dis/acme/util.dis
+acme/wind.b                               rootimg/dis/acme/wind.dis
+acme/xfid.b                               rootimg/dis/acme/xfid.dis
+# IP (docs/network.md)
+cmd/ip/dhcp.b                             rootimg/dis/ip/dhcp.dis
+cmd/ip/ping.b                             rootimg/dis/ip/ping.dis
+cmd/netstat.b                             rootimg/dis/netstat.dis
+lib/dhcpclient.b                          rootimg/dis/lib/dhcpclient.dis
+lib/ip.b                                  rootimg/dis/lib/ip.dis
+lib/ipattr.b                              rootimg/dis/lib/ipattr.dis
+# wm and libraries
+wm/memory.b                               rootimg/dis/wm/memory.dis
+lib/plumbmsg.b                            rootimg/dis/lib/plumbmsg.dis
+lib/timers.b                              rootimg/dis/lib/timers.dis
+lib/workdir.b                             rootimg/dis/lib/workdir.dis
 '
 
 echo "$LIST" | while read src dst; do

@@ -55,8 +55,12 @@ enum
 	IP_VER4= 	0x40,
 	IP_VER6=	0x60,
 
-	/* 2^Lroot trees in the root table */
-	Lroot=		10,
+	/* 2^Lroot trees in the root table.  A route that spans the whole
+	 * address space (the default route, or the "add :: ::" that dhcp
+	 * does) allocates one Route per tree: 1024 of them used up the
+	 * ESP32-S3 main pool and smalloc slept forever.  32 trees keep the
+	 * lookups short for the handful of routes a small board holds. */
+	Lroot=		5,
 
 	Maxpath =	64,
 };
