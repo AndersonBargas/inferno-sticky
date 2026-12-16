@@ -212,16 +212,54 @@ enum {
 	WIFI_FORCE_ISO	= 1 << 28,
 	BT_COMMON_CLK	= 0x78078F,
 	MODEM_RESET	= 0x2A1F,
+	/* SYSTEM_WIFI_CLK_EN (syscon_reg.h): what esp_perip_clk_init()
+	 * (esp_system/port/soc/esp32s3/clk.c) sets at every IDF boot,
+	 * NuttX's start code does the same.  We never did: the oracle
+	 * diff (docs/wifi-oracle.md) shows bits 6, 11, 12, 16 and 17 set
+	 * on the IDF and clear on us, at pre-start. */
+	WIFI_CLK_ALL	= 0x00FB9FCF,
+
+	MAC_HS		= 0x60033d14,	/* hal_init handshake */
 };
 
 #define REG32(a)	(*(volatile ulong*)(a))
 
 #if WIFI >= 2
+/*
+ * The same handshake hal_init (libpp hal_mac.o) spins on: set bit 1 of
+ * 0x60033d14 and wait for the MAC to answer with bit 0.  Here it is
+ * bounded (about 20 ms) and bit 1 is put back as it was, so the probe
+ * can be run under several clock setups in one boot and tell which one
+ * makes the MAC answer, without hanging.
+ */
+int
+wifi_mac_handshake(char *tag)
+{
+	ulong v0, v;
+	int i;
+
+	v0 = REG32(MAC_HS);
+	REG32(MAC_HS) = v0 | 2;
+	for(i = 0; i < 2000; i++){
+		v = REG32(MAC_HS);
+		if(v & 1)
+			break;
+		microdelay(10);
+	}
+	REG32(MAC_HS) = v0;
+	print("wifi: handshake %s: d14 %p -> %p after %d polls: %s clk=%p\n",
+		tag, (void*)v0, (void*)v, i, (v & 1) ? "OK" : "no answer",
+		(void*)REG32(SYSCON_CLK_EN));
+	return (v & 1) != 0;
+}
+
 static void
 wifi_power_domain_on(void)
 {
 	REG32(RTC_DIG_PWC) &= ~WIFI_FORCE_PD;
 	microdelay(10);				/* IDF: esp_rom_delay_us(10) */
+	wifi_mac_handshake("before-clk");
+	REG32(SYSCON_CLK_EN) |= WIFI_CLK_ALL;	/* esp_perip_clk_init */
 	REG32(SYSCON_CLK_EN) |= BT_COMMON_CLK;
 	REG32(SYSCON_RST_EN) |= MODEM_RESET;
 	REG32(SYSCON_RST_EN) &= ~MODEM_RESET;
@@ -231,6 +269,7 @@ wifi_power_domain_on(void)
 	print("wifi: power_domain_on pwc=%p iso=%p rst=%p clk=%p\n",
 		(void*)REG32(RTC_DIG_PWC), (void*)REG32(RTC_DIG_ISO),
 		(void*)REG32(SYSCON_RST_EN), (void*)REG32(SYSCON_CLK_EN));
+	wifi_mac_handshake("after-power-on");
 }
 #endif
 

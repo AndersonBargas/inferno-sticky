@@ -1733,6 +1733,10 @@ osi_phy_enable(void)
 	a[0] = 1;
 	wifi_callw((void*)phy_wifi_enable_set, a);
 	wifi_osi_log("phy: phy_wifi_enable_set(1)");
+	{
+		extern int wifi_mac_handshake(char*);
+		wifi_mac_handshake("after-phy");
+	}
 	phyup = 1;
 #endif
 }
