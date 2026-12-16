@@ -1360,12 +1360,47 @@ osi_task_get_max_priority(void)
 }
 
 /* ---- event loop ---------------------------------------------------- */
+static ulong	osi_evseen;
+/*
+ * No event loop: log the WiFi events the connect test cares about
+ * (wifi_event_t, IDF 5.5) and remember the last ones.
+ */
+int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
+
 int
 osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
 {
-	USED(base, data, size, ticks);
-	warnonce(45, "event_post: nao ha event loop (Fase B); devolve OK");
-	USED(id);
+	uchar *d = data;
+
+	USED(base, size, ticks);
+	switch(id){
+	case 1:		/* SCAN_DONE */
+		wifi_ev_scandone++;
+		break;
+	case 4:		/* STA_CONNECTED: ssid[32] len bssid[6] channel authmode aid */
+		wifi_ev_connected++;
+		if(d != nil)
+			wifi_osi_log("event: STA_CONNECTED \"%.*s\" channel %d authmode %d",
+				d[32] > 32 ? 32 : d[32], (char*)d, d[39], *(int*)(d+40));
+		break;
+	case 5:		/* STA_DISCONNECTED: ssid[32] len bssid[6] reason rssi */
+		wifi_ev_disconnected++;
+		if(d != nil){
+			wifi_ev_reason = d[39];
+			if(wifi_ev_disconnected <= 8)
+				wifi_osi_log("event: STA_DISCONNECTED reason %d rssi %d",
+					d[39], (int)(signed char)d[40]);
+		}
+		break;
+	case 21:	/* STA_BEACON_TIMEOUT */
+		wifi_osi_log("event: STA_BEACON_TIMEOUT");
+		break;
+	default:
+		if(id < 32 && !(osi_evseen & (1UL<<id))){
+			osi_evseen |= 1UL<<id;
+			wifi_osi_log("event: id %d", id);
+		}
+	}
 	return ESP_OK;
 }
 
