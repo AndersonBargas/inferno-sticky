@@ -1,8 +1,9 @@
 #!/bin/sh
 # Assemble the complete flash image:
 #
-#   bootloader (0x0) + partition table (0x8000) + app (0x10000) +
-#   root FS image (offset of the `rootfs' partition, 0x410000)
+#   bootloader (0x0) + partition table (0x8000) + app (`ota_0', 0x10000) +
+#   root FS image (`rootfs0', 0x610000) -- slot 0 of the A/B table
+#   (docs/ota.md); slot 1, otadata and /data go erased (0xFF)
 #
 #   ./scripts/mkflash.sh [app.bin] [output.bin] [rootfs.img]
 #
@@ -12,7 +13,8 @@
 #
 # The table comes from partitions.csv (hostbuild/genparts.py): the kernel does
 # NOT have the offsets compiled in, it reads the table from flash at boot and
-# finds the partition by the `rootfs' label (see os/esp32s3/flash.c/rootsel.c).
+# finds the partition by its label, `rootfsN' for the slot it runs from
+# (see os/esp32s3/flash.c, rootsel.c and ota.c).
 #
 # The bootloader is the one from the workspace IDF build; if it does not exist
 # (an isolated copy of the repo has no esp-idf/), it uses
@@ -87,13 +89,29 @@ test -f "$BOOT" || {
 	exit 1
 }
 
+mkdir -p "$(dirname "$OUT")"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/mkflash.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 
 "$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --bin "$TMP/partitions.bin" >/dev/null
-APP_OFF=$("$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --get factory --field offset)
-FS_OFF=$("$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --get rootfs --field offset)
-FS_SIZE=$("$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --get rootfs --field size)
+# A/B table (OTA, docs/ota.md): the image goes to slot 0 (`ota_0' +
+# `rootfs0'); slot 1 and `otadata' stay erased, so the bootloader boots
+# ota_0 and writes its first otadata entry by itself.  An old one-slot
+# table (`factory' + `rootfs') still works.
+part() {
+	"$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --get "$1" --field "$2" 2>/dev/null
+}
+APPNAME=ota_0
+part ota_0 offset >/dev/null || APPNAME=factory
+FSNAME=rootfs0
+part rootfs0 offset >/dev/null || FSNAME=rootfs
+APP_OFF=$(part $APPNAME offset)
+FS_OFF=$(part $FSNAME offset)
+FS_SIZE=$(part $FSNAME size)
+test -n "$APP_OFF" && test -n "$FS_OFF" || {
+	echo "mkflash: $CSV sem ota_0/rootfs0 (ou factory/rootfs)" >&2
+	exit 1
+}
 
 # check app (ELF) + table + FS image before assembling
 if test -f "$ELF"; then
@@ -104,8 +122,8 @@ else
 		--part "$TMP/partitions.bin" --fs "$FS"
 fi
 
-echo "mkflash: app    $APP em $APP_OFF"
-echo "mkflash: rootfs $FS em $FS_OFF (particao $FS_SIZE)"
+echo "mkflash: app    $APP em $APP_OFF ($APPNAME)"
+echo "mkflash: rootfs $FS em $FS_OFF ($FSNAME, particao $FS_SIZE)"
 echo "mkflash: boot   $BOOT em 0x0 ($FLASHMODE)"
 
 # no exec: the trap removes the temporary directory (with exec the trap does not run)

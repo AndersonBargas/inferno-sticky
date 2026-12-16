@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build the IDF second-stage bootloader the port reuses, in DIO or QIO.
+# Build the IDF second-stage bootloader the port reuses, in DIO or QIO, with
+# the app rollback of the A/B slots (docs/ota.md).
 #
 #   ./scripts/mkbootloader.sh        # dio -> esp-idf/.../hello_world/build/bootloader/bootloader.bin
 #   ./scripts/mkbootloader.sh qio    # qio -> esp-idf/.../hello_world/build-qio/bootloader/bootloader.bin
@@ -41,6 +42,10 @@ if [ "$MODE" = qio ]; then
 else
 	printf 'CONFIG_ESPTOOLPY_FLASHMODE_DIO=y\nCONFIG_ESPTOOLPY_FLASHFREQ_80M=y\n' > "$DEFAULTS"
 fi
+# A/B slots (docs/ota.md): the bootloader does the rollback -- an otadata
+# entry NEW becomes PENDING_VERIFY when it boots and, if the kernel has not
+# confirmed it (VALID) by the next boot, ABORTED, so the other slot boots.
+printf 'CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n' >> "$DEFAULTS"
 
 cmake -S "$APP" -B "$OUT" -G Ninja -DIDF_TARGET=esp32s3 \
 	-DPYTHON="$PY" -DPYTHON_DEPS_CHECKED=1 \
@@ -48,6 +53,10 @@ cmake -S "$APP" -B "$OUT" -G Ninja -DIDF_TARGET=esp32s3 \
 ninja -C "$OUT" bootloader >/dev/null
 grep -q "^CONFIG_ESPTOOLPY_FLASHMODE_$(echo "$MODE" | tr a-z A-Z)=y" "$OUT/sdkconfig" || {
 	echo "mkbootloader: sdkconfig sem FLASHMODE_$MODE" >&2
+	exit 1
+}
+grep -q "^CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y" "$OUT/sdkconfig" || {
+	echo "mkbootloader: sdkconfig sem APP_ROLLBACK_ENABLE (apague $OUT/sdkconfig e rode de novo)" >&2
 	exit 1
 }
 echo "mkbootloader: $MODE -> $OUT/bootloader/bootloader.bin"
