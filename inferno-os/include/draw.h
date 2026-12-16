@@ -206,6 +206,9 @@ struct Display
 	uchar		buf[Displaybufsize+1];	/* +1 for flush message */
 	int			bufsize;
 	uchar		*bufp;
+	void*		flushq;		/* local: one flush at a time, in the VM's order */
+	uchar		flushbuf[Displaybufsize+1];	/* local: what that flush is writing */
+	int		holdvm;		/* local: a write then read of its answer; keep the VM */
 	Font		*defaultfont;
 	Subfont		*defaultsubfont;
 	Image		*windows;
@@ -419,6 +422,7 @@ extern int		cmap2rgb(int);
 extern int		cmap2rgba(int);
 extern void		icossin(int, int*, int*);
 extern void		icossin2(int, int, int*, int*);
+extern int		badrect(Rectangle);
 
 /*
  * Graphics
@@ -509,7 +513,7 @@ extern void	unlockdisplay(Display*);
 extern int		drawlsetrefresh(ulong, int, void*, void*);
 
 /* Compositing operator utility */
-extern void	_setdrawop(Display*, Drawop);
+extern uchar*	_bufimageop(Display*, int, Drawop);
 
 /*
  * Predefined 
