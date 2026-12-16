@@ -109,8 +109,8 @@ jobs:
           path: qemu/build
           key: qemu-${{ runner.os }}-24.04-${{ hashFiles('qemu/patches/*', 'qemu/build.sh') }}
 
+      # also on a cache hit: the cached binary links against these
       - name: Build dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q libglib2.0-dev libpixman-1-dev libsdl2-dev \
@@ -122,7 +122,6 @@ jobs:
 
       - name: Check the SSD1677 device
         run: |
-          sudo apt-get install -y -q libsdl2-2.0-0 libslirp0 >/dev/null 2>&1 || true
           # the monitor quits on its own; timeout in case it does not
           printf 'info mtree\nquit\n' | timeout 60 qemu/build/bin/qemu-system-xtensa \
             -machine esp32s3 -display none -S -monitor stdio > /tmp/mtree.txt || true
