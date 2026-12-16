@@ -1611,6 +1611,7 @@ enum { CALDATASZ = 1904 };
 
 extern uchar	phy_init_params[128];		/* wifi/phyinit.c (gerado) */
 extern int	register_chipv7_phy(void*, void*, int);
+extern void	phy_bbpll_en_usb(int);
 extern void	phy_wifi_enable_set(uchar);	/* libphy/phy_reg.o (windowed) */
 extern void	*g_phyFuns;			/* libphy/phy_init.o */
 int		osi_read_mac(uchar*, uint);
@@ -1709,6 +1710,18 @@ osi_phy_enable(void)
 	SYSCON(WIFI_CLK_EN) |= CLK_PHY;
 	memset(phycaldata, 0, sizeof phycaldata);
 	osi_read_mac(phycaldata + 4, 0);	/* cal_data->mac (STA) */
+	/*
+	 * Keep the USB PHY on.  Our console is the USB-Serial-JTAG, and on
+	 * the S3 the PHY library turns the USB PHY off to help the radio
+	 * unless told otherwise.  IDF calls phy_bbpll_en_usb(true) right
+	 * here when CONFIG_ESP_PHY_ENABLE_USB is set, which is the default
+	 * on the S3 (esp_phy/src/phy_init.c, esp_phy/Kconfig).  Without it
+	 * the console went silent a few ms into the scan (rounds 2 and 3).
+	 */
+	memset(a, 0, sizeof a);
+	a[0] = 1;
+	wifi_callw((void*)phy_bbpll_en_usb, a);
+	wifi_osi_log("phy: phy_bbpll_en_usb(1)");
 	memset(a, 0, sizeof a);
 	a[0] = (ulong)phy_init_params;
 	a[1] = (ulong)phycaldata;
