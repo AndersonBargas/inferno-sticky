@@ -12,6 +12,8 @@ include "styxconv.m";
 include "styxpersist.m";
 include "arg.m";
 include "sh.m";
+include "aan.m";
+	aan: Aan;
 
 Mount: module
 {
@@ -25,6 +27,7 @@ oldstyx := 0;
 persist := 0;
 showstyx := 0;
 quiet := 0;
+resilient := 0;
 
 alg := "none";
 keyfile: string;
@@ -53,7 +56,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 		nomod(Arg->PATH);
 
 	arg->init(args);
-	arg->setusage("mount [-a|-b] [-coA9] [-C cryptoalg] [-k keyfile] [-q] net!addr|file|{command} mountpoint [spec]");
+	arg->setusage("mount [-a|-b] [-coA9PR] [-C cryptoalg] [-k keyfile] [-q] net!addr|file|{command} mountpoint [spec]");
 	flags := 0;
 	while((o := arg->opt()) != 0){
 		case o {
@@ -83,6 +86,8 @@ init(ctxt: ref Draw->Context, args: list of string)
 			showstyx = 1;
 		'q' =>
 			quiet = 1;
+		'R' =>
+			resilient = 1;
 		*   =>
 			arg->usage();
 		}
@@ -135,6 +140,8 @@ connect(ctxt: ref Draw->Context, dest: string): ref Sys->FD
 	if(n == 1){
 		fd := sys->open(dest, Sys->ORDWR);
 		if(fd != nil){
+			if(resilient)
+				fail("usage", "-R needs a network address");
 			if(persist)
 				fail("usage", "cannot persistently mount a file");
 			return fd;
@@ -146,6 +153,13 @@ connect(ctxt: ref Draw->Context, dest: string): ref Sys->FD
 	if(do9)
 		svc = "9fs";
 	dest = dial->netmkaddr(dest, "net", svc);
+	if(resilient){
+		aan = load Aan Aan->PATH;
+		if(aan == nil)
+			nomod(Aan->PATH);
+		if((e := aan->init()) != nil)
+			fail("load", e);
+	}
 	if(persist){
 		styxpersist := load Styxpersist Styxpersist->PATH;
 		if(styxpersist == nil)
@@ -157,10 +171,26 @@ connect(ctxt: ref Draw->Context, dest: string): ref Sys->FD
 		spawn dialler(c, dest);
 		return p[1];
 	}
+	(fd, err) := netdial(dest);
+	if(fd == nil)
+		fail("dial failed", err);
+	return fd;
+}
+
+# with -R the connection is an aan link (lib/aan): it survives the
+# network going away and coming back, and whatever is pushed over it
+# (SSL, 9P) never notices
+netdial(dest: string): (ref Sys->FD, string)
+{
+	if(resilient){
+		o := aan->defaults();
+		o.verbose = verbose;
+		return aan->client(dest, o);
+	}
 	c := dial->dial(dest, nil);
 	if(c == nil)
-			fail("dial failed",  sys->sprint("can't dial %s: %r", dest));
-	return c.dfd;
+		return (nil, sys->sprint("can't dial %s: %r", dest));
+	return (c.dfd, nil);
 }
 
 dialler(dialc: chan of chan of ref Sys->FD, dest: string)
@@ -168,12 +198,14 @@ dialler(dialc: chan of chan of ref Sys->FD, dest: string)
 	while((reply := <-dialc) != nil){
 		if(verbose)
 			sys->print("dialling %s\n", addr);
-		c := dial->dial(dest, nil);
-		if(c == nil){
+		(fd, err) := netdial(dest);
+		if(fd == nil){
+			if(verbose)
+				sys->print("%s\n", err);
 			reply <-= nil;
 			continue;
 		}
-		(fd, err) := authcvt(c.dfd);
+		(fd, err) = authcvt(fd);
 		if(fd == nil && verbose)
 			sys->print("%s\n", err);
 		# XXX could check that user at the other end is still the same.
