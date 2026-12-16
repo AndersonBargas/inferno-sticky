@@ -102,6 +102,8 @@ cmd/ndb/query.b                           rootimg/dis/ndb/query.dis
 cmd/ndb/mkhash.b                          rootimg/dis/ndb/mkhash.dis
 # service discovery: cs, mDNS/DNS-SD and the registry (docs/mdns.md)
 cmd/ndb/cs.b                              rootimg/dis/ndb/cs.dis
+cmd/ndb/dns.b                             rootimg/dis/ndb/dns.dis
+cmd/ndb/dnsquery.b                        rootimg/dis/ndb/dnsquery.dis
 cmd/ndb/csquery.b                         rootimg/dis/ndb/csquery.dis
 cmd/ndb/mdns.b                            rootimg/dis/ndb/mdns.dis
 cmd/ndb/mdnsquery.b                       rootimg/dis/ndb/mdnsquery.dis
