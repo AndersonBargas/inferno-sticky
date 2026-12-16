@@ -165,6 +165,7 @@ State: adt {
 	btnch:		chan of string;
 	kbdch:		chan of int;	# /dev/keyboard (UART fallback)
 	tickch:		chan of int;
+	checkch:	chan of int;	# after reclaim: is the glass still ours?
 
 	# devices the handoff has to give back (see releaseinput)
 	ptrfd:		ref Sys->FD;	# /dev/pointer, ORDWR: wakes its own reader
@@ -192,6 +193,7 @@ State: adt {
 	drawnrows:	int;		# current-line rows in the last body draw
 	lastdraw:	int;
 	dead:		int;		# handed over to wm
+	waitfd:		ref Sys->FD;	# /prog/<vt>/wait while the app runs
 };
 
 #
@@ -253,15 +255,16 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	st.btnch = chan[16] of string;
 	st.kbdch = chan[16] of int;
 	st.tickch = chan[1] of int;
+	st.checkch = chan[1] of int;
 	st.ptrdone = chan[1] of int;
 	st.kbddone = chan[1] of int;
 	st.gotprompt = 0;
 
 	# Welcome rows: the shell prompt (printed by sh to stderr) appends
 	# right after them.
-	addtext(st, "Inferno 4e · console no vidro");
-	addtext(st, "toque no texto: teclado pt-BR · ↑↓: histórico");
-	addtext(st, "wm: janelas");
+	addtext(st, "Inferno 4e · console");
+	addtext(st, "tap the text: keyboard · ↑↓: history");
+	addtext(st, "wm: window system");
 
 	# First frame before the slow I/O: the user sees the console while
 	# sh loads, and the panel's first refresh is this screen.
@@ -317,6 +320,8 @@ mainloop(st: ref State)
 			feed(st, s);
 		<-st.tickch =>
 			tickhandle(st);
+		<-st.checkch =>
+			checkglass(st);
 		}
 		# Echo: drawn at once after a pause, at most every WinEcho ms
 		# while keys keep coming (the tick draws what is left).  Each
@@ -330,8 +335,13 @@ mainloop(st: ref State)
 			# Handed the glass to wm: stop drawing and stop
 			# consuming.  The readers block on their channel sends
 			# after one more event, the shell waits on its pipe.
-			for(;;)
-				sys->sleep(60000);
+			# When the app ends (wm's Exit), take the glass back.
+			if(st.waitfd == nil)
+				for(;;)
+					sys->sleep(60000);
+			buf := array[128] of byte;
+			sys->read(st.waitfd, buf, len buf);
+			reclaim(st);
 		}
 	}
 }
@@ -351,16 +361,16 @@ startshell(st: ref State): int
 	pout := array[2] of ref Sys->FD;
 
 	if(sys->pipe(pin) < 0){
-		addtext(st, "vt: pipe de entrada: " + errstr());
+		addtext(st, "vt: input pipe: " + errstr());
 		return 0;
 	}
 	if(sys->pipe(pout) < 0){
-		addtext(st, "vt: pipe de saida: " + errstr());
+		addtext(st, "vt: output pipe: " + errstr());
 		return 0;
 	}
 	if(sys->dup(pin[0].fd, 0) < 0 || sys->dup(pout[1].fd, 1) < 0
 	   || sys->dup(pout[1].fd, 2) < 0){
-		addtext(st, "vt: dup dos pipes: " + errstr());
+		addtext(st, "vt: dup of the pipes: " + errstr());
 		return 0;
 	}
 
@@ -370,7 +380,7 @@ startshell(st: ref State): int
 
 	sh := load Sh Sh->PATH;
 	if(sh == nil){
-		addtext(st, "vt: nao carrega " + Sh->PATH + ": " + errstr());
+		addtext(st, "vt: cannot load " + Sh->PATH + ": " + errstr());
 		return 0;
 	}
 	spawn shellrun(st, sh);
@@ -499,7 +509,7 @@ setupio(st: ref State)
 		st.ptrfd = pfd;
 		spawn ptrread(st, pfd, st.ptrch);
 	}else if(Trace)
-		dbg(st, "sem /dev/pointer: " + errstr());
+		dbg(st, "no /dev/pointer: " + errstr());
 
 	if(buttonspresent()){
 		bfd := sys->open("/dev/buttons", Sys->OREAD);
@@ -658,7 +668,7 @@ release(st: ref State, p: ref Pointer)
 		keypress(st, st.downi);
 	TgtRuler or TgtBody =>
 		if(Trace)
-			dbg(st, sys->sprint("tap %d,%d -> teclado", st.down.x, st.down.y));
+			dbg(st, sys->sprint("tap %d,%d -> keyboard", st.down.x, st.down.y));
 		togglekbd(st);
 	}
 }
@@ -716,7 +726,7 @@ feed(st: ref State, s: string)
 		st.gotprompt = 1;
 		# One boot line: the shell's first output is "the prompt is on
 		# the glass" (the VT does not draw anything before it).
-		dbg(st, sys->sprint("console em %dms (pipes+sh=%dms; sh -i, 0 fontes)",
+		dbg(st, sys->sprint("console in %dms (pipes+sh=%dms; sh -i, 0 fonts)",
 			nowms(), st.shellms));
 	}
 	for(i := 0; i < len s; i++){
@@ -842,7 +852,7 @@ submit(st: ref State)
 	if(st.shellok)
 		st.inch <-= line + "\n";
 	else
-		addtext(st, "vt: shell nao esta' rodando (reinicio necessario)");
+		addtext(st, "vt: shell is not running (restart needed)");
 }
 
 # The app owns /dev/pointer and /dev/keyboard while it runs, and both are
@@ -886,11 +896,11 @@ launch(st: ref State, cmd: string)
 	path := "/dis/wm/wmstart.dis";
 	app := load App path;
 	if(app == nil){
-		addtext(st, "vt: nao carrega " + path + ": " + errstr());
+		addtext(st, "vt: cannot load " + path + ": " + errstr());
 		drawbody(st);
 		return;
 	}
-	addtext(st, "vt: subindo " + path);
+	addtext(st, "vt: starting " + path);
 	drawbody(st);
 	if(Trace)
 		dbg(st, "handoff: " + path);
@@ -910,19 +920,98 @@ launch(st: ref State, cmd: string)
 		sys->dup(cfd.fd, 1);
 		sys->dup(cfd.fd, 2);
 	}
+	# Watch for the app's end: the wait file of this Prog reports the
+	# exit of the children spawned from now on, i.e. apprun.  The wm's
+	# Exit kills its whole process group, apprun included; that is the
+	# event that gives the glass back to the VT (reclaim).
+	st.waitfd = sys->open("/prog/" + string sys->pctl(0, nil) + "/wait", Sys->OREAD);
 	st.dead = 1;
 	spawn apprun(st, app, path);
 }
 
 apprun(st: ref State, app: App, path: string)
 {
+	# Its own process group, so that killgrp in the wm cannot reach the
+	# VT's procs.
+	sys->pctl(Sys->NEWPGRP, nil);
 	{
 		app->init(nil, path :: nil);
 	} exception e {
 	"*" =>
 		# It failed after we parked: there is no UI and no console.
 		# Say it on the UART; the glass keeps the last frame.
-		dbg(st, "handoff falhou: " + path + ": " + e);
+		dbg(st, "handoff failed: " + path + ": " + e);
+	}
+}
+
+# The app the VT launched has ended: take the input devices back and
+# redraw the whole console.  The keyboard opens at once; /dev/pointer
+# admits one open and the app's reader may still hold it for a moment
+# while the kernel tears its procs down, so a helper keeps trying.
+reclaim(st: ref State)
+{
+	st.waitfd = nil;
+	st.ptrdead = 0;
+	st.kbddead = 0;
+	st.ptrfd = nil;
+	kfd := sys->open("/dev/keyboard", Sys->OREAD);
+	if(kfd != nil){
+		st.kbdfd = kfd;
+		spawn kbdread(st, kfd, st.kbdch);
+	}
+	spawn ptrreopen(st);
+	st.dead = 0;
+	st.scroll = 0;
+	addtext(st, "vt: wm exited");
+	# The wm's windows are still on the glass: the ruler and the body
+	# (which papers over everything below the ruler, keyboard included)
+	# cover the whole screen.
+	st.kbdstate = -1;
+	drawruler(st);
+	drawbody(st);
+	spawn glasswatch(st);
+}
+
+# The wm's screen is freed by the GC some time after its procs are gone,
+# and freeing it paints its area with the background: the console drawn
+# by reclaim can be wiped a moment later.  For a few seconds, check the
+# ruler band against what the VT drew and redraw everything if it
+# changed.
+glasswatch(st: ref State)
+{
+	for(i := 0; i < 20; i++){
+		sys->sleep(500);
+		st.checkch <-= 1;
+	}
+}
+
+checkglass(st: ref State)
+{
+	if(st.dead)
+		return;
+	buf := array[len st.rulerbuf] of byte;
+	if(st.img.readpixels(Rect((0, 0), (W, RulerH)), buf) != len buf)
+		return;
+	for(i := 0; i < len buf; i++)
+		if(buf[i] != st.rulerbuf[i]){
+			st.kbdstate = -1;
+			drawruler(st);
+			drawbody(st);
+			return;
+		}
+}
+
+ptrreopen(st: ref State)
+{
+	# #m directly: the union on /dev is not always visible from here.
+	for(;;){
+		pfd := sys->open("#m/pointer", Sys->ORDWR);
+		if(pfd != nil){
+			st.ptrfd = pfd;
+			ptrread(st, pfd, st.ptrch);
+			return;
+		}
+		sys->sleep(250);
 	}
 }
 
@@ -1194,7 +1283,7 @@ drawkey(st: ref State, b: array of byte, x0, y0, x1, y1: int, code: int)
 	Kdel =>
 		puttext(b, KbW, KbH, cx - txtw("del")/2, ty, st.glyphpx, "del", Ink);
 	Kspace =>
-		puttext(b, KbW, KbH, cx - txtw("espaço")/2, ty, st.glyphpx, "espaço", Ink);
+		puttext(b, KbW, KbH, cx - txtw("space")/2, ty, st.glyphpx, "space", Ink);
 	Kenter =>
 		# return arrow: down on the right, left along the foot,
 		# arrowhead pointing left
