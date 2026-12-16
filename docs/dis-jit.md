@@ -9,8 +9,8 @@
 > so no IRAM is needed. This replaces the old verdict in
 > `dis-performance.md` ("no JIT possible: 4 KB of IRAM").
 >
-> **How to use it.** It is linked into every kernel and off by default.
-> `make image JIT=1` turns it on from boot; `echo 1 > /dev/jit` turns it on
+> **How to use it.** On by default since 2026-12-16. `make image JIT=0`
+> boots interpreted; `echo 0 > /dev/jit` / `echo 1 > /dev/jit` switch it
 > at run time for the modules loaded afterwards (`2` also prints each module,
 > its size and compile time, and where a compiled module raised an error).
 >
@@ -19,8 +19,9 @@
 > allocation-heavy work 1.2–1.6x (the C allocator dominates). `sh`, `wm`,
 > the menu and `acme` run compiled in QEMU; `jitcheck.dis` (exceptions,
 > case, strings, channels, alt, spawn, lists, adts) gives the same results
-> compiled. Executable PSRAM was confirmed on the Sticky (`JITTEST=1`); the
-> JIT itself still has to be measured on silicon.
+> compiled. On the Sticky (§3.1): 7–9x on loops, calls, arrays and bytes,
+> 1.5x on allocation; +0.7–0.9 MB of PSRAM with wm + acme open, internal
+> RAM unchanged.
 >
 > **Costs.** About 23 bytes of code per Dis instruction (the 12-byte `Inst`
 > array is freed): 1.25 MB of PSRAM for the 46 modules of a vt + wm + acme
@@ -133,6 +134,26 @@ Uma sessão vt → `wm` → menu → `acme` no QEMU com tela compila 46 módulos
 compilação custa ~4 µs por instrução Dis com o relógio do `ICOUNT`
 (`jitcheck`: 760 instruções em 3,2 ms).
 
+### 3.1 No Sticky (2026-12-16, master aa5a7b0a)
+
+`bench.sh image 1`, ms, sem → com JIT: arith 250 → 30, call 190 → 20,
+index 450 → 60, bytes 400 → 50, obj 120 → 80, alloc 120 → 80, str 330 →
+280, gc 30 → 20; print e spawn iguais (10 ms). Somas iguais (a do
+`syscall` é o relógio, muda com o tempo da execução). Nenhum fault.
+
+Memória, vt → `wm` → menu → `acme`, parado ~20 s:
+
+| | sem JIT | com JIT |
+|---|---|---|
+| heap (`mem=`) | 2.019 KB | 2.724 KB (+705 KB) |
+| PSRAM | 2.340 / 7.792 K | 3.229 / 7.792 K (+889 K; inclui o wm/memory aberto, ~20–40 KB) |
+| RAM interna | 25 / 48 K | 25 / 48 K |
+
+46 módulos, 1.257.660 bytes de código (Sh 153 KB, Vt 142 KB, Exec 64 KB,
+Acme 64 KB, Textm 60 KB, Xfidm 55 KB, Wm 53 KB, Editcmd 51 KB). Compilação:
+630 ms no total, a maior 84,5 ms; o vt passou a abrir em 1,52 s em vez de
+1,22 s. Com isso o JIT virou o padrão.
+
 ## 4. Como testar
 
 ```sh
@@ -141,18 +162,16 @@ cd inferno-os/os/reterminal-sticky && make image JIT=2 INITMOD=/dis/sh.dis
 # no sh: jitcheck   (deve terminar com "jitcheck: all ok")
 
 # bench determinístico, A/B
-JIT=1 ICOUNT=2 ./scripts/bench.sh qemu 10 400
-ICOUNT=2 ./scripts/bench.sh qemu 10 900
+ICOUNT=2 ./scripts/bench.sh qemu 10 400
+JIT=0 ICOUNT=2 ./scripts/bench.sh qemu 10 900
 
 # no aparelho
-JIT=1 ./scripts/bench.sh image 1      # out/flash-bench.bin
-# ou, num kernel qualquer: echo 1 > /dev/jit antes de abrir os programas
+./scripts/bench.sh image 1            # out/flash-bench.bin (JIT=0 para comparar)
+# ou, num kernel qualquer: echo 0 > /dev/jit antes de abrir os programas
 ```
 
 ## 5. Próximos passos
 
-* **Medir no silício** (`bench.sh image` com e sem `JIT=1`) e ligar `JIT=1`
-  na imagem de entrega se o ganho se confirmar.
 * **Alocador**: alocação e strings ganham pouco porque o tempo está no
   `poolalloc`/`destroy` em C. A *free-list* por tamanho (G5A de
   `gc-options.md`) ajuda interpretado e compilado.

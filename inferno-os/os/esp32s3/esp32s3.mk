@@ -281,11 +281,12 @@ endif
 ifdef HOTDEC
 CFLAGS += -DHOTDEC=$(HOTDEC)
 endif
-# JIT=1: compile Dis modules to Xtensa when they load (libinterp/comp-xtensa.c);
-# /dev/jit switches it at run time (0 off, 1 on, 2 also prints each module)
-ifdef JIT
+# JIT: compile Dis modules to Xtensa when they load (libinterp/comp-xtensa.c).
+# On by default since 2026-12-16 (measured on the Sticky, docs/dis-jit.md);
+# JIT=0 boots interpreted, JIT=2 also prints each module.  /dev/jit switches
+# it at run time (0 off, 1 on, 2 verbose).
+JIT ?= 1
 CFLAGS += -DJIT=$(JIT)
-endif
 # JITTEST=1: boot self-test of executable PSRAM (jitmem.c)
 ifdef JITTEST
 CFLAGS += -DJITTEST=$(JITTEST)
