@@ -463,6 +463,7 @@ struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
 };
 extern int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason;
 extern void	wpa_report(void);
+extern void	etherwifi_up(void);	/* etherwifi.c */
 
 static int
 wifi_never(void *a);
@@ -525,18 +526,21 @@ wificonnect_test(void)
 	memset(a, 0, sizeof a);
 	r = (int)wifi_callw((void*)esp_wifi_connect_internal, a);
 	print("wifi: esp_wifi_connect_internal -> 0x%ux\n", (uint)r);
+	/*
+	 * Wait (up to 20 s) for the association, then hand the link to the
+	 * #l card: from here the blob delivers data frames to etherwifi.c.
+	 */
 	memset(&rz, 0, sizeof rz);
-	for(t = 0; t < 600; t++){
+	for(t = 0; t < 200 && wifi_ev_connected == 0; t++){
 		if(wifi_ev_disconnected >= 4)
 			break;
 		tsleep(&rz, wifi_never, nil, 100);
-		if(t % 50 == 49){
-			print("wifi: connect %d.%ds: connected %d disconnected %d (reason %d)\n",
-				(t+1)/10, 0, wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason);
-			wpa_report();
-		}
 	}
+	print("wifi: connect %d.%ds: connected %d disconnected %d (reason %d)\n",
+		t/10, t%10, wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason);
 	wpa_report();
+	if(wifi_ev_connected)
+		etherwifi_up();
 	memset(&cfg, 0, sizeof cfg);
 }
 
