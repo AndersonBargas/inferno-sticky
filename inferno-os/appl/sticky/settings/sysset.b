@@ -1,0 +1,171 @@
+implement Sysset;
+
+#
+# The settings programs only read and write files; this module knows
+# which ones.  See module/sysset.m and docs/power-profiles.md.
+#
+
+include "sys.m";
+	sys: Sys;
+
+include "sysset.m";
+
+init()
+{
+	sys = load Sys Sys->PATH;
+}
+
+readfile(name: string): string
+{
+	fd := sys->open(name, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[512] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	return string buf[0:n];
+}
+
+writefile(name, s: string, create: int): string
+{
+	fd: ref Sys->FD;
+	if(create)
+		fd = sys->create(name, Sys->OWRITE, 8r664);
+	else
+		fd = sys->open(name, Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s: %r", name);
+	b := array of byte s;
+	if(sys->write(fd, b, len b) != len b)
+		return sys->sprint("%s: %r", name);
+	return nil;
+}
+
+# value of key=... in a line of space-separated key=value pairs
+keyval(s, key: string): string
+{
+	(nil, l) := sys->tokenize(s, " \t\n");
+	for(; l != nil; l = tl l){
+		f := hd l;
+		if(len f > len key && f[0:len key+1] == key+"=")
+			return f[len key+1:];
+	}
+	return nil;
+}
+
+atoi(s: string): int
+{
+	n := 0;
+	for(i := 0; i < len s && s[i] >= '0' && s[i] <= '9'; i++)
+		n = n*10 + s[i]-'0';
+	return n;
+}
+
+power(): ref Power
+{
+	s := readfile("/dev/power");
+	if(s == nil)
+		return nil;
+	return ref Power(keyval(s, "profile"), atoi(keyval(s, "cpu")),
+		atoi(keyval(s, "quiet")), atoi(keyval(s, "wake")),
+		keyval(s, "saved"), atoi(keyval(s, "uptime"))/1000);
+}
+
+setpower(profile: string, persist: int): string
+{
+	e := writefile("/dev/power", profile, 0);
+	if(e != nil)
+		return e;
+	if(persist)
+		return writefile("/data/power", "profile "+profile+"\n", 1);
+	return nil;
+}
+
+profiledesc(profile: string): string
+{
+	case profile {
+	"saver" =>
+		return "80 MHz, fewer screen updates, longest battery";
+	"balanced" =>
+		return "160 MHz, the everyday setting";
+	"performance" =>
+		return "240 MHz, fastest, uses the most battery";
+	}
+	return "";
+}
+
+# the live scale, from the panel driver; a kernel without runtime scale
+# has no /dev/epdctl and always runs at 2x
+scale(): int
+{
+	s := readfile("/dev/epdctl");
+	if(s == nil)
+		return 2;
+	(nil, l) := sys->tokenize(s, " \t\n");
+	for(; l != nil && tl l != nil; l = tl l)
+		if(hd l == "scale")
+			return atoi(hd tl l);
+	v := keyval(s, "scale");
+	if(v != nil)
+		return atoi(v);
+	return 2;
+}
+
+canscale(): int
+{
+	(ok, nil) := sys->stat("/dev/epdctl");
+	return ok >= 0;
+}
+
+scalesaved(): int
+{
+	s := readfile("/data/scale");
+	if(s == nil || len s == 0 || s[0] < '1' || s[0] > '9')
+		return -1;
+	return atoi(s);
+}
+
+# save the scale for the next boot and restart into it; only returns on
+# error, and then /data/scale is back as it was
+setscale(n: int): string
+{
+	if(n < 1 || n > 2)
+		return "scale must be 1 or 2";
+	if(!canscale())
+		return "this system cannot change the scale (no /dev/epdctl)";
+	old := readfile("/data/scale");
+	e := writefile("/data/scale", string n+"\n", 1);
+	if(e != nil)
+		return e;
+	e = writefile("/dev/epdctl", "reboot", 0);
+	if(old != nil)
+		writefile("/data/scale", old, 1);
+	else
+		sys->remove("/data/scale");
+	return "restart failed: "+e;
+}
+
+battery(): string
+{
+	s := readfile("/dev/battery");
+	if(s == nil)
+		return nil;
+	pct := keyval(s, "percent");
+	st := keyval(s, "status");
+	if(pct == nil)
+		return nil;
+	if(st != nil)
+		return pct+" "+st;
+	return pct;
+}
+
+uptime(secs: int): string
+{
+	if(secs < 60)
+		return string secs+" s";
+	m := secs/60;
+	if(m < 60)
+		return string m+" min";
+	return sys->sprint("%d h %02d min", m/60, m%60);
+}

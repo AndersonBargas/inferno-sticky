@@ -52,7 +52,8 @@ void	uartpoll(void);
 void	uartkproc(void*);
 void	fbdump(void);
 void	delay(int);
-void	cpuset(int);
+int	cpuset(int);		/* 80, 160 or 240 MHz; -1 if unsupported */
+int	cpumaxmhz(void);	/* 240, or 160 if the PLL is at 320 MHz */
 void	clockdump(void);
 extern int clockmhz;
 ulong	clockuptimems(void);		/* ms since clockinit (uptime of /dev/power) */
@@ -290,20 +291,22 @@ extern int	bqok;
 extern int	bqpct;		/* last state of charge (%, -1 = unknown) */
 
 /*
- * profile.c: energy profile (eco / equilibrado / desempenho) and the
- * knobs it really changes -- CPU (80/160 MHz), beat period, touch wake
- * interval and epd silence window.  /dev/power (devsensors.c) lets Mesa's
- * card 09 read the profile and uptime and write a new profile.  See
- * docs/port-plan.md §83.
+ * profile.c: energy profile (saver / balanced / performance) and the
+ * knobs it really changes -- CPU (80/160/240 MHz), beat period, touch
+ * wake interval and epd silence window.  /dev/power (devsensors.c) reads
+ * profstr() and passes writes to profctl(); profload() applies
+ * /data/power at boot.  See docs/power-profiles.md.
  */
 enum {
-	ProfEco,
-	ProfBal,
-	ProfPerf,
+	ProfEco,	/* saver */
+	ProfBal,	/* balanced */
+	ProfPerf,	/* performance */
 	Nprof,
 };
 int	profinit(void);			/* apply the default profile (ProfBal) */
-int	profset(char*);			/* "eco" | "equilibrado" | "desempenho" */
+void	profload(void);			/* apply /data/power (init kproc, after the binds) */
+int	profset(char*);			/* "saver" | "balanced" | "performance" (and the old names) */
+char*	profctl(char*);			/* one /dev/power command; nil or the error */
 char*	profnth(int);			/* name of profile n */
 int	profidx(char*);			/* index of the name, -1 if it does not exist */
 char*	profstr(char*, int);		/* profile=... cpu=... beat=... ... */

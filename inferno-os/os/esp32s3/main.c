@@ -313,9 +313,9 @@ main(void)
 	clockdump();
 	clockdiag();
 	/*
-	 * Energy profile (round 83, profile.c): applies CPU (80/160 MHz),
+	 * Energy profile (round 83, profile.c): applies CPU (80/160/240 MHz),
 	 * beat period, touch wake interval and epd silence window.  The
-	 * default is "equilibrado" = 160 MHz -- this unit's silicon already
+	 * default is "balanced" = 160 MHz -- this unit's silicon already
 	 * ran 160 in round 63 and the Limbo interpreter, the epd loops and
 	 * the whole drawing path scale with the CPU.  BEFORE Dis and before
 	 * the first frame, which is where the gain shows (the boot also gets
@@ -324,7 +324,7 @@ main(void)
 	profinit();
 #ifdef CPUMHZ
 	/* old knob, kept for comparison: CPUMHZ=1 changes nothing
-	 * (cpuset only accepts 80/160) -- it was the old .imgconf bug. */
+	 * (cpuset only accepts 80/160/240) -- it was the old .imgconf bug. */
 	cpuset(CPUMHZ);
 #endif
 	print("cpu: %d MHz (flash 80 / psram 40 intocados)\n", clockmhz);
@@ -488,6 +488,9 @@ kdemoproc(void *arg)
 	 */
 	print("fs: /tmp=%d /data=%d int=%d fw=%d %s\n", fsr, fsd, islo(),
 		flashwrok, (fsr < 0 || fsd < 0) ? up->env->errstr : "");
+	/* the energy profile saved by the settings program (profile.c) */
+	if(fsd >= 0)
+		profload();
 	kproc("uart", uartkproc, nil, 0);
 	/* the board's devices: power button, panel, touch, sensors, buttons
 	 * (os/<board>/board.c) */

@@ -54,3 +54,35 @@ also compiles.
 One adjustment needed in the tree: `include/mathi.h` declared
 `strtod(const char *, char **)`, conflicting with the kernel's `lib9.h`
 (`char *`); the declaration was aligned.
+
+## Linux x86-64
+
+The upstream tree builds a 32-bit Linux Limbo with no source changes; it
+only needs the 32-bit C runtime (`gcc-multilib` on Debian/Ubuntu):
+
+```sh
+git clone --depth 1 https://github.com/inferno-os/inferno-os.git /tmp/up
+cd /tmp/up
+sed -i "s|^ROOT=.*|ROOT=$PWD|; s|^SYSHOST=.*|SYSHOST=Linux|; s|^OBJTYPE=.*|OBJTYPE=386|" mkconfig
+./makemk.sh
+export PATH=$PWD/Linux/386/bin:$PATH
+for d in lib9 libbio libmath libmp libsec; do (cd $d && mk nuke && mk install); done
+(cd utils/iyacc && mk install) && (cd limbo && mk install)
+```
+
+One more change is required. The macOS Limbo's `md5` is a stub
+(`hostbuild/compat.c`), so every type signature it emits is 0, in the
+`.dis` files in `rootimg/` and in the kernel's `sysmod.h`/`runt.h` alike.
+A Limbo with a real md5 produces `.dis` files that fail to link against
+that kernel (`link typecheck $Sys->...() 0/6584767b`). Zero the
+signature in `limbo/types.c` before `mk install`:
+
+```sh
+sed -i 's/\tmd5(sig, sigend, md5sig, nil);/\tUSED(sigend); memset(md5sig, 0, sizeof md5sig);/' limbo/types.c
+```
+
+`/tmp/up/Linux/386/bin/limbo` then compiles this tree's `.b` files into
+`.dis` that match the committed ones byte for byte (apart from the source path
+at the end), and generates the headers (`gen-headers.sh` with `R` and `L`
+pointed at it). The `mk nuke` matters: `makemk.sh` leaves 64-bit objects in
+`lib9`.

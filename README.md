@@ -16,7 +16,7 @@ and the GT911 touch controller are emulated at the register/GPIO level.
 
 | | |
 |---|---|
-| SoC | ESP32-S3 (dual-core Xtensa LX7), 160 MHz by default, 240 MHz capable |
+| SoC | ESP32-S3 (dual-core Xtensa LX7), 160 MHz by default, 80/240 MHz by power profile |
 | Memory | 512 KB SRAM + 8 MB octal PSRAM; 32 MB flash (16 MB used by the image) |
 | Display | 800×480 4-tone e-ink, **SSD1677** controller (some units ship an SSD2677), SPI2 |
 | Touch | **GT911** capacitive controller, bit-banged I²C (SCL=GPIO2, SDA=GPIO3) |
@@ -50,7 +50,8 @@ It is not finished — the list below is deliberately blunt.
 | SD / buzzer | `/dev/sd0data` (microSD, with `disk/kfs` and `dossrv`), buzzer on the LEDC; see [`docs/sd-buzzer.md`](docs/sd-buzzer.md) |
 | 9P | `mount`/`export` over the USB-C serial (`/dev/eia0`, RX by interrupt); see [`docs/9p-serial.md`](docs/9p-serial.md) |
 | IP stack | Inferno's `/net` (IPv4/IPv6, TCP, UDP, ICMP, ARP, DHCP, `dial`/`listen`); tested in QEMU on its `open_eth` card, including 9P over TCP both ways; the radio is not wired to it yet; see [`docs/network.md`](docs/network.md) |
-| Power | U3 power latch armed on battery, three energy profiles (`eco`, `balanced`, `performance`), 160 MHz default |
+| Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md) |
+| Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery |
 | Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
 | Console | `/dis/vt.dis`: the boot lands on a 66x17 text console drawn straight on the glass (embedded 6x13 glyphs, no font file), running the interactive shell over pipes, with a pt-BR on-screen keyboard, scrollback and `wm` handoff |
 | QEMU | full-fidelity SSD1677 panel and GT911 touch emulation; **the same `kernel.bin`** as the hardware, plus scripted taps and screenshots |

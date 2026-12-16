@@ -19,14 +19,14 @@
  *                                           gauge BQ27220 (0x55); uma
  *                                           leitura completa, chave=valor
  *                  (round 83: e' o que a ficha 09 "energia" da Mesa le)
- *   /dev/power    "profile=equilibrado cpu=160 beat=5000 wake=5000
- *                  quiet=150 uptime=123456ms\n"
- *                                           perfil de energia corrente e
- *                                           uptime do kernel; escrever
- *                                           "eco|equilibrado|desempenho"
- *                                           troca o perfil (CPU, beat,
- *                                           wake do touch, silencio do
- *                                           epd) -- ver profile.c
+ *   /dev/power    "profile=balanced cpu=160 beat=5000 wake=5000
+ *                  quiet=150 maxcpu=240 saved=ok uptime=123456ms\n"
+ *                                           energy profile and kernel
+ *                                           uptime; writing
+ *                                           "saver|balanced|performance"
+ *                                           or "cpu 80|160|240" changes
+ *                                           it (CPU, beat, touch wake,
+ *                                           epd quiet) -- see profile.c
  *   /dev/buzzer   escrever "440 200" apita 440 Hz por 200 ms (GPIO48, LEDC,
  *                 sem segurar a CPU); "0" silencia; "sw 440 200" usa o
  *                 tom por software; "mode ledc|sw" escolhe o padrao;
@@ -449,19 +449,8 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			n = sizeof buf - 1;
 		memmove(buf, va, n);
 		buf[n] = 0;
-		p = buf;
-		while(*p == ' ' || *p == '\t')
-			p++;
-		e = p;
-		while(*e && *e != '\n' && *e != '\r')
-			e++;
-		*e = 0;
-		while(e > p && (e[-1] == ' ' || e[-1] == '\t'))
-			*--e = 0;
-		if(*p == 0)
-			error("power: use eco|equilibrado|desempenho");
-		if(profset(p) < 0)
-			error("power: perfil desconhecido (eco|equilibrado|desempenho)");
+		if((p = profctl(buf)) != nil)
+			error(p);
 		profstr(pbuf, sizeof pbuf);
 		print("power: %s", pbuf);
 		break;
