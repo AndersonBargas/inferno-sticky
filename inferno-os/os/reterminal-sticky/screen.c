@@ -20,9 +20,20 @@
 #include <memlayer.h>
 #include "screen.h"
 
+/*
+ * Screen scale: the panel is BOARD_PANEL_W x BOARD_PANEL_H; at scale 2
+ * (the default) the logical screen is half of that and the epd doubles
+ * every pixel, at scale 1 it is the panel itself.  The scale can only
+ * change before devdraw attaches the screen (the vt sets it at start
+ * from /data/scale; changing it later is a reboot).
+ */
+int	scrscale = BOARD_PANEL_W/BOARD_SCREEN_W;
+static int	scrattached;
+
+#define	W	(BOARD_PANEL_W/scrscale)
+#define	H	(BOARD_PANEL_H/scrscale)
+
 enum {
-	W = BOARD_SCREEN_W,
-	H = BOARD_SCREEN_H,
 	/* 8 KB of slack after the pixels: protects the kernel globals from
 	 * writes that run past the end of the screen (wm crash investigation). */
 	SLACK = 8*1024,
@@ -37,7 +48,28 @@ static uchar *framebuf;
 ulong
 screenmemsize(void)
 {
-	return PGROUND(W*H + SLACK);
+	/* only used without PSRAM, where scale 1 does not fit */
+	return PGROUND(BOARD_SCREEN_W*BOARD_SCREEN_H + SLACK);
+}
+
+/*
+ * Set the scale (1 or 2).  -1: not a valid scale for this board (scale 1
+ * needs the PSRAM framebuffer); -2: the screen is already attached.
+ */
+int
+screensetscale(int s)
+{
+	if(s != 1 && s != 2)
+		return -1;
+	if(s == 1 && !psramok)
+		return -1;
+	if(s == scrscale)
+		return 0;
+	if(scrattached)
+		return -2;
+	scrscale = s;
+	print("screen: scale %d (%dx%d)\n", s, W, H);
+	return 0;
 }
 
 void
@@ -69,6 +101,7 @@ attachscreen(Rectangle *r, ulong *chan, int *d, int *width, int *softscreen)
 		memimageinit();		/* memopaque, memwhite, memblack, ... */
 	}
 	screeninit();
+	scrattached = 1;
 	memset(framebuf, 0xAA, W*H);	/* test mark */
 	r->min = Pt(0, 0);
 	r->max = Pt(W, H);
