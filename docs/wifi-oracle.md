@@ -69,3 +69,13 @@ Inferno image with the full `mkflash` output afterwards, as usual.
 * A difference in SYSTEM/SYSCON/RTC_CNTL at `pre-start` is a candidate
   register write for `wifi_power_domain_on()` or `_phy_enable`. Try it as a
   one-line change in the next silicon round.
+
+## Result of the first diff (December 2026)
+
+The DIG_PWC/DIG_ISO offsets were right; our extra bits there are only
+FORCE_PU/FORCE_NOISO. The cause was SYSCON_WIFI_CLK_EN (0x60026014):
+the IDF writes `SYSTEM_WIFI_CLK_EN = 0x00FB9FCF` at boot in
+`esp_perip_clk_init()` and we never did (bits 6, 11, 12, 16 and 17
+were missing). With it set, the 0x60033d14 handshake answers in one
+poll, `hal_init` returns and `esp_wifi_start` gives 0. The next stop
+is in the scan.

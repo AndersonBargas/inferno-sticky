@@ -201,6 +201,26 @@ prof_dump(Ureg *ur)
 		intrputs(buf);
 		*(volatile ulong*)0x60033d14 = v0;
 	}
+	/* interrupt state: a MAC interrupt that never drains would freeze
+	 * everything without a fault (the level-1 dispatcher gives up after
+	 * 64 rounds and is entered again at once) */
+	{
+		extern void (*wifi_osi_isr[32])(void*);
+		int l;
+
+		snprint(buf, sizeof buf, "[wifi] prof: int en=%p pend=%p "
+			"stuck=%lud spurious=%lud ps=%p up=%p\n",
+			(void*)intrgetenable(), (void*)intrgetpending(),
+			intrstuck, intrspurious, (void*)ur->ps, (void*)up);
+		intrputs(buf);
+		for(l = 0; l < 32; l++)
+			if(wifi_osi_isr[l] != nil){
+				snprint(buf, sizeof buf, "[wifi] prof: "
+					"int line %d isr=%p count=%lud\n", l,
+					(void*)wifi_osi_isr[l], intrcount(l));
+				intrputs(buf);
+			}
+	}
 	/* janelas do bloco do MAC em volta do handshake */
 	prof_macwin("c00", 0x60033c00, 8);
 	prof_macwin("d00", 0x60033d00, 8);

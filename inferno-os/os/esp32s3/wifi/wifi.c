@@ -394,6 +394,10 @@ wifiscan_test(void)
 
 	wifi_wsave_prepare();
 	print("wifi: --- Fase C: scan (ppTask real + timer kproc) ---\n");
+	/* round 2 froze here with no fault and no output: keep the PC
+	 * profile on through the scan, so the 5 s / 10 s dumps say where
+	 * the CPU is and whether the MAC interrupt is storming */
+	wifi_prof_start();
 	memset(a, 0, sizeof a);		/* config = nil, block = 0 */
 	r = (int)wifi_callw((void*)esp_wifi_scan_start, a);
 	print("wifi: esp_wifi_scan_start(nil, 0) -> 0x%ux (%s)\n", (uint)r,
