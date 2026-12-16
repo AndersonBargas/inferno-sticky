@@ -158,7 +158,18 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(token == nil){
 		if(cftls == nil)
 			fatal("a quick tunnel needs TLS");
-		(host, qerr) := quicktunnel(quicksvc);
+		# the service turns requests away (429) when they come too
+		# often: wait and ask again, up to about 5 minutes
+		host, qerr: string;
+		wait := 10;
+		for(try := 0;; try++){
+			(host, qerr) = quicktunnel(quicksvc);
+			if(qerr == nil || try >= 5)
+				break;
+			log(sys->sprint("%s; again in %d s", qerr, wait));
+			sys->sleep(wait*1000);
+			wait *= 2;
+		}
 		if(qerr != nil)
 			fatal(qerr);
 		if(rules == nil)
