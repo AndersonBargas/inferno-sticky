@@ -208,10 +208,10 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		 * `status' e' inferido da corrente -- o BQ27220 nao tem bit
 		 * de "carregando" (ver bq27220.c).
 		 */
-		if(!bqok)
-			error("battery ausente (BQ27220 0x55)");
+		/* bq27220fullstr re-probes a gauge missing at boot (at most
+		 * every 5 s), so a gauge that was asleep or busy comes back */
 		if(bq27220fullstr(buf, sizeof buf) == nil)
-			error("battery: leitura invalida");
+			error(bqok ? "battery: leitura invalida" : "battery ausente (BQ27220 0x55)");
 		break;
 	case Qpower:
 		profstr(buf, sizeof buf);

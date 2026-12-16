@@ -98,6 +98,22 @@ enum {
 
 	/* tetos de tempo, em us nominais (1 unidade = microdelay(1)) */
 	TMOWAIT		= 4000,	/* espera (SCL/SDA) por transacao: 4 ms */
+
+	/*
+	 * The BQ27220 fuel gauge (sensor bus, 0x55) stretches the clock for
+	 * up to 4 ms inside a packet in its NORMAL and INITIALIZATION modes
+	 * (TI SLUUBD4A 6.4), and needs t(BUF) >= 66 us of bus-free time
+	 * between packets addressed to it (6.3).  With 750 us per bit and
+	 * 4 ms per transaction the driver gave up in the middle of a legal
+	 * stretch and sent a "STOP" while the gauge still held SCL: the gauge
+	 * saw a broken packet and NACKed the next register byte.  The sensor
+	 * bus waits up to 6 ms per bit and 30 ms per transaction; the other
+	 * chips on it never stretch, so a dead address still fails fast
+	 * enough (and the dead-address table keeps it from repeating).
+	 */
+	SCLWAIT_SENS	= 6000,	/* us por bit no barramento dos sensores */
+	TMOWAIT_SENS	= 30000,/* us de espera por transacao (sensores) */
+	TBUFUS		= 70,	/* t(BUF) entre pacotes no barramento dos sensores */
 	TMOTRANS	= 60000,/* duracao total por transacao: 60 ms */
 	YIELDUS		= 256,	/* sched() a cada ~0,25 ms de espera */
 	RESETWAIT	= 4000,	/* orcamento da recuperacao do barramento */
@@ -137,6 +153,11 @@ struct Bus
 	int	scl;
 	int	sda;
 	int	dly;		/* microdelay por flanco */
+	int	sclwait;	/* teto de clock stretching por bit (0 = SCLWAIT) */
+	int	tmowait;	/* teto de espera por transacao (0 = TMOWAIT) */
+	int	tbuf;		/* pausa depois do STOP (bus-free time), us */
+	int	nopullup;	/* SCL em 0 no i2cinit (QEMU): sem os tetos longos */
+	ulong	maxstretch;	/* maior stretch visto num bit, us (diagnostico) */
 	char	*name;
 	QLock	lk;		/* uma transacao inteira e' atomica */
 	int	stuck;		/* SCL nao subiu: sem pull-up (QEMU) */
@@ -167,8 +188,9 @@ struct Bus
 };
 
 static Bus i2cbus[Ni2cbus] = {
-	{ BOARD_I2C0_SCL, BOARD_I2C0_SDA, I2CDLY_SENS,  "sensores" },
-	{ BOARD_I2C1_SCL, BOARD_I2C1_SDA, I2CDLY_TOUCH, "touch" },
+	{ .scl = BOARD_I2C0_SCL, .sda = BOARD_I2C0_SDA, .dly = I2CDLY_SENS, .name = "sensores",
+	  .sclwait = SCLWAIT_SENS, .tmowait = TMOWAIT_SENS, .tbuf = TBUFUS },
+	{ .scl = BOARD_I2C1_SCL, .sda = BOARD_I2C1_SDA, .dly = I2CDLY_TOUCH, .name = "touch" },
 };
 
 static char scanbuf[SCANMAX];
@@ -273,7 +295,7 @@ i2cdelay(Bus *b)
 static int
 overbudget(Bus *b)
 {
-	if(b->wus > TMOWAIT || b->vus > TMOTRANS){
+	if(b->wus > (b->tmowait && !b->nopullup ? b->tmowait : TMOWAIT) || b->vus > TMOTRANS){
 		b->stuck = 1;
 		return 1;
 	}
@@ -301,18 +323,22 @@ maybeYield(Bus *b)
 static int
 sclhigh(Bus *b)
 {
-	int i;
+	int i, n;
 
 	sclout(b, 1);
 	if(i2cpinread(b->scl))
 		return 0;
-	for(i = 0; i < SCLWAIT; i++){
+	n = b->sclwait && !b->nopullup ? b->sclwait : SCLWAIT;
+	for(i = 0; i < n; i++){
 		microdelay(1);
 		b->wus++;
 		b->vus++;
 		maybeYield(b);
-		if(i2cpinread(b->scl))
+		if(i2cpinread(b->scl)){
+			if(i+1 > b->maxstretch)
+				b->maxstretch = i+1;
 			return 0;
+		}
 		if(overbudget(b))
 			return -1;
 	}
@@ -703,6 +729,7 @@ i2cstatstr(char *buf, int n)
 		}
 	if(nd == 0)
 		p = seprint(p, e, "-");
+	p = seprint(p, e, " stretch=%ludus", i2cbus[0].maxstretch);
 	p = seprint(p, e, " | bus1 tx=%lud tmo=%lud err=%lud skip=%lud mortos=",
 		i2cbus[1].ntx, i2cbus[1].ntmo, i2cbus[1].nerr, i2cbus[1].nskip);
 	for(i = 0, k = 0; i < NTMO; i++)
@@ -742,6 +769,8 @@ i2cxfer(int bi, int addr, int reg, int regsz, void *buf, int n, int rd)
 	b->phase = PHIDLE;
 	b->ntx++;
 	r = xfer(b, addr, reg, regsz, buf, n, rd);
+	if(b->tbuf)
+		microdelay(b->tbuf);	/* bus-free time before the next packet */
 	/* a fase e o orcamento consumido sao os da transacao que falhou:
 	 * a recuperacao abaixo zera wus/yieldus e mexeria no log */
 	wus = b->wus;
@@ -907,12 +936,16 @@ i2cinit(void)
 		i2cpinset(b->scl, 1);		/* latch alto antes de soltar */
 		i2cpinset(b->sda, 1);
 	}
+	microdelay(10);
+	for(i = 0; i < Ni2cbus; i++)
+		i2cbus[i].nopullup = i2cpinread(i2cbus[i].scl) == 0;
 	print("i2c: sensores scl=gpio%d sda=gpio%d, touch scl=gpio%d sda=gpio%d (~%d kHz)\n",
 		i2cbus[I2CSENS].scl, i2cbus[I2CSENS].sda,
 		i2cbus[I2CTOUCH].scl, i2cbus[I2CTOUCH].sda,
 		500/i2cbus[I2CSENS].dly);
-	print("i2c: teto por transacao: espera %d us, total %d us, sched a cada %d us\n",
-		TMOWAIT, TMOTRANS, YIELDUS);
+	print("i2c: teto por transacao: espera %d us (sensores %d us, stretch %d us/bit), total %d us, sched a cada %d us\n",
+		TMOWAIT, i2cbus[I2CSENS].nopullup ? TMOWAIT : TMOWAIT_SENS,
+		i2cbus[I2CSENS].nopullup ? SCLWAIT : SCLWAIT_SENS, TMOTRANS, YIELDUS);
 	print("i2c: ocioso scl=%d sda=%d (sensores), scl=%d sda=%d (touch)\n",
 		i2cpinread(i2cbus[I2CSENS].scl), i2cpinread(i2cbus[I2CSENS].sda),
 		i2cpinread(i2cbus[I2CTOUCH].scl), i2cpinread(i2cbus[I2CTOUCH].sda));
