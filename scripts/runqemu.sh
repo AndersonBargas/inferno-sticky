@@ -44,7 +44,7 @@ NIC=
 if [ "$NET" = tap ]; then
 	NIC="-nic tap,model=open_eth,ifname=${TAP:-tap0},script=no,downscript=no${MAC:+,mac=$MAC}"
 elif [ -n "$NET" ] && [ "$NET" != 0 ]; then
-	NIC="-nic user,model=open_eth,hostfwd=tcp:127.0.0.1:5641-:564"
+	NIC="-nic user,model=open_eth,hostfwd=tcp:127.0.0.1:5641-:564${HOSTFWD:+,hostfwd=$HOSTFWD}"
 fi
 
 test -f "$IMG" || { echo "uso: $0 <imagem.bin> [segundos]" >&2; exit 1; }

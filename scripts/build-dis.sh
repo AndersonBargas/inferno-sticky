@@ -169,6 +169,8 @@ cmd/netstat.b                             rootimg/dis/netstat.dis
 lib/dhcpclient.b                          rootimg/dis/lib/dhcpclient.dis
 lib/ip.b                                  rootimg/dis/lib/ip.dis
 lib/ipattr.b                              rootimg/dis/lib/ipattr.dis
+# sshd, an SSH-2 server (docs/sshd.md)
+cmd/sshd.b                                rootimg/dis/sshd.dis
 # cftunnel, the Cloudflare Tunnel client (docs/cftunnel.md)
 cmd/cftunnel/cftunnel.b                   rootimg/dis/cftunnel.dis
 cmd/cftunnel/h2.b                         rootimg/dis/cftunnel/h2.dis
