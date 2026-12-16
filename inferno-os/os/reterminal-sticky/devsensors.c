@@ -39,6 +39,12 @@
  *                   "rescan"           rearma o i2c e reproba rtc/th/imu
  *                   "touch"            rearma o i2c e reproba o GT911
  *                                      (acorda o kproc do touch se der ACK)
+ *   /dev/memstat  "sram 9/32K kernel 384K\npsram 453/7792K fb 400K\n"
+ *                                           uso da SRAM interna e da PSRAM
+ *                                           pelo alocador, usado/total em
+ *                                           KB, mais a parte fixa (kernel,
+ *                                           framebuffer); ver memstatstr
+ *                                           em ../esp32s3/main.c
  *   /dev/log      o console do kernel (anel de 16 KB, ver klog.c): ler e'
  *                 acompanhar ao vivo (bloqueia quando nao ha' nada novo);
  *                 escrever injeta uma linha.  /dev/logctl: "clear" zera,
@@ -71,6 +77,7 @@ enum {
 	Qlogctl,
 	Qi2cctl,
 	Qepdctl,
+	Qmemstat,
 };
 
 static Dirtab sensorstab[] = {
@@ -86,6 +93,7 @@ static Dirtab sensorstab[] = {
 	"logctl",	{Qlogctl, 0},		0,	0666,
 	"i2cctl",	{Qi2cctl, 0},		0,	0666,
 	"epdctl",	{Qepdctl, 0},		0,	0666,
+	"memstat",	{Qmemstat, 0},		0,	0444,
 };
 
 /*
@@ -233,6 +241,9 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
 	case Qepdctl:
 		snprint(buf, sizeof buf, "scale %d\n", scrscale);
+		break;
+	case Qmemstat:
+		memstatstr(buf, sizeof buf);
 		break;
 	default:
 		return 0;
