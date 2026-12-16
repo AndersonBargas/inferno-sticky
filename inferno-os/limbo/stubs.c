@@ -169,7 +169,7 @@ modtab(Decl *globals)
 				print("\t\"");
 				if(id->dot != d)
 					print("%s.", id->dot->sym->name);
-				print("%s\",0x%lux,%s_%s,", id->sym->name, sign(id),
+				print("%s\",0x%lux,%s_%s,", id->sym->name, (ulong)sign(id) & 0xFFFFFFFF,
 					id->dot->sym->name, id->sym->name);
 				if(id->ty->varargs)
 					print("0,0,{0},");
