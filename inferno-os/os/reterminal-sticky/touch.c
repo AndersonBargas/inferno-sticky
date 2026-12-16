@@ -80,8 +80,6 @@ enum {
 	/* tela e painel */
 	PANELW		= BOARD_PANEL_W,
 	PANELH		= BOARD_PANEL_H,
-	SCRW		= BOARD_SCREEN_W,
-	SCRH		= BOARD_SCREEN_H,
 
 	/* mapas possiveis (escolhido no init; ver touchmap) */
 	TMIDENT		= 0,
@@ -368,18 +366,22 @@ touchmap(int rawx, int rawy, int mode, int *px, int *py)
 static void
 touchscreen(int px, int py, int *sx, int *sy)
 {
-	int x, y;
+	int x, y, scrw, scrh;
 
-	x = px/2;
-	y = py/2;
+
+	/* the logical screen follows the scale (screen.c) */
+	scrw = PANELW/scrscale;
+	scrh = PANELH/scrscale;
+	x = px/scrscale;
+	y = py/scrscale;
 	if(x < 0)
 		x = 0;
-	if(x >= SCRW)
-		x = SCRW-1;
+	if(x >= scrw)
+		x = scrw-1;
 	if(y < 0)
 		y = 0;
-	if(y >= SCRH)
-		y = SCRH-1;
+	if(y >= scrh)
+		y = scrh-1;
 	*sx = x;
 	*sy = y;
 }

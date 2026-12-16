@@ -70,6 +70,7 @@ enum {
 	Qlog,
 	Qlogctl,
 	Qi2cctl,
+	Qepdctl,
 };
 
 static Dirtab sensorstab[] = {
@@ -84,6 +85,7 @@ static Dirtab sensorstab[] = {
 	"log",		{Qlog, 0},		0,	0666,
 	"logctl",	{Qlogctl, 0},		0,	0666,
 	"i2cctl",	{Qi2cctl, 0},		0,	0666,
+	"epdctl",	{Qepdctl, 0},		0,	0666,
 };
 
 /*
@@ -229,6 +231,9 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		return readstr(off, a, n, buf);
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
+	case Qepdctl:
+		snprint(buf, sizeof buf, "scale %d\n", scrscale);
+		break;
 	default:
 		return 0;
 	}
@@ -453,6 +458,39 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			error(p);
 		profstr(pbuf, sizeof pbuf);
 		print("power: %s", pbuf);
+		break;
+	case Qepdctl:
+		/*
+		 *   scale 1|2   the logical screen is the panel (800x480) or
+		 *               half of it (400x240).  Only before /dev/draw
+		 *               attaches the screen: the vt applies /data/scale
+		 *               at start; afterwards change it with "reboot".
+		 *   reboot      software reset
+		 */
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		p = buf;
+		while(*p == ' ' || *p == '\t')
+			p++;
+		if(strncmp(p, "reboot", 6) == 0){
+			print("epdctl: reboot\n");
+			delay(50);
+			reboot();
+		}
+		if(strncmp(p, "scale", 5) == 0){
+			switch(screensetscale(strtoul(p+5, nil, 10))){
+			case 0:
+				break;
+			case -2:
+				error("scale: screen already in use; write /data/scale and reboot");
+			default:
+				error("scale: use 1 or 2");
+			}
+			break;
+		}
+		error("epdctl: use scale 1|2 or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)
