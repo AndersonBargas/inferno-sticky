@@ -111,7 +111,7 @@ func mkcerts() *tls.Config {
 	return &tls.Config{
 		Certificates:     []tls.Certificate{{Certificate: [][]byte{lder, ider}, PrivateKey: lkey}},
 		MinVersion:       tls.VersionTLS13,
-		CurvePreferences: []tls.CurveID{tls.X25519},
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.CurveP256}, // as the edge: no plain X25519
 	}
 }
 
