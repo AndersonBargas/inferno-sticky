@@ -278,6 +278,22 @@ powerarm(int mode)
 	return 0;
 }
 
+static int	chargeon;
+
+/* EN_BAT_CHGn = 0 enables the charger */
+void
+chargeenable(int on)
+{
+	chargeon = on != 0;
+	padout(PCHGEN, on ? 0 : 1);
+}
+
+int
+chargeenabled(void)
+{
+	return chargeon;
+}
+
 /*
  * Assume o latch.  Primeira coisa do main(), antes de qualquer init
  * longo (PSRAM, epd, touch, console).  Sem isso o aparelho desliga ao
@@ -288,6 +304,15 @@ powerhold(void)
 {
 	powerarm(POWERMODE);
 	keeper = 1;
+
+	/*
+	 * Battery charging: EN_BAT_CHGn (GPIO39) is active low and nothing
+	 * drove it, so the charger stayed off on the cable (the gauge read
+	 * 1058 mA charging right after reset, then 0 mA idle at 10 %).  The
+	 * factory firmware (solar_os) drives it low at boot; so do we, in
+	 * every latch mode.  `charge off` in /dev/i2cctl turns it off.
+	 */
+	chargeenable(1);
 
 	/* o Power (GPIO4) ja' fica pronto como entrada com pull-up */
 	i2cpinconf(PBUTTON, 1, 1);
@@ -504,8 +529,9 @@ powerbeep(int on)
 void
 powerstatus(void)
 {
-	print("power: latch=%s modo=%d keeper=%d PWR_HOLD(gpio%d)=%d PWR_LOCK(gpio%d)=%d Power(gpio%d)=%d\n",
+	print("power: latch=%s modo=%d keeper=%d PWR_HOLD(gpio%d)=%d PWR_LOCK(gpio%d)=%d Power(gpio%d)=%d charge=%s EN_BAT_CHGn(gpio%d)=%d\n",
 		latchdone ? "assumido" : "NAO", latchmode, keeper,
 		PHOLD, i2cpinread(PHOLD), PLOCK, i2cpinread(PLOCK),
-		PBUTTON, i2cpinread(PBUTTON));
+		PBUTTON, i2cpinread(PBUTTON),
+		chargeon ? "on" : "off", PCHGEN, i2cpinread(PCHGEN));
 }
