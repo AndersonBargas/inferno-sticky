@@ -279,29 +279,34 @@ wifi_trace_slot:			/* entrada do slot */
 wifi_trace_slot_out:			/* saida do slot */
 	movi	a15, 1
 .Ltrbody:
-	addi	a1, a1, -16
+	/*
+	 * a0 and a2..a7 go on the stack, not in a global save area: the
+	 * MAC interrupt calls slots too, and with one shared area an ISR
+	 * landing between the save and the restore handed the task the
+	 * ISR's arguments (round 18: _queue_recv got handle 0x1 and took a
+	 * LoadProhibited).
+	 */
+	addi	a1, a1, -32
 	s32i	a0, a1, 0		/* o callx0 do emissor clobbera a0 */
-	l32r	a13, .Ltrsave_p
-	s32i	a2, a13, 0
-	s32i	a3, a13, 4
-	s32i	a4, a13, 8
-	s32i	a5, a13, 12
-	s32i	a6, a13, 16
-	s32i	a7, a13, 20
+	s32i	a2, a1, 4
+	s32i	a3, a1, 8
+	s32i	a4, a1, 12
+	s32i	a5, a1, 16
+	s32i	a6, a1, 20
+	s32i	a7, a1, 24
 	l32r	a2, .Ltrslot_p
 	l32i	a2, a2, 0
 	mov	a3, a12
 	mov	a4, a15
 	l32r	a14, .Ltrprint_p
 	callx0	a14
-	l32r	a13, .Ltrsave_p
-	l32i	a2, a13, 0
-	l32i	a3, a13, 4
-	l32i	a4, a13, 8
-	l32i	a5, a13, 12
-	l32i	a6, a13, 16
-	l32i	a7, a13, 20
+	l32i	a2, a1, 4
+	l32i	a3, a1, 8
+	l32i	a4, a1, 12
+	l32i	a5, a1, 16
+	l32i	a6, a1, 20
+	l32i	a7, a1, 24
 	l32i	a0, a1, 0
-	addi	a1, a1, 16
+	addi	a1, a1, 32
 	ret
 	.size	wifi_trace_slot_out, . - wifi_trace_slot
