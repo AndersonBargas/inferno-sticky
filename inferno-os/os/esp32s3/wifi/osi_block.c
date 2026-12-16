@@ -649,14 +649,32 @@ int		wifi_timer_ticks;
 void
 wifi_timer_kproc(void *arg)
 {
+	int pri;
+	static int warned;
+
 	USED(arg);
 	wifi_wsave_prepare();
+	pri = up->pri;
 	for(;;){
 		if(wifi_timer_stop)
 			break;
 		wifi_timer_poll();
 		wifi_timer_ticks++;
-		tsleep(&wtimer_r, wifi_never, nil, 2);
+		/*
+		 * Round 22: this loop held the CPU for good.  It came back from
+		 * the blob's callbacks at PriLock (0), the top priority: a
+		 * lock released out of order leaves the priority of the last
+		 * lock() behind (taslock.c), so every other process starved.
+		 * No lock is held here, so put the base priority back.
+		 */
+		if(up->pri != pri){
+			if(!warned++)
+				print("wifi: timer kproc came back at pri %d, reset to %d\n", up->pri, pri);
+			up->pri = pri;
+		}
+		/* at least one tick: tsleep(2 ms) is 0 ticks at HZ 100 and
+		 * returned at once (tfn: ticks >= twhen), a busy loop */
+		tsleep(&wtimer_r, wifi_never, nil, MS2HZ);
 	}
 	for(;;)
 		sleep(&wtimer_r, wifi_never, nil);
