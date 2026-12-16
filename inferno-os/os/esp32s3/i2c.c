@@ -270,7 +270,15 @@ static void
 sdaout(Bus *b, int v)
 {
 	if(v){
-		i2cpinset(b->sda, 1);
+		/*
+		 * Release = turn the output off; the pull-up raises the line.
+		 * The latch stays at 0.  This used to set the latch to 1 FIRST,
+		 * with the output still on: for a moment the pad drove the line
+		 * high push-pull, against a slave holding it low (an ACK, or
+		 * the BQ27220's clock stretch).  The gauge saw that glitch as an
+		 * extra clock edge, lost the packet and then held SCL for
+		 * hundreds of ms.
+		 */
 		i2cpinconf(b->sda, 1, 1);	/* entrada = solta */
 	}else{
 		i2cpinset(b->sda, 0);		/* latch em 0 antes de ligar a saida */
@@ -282,7 +290,7 @@ static void
 sclout(Bus *b, int v)
 {
 	if(v){
-		i2cpinset(b->scl, 1);
+		/* release only (see sdaout): never drive SCL high */
 		i2cpinconf(b->scl, 1, 1);
 	}else{
 		i2cpinset(b->scl, 0);		/* idem: evita pulso alto contra o
@@ -963,8 +971,8 @@ i2cinit(void)
 		b = &i2cbus[i];
 		i2cpinconf(b->scl, 1, 1);
 		i2cpinconf(b->sda, 1, 1);
-		i2cpinset(b->scl, 1);		/* latch alto antes de soltar */
-		i2cpinset(b->sda, 1);
+		i2cpinset(b->scl, 0);		/* latch em 0: so' o output enable mexe na linha */
+		i2cpinset(b->sda, 0);
 	}
 	microdelay(10);
 	for(i = 0; i < Ni2cbus; i++)
@@ -973,9 +981,11 @@ i2cinit(void)
 		i2cbus[I2CSENS].scl, i2cbus[I2CSENS].sda,
 		i2cbus[I2CTOUCH].scl, i2cbus[I2CTOUCH].sda,
 		500/i2cbus[I2CSENS].dly);
-	print("i2c: teto por transacao: espera %d us (sensores %d us, stretch %d us/bit), total %d us, sched a cada %d us\n",
-		TMOWAIT, i2cbus[I2CSENS].nopullup ? TMOWAIT : TMOWAIT_SENS,
-		i2cbus[I2CSENS].nopullup ? SCLWAIT : SCLWAIT_SENS, TMOTRANS, YIELDUS);
+	print("i2c: teto por transacao: espera %d us, total %d us (sensores: espera %d us, total %d us, stretch %d us/bit), sched a cada %d us\n",
+		TMOWAIT, TMOTRANS,
+		i2cbus[I2CSENS].nopullup ? TMOWAIT : TMOWAIT_SENS,
+		i2cbus[I2CSENS].nopullup ? TMOTRANS : TMOTRANS_SENS,
+		i2cbus[I2CSENS].nopullup ? SCLWAIT : SCLWAIT_SENS, YIELDUS);
 	print("i2c: ocioso scl=%d sda=%d (sensores), scl=%d sda=%d (touch)\n",
 		i2cpinread(i2cbus[I2CSENS].scl), i2cpinread(i2cbus[I2CSENS].sda),
 		i2cpinread(i2cbus[I2CTOUCH].scl), i2cpinread(i2cbus[I2CTOUCH].sda));
