@@ -33,6 +33,15 @@ regdump(const char *tag)
 		for(a = regwin[i][0]; a < regwin[i][1]; a += 16)
 			printf("REG %s %08lx %08lx %08lx %08lx %08lx\n", tag, a,
 				REG32(a), REG32(a+4), REG32(a+8), REG32(a+12));
+	for(i = 0; i < nelem(regaddr); i += 4){
+		int j;
+		printf("REGX %s", tag);
+		for(j = i; j < i+4; j++){
+			int k = j < nelem(regaddr) ? j : i;
+			printf(" %08lx=%08lx", regaddr[k], REG32(regaddr[k]));
+		}
+		printf("\n");
+	}
 	fflush(stdout);
 }
 
@@ -58,11 +67,21 @@ app_main(void)
 	regdump("pos-init");
 	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 	regdump("pre-start");
+	ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));	/* we run without modem sleep too */
 	ESP_ERROR_CHECK(esp_wifi_start());
 	regdump("pos-start");
 
-	r = esp_wifi_scan_start(&sc, true);
-	esp_wifi_scan_get_ap_num(&n);
+	/* non-blocking, like ours: dump 500 ms in, while it is on a channel */
+	r = esp_wifi_scan_start(&sc, false);
+	vTaskDelay(pdMS_TO_TICKS(500));
+	regdump("mid-scan");
+	for(int t = 0; t < 100; t++){
+		n = 0;
+		esp_wifi_scan_get_ap_num(&n);
+		if(n != 0)
+			break;
+		vTaskDelay(pdMS_TO_TICKS(100));
+	}
 	printf("ORACLE scan -> %d, %u APs\n", r, n);
 	regdump("pos-scan");
 	printf("ORACLE done\n");

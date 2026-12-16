@@ -330,6 +330,14 @@ wifi_regdump(char *tag)
 				REG32(a), REG32(a+4), REG32(a+8), REG32(a+12));
 			intrputs(b);
 		}
+	for(i = 0; i < nelem(regaddr); i += 4){
+		snprint(b, sizeof b, "REGX %s %.8lux=%.8lux %.8lux=%.8lux %.8lux=%.8lux %.8lux=%.8lux\n", tag,
+			regaddr[i], REG32(regaddr[i]),
+			regaddr[i+1 < nelem(regaddr) ? i+1 : i], REG32(regaddr[i+1 < nelem(regaddr) ? i+1 : i]),
+			regaddr[i+2 < nelem(regaddr) ? i+2 : i], REG32(regaddr[i+2 < nelem(regaddr) ? i+2 : i]),
+			regaddr[i+3 < nelem(regaddr) ? i+3 : i], REG32(regaddr[i+3 < nelem(regaddr) ? i+3 : i]));
+		intrputs(b);
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -425,6 +433,8 @@ wifiscan_test(void)
 				(uint)r, (int)num, tries/10, (tries%10)*10);
 		if(num != 0)
 			break;
+		if(tries == 5)
+			wifi_regdump("mid-scan");	/* same point as the oracle's */
 		tsleep(&rz, wifi_never, nil, 100);
 	}
 	if(num == 0){

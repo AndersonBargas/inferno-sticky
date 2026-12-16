@@ -12,6 +12,13 @@ import re, sys
 def load(path, tag):
     regs = {}
     for line in open(path, encoding='latin1'):
+        x = re.search(r'REGX (\S+)((?: [0-9a-fA-F]{8}=[0-9a-fA-F]{8})+)', line)
+        if x:
+            if x.group(1) == tag:
+                for kv in x.group(2).split():
+                    k, v = kv.split('=')
+                    regs[int(k, 16)] = int(v, 16)
+            continue
         m = re.search(r'REG (\S+) ([0-9a-fA-F]{8})((?: [0-9a-fA-F]{8}){4})', line)
         if not m or m.group(1) != tag:
             continue
