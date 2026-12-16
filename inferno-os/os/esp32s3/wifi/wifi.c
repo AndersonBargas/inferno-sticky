@@ -508,15 +508,29 @@ wificonnect_test(void)
 	a[1] = (ulong)&cfg;
 	r = (int)wifi_callw((void*)esp_wifi_set_config, a);
 	print("wifi: esp_wifi_set_config -> 0x%ux\n", (uint)r);
+	/*
+	 * Power save off, as the oracle runs.  The default (MIN_MODEM)
+	 * turns the RF off between DTIM beacons and wakes on the blob's PM
+	 * timers; round 25 associated and then lost every beacon (event
+	 * 21, STA_BEACON_TIMEOUT, then reason 200) about 8 s later.
+	 */
+	{
+		extern int esp_wifi_set_ps(int);
+
+		memset(a, 0, sizeof a);
+		a[0] = 0;		/* WIFI_PS_NONE */
+		r = (int)wifi_callw((void*)esp_wifi_set_ps, a);
+		print("wifi: esp_wifi_set_ps(NONE) -> 0x%ux\n", (uint)r);
+	}
 	memset(a, 0, sizeof a);
 	r = (int)wifi_callw((void*)esp_wifi_connect_internal, a);
 	print("wifi: esp_wifi_connect_internal -> 0x%ux\n", (uint)r);
 	memset(&rz, 0, sizeof rz);
-	for(t = 0; t < 200; t++){
+	for(t = 0; t < 600; t++){
 		if(wifi_ev_disconnected >= 4)
 			break;
 		tsleep(&rz, wifi_never, nil, 100);
-		if(t % 20 == 19){
+		if(t % 50 == 49){
 			print("wifi: connect %d.%ds: connected %d disconnected %d (reason %d)\n",
 				(t+1)/10, 0, wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason);
 			wpa_report();

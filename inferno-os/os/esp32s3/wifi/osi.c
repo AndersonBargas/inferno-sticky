@@ -1392,6 +1392,9 @@ osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
 					d[39], (int)(signed char)d[40]);
 		}
 		break;
+	case 21:	/* STA_BEACON_TIMEOUT */
+		wifi_osi_log("event: STA_BEACON_TIMEOUT");
+		break;
 	default:
 		if(id < 32 && !(osi_evseen & (1UL<<id))){
 			osi_evseen |= 1UL<<id;
