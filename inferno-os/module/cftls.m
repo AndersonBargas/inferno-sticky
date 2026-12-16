@@ -27,7 +27,8 @@ Cftls: module
 		alpn:	list of string;
 		tp:	array of byte;	# our QUIC transport parameters; nil: TLS over TCP
 		quic:	int;
-		priv:	array of byte;
+		priv:	array of byte;	# x25519; after the ServerHello, the shared secret
+		p256priv:	array of byte;
 		transcript:	array of byte;
 		nt:	int;
 		buf:	array of byte;	# partial handshake message

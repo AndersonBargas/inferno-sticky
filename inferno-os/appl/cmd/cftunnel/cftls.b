@@ -310,7 +310,7 @@ random(n: int): array of byte
 Hs.start(name: string, alpn: list of string, tp: array of byte): (ref Hs, array of byte)
 {
 	quic := tp != nil;
-	h := ref Hs(name, alpn, tp, quic, random(32), array[4096] of byte, 0, nil, Swaitsh,
+	h := ref Hs(name, alpn, tp, quic, random(32), nil, array[4096] of byte, 0, nil, Swaitsh,
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, 0, nil, nil);
 	b := Buf.new();
 	b.u8(HTclienthello);
@@ -340,8 +340,9 @@ Hs.start(name: string, alpn: list of string, tp: array of byte): (ref Hs, array 
 	b.fill(m2, 2);
 	b.fill(m1, 2);
 
-	# supported_groups: x25519
-	b.u16(10); b.u16(4); b.u16(2); b.u16(16r001D);
+	# supported_groups: secp256r1 first, then x25519.  The tunnel edge
+	# takes what cloudflared offers (X25519MLKEM768, P-256), not x25519.
+	b.u16(10); b.u16(6); b.u16(4); b.u16(16r0017); b.u16(16r001D);
 
 	# signature_algorithms
 	sa := array[] of {16r0403, 16r0503, 16r0804, 16r0805, 16r0401, 16r0501};
@@ -354,11 +355,17 @@ Hs.start(name: string, alpn: list of string, tp: array of byte): (ref Hs, array 
 	# supported_versions: TLS 1.3
 	b.u16(43); b.u16(3); b.u8(2); b.u16(16r0304);
 
-	# key_share
+	# key_share: one for each group, so no HelloRetryRequest is needed
+	(ppriv, ppt) := keyring->p256_keygen();
+	ppub := keyring->p256_point_bytes(ppt);
+	h.p256priv = ppriv;
 	pub := keyring->x25519_base(h.priv);
 	b.u16(51);
-	b.u16(2 + 4 + 32);
-	b.u16(4 + 32);
+	b.u16(2 + 4 + len ppub + 4 + 32);
+	b.u16(4 + len ppub + 4 + 32);
+	b.u16(16r0017);
+	b.u16(len ppub);
+	b.put(ppub);
 	b.u16(16r001D);
 	b.u16(32);
 	b.put(pub);
@@ -552,11 +559,23 @@ Hs.serverhello(h: self ref Hs, b: array of byte): string
 			if(n == 2)
 				version = g16(d, 0);
 		51 =>
-			if(n < 4 || g16(d, 0) != 16r001D || g16(d, 2) != 32 || n != 36)
-				return "tls: server key share is not x25519";
-			shared = keyring->x25519(h.priv, d[4:36]);
+			if(n < 4 || g16(d, 2) != n - 4)
+				return "tls: bad server key share";
+			case g16(d, 0) {
+			16r001D =>
+				if(n != 36)
+					return "tls: bad x25519 share";
+				shared = keyring->x25519(h.priv, d[4:36]);
+			16r0017 =>
+				pt := keyring->p256_make_point(d[4:n]);
+				if(pt == nil)
+					return "tls: bad P-256 share";
+				shared = keyring->p256_ecdh(h.p256priv, pt);
+			* =>
+				return sys->sprint("tls: server chose group %.4ux", g16(d, 0));
+			}
 			if(shared == nil)
-				return "tls: bad x25519 share";
+				return "tls: bad key share";
 		}
 	}
 	if(version != 16r0304)
