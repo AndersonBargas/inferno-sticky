@@ -323,6 +323,15 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 - **Network without radio** — 9P over UART/USB as the cheap path, independent
   of the WiFi work.
 
+Wishlist:
+
+- **AOT for the Dis JIT** — compile the modules of the root FS to Xtensa at
+  build time and run that code from flash, through the cache: no PSRAM for
+  code and no compile time at load. The JIT stays for everything that does
+  not come with the build (programs over 9P, updated modules). Needs a
+  relocated literal pool in RAM next to the code; see
+  [`docs/dis-jit.md`](docs/dis-jit.md) §5.
+
 Longer-term ideas live in [`docs/roadmap.md`](docs/roadmap.md).
 
 ## Credits and license

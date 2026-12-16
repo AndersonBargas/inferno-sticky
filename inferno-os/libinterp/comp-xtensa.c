@@ -116,17 +116,33 @@ enum
 	MacRELQ,
 	MacBNDS,
 	MacNIL,
+	MacMOVP,
+	MacPUNT,
+	MacMFRM,
+	MacIND0,
+	MacIND2,
+	MacIND3,
 	NMACRO,
 
 	MAXCODE	= 120*1024,	/* J reaches +-128 KB */
 	MAXLIT	= 250*1024,	/* L32R reaches 256 KB back */
 };
 
-/* RRR and RRI8 formats; every instruction here is 3 bytes */
+/* RRR and RRI8 formats (3 bytes); gen2() emits the 2-byte density forms */
+static void gen2(ulong);
+static void movi(int, long);
+static void addi(int, int, long);
+static void lsi(int, int, int, long);
 #define	RRR(op0,op1,op2,r,s,t)	gen((op0)|((t)<<4)|((s)<<8)|((r)<<12)|((op1)<<16)|((op2)<<20))
 #define	RRI8(op0,r,s,t,i)	gen((op0)|((t)<<4)|((s)<<8)|((r)<<12)|(((i)&0xFF)<<16))
 
-#define	ADD(r,s,t)	RRR(0,0,8,r,s,t)
+/*
+ * The instructions that have a 2-byte form in the code density option
+ * (the S3's LX7 has it) take it whenever the operands fit: ~17% less code.
+ * The choice depends only on the operands, so both passes agree.  Never
+ * used for an instruction that is patched later (branches, J, L32R).
+ */
+#define	ADD(r,s,t)	gen2(0xA|((t)<<4)|((s)<<8)|((r)<<12))	/* ADD.N */
 #define	SUB(r,s,t)	RRR(0,0,0xC,r,s,t)
 #define	AND(r,s,t)	RRR(0,0,1,r,s,t)
 #define	OR(r,s,t)	RRR(0,0,2,r,s,t)
@@ -137,7 +153,7 @@ enum
 #define	NEG(r,t)	RRR(0,0,6,r,0,t)
 #define	ABS(r,t)	RRR(0,0,6,r,1,t)
 #define	MULL(r,s,t)	RRR(0,2,8,r,s,t)
-#define	MOV(r,s)	OR(r,s,s)
+#define	MOV(r,s)	gen2(0xD|((r)<<4)|((s)<<8))	/* MOV.N */
 #define	SSL(s)		RRR(0,0,4,1,s,0)
 #define	SSR(s)		RRR(0,0,4,0,s,0)
 #define	SLL(r,s)	RRR(0,1,0xA,r,s,0)
@@ -146,16 +162,16 @@ enum
 #define	SLLI(r,s,sa)	RRR(0,1,(32-(sa))>>4,r,s,(32-(sa))&15)
 #define	SRAI(r,t,sa)	RRR(0,1,2|((sa)>>4),r,(sa)&15,t)
 #define	SRLI(r,t,sa)	RRR(0,1,4,r,sa,t)		/* sa < 16 */
-#define	MOVI(t,i)	RRI8(2,0xA,((i)>>8)&0xF,t,i)	/* -2048..2047 */
-#define	ADDI(t,s,i)	RRI8(2,0xC,s,t,i)		/* -128..127 */
+#define	MOVI(t,i)	movi(t,i)			/* -2048..2047 */
+#define	ADDI(t,s,i)	addi(t,s,i)			/* -128..127 */
 #define	ADDMI(t,s,i)	RRI8(2,0xD,s,t,(i)>>8)		/* multiple of 256 */
-#define	L32I(t,s,o)	RRI8(2,2,s,t,(o)>>2)		/* 0..1020 */
-#define	S32I(t,s,o)	RRI8(2,6,s,t,(o)>>2)
+#define	L32I(t,s,o)	lsi(2,t,s,o)			/* 0..1020 */
+#define	S32I(t,s,o)	lsi(6,t,s,o)
 #define	L8UI(t,s,o)	RRI8(2,0,s,t,o)		/* 0..255 */
 #define	S8I(t,s,o)	RRI8(2,4,s,t,o)
 #define	CALLX0(s)	RRR(0,0,0,0,s,0xC)
 #define	JX(s)		RRR(0,0,0,0,s,0xA)
-#define	RET		gen(0x000080)
+#define	RET		gen2(0xF00D)	/* RET.N */
 #define	NOP		gen(0x0020F0)
 /* BGEI as, 1 (b4const index 1 is the value 1) */
 #define	BGEI1(s,i)	gen(6|(2<<4)|(3<<6)|((s)<<8)|(1<<12)|(((i)&0xFF)<<16))
@@ -174,6 +190,7 @@ static	Module*	mod;
 static	ulong*	patch;
 static	uchar*	tinit;
 static	ulong	macro[NMACRO];
+static	uchar	macused[NMACRO];	/* pass 0: which macros the module calls */
 static	int	inmacro;
 static	ulong	comvecbase;
 
@@ -189,6 +206,12 @@ static	void	macmfra(void);
 static	void	macrelq(void);
 static	void	macbnds(void);
 static	void	macnil(void);
+static	void	macmovp(void);
+static	void	macpunt(void);
+static	void	macmfrm(void);
+static	void	macind0(void);
+static	void	macind2(void);
+static	void	macind3(void);
 
 struct
 {
@@ -207,6 +230,12 @@ struct
 	MacRELQ,	macrelq,	"RELQ",	/* reschedule */
 	MacBNDS,	macbnds,	"BNDS",	/* array bounds error */
 	MacNIL,		macnil,		"NIL",	/* nil reference error */
+	MacMOVP,	macmovp,	"MOVP",	/* store a pointer: colour new, free old */
+	MacPUNT,	macpunt,	"PUNT",	/* call the C op in RT0 */
+	MacMFRM,	macmfrm,	"MFRM",	/* mframe */
+	MacIND0,	macind0,	"IND0",	/* indb */
+	MacIND2,	macind2,	"IND2",	/* indw */
+	MacIND3,	macind3,	"IND3",	/* indl, indf */
 };
 
 int	jitstats[4];	/* modules compiled, refused, failed; bytes of code */
@@ -252,6 +281,43 @@ gen(ulong w)
 		code[pc+2] = w>>16;
 	}
 	pc += 3;
+}
+
+static void
+gen2(ulong w)
+{
+	if(pass){
+		code[pc] = w;
+		code[pc+1] = w>>8;
+	}
+	pc += 2;
+}
+
+static void
+movi(int t, long i)
+{
+	if(i >= -32 && i <= 95)		/* MOVI.N */
+		gen2(0xC|(((i>>4)&7)<<4)|(t<<8)|((i&15)<<12));
+	else
+		RRI8(2, 0xA, (i>>8)&0xF, t, i);
+}
+
+static void
+addi(int t, int s, long i)
+{
+	if(i == -1 || (i >= 1 && i <= 15))	/* ADDI.N */
+		gen2(0xB|((i == -1 ? 0 : i)<<4)|(s<<8)|(t<<12));
+	else
+		RRI8(2, 0xC, s, t, i);
+}
+
+static void
+lsi(int op, int t, int s, long o)
+{
+	if(o >= 0 && o <= 60 && (o&3) == 0)	/* L32I.N (8), S32I.N (9) */
+		gen2((op == 2 ? 8 : 9)|(t<<4)|(s<<8)|((o>>2)<<12));
+	else
+		RRI8(2, op, s, t, o>>2);
 }
 
 static void
@@ -305,6 +371,42 @@ l32r(int r, int n)
 	gen(1|(r<<4)|(((off>>2)&0xFFFF)<<8));
 }
 
+/*
+ * Constants known in both passes (C functions, kernel data, numbers) get
+ * one literal each per block: the same lookups happen in the same order
+ * in both passes, so the indices agree.  A full table just stops sharing.
+ */
+enum { NLITTAB = 1024 };
+static struct {
+	ulong	v;
+	int	n;	/* literal index + 1; 0 = free */
+} littab[NLITTAB];
+
+static void
+litreset(void)
+{
+	nlit = 0;
+	memset(littab, 0, sizeof littab);
+}
+
+static int
+sharedlit(ulong v)
+{
+	int h, k;
+
+	h = (v ^ (v>>11) ^ (v>>21)) & (NLITTAB-1);
+	for(k = 0; k < 16; k++, h = (h+1) & (NLITTAB-1)){
+		if(littab[h].n == 0){
+			littab[h].v = v;
+			littab[h].n = newlit(v) + 1;
+			return littab[h].n - 1;
+		}
+		if(littab[h].v == v)
+			return littab[h].n - 1;
+	}
+	return newlit(v);
+}
+
 /* load a constant: MOVI when it fits, a literal otherwise */
 static void
 con(ulong o, int r)
@@ -316,7 +418,7 @@ con(ulong o, int r)
 		MOVI(r, v);
 		return;
 	}
-	l32r(r, newlit(o));
+	l32r(r, sharedlit(o));
 }
 
 /* a constant whose value may only be known in pass 1 (code addresses) */
@@ -575,6 +677,7 @@ callmac(int m)
 	long off;
 
 	off = 0;
+	macused[m] = 1;
 	if(pass){
 		off = (long)macro[m] - (long)((pc & ~3) + 4);
 		if(off & 3)
@@ -587,6 +690,7 @@ callmac(int m)
 static void
 jmac(int m)
 {
+	macused[m] = 1;
 	jdis(macro[m]);
 }
 
@@ -745,7 +849,7 @@ punt(Inst *i, int m, void (*fn)(void))
 		opwst(i, Lea, RA0);
 		S32I(RA0, RREG, O(REG, d));
 	}
-	if((m & WRTPC) || inprog(i)){
+	if(((m & WRTPC) || inprog(i)) && inmacro){
 		conlit(nextpc(i), RA0);
 		S32I(RA0, RREG, O(REG, PC));
 	}
@@ -770,6 +874,17 @@ punt(Inst *i, int m, void (*fn)(void))
 		mem(Lea, i->reg, RMP, RA2);
 		S32I(RA2, RREG, O(REG, m));
 		break;
+	}
+	if(!inmacro){
+		/*
+		 * The common tail in one macro: PUNT stores its return
+		 * address (the code right after this call, nextpc) in R.PC,
+		 * calls fn, goes to xec if R.t, and returns to R.PC, which
+		 * is nextpc unless fn branched.  ~30 bytes less per op.
+		 */
+		con((ulong)fn, RT0);
+		callmac(MacPUNT);
+		return;
 	}
 	S32I(RFP, RREG, O(REG, FP));
 	if(m & TCHECK){
@@ -924,63 +1039,27 @@ reloctables(Module *m, int size, ulong base)
 	}
 }
 
+/*
+ * mframe and mcall with a constant link index (the only ones that get
+ * here): the work is in MFRM and MCAL, the call site only loads the
+ * operands (~12 bytes instead of ~35).
+ */
 static void
 commframe(Inst *i)
 {
-	ulong mlnil, fast, done;
-
-	opwld(i, Ldw, RA0);
-	mlnil = bh(RA0, 1);
-
-	if((i->add&ARM) == AXIMM)
-		mem(Ldw, OA(Modlink, links)+i->reg*sizeof(Modl)+O(Modl, frame), RA0, RA3);
-	else{
-		mid(i, Ldw, RA1);
-		ADDX8(RA1, RA1, RA0);	/* sizeof(Modl) == 8 */
-		mem(Ldw, OA(Modlink, links)+O(Modl, frame), RA1, RA3);
-	}
-	mem(Ldw, O(Type, initialize), RA3, RA1);
-	fast = bzfwd(NEZ, RA1);
-
-	opwst(i, Lea, RA0);
-
-	/* type in RA3, destination in RA0 (H when the module is nil) */
-	patch12(mlnil);
-	callmac(MacMFRA);
-	done = jfwd();
-
-	/* type in RA3 */
-	patch12(fast);
-	callmac(MacFRAM);
+	opwld(i, Ldw, RA0);		/* modlink */
+	con(OA(Modlink, links)+i->reg*sizeof(Modl)+O(Modl, frame), RA1);
+	callmac(MacMFRM);
 	opwst(i, Stw, RA2);
-	patchj(done);
 }
 
 static void
 commcall(Inst *i)
 {
-	ulong mlnil, ok;
-
-	opwld(i, Ldw, RA2);
-	conlit(nextpc(i), RA0);
-	mem(Stw, O(Frame, lr), RA2, RA0);
-	mem(Stw, O(Frame, fp), RA2, RFP);
-	mem(Ldw, O(REG, M), RREG, RA3);
-	mem(Stw, O(Frame, mr), RA2, RA3);
-	opwst(i, Ldw, RA3);
-	mlnil = bh(RA3, 1);
-	if((i->add&ARM) == AXIMM)
-		mem(Ldw, OA(Modlink, links)+i->reg*sizeof(Modl)+O(Modl, u.pc), RA3, RA0);
-	else{
-		mid(i, Ldw, RA1);
-		ADDX8(RA1, RA1, RA3);
-		mem(Ldw, OA(Modlink, links)+O(Modl, u.pc), RA1, RA0);
-	}
-	ok = jfwd();
-	patch12(mlnil);
-	MOVI(RA0, -1);		/* nil module: rmcall raises exModule */
-	patchj(ok);
-	callmac(MacMCAL);
+	opwld(i, Ldw, RA2);		/* the new frame */
+	opwst(i, Ldw, RA3);		/* modlink */
+	con(OA(Modlink, links)+i->reg*sizeof(Modl)+O(Modl, u.pc), RA1);
+	callmac(MacMCAL);		/* a0 = nextpc = the frame's lr */
 }
 
 static void
@@ -1045,15 +1124,9 @@ movmem(Inst *i)
 static void
 commovp(Inst *i)
 {
-	ulong l;
-
-	l = bh(RA1, 1);
-	callmac(MacCOLR);		/* colour if not H */
-	patch12(l);
+	/* new pointer in RA1; MOVP colours it, stores it and frees the old */
 	opwst(i, Lea, RA2);
-	L32I(RA0, RA2, 0);
-	S32I(RA1, RA2, 0);
-	callmac(MacFRP);
+	callmac(MacMOVP);
 }
 
 static void
@@ -1122,20 +1195,13 @@ indexop(Inst *i, int lg2)
 	ulong l;
 
 	opwld(i, Ldw, RA0);		/* a */
-	l = bh(RA0, 0);
-	callmac(MacBNDS);		/* nil array: bounds error, as xec.c */
-	patch12(l);
 	opwst(i, Ldw, RA1);		/* index */
-	L32I(RA2, RA0, O(Array, len));
-	l = bfwd(LTU, RA1, RA2);
-	callmac(MacBNDS);
-	patch8(l);
-	L32I(RA0, RA0, O(Array, data));
-	switch(lg2){
-	case 0:	ADD(RA0, RA1, RA0); break;
-	case 2:	ADDX4(RA0, RA1, RA0); break;
-	case 3:	ADDX8(RA0, RA1, RA0); break;
+	switch(lg2){			/* nil and bounds checks, RA0 = &a[i] */
+	case 0:	callmac(MacIND0); break;
+	case 2:	callmac(MacIND2); break;
+	case 3:	callmac(MacIND3); break;
 	}
+	USED(l);
 	mid(i, Stw, RA0);
 }
 
@@ -1548,7 +1614,7 @@ preamble(void)
 	ibase = jitibus(code);
 	pass = 1;
 	pc = 0;
-	nlit = 0;
+	litreset();
 
 	ADDI(ASP, ASP, -32);
 	S32I(A0, ASP, 0);
@@ -1736,6 +1802,57 @@ maccolr(void)
 	RET;
 }
 
+/*
+ * movp and friends (27% of all Dis instructions): the whole store in one
+ * macro, so each one costs ~9 bytes instead of ~27.  New pointer in RA1,
+ * destination address in RA2.  Same work as COLR + swap + FRP, with the
+ * colour step on RT0/RT2 so that RA2 survives; FRP is a tail jump.
+ */
+static void
+macmovp(void)
+{
+	ulong l, l2;
+
+	l = bh(RA1, 1);			/* H: nothing to colour */
+	mem(Ldw, O(Heap, ref)-sizeof(Heap), RA1, RT0);
+	ADDI(RT0, RT0, 1);
+	mem(Stw, O(Heap, ref)-sizeof(Heap), RA1, RT0);	/* h->ref++ */
+	con((ulong)&mutator, RT2);
+	mem(Ldw, O(Heap, color)-sizeof(Heap), RA1, RT0);
+	L32I(RT2, RT2, 0);
+	l2 = bfwd(EQ, RT0, RT2);	/* h->color == mutator */
+	con(propagator, RT2);
+	mem(Stw, O(Heap, color)-sizeof(Heap), RA1, RT2);
+	con((ulong)&nprop, RT2);
+	S32I(RT2, RT2, 0);		/* nprop = !0 */
+	patch8(l2);
+	patch12(l);
+	L32I(RA0, RA2, 0);
+	S32I(RA1, RA2, 0);
+	jmac(MacFRP);			/* destroy the old one in RA0 */
+}
+
+/* the tail of punt(): C op in RT0, its operands already in R */
+static void
+macpunt(void)
+{
+	ulong l;
+
+	S32I(A0, RREG, O(REG, PC));	/* nextpc */
+	S32I(RFP, RREG, O(REG, FP));
+	MOVI(RA0, 0);
+	S32I(RA0, RREG, O(REG, t));
+	CALLX0(RT0);
+	L32I(RA0, RREG, O(REG, t));
+	l = bzfwd(EQZ, RA0);
+	toxec();			/* if(R.t) return to xec */
+	patch12(l);
+	L32I(RFP, RREG, O(REG, FP));
+	L32I(RMP, RREG, O(REG, MP));
+	L32I(A0, RREG, O(REG, PC));
+	RET;				/* to R.PC: nextpc, or where fn branched */
+}
+
 static void
 macret(void)
 {
@@ -1847,7 +1964,17 @@ macmcal(void)
 {
 	ulong l, l2, lab, interp;
 
-	/* RA0 = pc, RA2 = new frame, RA3 = modlink */
+	/* RA2 = new frame, RA3 = modlink, RA1 = offset of the link's pc */
+	mem(Stw, O(Frame, lr), RA2, A0);
+	mem(Stw, O(Frame, fp), RA2, RFP);
+	L32I(RT0, RREG, O(REG, M));
+	mem(Stw, O(Frame, mr), RA2, RT0);
+	MOVI(RA0, -1);			/* nil module: rmcall raises exModule */
+	l = bh(RA3, 1);
+	ADD(RT0, RA3, RA1);
+	L32I(RA0, RT0, 0);		/* RA0 = pc */
+	patch12(l);
+
 	l = bh(RA0, 1);
 	mem(Ldw, O(Modlink, prog), RA3, RA1);
 	lab = bzfwd(NEZ, RA1);		/* RA0 != H && m->prog != nil */
@@ -1911,6 +2038,59 @@ macfram(void)
 	L32I(RMP, RREG, O(REG, MP));
 	RET;
 }
+
+/* mframe: RA0 = modlink, RA1 = offset of the link's frame type; frame in RA2 */
+static void
+macmfrm(void)
+{
+	ulong l, fast;
+
+	l = bh(RA0, 1);			/* nil module: rmfram raises exModule */
+	ADD(RT0, RA0, RA1);
+	L32I(RA3, RT0, 0);		/* type */
+	L32I(RT1, RA3, O(Type, initialize));
+	fast = bzfwd(NEZ, RT1);
+	mem(Lea, O(REG, dt), RREG, RA0);	/* rmfram leaves the frame in R.dt */
+	patch12(l);
+	S32I(A0, RREG, O(REG, st));
+	S32I(RA3, RREG, O(REG, s));
+	S32I(RA0, RREG, O(REG, d));
+	S32I(RFP, RREG, O(REG, FP));
+	ccall(rmfram);
+	L32I(A0, RREG, O(REG, st));
+	L32I(RFP, RREG, O(REG, FP));
+	L32I(RMP, RREG, O(REG, MP));
+	L32I(RA2, RREG, O(REG, dt));
+	RET;
+	patch12(fast);
+	jmac(MacFRAM);			/* returns the frame in RA2 */
+}
+
+/* indw/indb/indl: RA0 = array, RA1 = index; returns RA0 = &a[i] */
+static void
+macind(int lg2)
+{
+	ulong l;
+
+	l = bh(RA0, 0);
+	jmac(MacBNDS);			/* nil array: bounds error, as xec.c */
+	patch12(l);
+	L32I(RA2, RA0, O(Array, len));
+	l = bfwd(LTU, RA1, RA2);
+	jmac(MacBNDS);
+	patch8(l);
+	L32I(RA0, RA0, O(Array, data));
+	switch(lg2){
+	case 0:	ADD(RA0, RA1, RA0); break;
+	case 2:	ADDX4(RA0, RA1, RA0); break;
+	case 3:	ADDX8(RA0, RA1, RA0); break;
+	}
+	RET;
+}
+
+static void macind0(void) { macind(0); }
+static void macind2(void) { macind(2); }
+static void macind3(void) { macind(3); }
 
 static void
 macmfra(void)
@@ -1996,7 +2176,7 @@ typecom(Type *t)
 	/* pass 0: count */
 	pass = 0;
 	pc = 0;
-	nlit = 0;
+	litreset();
 	l32r(RT0, newlit(0));	/* keep literal 0 for MacFRP */
 	pc = 0;
 	comi(t);
@@ -2019,7 +2199,7 @@ typecom(Type *t)
 	ibase = jitibus(code);
 	pass = 1;
 	pc = 0;
-	nlit = 0;
+	litreset();
 	newlit(frpaddr);
 	comi(t);
 	if(pc != doff)
@@ -2105,8 +2285,18 @@ gencode(Module *m, int size)
 #endif
 	}
 	patch[size] = pc;
+	/* only the macros this module calls, and the ones they jump to */
+	macused[MacFRP] = 1;		/* frpaddr, the type destructors */
+	if(macused[MacMOVP])
+		macused[MacFRP] = 1;
+	if(macused[MacMFRM])
+		macused[MacFRAM] = 1;
+	if(macused[MacIND0] || macused[MacIND2] || macused[MacIND3])
+		macused[MacBNDS] = 1;
 	inmacro = 1;
 	for(i = 0; i < nelem(mactab); i++){
+		if(!macused[mactab[i].idx])
+			continue;
 		align4();
 		if(pass == 0)
 			macro[mactab[i].idx] = pc;
@@ -2161,7 +2351,8 @@ xcompile(Module *m, int size, Modlink *ml)
 	mod = m;
 	pass = 0;
 	pc = 0;
-	nlit = 0;
+	litreset();
+	memset(macused, 0, sizeof macused);
 	ibase = 0x42800000;
 	litbase = nil;
 	far = 0;
@@ -2171,7 +2362,8 @@ xcompile(Module *m, int size, Modlink *ml)
 		/* too big for J: again, with every jump through a literal */
 		far = 1;
 		pc = 0;
-		nlit = 0;
+		litreset();
+		memset(macused, 0, sizeof macused);
 		gencode(m, size);
 		n = pc;
 	}
@@ -2196,7 +2388,7 @@ xcompile(Module *m, int size, Modlink *ml)
 	/* pass 1: the code */
 	pass = 1;
 	pc = 0;
-	nlit = 0;
+	litreset();
 	gencode(m, size);
 	if(pc != n || nlit != litmax)
 		urk("phase error at end");

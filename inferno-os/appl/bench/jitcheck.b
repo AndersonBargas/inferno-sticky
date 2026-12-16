@@ -178,6 +178,12 @@ altloop(a, b: chan of int, done: chan of string)
 	done <-= sys->sprint("%d %d", na, nb);
 }
 
+Blob: adt
+{
+	n:	int;
+	data:	array of byte;
+};
+
 init(nil: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -205,6 +211,23 @@ init(nil: ref Draw->Context, nil: list of string)
 			s += i;
 	check("loop", string s, "233168");
 	check("fib", string fib(20), "6765");
+	d := 0;
+	for(j := 20; j > 0; j--)
+		d = d*2 + (j & 1);
+	check("countdown", string d, "349525");
+	# every array must be freed (refcount): 100 MB through an 8 MB heap
+	ra: array of byte;
+	for(j = 0; j < 100000; j++){
+		ra = array[1000] of byte;
+		ra[999] = byte j;
+	}
+	rb: ref Blob;
+	for(j = 0; j < 100000; j++)
+		rb = ref Blob(j, ra);	# movp of the array, colour + free
+	ra = nil;
+	for(j = 0; j < 50000; j++)
+		rb = ref Blob(j, array[2000] of byte);
+	check("refs", string int rb.data[0] + " " + string rb.n, "0 49999");
 	check("ack", string ack(2, 3), "9");
 	ucount := 0;
 	for(i = 0; i < 200; i++)

@@ -23,9 +23,10 @@
 > 1.5x on allocation; +0.7–0.9 MB of PSRAM with wm + acme open, internal
 > RAM unchanged.
 >
-> **Costs.** About 23 bytes of code per Dis instruction (the 12-byte `Inst`
-> array is freed): 1.25 MB of PSRAM for the 46 modules of a vt + wm + acme
-> session. Compiling takes ~4 µs per Dis instruction.
+> **Costs.** About 11.5 bytes of code per Dis instruction after the
+> compaction of §5.1 (it was 22-23; the 12-byte `Inst` array is freed):
+> ~0.65 MB of PSRAM for the 46 modules of a vt + wm + acme session (1.25 MB
+> before). Compiling takes ~4 µs per Dis instruction.
 >
 > **Semantics change.** A nil dereference in compiled code raises
 > "dereference of nil", as Inferno specifies. The interpreter on this port
@@ -198,36 +199,35 @@ Das ~1,0 M instruções Xtensa geradas, 544 mil (17% dos bytes) caberiam na
 forma de 2 bytes da opção de densidade (`L32I.N`/`S32I.N` com deslocamento
 ≤ 60, `MOV.N`, `ADD.N`, `ADDI.N`, `MOVI.N`, `RET.N`), que o LX7 do S3 tem.
 
-Opções, com o ganho estimado sobre os 3,18 MB:
+### 5.1 Compactação feita (2026-12-16)
 
-1. **`movp` numa macro só** (H, cor, troca, `frp`): de ~27 para ~9 bytes,
-   −20%. Custa um `call0`/`ret` por `movp`.
-2. **Instruções de 2 bytes**: −12 a −17%, sem custo de velocidade (o
-   contrário: menos bytes no cache).
-3. **`punt` compacto** (um descritor de operandos por instrução e um
-   tradutor comum, no lugar da sequência inline de 40–64 bytes) e
-   `mcall`/`mframe`/`ind*` com mais trabalho na macro: −10 a −12%. São ops
-   que já chamam C, o `call0` extra não pesa.
-4. **Macros compartilhadas** entre módulos: −2,4%.
+Mesma medição (`jitload` dos 138 módulos), em ordem:
 
-Juntas: ~−40 a −45% (3,18 → ~1,8 MB; a sessão vt + wm + acme de 1,26 MB
-para ~0,7 MB).
+| passo | total | |
+|---|---|---|
+| ponto de partida | 3,18 MB | |
+| `movp`/`headp`/`tail` numa macro (`MOVP`: H, cor, troca, `FRP` como salto) | 2,58 MB | −19% |
+| formas de 2 bytes (`ADD.N`, `MOV.N`, `MOVI.N`, `ADDI.N`, `L32I.N`, `S32I.N`, `RET.N`) | 2,20 MB | −12% |
+| cauda do `punt` numa macro (`PUNT`: R.PC = endereço de retorno, chama o C, xec se R.t, volta a R.PC) e literais compartilhados por bloco | 1,98 MB | −7% |
+| `mcall`/`mframe` em macros (`MCAL` preenche o frame, lr = endereço de retorno; `MFRM`) | 1,74 MB | −8% |
+| `ind*` em macros (`IND0/2/3`) e só as macros que o módulo usa | **1,65 MB** | −3% |
 
-5. **Compilar só parte dos módulos** (lista em `/lib`, ou deixar de fora os
-   grandes e frios): o ganho depende da escolha; os grandes da sessão (Sh,
-   Vt) são justamente os quentes. Fica como ajuste, não como solução.
-6. **AOT no flash**: compilar no host durante o build e executar o código
-   do flash pelo cache. Zera a PSRAM do código e os 630 ms de compilação.
-   Custo: as constantes que só existem em tempo de carga (`Type*`, endereços
-   de módulo) precisam de relocação num pool de literais em RAM mapeado
-   junto do código (o `L32R` só olha 256 KB para trás), e os endereços do
-   kernel amarram o código ao build (o que a OTA já garante: kernel e root
-   FS vão juntos). Cabe no `rootfsN` (4 MB, root FS de 1,2 MB) depois de
-   1–4; cada OTA levaria ~+30 s.
+Total: **−48%**, 11,5 bytes por instrução Dis (eram 22,3). Bench com
+`ICOUNT=2`: igual, exceto `index` 690 → 750 ms e `bytes` 500 → 530 ms (a
+chamada da macro de índice); no silício o código menor ajuda o cache.
+`jitcheck` ganhou `countdown` e `refs` (100+ MB passando pelo heap: um
+refcount errado acaba a memória), que pegaram um `ADDI.N -1` codificado
+como +15 no caminho.
 
-Recomendação: 1–4 primeiro (dias, não semanas; servem ao JIT e a um AOT
-futuro); decidir o AOT depois, olhando a folga de PSRAM. Hoje a sessão
-pesada usa 3,2 de 7,8 MB.
+Macros compartilhadas entre módulos ficaram de fora: o `CALL0` alcança
+±512 KB e os módulos se espalham pelos 8 MB de PSRAM, então cada chamada
+viraria `L32R` + `CALLX0` (+3 bytes em ~60 mil chamadas), mais do que os
+~70 KB de macros por módulo.
+
+O AOT no flash foi para a wishlist do README: zera a PSRAM do código e o
+tempo de compilação, mas pede relocação do pool de literais (endereços de
+`Type` e de módulo só existem na carga) e amarra o código ao build do
+kernel (o que a OTA já garante).
 
 ## 6. Próximos passos
 
