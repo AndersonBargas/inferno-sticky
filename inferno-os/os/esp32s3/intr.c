@@ -372,6 +372,118 @@ intrdecputs(ulong v)
  * double exception).  No print(): only raw UART, because the kernel state
  * here is unknown.
  */
+/*
+ * Fault record in RTC slow memory (0x50000000).  It survives the software
+ * system reset, so a fault that also kills the console (the USB-Serial-
+ * JTAG stops sending mid-line) can still be read at the next boot.
+ * fatalfault() fills it first, before any output; faultrecprint() prints
+ * and clears it at boot.  When `faultreboot` is set the fault resets the
+ * chip after printing instead of spinning.
+ */
+enum {
+	FRECBASE	= 0x50000000,
+	FRECMAGIC	= 0x46524543,		/* "FREC" */
+	NFPROF		= 8,
+};
+typedef struct Frec Frec;
+struct Frec {
+	ulong	magic;
+	ulong	code, epc1, vaddr, depc, ps, wb, ws, exccause;
+	ulong	intenable, interrupt;
+	ulong	epc[6], eps[6];			/* levels 2..7 */
+	ulong	ticks, clockirqs, spurious, stuck;
+	long	slot;
+	ulong	nprof, prof[NFPROF];
+	ulong	sum;
+};
+int	faultreboot;
+int	faultrecseen;
+int	*faultslot;			/* wifi: last vtable slot */
+ulong	*faultprofbuf;			/* wifi: PC profile ring */
+int	*faultprofn;
+int	faultprofsz;
+
+static ulong
+frecsum(Frec *f)
+{
+	ulong *p, s;
+
+	s = 0;
+	for(p = (ulong*)f; p < &f->sum; p++)
+		s = (s << 1 | s >> 31) ^ *p;
+	return s;
+}
+
+static void
+frecfill(int code, ulong epc, ulong vaddr, ulong depc, ulong ps, ulong wb, ulong ws)
+{
+	volatile Frec *f = (Frec*)FRECBASE;
+	ulong v;
+	int i, n;
+
+	f->magic = 0;
+	f->code = code;
+	f->epc1 = epc;
+	f->vaddr = vaddr;
+	f->depc = depc;
+	f->ps = ps;
+	f->wb = wb;
+	f->ws = ws;
+	asm volatile("rsr %0, exccause" : "=r"(v)); f->exccause = v;
+	f->intenable = intrgetenable();
+	f->interrupt = intrgetpending();
+	asm volatile("rsr %0, epc2" : "=r"(v)); f->epc[0] = v;
+	asm volatile("rsr %0, epc3" : "=r"(v)); f->epc[1] = v;
+	asm volatile("rsr %0, epc4" : "=r"(v)); f->epc[2] = v;
+	asm volatile("rsr %0, epc5" : "=r"(v)); f->epc[3] = v;
+	asm volatile("rsr %0, epc6" : "=r"(v)); f->epc[4] = v;
+	asm volatile("rsr %0, epc7" : "=r"(v)); f->epc[5] = v;
+	asm volatile("rsr %0, eps2" : "=r"(v)); f->eps[0] = v;
+	asm volatile("rsr %0, eps3" : "=r"(v)); f->eps[1] = v;
+	asm volatile("rsr %0, eps4" : "=r"(v)); f->eps[2] = v;
+	asm volatile("rsr %0, eps5" : "=r"(v)); f->eps[3] = v;
+	asm volatile("rsr %0, eps6" : "=r"(v)); f->eps[4] = v;
+	asm volatile("rsr %0, eps7" : "=r"(v)); f->eps[5] = v;
+	f->ticks = m->ticks;
+	f->clockirqs = clockirqs;
+	f->spurious = intrspurious;
+	f->stuck = intrstuck;
+	f->slot = faultslot != nil ? *faultslot : -2;
+	n = faultprofn != nil ? *faultprofn : 0;
+	f->nprof = n;
+	for(i = 0; i < NFPROF; i++)
+		f->prof[i] = (faultprofbuf != nil && faultprofsz > 0 && n - NFPROF + i >= 0)
+			? faultprofbuf[(n - NFPROF + i) % faultprofsz] : 0;
+	f->magic = FRECMAGIC;
+	f->sum = frecsum((Frec*)f);
+}
+
+/* boot: print the record a fault left before the last reset, if any */
+int
+faultrecprint(void)
+{
+	Frec *f = (Frec*)FRECBASE;
+	int i;
+
+	if(f->magic != FRECMAGIC || f->sum != frecsum(f))
+		return 0;
+	faultrecseen = 1;
+	print("fault record from the previous boot (RTC memory):\n");
+	print("  code %lud epc1 %#lux vaddr %#lux depc %#lux ps %#lux wb %lud ws %#lux exccause %lud\n",
+		f->code, f->epc1, f->vaddr, f->depc, f->ps, f->wb, f->ws, f->exccause);
+	print("  intenable %#.8lux interrupt %#.8lux\n", f->intenable, f->interrupt);
+	for(i = 0; i < 6; i++)
+		print("  level %d: epc %#lux eps %#lux\n", i+2, f->epc[i], f->eps[i]);
+	print("  ticks %lud clockirqs %lud spurious %lud stuck %lud last slot %ld\n",
+		f->ticks, f->clockirqs, f->spurious, f->stuck, f->slot);
+	print("  profile (%lud samples), last %d PCs:", f->nprof, NFPROF);
+	for(i = 0; i < NFPROF; i++)
+		print(" %#lux", f->prof[i]);
+	print("\n");
+	f->magic = 0;
+	return 1;
+}
+
 void
 fatalfault(int code, ulong epc, ulong vaddr, ulong depc)
 {
@@ -380,6 +492,11 @@ fatalfault(int code, ulong epc, ulong vaddr, ulong depc)
 	asm volatile("rsr %0, ps" : "=r"(ps));
 	asm volatile("rsr %0, windowbase" : "=r"(wb));
 	asm volatile("rsr %0, windowstart" : "=r"(ws));
+	frecfill(code, epc, vaddr, depc, ps, wb, ws);
+	{
+		extern int consslow;
+		consslow = 1;
+	}
 
 	intrputs("\n*** fault: ");
 	if(code == 0x7f){
@@ -408,6 +525,12 @@ fatalfault(int code, ulong epc, ulong vaddr, ulong depc)
 	intrputs(" stuck=");
 	intrdecputs(intrstuck);
 	intrputs("\n");
+	if(faultreboot){
+		/* give the console time to drain, then RTC_CNTL_SW_SYS_RST;
+		 * the record above is printed at the next boot */
+		microdelay(500000);
+		*(volatile ulong*)0x60008000 |= 1UL<<31;
+	}
 	for(;;)
 		;
 }

@@ -79,6 +79,9 @@ wifi_prof_start(void)
 	profn = 0;
 	profdumped = 0;
 	profstart = MACHP(0)->ticks;
+	faultprofbuf = profbuf;		/* fault record (intr.c) */
+	faultprofn = &profn;
+	faultprofsz = NPROF;
 	wifi_prof_on = 1;
 	intrputs("[wifi] prof: ligado (100 Hz, anel 512)\n");
 }

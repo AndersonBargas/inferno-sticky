@@ -342,6 +342,10 @@ main(void)
 #endif
 #endif
 
+	/* a fault that killed the console last boot left a record in RTC
+	 * memory (intr.c); print it before anything can fault again */
+	faultrecprint();
+
 #ifdef WIFI
 	/* WiFi shim (round 71, see docs/port-plan.md §70): builds the 120-slot
 	 * vtable, registers it with the blob and calls a pure blob function.

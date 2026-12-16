@@ -599,6 +599,10 @@ wifishiminit(void)
 	 * os registradores de volta: se o DIG_PWC/DIG_ISO nao aceitarem a
 	 * escrita, o problema e' anterior ao blob.
 	 */
+	{
+		extern int wifi_osi_lastslot;
+		faultslot = &wifi_osi_lastslot;
+	}
 	print("wifi: --- Fase P0: power-up do modem ---\n");
 	wifi_power_domain_on();
 	wifi_probe_dump("pos-powerup");
@@ -687,8 +691,14 @@ wifi_afterboot(void)
 				wifi_block_wakes, wifi_block_count);
 		}
 		wifi_task_dump();
-	}else
+	}else if(faultrecseen)
+		print("wifi: scan skipped: the previous boot faulted (record above)\n");
+	else{
+		faultreboot = 1;	/* a fault in the scan resets; the record
+					 * is printed at the next boot */
 		wifiscan_test();
+		faultreboot = 0;
+	}
 	n = 0;
 	{
 		int i;
