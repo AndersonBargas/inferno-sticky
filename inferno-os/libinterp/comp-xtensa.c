@@ -118,6 +118,7 @@ enum
 	MacNIL,
 	MacMOVP,
 	MacPUNT,
+	MacMFRM,
 	NMACRO,
 
 	MAXCODE	= 120*1024,	/* J reaches +-128 KB */
@@ -203,6 +204,7 @@ static	void	macbnds(void);
 static	void	macnil(void);
 static	void	macmovp(void);
 static	void	macpunt(void);
+static	void	macmfrm(void);
 
 struct
 {
@@ -223,6 +225,7 @@ struct
 	MacNIL,		macnil,		"NIL",	/* nil reference error */
 	MacMOVP,	macmovp,	"MOVP",	/* store a pointer: colour new, free old */
 	MacPUNT,	macpunt,	"PUNT",	/* call the C op in RT0 */
+	MacMFRM,	macmfrm,	"MFRM",	/* mframe */
 };
 
 int	jitstats[4];	/* modules compiled, refused, failed; bytes of code */
@@ -1024,63 +1027,27 @@ reloctables(Module *m, int size, ulong base)
 	}
 }
 
+/*
+ * mframe and mcall with a constant link index (the only ones that get
+ * here): the work is in MFRM and MCAL, the call site only loads the
+ * operands (~12 bytes instead of ~35).
+ */
 static void
 commframe(Inst *i)
 {
-	ulong mlnil, fast, done;
-
-	opwld(i, Ldw, RA0);
-	mlnil = bh(RA0, 1);
-
-	if((i->add&ARM) == AXIMM)
-		mem(Ldw, OA(Modlink, links)+i->reg*sizeof(Modl)+O(Modl, frame), RA0, RA3);
-	else{
-		mid(i, Ldw, RA1);
-		ADDX8(RA1, RA1, RA0);	/* sizeof(Modl) == 8 */
-		mem(Ldw, OA(Modlink, links)+O(Modl, frame), RA1, RA3);
-	}
-	mem(Ldw, O(Type, initialize), RA3, RA1);
-	fast = bzfwd(NEZ, RA1);
-
-	opwst(i, Lea, RA0);
-
-	/* type in RA3, destination in RA0 (H when the module is nil) */
-	patch12(mlnil);
-	callmac(MacMFRA);
-	done = jfwd();
-
-	/* type in RA3 */
-	patch12(fast);
-	callmac(MacFRAM);
+	opwld(i, Ldw, RA0);		/* modlink */
+	con(OA(Modlink, links)+i->reg*sizeof(Modl)+O(Modl, frame), RA1);
+	callmac(MacMFRM);
 	opwst(i, Stw, RA2);
-	patchj(done);
 }
 
 static void
 commcall(Inst *i)
 {
-	ulong mlnil, ok;
-
-	opwld(i, Ldw, RA2);
-	conlit(nextpc(i), RA0);
-	mem(Stw, O(Frame, lr), RA2, RA0);
-	mem(Stw, O(Frame, fp), RA2, RFP);
-	mem(Ldw, O(REG, M), RREG, RA3);
-	mem(Stw, O(Frame, mr), RA2, RA3);
-	opwst(i, Ldw, RA3);
-	mlnil = bh(RA3, 1);
-	if((i->add&ARM) == AXIMM)
-		mem(Ldw, OA(Modlink, links)+i->reg*sizeof(Modl)+O(Modl, u.pc), RA3, RA0);
-	else{
-		mid(i, Ldw, RA1);
-		ADDX8(RA1, RA1, RA3);
-		mem(Ldw, OA(Modlink, links)+O(Modl, u.pc), RA1, RA0);
-	}
-	ok = jfwd();
-	patch12(mlnil);
-	MOVI(RA0, -1);		/* nil module: rmcall raises exModule */
-	patchj(ok);
-	callmac(MacMCAL);
+	opwld(i, Ldw, RA2);		/* the new frame */
+	opwst(i, Ldw, RA3);		/* modlink */
+	con(OA(Modlink, links)+i->reg*sizeof(Modl)+O(Modl, u.pc), RA1);
+	callmac(MacMCAL);		/* a0 = nextpc = the frame's lr */
 }
 
 static void
@@ -1992,7 +1959,17 @@ macmcal(void)
 {
 	ulong l, l2, lab, interp;
 
-	/* RA0 = pc, RA2 = new frame, RA3 = modlink */
+	/* RA2 = new frame, RA3 = modlink, RA1 = offset of the link's pc */
+	mem(Stw, O(Frame, lr), RA2, A0);
+	mem(Stw, O(Frame, fp), RA2, RFP);
+	L32I(RT0, RREG, O(REG, M));
+	mem(Stw, O(Frame, mr), RA2, RT0);
+	MOVI(RA0, -1);			/* nil module: rmcall raises exModule */
+	l = bh(RA3, 1);
+	ADD(RT0, RA3, RA1);
+	L32I(RA0, RT0, 0);		/* RA0 = pc */
+	patch12(l);
+
 	l = bh(RA0, 1);
 	mem(Ldw, O(Modlink, prog), RA3, RA1);
 	lab = bzfwd(NEZ, RA1);		/* RA0 != H && m->prog != nil */
@@ -2055,6 +2032,33 @@ macfram(void)
 	L32I(RA2, RREG, O(REG, s));
 	L32I(RMP, RREG, O(REG, MP));
 	RET;
+}
+
+/* mframe: RA0 = modlink, RA1 = offset of the link's frame type; frame in RA2 */
+static void
+macmfrm(void)
+{
+	ulong l, fast;
+
+	l = bh(RA0, 1);			/* nil module: rmfram raises exModule */
+	ADD(RT0, RA0, RA1);
+	L32I(RA3, RT0, 0);		/* type */
+	L32I(RT1, RA3, O(Type, initialize));
+	fast = bzfwd(NEZ, RT1);
+	mem(Lea, O(REG, dt), RREG, RA0);	/* rmfram leaves the frame in R.dt */
+	patch12(l);
+	S32I(A0, RREG, O(REG, st));
+	S32I(RA3, RREG, O(REG, s));
+	S32I(RA0, RREG, O(REG, d));
+	S32I(RFP, RREG, O(REG, FP));
+	ccall(rmfram);
+	L32I(A0, RREG, O(REG, st));
+	L32I(RFP, RREG, O(REG, FP));
+	L32I(RMP, RREG, O(REG, MP));
+	L32I(RA2, RREG, O(REG, dt));
+	RET;
+	patch12(fast);
+	jmac(MacFRAM);			/* returns the frame in RA2 */
 }
 
 static void
