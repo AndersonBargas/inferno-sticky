@@ -22,12 +22,51 @@ Three fixes were needed:
    `getcallerpc`, `NaN`, `__readflm`, `__setflm`, `FPcontrol`, `FPinit`, `md5`
    — implemented in `hostbuild/compat.c`.
 
+`md5` matters: Limbo hashes each function's type into the 32-bit signature
+that the Dis loader compares at link time (`link typecheck`). Until December
+2026 `compat.c` had a stub that returned a zero digest, so every signature
+was 0 (or 0x66). The `.dis` files and the kernel headers agreed with each
+other, but the type check did nothing and no `.dis` from any other Inferno
+(nor a kernel built with a correct limbo) could link. `compat.c` now has a
+real MD5; **rebuild `hostbuild/limbo` and rerun `gen-headers.sh`** before
+building a kernel, or `make` stops with a message about zero signatures.
+
+## Linux x86-64
+
+The upstream tree builds a 32-bit Linux limbo with `mk` (needs
+`gcc-multilib`); its `md5` comes from libsec, so the signatures are right:
+
+```sh
+git clone --depth 1 https://github.com/inferno-os/inferno-os.git /opt/inferno
+cd /opt/inferno
+sed -i 's|^ROOT=.*|ROOT=/opt/inferno|; s|^SYSHOST=.*|SYSHOST=Linux|; s|^OBJTYPE=.*|OBJTYPE=386|' mkconfig
+mkdir -p Linux/386/lib
+export PATH=/opt/inferno/Linux/386/bin:$PATH
+for d in lib9 libbio libmath libsec libmp limbo; do (cd $d && mk install); done
+# -> /opt/inferno/Linux/386/bin/limbo
+```
+
+The `module/` directories of the two trees are the same (the Sticky only
+adds `wm.m`), so this compiler serves both.
+
+## Rebuild the root FS programs
+
+Every versioned `.dis` in `rootimg/` and `rootimg-console/` has its source
+in `inferno-os/appl` (the list is in `scripts/build-dis.sh`):
+
+```sh
+LIMBO=/opt/inferno/Linux/386/bin/limbo ./hostbuild/gen-headers.sh
+LIMBO=/opt/inferno/Linux/386/bin/limbo ./scripts/build-dis.sh
+cd inferno-os/os/reterminal-sticky && make rootfs && make image
+```
+
 The result is `hostbuild/limbo` (arm64, ~400 KB).
 
 ## Generate the headers
 
 ```sh
-./hostbuild/gen-headers.sh
+./hostbuild/gen-headers.sh                       # uses hostbuild/limbo
+LIMBO=/path/to/limbo ./hostbuild/gen-headers.sh  # or another compiler
 ```
 
 It writes into `inferno-os/libinterp/`: `runt.h` (interfaces of all modules,
