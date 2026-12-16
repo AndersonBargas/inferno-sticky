@@ -486,7 +486,11 @@ struct Dbuf
 	Param spar, mpar, dpar;
 	int inuse;
 };
-static Dbuf dbuf[10];
+/* concurrent draw operations; a port short of memory can lower it */
+#ifndef NDBUF
+#define NDBUF 10
+#endif
+static Dbuf dbuf[NDBUF];
 
 static Dbuf*
 allocdbuf(void)
