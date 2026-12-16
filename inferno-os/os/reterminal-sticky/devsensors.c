@@ -369,6 +369,20 @@ i2cctl(char *cmd)
 		powerbeep(strncmp(s, "on", 2) == 0);
 		return;
 	}
+	if(strncmp(cmd, "charge", 6) == 0){
+		extern void chargeenable(int);
+		s = cmd + 6;
+		while(*s == ' ' || *s == '\t')
+			s++;
+		if(strncmp(s, "on", 2) == 0)
+			chargeenable(1);
+		else if(strncmp(s, "off", 3) == 0)
+			chargeenable(0);
+		else
+			print("i2cctl: charge on|off\n");
+		powerstatus();
+		return;
+	}
 	if(strncmp(cmd, "arm", 3) == 0){
 		s = cmd + 3;
 		while(*s == ' ' || *s == '\t')
