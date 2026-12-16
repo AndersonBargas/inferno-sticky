@@ -17,7 +17,7 @@ puts in the esp32s3 machine.
 |---|---|
 | `#I` (`os/ip/devip.c` and the rest of `os/ip`) | the IP stack, bound on `/net` at boot |
 | `#l` (`os/esp32s3/devether.c`, `etherif.h`) | ethernet-like cards: `/net/ether0` with `clone`, `addr`, `stats`, `ifstats` |
-| `os/esp32s3/etheroe.c` | the QEMU `open_eth` card (only in `QEMUETH=1` images; it does not exist on the chip) |
+| `os/esp32s3/etheroe.c` | the QEMU `open_eth` card (only in `QEMUETH=1` images; it does not exist on the chip); keeps the MAC QEMU gives it and passes multicast once a group is joined |
 | `os/port/dial.c` | the kernel's `dial`/`announce`/`listen`, behind `sys->dial` and friends (they were stubs before) |
 | `os/esp32s3/random.c` | kernel random numbers from the hardware RNG (`RNG_DATA_REG`); the IP stack picks ports and sequence numbers with it |
 | `conf.c` of the board | `ipdevtab`, `etherdevtab`, the media (`ethermediumlink`, `loopbackmediumlink`) and `ipprotoinit` (TCP, UDP, ipifc, ICMP, ICMPv6) |
@@ -100,6 +100,13 @@ that is a separate piece of work.
 The throughput is QEMU's, not the stack's. The `open_eth` driver is polled once
 per clock tick (10 ms), and the Dis VM runs slowly under emulation. The radio
 driver will be interrupt-driven.
+
+### Names instead of addresses
+
+`ndb/mdns` answers for `<sysname>.local` and publishes services such as
+`_styx._tcp`; with `ndb/cs` running, `mount tcp!sticky.local!564 /n/x` works
+without an `ndb` entry. It needs multicast, which slirp does not carry: test
+it on a tap device (`NET=tap`). See [`mdns.md`](mdns.md).
 
 ## Next: the radio as `#l`
 
