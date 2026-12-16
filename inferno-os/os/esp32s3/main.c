@@ -463,7 +463,7 @@ kdemoproc(void *arg)
 	print("bind c=%d p=%d s=%d e=%d i=%d m=%d S=%d B=%d t=%d H=%d\n",
 		kbind("#c", "/dev", MREPL), kbind("#p", "/prog", MREPL),
 		kbind("#s", "/chan", MREPL), kbind("#e", "/env", MREPL),
-		kbind("#i", "/dev", MAFTER), kbind("#m", "/dev", MAFTER),
+		-1 /* #i: after /data, see below */, kbind("#m", "/dev", MAFTER),
 		kbind("#S", "/dev", MAFTER), kbind("#B", "/dev", MAFTER),
 		kbind("#t", "/dev", MAFTER), kbind("#H", "/dev", MAFTER));
 	/* network: #I (IP stack) and #l (ether cards) on /net */
@@ -487,6 +487,24 @@ kdemoproc(void *arg)
 	 * is what the writable FS needs. */
 	fsr = kbind("#R", "/tmp", MREPL|MCREATE);
 	fsd = kbind("#P", "/data", MREPL|MCREATE);
+	/*
+	 * The screen scale (/data/scale: 1 = 800x480, 2 = 400x240) must be
+	 * set before devdraw attaches the screen, and binding #i attaches
+	 * it.  So #i goes on /dev only here, after /data is up.
+	 */
+	{
+		int fd, n;
+		char sb[8];
+
+		fd = kopen("/data/scale", OREAD);
+		if(fd >= 0){
+			n = kread(fd, sb, sizeof sb - 1);
+			kclose(fd);
+			if(n > 0 && (sb[0] == '1' || sb[0] == '2'))
+				screensetscale(sb[0] - '0');
+		}
+		print("bind i=%d\n", kbind("#i", "/dev", MAFTER));
+	}
 	/*
 	 * BUGFIX round 81: `int=` is the interrupt check after flashwr in a
 	 * normal kproc context (the `boot: apos flashwr' still runs with the
