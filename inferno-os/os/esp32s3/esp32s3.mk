@@ -14,7 +14,9 @@
 ROOT      := $(abspath ../..)
 SOC       := $(ROOT)/os/esp32s3
 WS        := $(abspath $(ROOT)/..)
-IDF_TOOLS ?= $(abspath $(ROOT)/../.espressif)
+# IDF_TOOLS_PATH (scripts/env.sh, or /opt/esp in the espressif/idf image)
+# wins over the workspace copy.
+IDF_TOOLS ?= $(if $(IDF_TOOLS_PATH),$(IDF_TOOLS_PATH),$(abspath $(ROOT)/../.espressif))
 XTENSA    ?= $(firstword $(wildcard $(IDF_TOOLS)/tools/xtensa-esp-elf/*/xtensa-esp-elf/bin))/
 CC         = $(XTENSA)xtensa-esp32s3-elf-gcc
 OBJCOPY    = $(XTENSA)xtensa-esp32s3-elf-objcopy

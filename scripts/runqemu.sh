@@ -28,7 +28,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 IMG=$1
 SECS=$2
-Q=${QEMU:-$(echo "$ROOT"/.espressif/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa)}
+Q=${QEMU:-$(echo "${IDF_TOOLS_PATH:-$ROOT/.espressif}"/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa)}
 
 PSRAM=${PSRAM:-8}
 # ICOUNT=n: deterministic virtual clock, one guest instruction = 2^n ns

@@ -119,6 +119,18 @@ The development log with measurements for every round is in
 
 ## Build (host)
 
+The quickest path is the pinned Docker image that CI uses: it builds Limbo
+from source, the interpreter headers, every `.dis`, the IDF bootloader and
+both boards' kernels and flash images, on Linux or macOS:
+
+```sh
+./scripts/docker-build.sh     # -> out/<board>/{kernel.bin,rootfs.img,flash.bin}
+./scripts/check-tree.sh       # regenerated .dis / root FS tables == committed
+```
+
+See [`docs/build.md`](docs/build.md) for what CI checks and how to set up
+the same environment without Docker. The native workflow follows.
+
 The build needs the ESP-IDF v5.5.6 tree and its Xtensa toolchain **inside the
 workspace** (both are git-ignored, ~4 GB). Only the bootloader comes from
 ESP-IDF; the kernel is linked by its own Makefile.

@@ -29,11 +29,20 @@ qio)	BUILD=build-qio ;;
 esac
 
 cd "$ROOT"
-# shellcheck disable=SC1091
-. "$ROOT/scripts/env.sh" >/dev/null
+# The workspace IDF (esp-idf/ + .espressif/) if there is one; otherwise an
+# IDF already in the environment (the espressif/idf image, used by
+# scripts/build-all.sh and CI), with the build under $BOOTDIR.
+if [ -d "$ROOT/esp-idf" ]; then
+	# shellcheck disable=SC1091
+	. "$ROOT/scripts/env.sh" >/dev/null
+fi
+test -n "${IDF_PATH:-}" -a -n "${IDF_TOOLS_PATH:-}" || {
+	echo "mkbootloader: no ESP-IDF (esp-idf/ in the workspace or IDF_PATH)" >&2
+	exit 1
+}
 PY=$(echo "$IDF_TOOLS_PATH"/python_env/*/bin/python)
 APP=$IDF_PATH/examples/get-started/hello_world
-OUT=$APP/$BUILD
+OUT=${BOOTDIR:-$APP/$BUILD}
 mkdir -p "$OUT"
 
 DEFAULTS=$OUT/sdkconfig.defaults.inferno
@@ -60,3 +69,4 @@ grep -q "^CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y" "$OUT/sdkconfig" || {
 	exit 1
 }
 echo "mkbootloader: $MODE -> $OUT/bootloader/bootloader.bin"
+sha256sum "$OUT/bootloader/bootloader.bin" 2>/dev/null || shasum -a 256 "$OUT/bootloader/bootloader.bin"
