@@ -87,7 +87,7 @@
 #define	EPDIDLEMS	1500	/* quiet time before the deferred power-off/clean */
 #endif
 #ifndef EPDWIN
-#define	EPDWIN	1	/* mono partials send only the changed rows */
+#define	EPDWIN	0	/* 1: mono partials send only the changed rows (left text broken on the glass, 2026-12-16) */
 #endif
 #ifndef EPDQUIETMAX
 #define	EPDQUIETMAX	400	/* teto do silencio aprendido (63.4: o
@@ -1706,8 +1706,21 @@ nolowclean:
 	 */
 	lastoffus = 0;
 	phase(PH_OFF);
+#if EPDPARTIAL && EPDWIN
 	if(part)
 		hvon = 1;	/* powered off by the kproc when the screen goes quiet */
+#else
+	if(part){
+		ulong toff;
+
+		cmd1(0x3c, 0x80);
+		cmd1(0x22, 0x03);
+		toff = nowus();
+		cmd(0x20);
+		waitidleus(BUSYMAX*1000UL, "power-off");
+		lastoffus = usince(toff);
+	}
+#endif
 #if EPDPARTIAL && EPDWIN
 	/*
 	 * Bring 0x26 in line with 0x24 over the rows this partial changed:

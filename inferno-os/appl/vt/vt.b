@@ -264,7 +264,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	# right after them.
 	addtext(st, "Inferno 4e · console");
 	addtext(st, "tap the text: keyboard · ↑↓: history");
-	addtext(st, "wm: window system");
+	addtext(st, "wm: window manager");
 
 	# First frame before the slow I/O: the user sees the console while
 	# sh loads, and the panel's first refresh is this screen.
@@ -370,7 +370,7 @@ startshell(st: ref State): int
 	}
 	if(sys->dup(pin[0].fd, 0) < 0 || sys->dup(pout[1].fd, 1) < 0
 	   || sys->dup(pout[1].fd, 2) < 0){
-		addtext(st, "vt: dup of the pipes: " + errstr());
+		addtext(st, "vt: dup of pipes: " + errstr());
 		return 0;
 	}
 
@@ -400,7 +400,7 @@ shellrun(st: ref State, sh: Sh)
 		# then forces interactive mode even though fd 0 is a pipe.
 		sh->init(nil, "sh" :: "-i" :: nil);
 		st.shellok = 0;
-		st.outch <-= "\nvt: sh terminou (exit); use wm para sair do console\n";
+		st.outch <-= "\nvt: sh exited; type wm to leave the console\n";
 	} exception e {
 	"*" =>
 		st.shellok = 0;
@@ -852,7 +852,7 @@ submit(st: ref State)
 	if(st.shellok)
 		st.inch <-= line + "\n";
 	else
-		addtext(st, "vt: shell is not running (restart needed)");
+		addtext(st, "vt: shell not running (reboot needed)");
 }
 
 # The app owns /dev/pointer and /dev/keyboard while it runs, and both are
