@@ -246,7 +246,12 @@ extern ulong _stack_top;
 extern void rootfsinit(void);
 extern int rootfsfull;
 extern void quotefmtinstall(void);
+/* compile Dis modules to Xtensa at load time (JIT=1, /dev/jit) */
+#ifdef JIT
+int	cflag = JIT;
+#else
 int	cflag;
+#endif
 int	keepbroken;
 ulong	bootps;			/* PS that the bootloader/ROM handed the app */
 

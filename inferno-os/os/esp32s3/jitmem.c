@@ -27,6 +27,8 @@
 #include	"mem.h"
 #include	"dat.h"
 #include	"fns.h"
+#include	"interp.h"
+#include	"raise.h"
 
 enum {
 	EXTMEM		= 0x600C4000,
@@ -107,7 +109,64 @@ jitexec(void *p, ulong n)
 void*
 jitdata(void *pc)
 {
-	return (void*)((ulong)pc - IBUSOFF);
+	ulong a = (ulong)pc;
+
+	if(a >= PSRAM_MAP_BASE + IBUSOFF && a < PSRAM_MAP_BASE + IBUSOFF + 8*1024*1024)
+		a -= IBUSOFF;
+	return (void*)a;
+}
+
+/* The instruction-bus address where PSRAM at p executes. */
+ulong
+jitibus(void *p)
+{
+	return (ulong)p + IBUSOFF;
+}
+
+/*
+ * The Dis compiler (libinterp/comp-xtensa.c) raises an error when it
+ * meets something it cannot compile; here that only means the module
+ * stays interpreted.
+ */
+extern	int	xcompile(Module*, int, Modlink*);
+extern	void	xcompilefailed(Module*, char*);
+
+ulong	jitus;	/* time spent compiling */
+
+int
+compile(Module *m, int size, Modlink *ml)
+{
+	int r;
+	ulong t0;
+
+	t0 = clockus();
+	if(waserror()){
+		xcompilefailed(m, up->env->errstr);
+		jitus += clockus() - t0;
+		return 0;
+	}
+	r = xcompile(m, size, ml);
+	poperror();
+	t0 = clockus() - t0;
+	jitus += t0;
+	if(cflag > 1)
+		print("jit: %s: compiled in %lud us\n", m->name, t0);
+	return r;
+}
+
+/* see jitresume in trap.S */
+ulong	jitfaultpc[3];	/* pc, address, cause */
+extern int cflag;
+extern void jitwhere(char*);
+
+void
+jitnil(void)
+{
+	if(cflag > 1)
+		print("jit: fault at pc %#lux address %#lux cause %lud\n",
+			jitfaultpc[0], jitfaultpc[1], jitfaultpc[2]);
+	jitwhere(exNilref);
+	error(exNilref);
 }
 
 #ifdef JITTEST

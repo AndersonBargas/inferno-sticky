@@ -342,4 +342,5 @@ void	idlehands(void);	/* clock.c: waiti until the next interrupt (IDLEWAIT) */
 int	isjitmem(void*);
 void*	jitexec(void*, ulong);
 void*	jitdata(void*);
+ulong	jitibus(void*);
 void	jittest(void);
