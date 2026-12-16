@@ -216,6 +216,7 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `IDLEGC=1` | idle GC only when the heap changed and at most once a minute (G3 of [`docs/gc-options.md`](docs/gc-options.md)); on in the delivery image |
 | `JIT=0` | boot interpreted. The JIT (Dis modules compiled to Xtensa when they load, `libinterp/comp-xtensa.c`, code in executable PSRAM) is on by default; `echo 0 > /dev/jit` / `echo 1 > /dev/jit` switch it at run time, `2` also logs each module; see [`docs/dis-jit.md`](docs/dis-jit.md) |
 | `JITTEST=1` | boot self-test of executable PSRAM (build, run, rewrite and rerun a function) |
+| `JITPROF=1` | print the code the JIT generates per module and per Dis opcode; `jitload` compiles a set of modules and `scripts/jitprof.py` sums the log (docs/dis-jit.md §5) |
 | `HOTDEC=1` | inline the eight hot Dis address modes in the `xec()` loop (P3 of [`docs/dis-performance.md`](docs/dis-performance.md)); on in the delivery image |
 | `TOUCHWAKERETRY=n` | auto-rearm after `n` idle wakes (default 24); `1` forces the rearm path in QEMU for the stall tests |
 | `DRAMSTACK=0` | put kernel stacks back in the PSRAM pool (default `1`: stacks come from the internal DRAM while it has room); see [`docs/reterminal-perf.md`](docs/reterminal-perf.md) |
