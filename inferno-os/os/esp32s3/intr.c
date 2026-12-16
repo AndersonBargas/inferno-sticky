@@ -467,7 +467,26 @@ int
 faultrecprint(void)
 {
 	Frec *f = (Frec*)FRECBASE;
+	volatile ulong *bc = (ulong*)(FRECBASE + 0x400);	/* boot counter */
+	volatile ulong *sl = (ulong*)0x50001000;		/* the same in slow mem */
+	volatile ulong *st0 = (ulong*)0x60008050;		/* RTC_CNTL_STORE0 */
 	int i;
+
+	/* survival test, printed every boot: does what we wrote last boot
+	 * in RTC fast/slow memory and in RTC_CNTL_STORE0 come back? */
+	print("rtcmem: fast %#.8lux %#.8lux %#.8lux | boot fast %#.8lux %lud slow %#.8lux %lud | store0 %#.8lux\n",
+		((ulong*)f)[0], ((ulong*)f)[1], ((ulong*)f)[2],
+		bc[0], bc[1], sl[0], sl[1], *st0);
+	if(bc[0] != 0x424f4f54){ bc[0] = 0x424f4f54; bc[1] = 0; }
+	bc[1]++;
+	if(sl[0] != 0x424f4f54){ sl[0] = 0x424f4f54; sl[1] = 0; }
+	sl[1]++;
+	if((*st0 & 0xFF000000) == 0xFA000000){
+		print("rtcmem: STORE0 says the previous boot faulted: code %lud\n",
+			*st0 & 0xFF);
+		faultrecseen = 1;
+		*st0 = 0;
+	}
 
 	if(f->magic != FRECMAGIC || f->sum != frecsum(f))
 		return 0;
@@ -497,6 +516,7 @@ fatalfault(int code, ulong epc, ulong vaddr, ulong depc)
 	asm volatile("rsr %0, ps" : "=r"(ps));
 	asm volatile("rsr %0, windowbase" : "=r"(wb));
 	asm volatile("rsr %0, windowstart" : "=r"(ws));
+	*(volatile ulong*)0x60008050 = 0xFA000000 | (code & 0xFF);	/* STORE0 */
 	frecfill(code, epc, vaddr, depc, ps, wb, ws);
 	{
 		extern int consslow;
