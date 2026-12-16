@@ -43,6 +43,22 @@ struct XAESstate
 	AESstate	state;
 };
 
+/* AES-GCM state */
+typedef struct XAESGCMstate XAESGCMstate;
+struct XAESGCMstate
+{
+	Keyring_AESGCMstate	x;
+	AESGCMstate	state;
+};
+
+/* EC point */
+typedef struct XECpoint XECpoint;
+struct XECpoint
+{
+	Keyring_ECpoint	x;
+	ECpoint	point;
+};
+
 /* DES state */
 struct XDESstate
 {

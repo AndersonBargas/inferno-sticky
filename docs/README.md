@@ -27,6 +27,7 @@ are translated; see the "Language" column below.
 | [`gc-options.md`](gc-options.md) | How the Dis collector works today (refcount plus an incremental cycle collector) and the five options for this port, with measured costs and a recommended order. | English summary; body pt-BR |
 | [`infernode-notes.md`](infernode-notes.md) | Survey of the InferNode fork (JIT, GC fixes, allocator, diagnostics, boundary costs) and which lessons transfer to the ESP32-S3 port. | English summary; body pt-BR |
 | [`power-profiles.md`](power-profiles.md) | The three energy profiles (80/160/240 MHz, with the core voltage for 240 from eFuse), `/dev/power` and `/data/power`, and the settings programs (`wm/settings`, `settings`). | English |
+| [`cftunnel.md`](cftunnel.md) | The native Cloudflare Tunnel client (`cftunnel`): TLS 1.3, HTTP/2, HPACK, QUIC and Cap'n Proto in Limbo; usage, ingress, remote 9P access through the tunnel, the QEMU mock-edge tests and limits. | English |
 | [`roadmap.md`](roadmap.md) | Phases from the first boot to networking, memory and display; open items and the project's working principles. | English |
 | [`limbo-host.md`](limbo-host.md) | Building the Limbo compiler on the host (macOS arm64), generating headers, and cross-compiling `libinterp` for the ESP32-S3. | English |
 | [`auth.md`](auth.md) | Authentication, factotum and ndb: what the Keyring/SSL build carries, where keys live, and a step-by-step authenticated, encrypted mount between the Sticky and a hosted Inferno over the serial line (both directions). | English |
