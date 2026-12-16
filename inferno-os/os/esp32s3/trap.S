@@ -327,7 +327,8 @@ _vec_fatal:
 _winov4:
 	wsr	a0, excsave2
 	wsr	a1, excsave3
-	l32r	a0, .Lspilln
+	l32r	a0, .Lspillp
+	l32i	a0, a0, 0		/* tabela do processo atual */
 	l32i	a1, a0, 0
 	bltui	a1, 128, 1f
 	j	.Lspillbad
@@ -336,7 +337,7 @@ _winov4:
 	s32i	a1, a0, 0
 	addi	a1, a1, -1
 	slli	a1, a1, 6
-	l32r	a0, .Lspilltab
+	addi	a0, a0, 64		/* entradas depois do cabecalho */
 	add	a0, a0, a1
 	rsr	a1, excsave2
 	s32i	a1, a0, 0
@@ -344,6 +345,8 @@ _winov4:
 	s32i	a1, a0, 4
 	rsr	a1, windowbase
 	s32i	a1, a0, 48
+	rsr	a1, epc1		/* diagnostico: quem derramou */
+	s32i	a1, a0, 52
 	s32i	a2, a0, 8
 	s32i	a3, a0, 12
 	rsr	a1, excsave3
@@ -353,13 +356,14 @@ _winov4:
 	.globl	_winun4
 _winun4:
 	wsr	a0, excsave2
-	l32r	a0, .Lspilln
+	l32r	a0, .Lspillp
+	l32i	a0, a0, 0		/* tabela do processo atual */
 	l32i	a1, a0, 0
 	beqz	a1, .Lspillbad
 	addi	a1, a1, -1
 	s32i	a1, a0, 0
 	slli	a1, a1, 6
-	l32r	a0, .Lspilltab
+	addi	a0, a0, 64		/* entradas depois do cabecalho */
 	add	a0, a0, a1
 	l32i	a1, a0, 48
 	rsr	a2, windowbase
@@ -375,7 +379,8 @@ _winun4:
 _winov8:
 	wsr	a0, excsave2
 	wsr	a1, excsave3
-	l32r	a0, .Lspilln
+	l32r	a0, .Lspillp
+	l32i	a0, a0, 0		/* tabela do processo atual */
 	l32i	a1, a0, 0
 	bltui	a1, 128, 1f
 	j	.Lspillbad
@@ -384,7 +389,7 @@ _winov8:
 	s32i	a1, a0, 0
 	addi	a1, a1, -1
 	slli	a1, a1, 6
-	l32r	a0, .Lspilltab
+	addi	a0, a0, 64		/* entradas depois do cabecalho */
 	add	a0, a0, a1
 	rsr	a1, excsave2
 	s32i	a1, a0, 0
@@ -392,6 +397,8 @@ _winov8:
 	s32i	a1, a0, 4
 	rsr	a1, windowbase
 	s32i	a1, a0, 48
+	rsr	a1, epc1		/* diagnostico: quem derramou */
+	s32i	a1, a0, 52
 	s32i	a2, a0, 8
 	s32i	a3, a0, 12
 	s32i	a4, a0, 16
@@ -405,13 +412,14 @@ _winov8:
 	.globl	_winun8
 _winun8:
 	wsr	a0, excsave2
-	l32r	a0, .Lspilln
+	l32r	a0, .Lspillp
+	l32i	a0, a0, 0		/* tabela do processo atual */
 	l32i	a1, a0, 0
 	beqz	a1, .Lspillbad
 	addi	a1, a1, -1
 	s32i	a1, a0, 0
 	slli	a1, a1, 6
-	l32r	a0, .Lspilltab
+	addi	a0, a0, 64		/* entradas depois do cabecalho */
 	add	a0, a0, a1
 	l32i	a1, a0, 48
 	rsr	a2, windowbase
@@ -431,7 +439,8 @@ _winun8:
 _winov12:
 	wsr	a0, excsave2
 	wsr	a1, excsave3
-	l32r	a0, .Lspilln
+	l32r	a0, .Lspillp
+	l32i	a0, a0, 0		/* tabela do processo atual */
 	l32i	a1, a0, 0
 	bltui	a1, 128, 1f
 	j	.Lspillbad
@@ -440,7 +449,7 @@ _winov12:
 	s32i	a1, a0, 0
 	addi	a1, a1, -1
 	slli	a1, a1, 6
-	l32r	a0, .Lspilltab
+	addi	a0, a0, 64		/* entradas depois do cabecalho */
 	add	a0, a0, a1
 	rsr	a1, excsave2
 	s32i	a1, a0, 0
@@ -448,6 +457,8 @@ _winov12:
 	s32i	a1, a0, 4
 	rsr	a1, windowbase
 	s32i	a1, a0, 48
+	rsr	a1, epc1		/* diagnostico: quem derramou */
+	s32i	a1, a0, 52
 	s32i	a2, a0, 8
 	s32i	a3, a0, 12
 	s32i	a4, a0, 16
@@ -465,13 +476,14 @@ _winov12:
 	.globl	_winun12
 _winun12:
 	wsr	a0, excsave2
-	l32r	a0, .Lspilln
+	l32r	a0, .Lspillp
+	l32i	a0, a0, 0		/* tabela do processo atual */
 	l32i	a1, a0, 0
 	beqz	a1, .Lspillbad
 	addi	a1, a1, -1
 	s32i	a1, a0, 0
 	slli	a1, a1, 6
-	l32r	a0, .Lspilltab
+	addi	a0, a0, 64		/* entradas depois do cabecalho */
 	add	a0, a0, a1
 	l32i	a1, a0, 48
 	rsr	a2, windowbase
@@ -506,7 +518,7 @@ _winun12:
 	addi	a1, a1, -32
 	l32r	a0, .Lfatalfault
 	movi	a2, 0x40		/* codigo: derrame de janela inconsistente */
-	movi	a5, 0
+	rsr	a5, epc1		/* PC da instrucao que derramou/encheu */
 	callx0	a0
 1:	j	1b
 
@@ -520,10 +532,8 @@ _winun12:
 	.word	exchandler
 .Lfatalfault:
 	.word	fatalfault
-.Lspilltab:
-	.word	_windowspill
-.Lspilln:
-	.word	_winspilln
+.Lspillp:
+	.word	_winspillp
 
 	.section .bss.exc, "aw", @nobits
 	.align	16
@@ -532,11 +542,27 @@ _exc_stack:
 	.globl	_exc_stack_top
 _exc_stack_top:
 
+/*
+ * Tabelas de derrame POR PROCESSO.  Uma tabela = cabecalho de 64 B (o
+ * contador no word 0) + 128 entradas de 64 B.  `_winspillp` aponta a
+ * tabela do processo que esta' rodando; o sched() troca o ponteiro
+ * (winspill_switch, port/proc.c).  Antes era uma pilha global unica: um
+ * processo que bloqueava com janelas ja' derramadas deixava as entradas
+ * dele la', outro processo windowed empilhava por cima, e o fill do
+ * primeiro desempilhava a entrada errada -- no silicio, o scan do WiFi
+ * (ppTask + kproc do timer + kproc do scan) encheu as 128 entradas
+ * (fault codigo 0x40 com a1=0x80, rodada 7).  Esta e' a tabela padrao:
+ * boot, processos que nunca bloqueiam dentro do blob e ISRs (que empilham
+ * e desempilham na tabela de quem foi interrompido, sempre balanceado).
+ */
 	.section .bss.spill, "aw", @nobits
 	.align	64
-	.globl	_windowspill
-_windowspill:
-	.space	128*64			/* 128 entradas de 64 B (ver o bloco de cima) */
-	.globl	_winspilln
-_winspilln:
-	.space	4
+	.globl	_winspilldef
+_winspilldef:
+	.space	64+128*64
+
+	.section .data
+	.align	4
+	.globl	_winspillp
+_winspillp:
+	.word	_winspilldef

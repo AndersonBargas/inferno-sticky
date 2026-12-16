@@ -530,6 +530,11 @@ fatalfault(int code, ulong epc, ulong vaddr, ulong depc)
 	}else{
 		intrputs("nivel ");
 		intrdecputs(code);
+		if(code == 0x40){
+			intrputs(" (window spill table: count/base, current base, pc ");
+			intrhexputs(depc);
+			intrputs(")");
+		}
 	}
 	intrputs(" epc1=");
 	intrhexputs(epc);

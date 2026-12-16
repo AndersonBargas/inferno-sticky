@@ -174,12 +174,40 @@ wifi_block_helper(Wsave *s)
 	s->result = r ? 1 : 0;
 }
 
+/*
+ * Per-process window spill tables (trap.S).  A table is a 64-byte header
+ * (count in word 0) and 128 entries of 64 bytes.  `_winspillp` points at
+ * the running process's table; sched() calls winspill_switch() before
+ * resuming a process.  Processes with no Wsave use the default table.
+ */
+enum {
+	SPILLN		= 128,
+	SPILLSZ		= 64 + SPILLN*64,
+};
+extern ulong	*_winspillp;
+extern ulong	_winspilldef[];
+static ulong	*wsspill[NWSAVE];
+
+void
+winspill_switch(Proc *p)
+{
+	int i;
+
+	for(i = 0; i < nwsave; i++)
+		if(wsprocs[i] == p){
+			_winspillp = wsspill[i];
+			return;
+		}
+	_winspillp = _winspilldef;
+}
+
 static Wsave*
 wsave_new(void)
 {
 	Wsave *s;
 	uchar *stk;
-	int i;
+	ulong *sp, n;
+	int i, x;
 
 	if(nwsave >= NWSAVE)
 		return nil;
@@ -191,14 +219,35 @@ wsave_new(void)
 		free(s);
 		return nil;
 	}
+	sp = mallocz(SPILLSZ, 1);
+	if(sp == nil){
+		free(stk);
+		free(s);
+		return nil;
+	}
 	for(i = 0; i < 16; i++)
 		s->wptr[i] = &s->regs[i][0];
 	s->ssp = ((ulong)(stk + WSSTACK) & ~15UL) - 32;
 	s->fn = wifi_block_helper;
 	s->magic = WSMAGIC;
+	/* this process may already have windows spilled in the default
+	 * table (spilled before its first block): they are its own, since
+	 * any other process leaves the default table balanced when it is
+	 * switched out.  Move them to the new table and switch to it. */
+	x = splhi();
+	if(_winspillp == _winspilldef){
+		n = _winspilldef[0];
+		if(n > SPILLN)
+			n = SPILLN;
+		memmove(sp, _winspilldef, 64 + n*64);
+		_winspilldef[0] = 0;
+		_winspillp = sp;
+	}
+	wsspill[nwsave] = sp;
 	wsprocs[nwsave] = up;
 	wsaves[nwsave] = s;
 	nwsave++;
+	splx(x);
 	return s;
 }
 
@@ -324,6 +373,26 @@ wifi_hook_trace(char tag, ulong wb, ulong ws)
 	intrputs(b);
 }
 
+/* a sched() inside a windowed chain that the hook cannot take: the
+ * process will come back at the wrong WINDOWBASE.  Say so, once each. */
+ulong	wifi_sched_caller;
+
+static void
+wifi_win_fallback(char *why, ulong wb)
+{
+	static int n;
+	char b[96];
+	ulong ps;
+
+	if(n >= 10)
+		return;
+	n++;
+	asm volatile("rsr %0, ps" : "=r"(ps));
+	snprint(b, sizeof b, "[wifi] sched hook fallback (%s) wb=%lud ps=%#lux up=%p from %#lux\n",
+		why, wb, ps, up, wifi_sched_caller);
+	intrputs(b);
+}
+
 int
 wifi_win_sched(void)
 {
@@ -333,13 +402,20 @@ wifi_win_sched(void)
 	if(up == nil)
 		return -1;
 	wb = getwb();
-	if(wb == 0 || (wb & 1) != 0 || wb > 14)
+	if(wb == 0 || (wb & 1) != 0 || wb > 14){
+		if(wb != 0)
+			wifi_win_fallback("wb", wb);
 		return -1;
+	}
 	s = wsave_of();
-	if(s == nil)
+	if(s == nil){
+		wifi_win_fallback("nowsave", wb);
 		return -1;
-	if(s->busy)		/* ja' estamos dentro do hook (recursao) */
+	}
+	if(s->busy){		/* ja' estamos dentro do hook (recursao) */
+		wifi_win_fallback("busy", wb);
 		return -1;
+	}
 	s->busy = 1;
 	s->result = 0;
 	s->wb = wb;

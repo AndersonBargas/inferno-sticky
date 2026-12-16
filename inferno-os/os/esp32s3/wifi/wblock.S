@@ -124,6 +124,18 @@ wbt_tramp:
 wifi_win_block:
 	wsr	a2, excsave4		/* s */
 	rsil	a3, 15			/* PS antigo; interrupcoes desligadas */
+	/* PS.WOE=0 durante o salvamento: o SAVEK da janela k usa a8..a15,
+	 * que alcancam a janela k+2, ainda marcada viva -- com WOE=1 isso
+	 * dispara um WindowOverflow que derrama a janela k+2 na tabela e
+	 * nunca e' desempilhado (4 entradas por bloqueio, fault 0x40 com
+	 * a tabela cheia: rodada 7 no Sticky e o "nivel 64" do QEMU). */
+	rsr	a4, ps
+	movi	a5, 1
+	slli	a5, a5, 18		/* PS.WOE */
+	or	a4, a4, a5
+	xor	a4, a4, a5
+	wsr	a4, ps
+	rsync
 	rsr	a2, excsave4
 	s32i	a3, a2, 72		/* s->ps */
 	rsr	a3, windowbase
@@ -258,6 +270,14 @@ wifi_win_block:
 	movi	a15, 0
 	wsr	a15, windowbase
 	rsync
+	/* de volta a WOE=1 para o helper (o resto do kernel e os outros
+	 * processos rodam com overflow ligado) */
+	rsr	a15, ps
+	movi	a2, 1
+	slli	a2, a2, 18
+	or	a15, a15, a2
+	wsr	a15, ps
+	rsync
 	rsr	a2, excsave4
 	l32i	a1, a2, 80		/* s->ssp */
 	s32i	a2, a1, 0		/* o helper pode bloquear; s fica na pilha */
@@ -265,6 +285,15 @@ wifi_win_block:
 	callx0	a3
 	/* acordou: interrupcoes de novo desligadas para restaurar */
 	rsil	a2, 15
+	/* WOE=0 de novo para restaurar (o RESTK usa a8..a15 com a janela
+	 * k+2 ja' marcada viva); o FINK devolve o PS salvo, com WOE=1 */
+	rsr	a3, ps
+	movi	a4, 1
+	slli	a4, a4, 18
+	or	a3, a3, a4
+	xor	a3, a3, a4
+	wsr	a3, ps
+	rsync
 	l32i	a2, a1, 0		/* s */
 	wsr	a2, excsave4
 	/* Marca TODAS as janelas 0..wb como vivas ANTES de mexer no
