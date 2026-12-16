@@ -60,14 +60,16 @@ type rwc struct {
 }
 
 var (
-	listen = flag.String("l", "127.0.0.1:7844", "listen")
-	tests  = flag.String("t", "hello,cfg,http,ws,tcp", "tests")
-	host   = flag.String("host", "sticky.example.com", "hostname in the requests")
-	wsdest = flag.String("tcp", "127.0.0.1:5641", "warp tcp destination")
-	ntok   = flag.Bool("token", false, "print a test token and exit")
-	usetls = flag.Bool("tls", false, "TLS 1.3 (h2.cftunnel.com); the root goes to -ca")
-	useq   = flag.Bool("quic", false, "QUIC on UDP (quic.cftunnel.com)")
-	cafile = flag.String("ca", "/tmp/mockca.pem", "where to write the test root")
+	listen  = flag.String("l", "127.0.0.1:7844", "listen")
+	tests   = flag.String("t", "hello,cfg,http,ws,tcp", "tests")
+	host    = flag.String("host", "sticky.example.com", "hostname in the requests")
+	wsdest  = flag.String("tcp", "127.0.0.1:5641", "warp tcp destination")
+	ntok    = flag.Bool("token", false, "print a test token and exit")
+	usetls  = flag.Bool("tls", false, "TLS 1.3 (h2.cftunnel.com); the root goes to -ca")
+	useq    = flag.Bool("quic", false, "QUIC on UDP (quic.cftunnel.com)")
+	cafile  = flag.String("ca", "/tmp/mockca.pem", "where to write the test root")
+	shellpw = flag.String("shellpass", "test-password-123", "the password for the shell test")
+	quick   = flag.String("quick", "", "also serve the quick-tunnel API (POST /tunnel, as api.trycloudflare.com) over TLS on this address")
 )
 
 func mkcerts() *tls.Config {
@@ -99,7 +101,7 @@ func mkcerts() *tls.Config {
 	it, _ = x509.ParseCertificate(ider)
 	lkey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	leaf := &x509.Certificate{SerialNumber: big.NewInt(3), Subject: pkix.Name{CommonName: "cftunnel.com"},
-		DNSNames: []string{"h2.cftunnel.com", "quic.cftunnel.com"}, SignatureAlgorithm: x509.ECDSAWithSHA384,
+		DNSNames: []string{"h2.cftunnel.com", "quic.cftunnel.com", "api.trycloudflare.com"}, SignatureAlgorithm: x509.ECDSAWithSHA384,
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour)}
 	lder, err := x509.CreateCertificate(rand.Reader, leaf, it, &lkey.PublicKey, ikey)
 	if err != nil {
@@ -123,8 +125,11 @@ func main() {
 		return
 	}
 	var tc *tls.Config
-	if *usetls || *useq {
+	if *usetls || *useq || *quick != "" {
 		tc = mkcerts()
+	}
+	if *quick != "" {
+		go quickapi(tc.Clone())
 	}
 	if *useq {
 		tc.NextProtos = []string{"argotunnel"}
@@ -414,6 +419,63 @@ func meta(r *pogs.ConnectResponse, k string) string {
 
 func qrun(c *quic.Conn, t string) error {
 	switch t {
+	case "shell":
+		// inferno_shell: the page, a wrong password, then a shell
+		s, r, err := qreq(c, "https://"+*host+"/", pogs.ConnectionTypeHTTP,
+			pogs.Metadata{Key: "HttpMethod", Val: "GET"}, pogs.Metadata{Key: "HttpHost", Val: *host})
+		if err != nil {
+			return err
+		}
+		s.Close()
+		page, _ := io.ReadAll(s)
+		if meta(r, "HttpStatus") != "200" || !strings.Contains(string(page), "Inferno shell") {
+			return fmt.Errorf("page: status %s, %d bytes", meta(r, "HttpStatus"), len(page))
+		}
+		try := func(pw string, cmd string) (string, error) {
+			s, r, err := qreq(c, "https://"+*host+"/ws", pogs.ConnectionTypeWebsocket,
+				pogs.Metadata{Key: "HttpMethod", Val: "GET"}, pogs.Metadata{Key: "HttpHost", Val: *host},
+				pogs.Metadata{Key: "HttpHeader:Sec-Websocket-Key", Val: "dGhlIHNhbXBsZSBub25jZQ=="},
+				pogs.Metadata{Key: "HttpHeader:Sec-Websocket-Version", Val: "13"})
+			if err != nil {
+				return "", err
+			}
+			defer s.Close()
+			if meta(r, "HttpStatus") != "101" && meta(r, "HttpStatus") != "200" {
+				return "", fmt.Errorf("ws status %s", meta(r, "HttpStatus"))
+			}
+			s.Write(wsmask(1, []byte(pw+"\n")))
+			br := bufio.NewReader(s)
+			out := ""
+			sent := false
+			deadline := time.Now().Add(20 * time.Second)
+			for time.Now().Before(deadline) {
+				s.SetReadDeadline(deadline)
+				got, err := wsread(br)
+				if err != nil {
+					return out, nil
+				}
+				out += string(got)
+				if cmd != "" && !sent {
+					s.Write(wsmask(1, []byte(cmd+"\n")))
+					sent = true
+				}
+				if cmd != "" && strings.Contains(out, "hello-from-sh") {
+					return out, nil
+				}
+			}
+			return out, nil
+		}
+		out, err := try("not-the-password", "")
+		log.Printf("shell, wrong password: %q", out)
+		if err != nil || !strings.Contains(out, "wrong password") {
+			return fmt.Errorf("wrong password accepted? %q %v", out, err)
+		}
+		out, err = try(*shellpw, "echo hello-from-sh")
+		log.Printf("shell: %q", out)
+		if err != nil || !strings.Contains(out, "hello-from-sh") {
+			return fmt.Errorf("no shell: %q %v", out, err)
+		}
+		return nil
 	case "hello":
 		s, r, err := qreq(c, "http://"+*host+"/", pogs.ConnectionTypeHTTP,
 			pogs.Metadata{Key: "HttpMethod", Val: "GET"}, pogs.Metadata{Key: "HttpHost", Val: *host})
@@ -521,4 +583,31 @@ func qrun(c *quic.Conn, t string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown test")
+}
+
+// quickapi plays api.trycloudflare.com: POST /tunnel hands out
+// credentials and a random hostname, in a chunked answer as the real
+// service sends
+func quickapi(tc *tls.Config) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/tunnel", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			http.Error(w, "method", 405)
+			return
+		}
+		sec := make([]byte, 32)
+		rand.Read(sec)
+		host := fmt.Sprintf("mock-%x.trycloudflare.com", sec[:4])
+		j := fmt.Sprintf(`{"success":true,"result":{"id":"%s","name":"qt","hostname":"%s","account_tag":"fedcba9876543210fedcba9876543210","secret":"%s"},"errors":[]}`,
+			uuid.New(), host, base64.StdEncoding.EncodeToString(sec))
+		log.Printf("QUICK: %s from %s (ua %q)", host, r.RemoteAddr, r.UserAgent())
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(j[:20]))
+		w.(http.Flusher).Flush()
+		w.Write([]byte(j[20:]))
+	})
+	srv := &http.Server{Addr: *quick, Handler: mux, TLSConfig: tc}
+	tc.NextProtos = []string{"http/1.1"}
+	log.Printf("quick-tunnel API on %s", *quick)
+	log.Fatal(srv.ListenAndServeTLS("", ""))
 }

@@ -33,6 +33,7 @@ include "capnp.m";
 	capnp: Capnp;
 	Msg, Struct, List, Builder, BStruct: import capnp;
 include "cftunnel.m";
+include "sh.m";
 include "cftls.m";
 	cftls: Cftls;
 
@@ -72,10 +73,11 @@ clientid: array of byte;
 rules: list of ref Rule;
 remoterules: list of ref Rule;
 connindex := 0;
+nconn := 0;	# 0: the default (1 for a quick tunnel, 2 with a token)
 
 usage()
 {
-	sys->fprint(stderr, "usage: cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-i conn] [-r host=service]... -t token|-f tokenfile [service]\n");
+	sys->fprint(stderr, "usage: cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile] [-r host=service]... [-t token|-f tokenfile] [service]\n");
 	raise "fail:usage";
 }
 
@@ -94,14 +96,16 @@ init(nil: ref Draw->Context, argv: list of string)
 		fatal(sys->sprint("cannot load a module: %r"));
 	json->init(bufio);
 	capnp->init();
+	shelllock = chan[1] of int;
 
 	proto := "auto";
 	edge: string;
 	notls := 0;
 	token: string;
 	cafile: string;
+	quicksvc := QUICKSVC;
 	arg->init(argv);
-	arg->setusage("cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-i conn] [-r host=service]... -t token|-f tokenfile [service]");
+	arg->setusage("cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile] [-r host=service]... [-t token|-f tokenfile] [service]");
 	while((c := arg->opt()) != 0)
 		case c {
 		'v' =>	verbose++;
@@ -110,8 +114,11 @@ init(nil: ref Draw->Context, argv: list of string)
 		'n' =>	notls = 1;	# plain, for a test edge
 		'C' =>	cafile = arg->earg();	# other roots, for a test edge
 		'i' =>	connindex = int arg->earg();
+		'c' =>	nconn = int arg->earg();
 		't' =>	token = arg->earg();
 		'f' =>	token = readfile(arg->earg());
+		'q' =>	quicksvc = arg->earg();	# a test quick-tunnel service
+		'P' =>	passfile = arg->earg();	# inferno_shell's password
 		'r' =>
 			(h, s) := str->splitl(arg->earg(), "=");
 			if(s == nil)
@@ -123,11 +130,6 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(argv != nil)
 		rules = ref Rule(nil, nil, hd argv) :: rules;
 	rules = rev(rules);
-	if(token == nil)
-		usage();
-	err := parsetoken(token);
-	if(err != nil)
-		fatal(err);
 	clientid = randbytes(16);
 
 	if(proto != "auto" && proto != "http2" && proto != "quic")
@@ -142,37 +144,73 @@ init(nil: ref Draw->Context, argv: list of string)
 		if(notls)
 			proto = "http2";
 	}
-	quicfails := 0;
 	if(!notls){
 		cftls = load Cftls Cftls->PATH;
 		if(cftls == nil)
 			fatal(sys->sprint("load %s: %r", Cftls->PATH));
-		err = cftls->init(cafile);
+		err := cftls->init(cafile);
 		if(err != nil)
 			fatal(err);
 	}
 
-	# connect, serve until the connection drops, then again, with
-	# back-off; the edge list is walked in turn
+	# no token: a quick tunnel, as `cloudflared tunnel --url': the
+	# service hands out a temporary tunnel on a random *.trycloudflare.com
+	if(token == nil){
+		if(cftls == nil)
+			fatal("a quick tunnel needs TLS");
+		(host, qerr) := quicktunnel(quicksvc);
+		if(qerr != nil)
+			fatal(qerr);
+		if(rules == nil)
+			rules = ref Rule(nil, nil, "hello_world") :: nil;
+		sys->fprint(stderr, "cftunnel: your quick tunnel is at https://%s\n", host);
+		if(nconn == 0)
+			nconn = 1;	# as cloudflared: one connection for a quick tunnel
+		sys->fprint(stderr, "cftunnel: (it can take a moment to answer; no account, no uptime guarantee, Cloudflare's terms apply)\n");
+	}else{
+		err := parsetoken(token);
+		if(err != nil)
+			fatal(err);
+		if(nconn == 0)
+			nconn = 2;	# one per region
+	}
+	if(nconn < 1 || connindex < 0 || connindex + nconn > 4)
+		fatal("connections: -i and -c must stay within 0 to 3");
+
+	# HA: nconn connections from index connindex up, each in a loop of
+	# its own, alternating between the two regions
+	for(k := 1; k < nconn; k++)
+		spawn connloop(connindex + k, proto, auto, edge, notls, cafile);
+	connloop(connindex, proto, auto, edge, notls, cafile);
+}
+
+# connect, serve until the connection drops, then again, with back-off;
+# the edge list of the connection's region is walked in turn
+connloop(idx: int, proto: string, auto: int, edge: string, notls: int, cafile: string)
+{
 	backoff := 1;
 	attempt := 0;
+	quicfails := 0;
 	for(e := 0;; e++){
 		addr := edge;
-		if(addr == nil)
-			addr = EDGES[(e + 3*connindex) % len EDGES];
+		if(addr == nil){
+			# region1 is the first half of EDGES, region2 the second
+			h := len EDGES / 2;
+			addr = EDGES[(idx % 2)*h + (e + idx/2*3) % h];
+		}
 		if(str->in('!', addr) == 0)
 			addr = "tcp!" + addr + "!7844";
 		if(proto == "quic" && str->prefix("tcp!", addr))
 			addr = "udp" + addr[3:];
-		log(sys->sprint("connecting to %s (%s)", addr, proto));
-		(ok, why) := serve(proto, addr, notls, attempt, cafile);
+		log(sys->sprint("connection %d: connecting to %s (%s)", idx, addr, proto));
+		(ok, why) := serve(proto, addr, notls, idx, attempt, cafile);
 		if(ok){
 			backoff = 1;
 			quicfails = 0;
 		}
-		log(sys->sprint("connection ended: %s", why));
+		log(sys->sprint("connection %d ended: %s", idx, why));
 		if(auto && proto == "quic" && !ok && ++quicfails >= 3){
-			log("quic does not get through: falling back to http2");
+			log(sys->sprint("connection %d: quic does not get through: falling back to http2", idx));
 			proto = "http2";
 		}
 		attempt++;
@@ -240,6 +278,127 @@ randbytes(n: int): array of byte
 	if(fd == nil || sys->read(fd, b, n) != n)
 		fatal(sys->sprint("/dev/random: %r"));
 	return b;
+}
+
+# The quick-tunnel service (api.trycloudflare.com): POST /tunnel gives
+# {"success": true, "result": {"id", "hostname", "account_tag",
+# "secret" (base64)}}, the same credentials a token carries.
+QUICKSVC: con "tcp!api.trycloudflare.com!443";
+QUICKHOST: con "api.trycloudflare.com";
+
+quicktunnel(svc: string): (string, string)
+{
+	log("requesting a quick tunnel from " + QUICKHOST);
+	(ok, c) := sys->dial(svc, nil);
+	if(ok < 0)
+		return (nil, sys->sprint("dial %s: %r (for names, run ndb/cs and ndb/dns first)", svc));
+	(fd, err) := cftls->client(c.dfd, QUICKHOST, nil);
+	if(fd == nil)
+		return (nil, "quick tunnel: tls: " + err);
+	req := "POST /tunnel HTTP/1.1\r\n" +
+		"Host: " + QUICKHOST + "\r\n" +
+		"User-Agent: cloudflared/" + VERSION + "\r\n" +
+		"Content-Type: application/json\r\n" +
+		"Content-Length: 0\r\n" +
+		"Connection: close\r\n\r\n";
+	b := array of byte req;
+	if(sys->write(fd, b, len b) != len b)
+		return (nil, sys->sprint("quick tunnel: write: %r"));
+	# the whole answer, up to the close
+	resp := array[0] of byte;
+	buf := array[8192] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0){
+		if(len resp + n > 1024*1024)
+			return (nil, "quick tunnel: answer too long");
+		nr := array[len resp + n] of byte;
+		nr[0:] = resp;
+		nr[len resp:] = buf[0:n];
+		resp = nr;
+	}
+	(status, body, herr) := httpresp(resp);
+	if(herr != nil)
+		return (nil, "quick tunnel: " + herr);
+	(jv, jerr) := json->readjson(bufio->aopen(body));
+	if(jv == nil)
+		return (nil, sys->sprint("quick tunnel: status %d: %s", status, jerr));
+	if(status < 200 || status > 299 || jv.get("success") == nil || !jv.get("success").istrue())
+		return (nil, sys->sprint("quick tunnel: status %d: %s", status, jv.text()));
+	r := jv.get("result");
+	if(r == nil)
+		return (nil, "quick tunnel: no result");
+	id := r.get("id");
+	h := r.get("hostname");
+	a := r.get("account_tag");
+	sc := r.get("secret");
+	if(id == nil || h == nil || a == nil || sc == nil || !id.isstring() || !h.isstring() || !a.isstring() || !sc.isstring())
+		return (nil, "quick tunnel: incomplete result: " + r.text());
+	account = jstr(a);
+	tunnelid = parseuuid(jstr(id));
+	secret = base64->dec(jstr(sc));
+	if(tunnelid == nil || secret == nil)
+		return (nil, "quick tunnel: bad id or secret");
+	return (jstr(h), nil);
+}
+
+# an HTTP/1.1 response: status, body (Content-Length, chunked or to the end)
+httpresp(a: array of byte): (int, array of byte, string)
+{
+	e := -1;
+	for(i := 0; i + 3 < len a; i++)
+		if(a[i] == byte '\r' && a[i+1] == byte '\n' && a[i+2] == byte '\r' && a[i+3] == byte '\n'){
+			e = i;
+			break;
+		}
+	if(e < 0)
+		return (0, nil, "no HTTP answer");
+	(nil, lines) := sys->tokenize(string a[0:e], "\r\n");
+	if(lines == nil)
+		return (0, nil, "no HTTP answer");
+	(nil, f) := sys->tokenize(hd lines, " ");
+	if(len f < 2 || !str->prefix("HTTP/", hd f))
+		return (0, nil, "bad status line: " + hd lines);
+	status := int hd tl f;
+	body := a[e+4:];
+	chunked := 0;
+	clen := -1;
+	for(l := tl lines; l != nil; l = tl l){
+		(k, v) := str->splitl(hd l, ":");
+		if(v == nil)
+			continue;
+		v = str->drop(v[1:], " \t");
+		case str->tolower(k) {
+		"transfer-encoding" =>
+			if(str->tolower(v) == "chunked")
+				chunked = 1;
+		"content-length" =>
+			clen = int v;
+		}
+	}
+	if(chunked){
+		out := array[0] of byte;
+		o := 0;
+		for(;;){
+			s := o;
+			while(o + 1 < len body && !(body[o] == byte '\r' && body[o+1] == byte '\n'))
+				o++;
+			if(o + 1 >= len body)
+				return (0, nil, "short chunked body");
+			(sz, nil) := str->toint(string body[s:o], 16);
+			o += 2;
+			if(sz <= 0)
+				break;
+			if(o + sz > len body)
+				return (0, nil, "short chunk");
+			no := array[len out + sz] of byte;
+			no[0:] = out;
+			no[len out:] = body[o:o+sz];
+			out = no;
+			o += sz + 2;
+		}
+		body = out;
+	}else if(clen >= 0 && clen < len body)
+		body = body[0:clen];
+	return (status, body, nil);
 }
 
 # The token: base64 of {"a": account tag, "t": tunnel id, "s": secret
@@ -311,7 +470,7 @@ fmtuuid(b: array of byte): string
 # one connection to the edge
 #
 
-serve(proto, addr: string, notls, attempt: int, cafile: string): (int, string)
+serve(proto, addr: string, notls, idx, attempt: int, cafile: string): (int, string)
 {
 	(ok, c) := sys->dial(addr, nil);
 	if(ok < 0)
@@ -347,7 +506,7 @@ serve(proto, addr: string, notls, attempt: int, cafile: string): (int, string)
 		return (0, err);
 	done := chan of string;
 	reg := chan of string;
-	spawn control(ctl, proto, attempt, reg, done);
+	spawn control(ctl, proto, idx, attempt, reg, done);
 	r := <-reg;
 	if(r != nil){
 		tr->stop();
@@ -428,7 +587,7 @@ Mbootstrap: con 8;
 Mabort: con 1;
 Munimplemented: con 0;
 
-control(t: ref Tstream, proto: string, attempt: int, reg, done: chan of string)
+control(t: ref Tstream, proto: string, idx, attempt: int, reg, done: chan of string)
 {
 	if(t.resp != nil)
 		t.resp <-= (":status", "200") :: nil;
@@ -482,10 +641,10 @@ control(t: ref Tstream, proto: string, attempt: int, reg, done: chan of string)
 					reg <-= "registration: no bootstrap capability";
 					return;
 				}
-				register(r, cap, attempt);
+				register(r, cap, idx, attempt);
 			}else if(id == 1){
 				finish(r, 1);
-				err = registered1(p, proto);
+				err = registered1(p, proto, idx);
 				if(err != nil){
 					reg <-= err;
 					return;
@@ -543,7 +702,7 @@ finish(r: ref Rpc, q: int)
 	r.send(b);
 }
 
-register(r: ref Rpc, cap, attempt: int)
+register(r: ref Rpc, cap, idx, attempt: int)
 {
 	(b, c) := newmsg(Mcall, 3, 3);
 	c.setu32(0, 1);		# questionId
@@ -558,7 +717,7 @@ register(r: ref Rpc, cap, attempt: int)
 	au.settext(0, account);
 	au.setdata(1, secret);
 	pa.setdata(1, tunnelid);
-	pa.setu8(0, connindex);
+	pa.setu8(0, idx);
 	op := pa.newstruct(2, 1, 2);
 	ci := op.newstruct(0, 0, 4);
 	ci.setdata(0, clientid);
@@ -570,7 +729,7 @@ register(r: ref Rpc, cap, attempt: int)
 	r.send(b);
 }
 
-registered1(p: ref Struct, proto: string): string
+registered1(p: ref Struct, proto: string, idx: int): string
 {
 	res := p.ptr(0);
 	if(res != nil)
@@ -591,7 +750,7 @@ registered1(p: ref Struct, proto: string): string
 		if(u.bit(0))
 			managed = ", remotely managed";
 		log(sys->sprint("registered tunnel connection %d (%s) at %s, connection %s%s",
-			connindex, proto, u.text(1), fmtuuid(u.data_(0)), managed));
+			idx, proto, u.text(1), fmtuuid(u.data_(0)), managed));
 		return nil;
 	}
 	return "registration: unknown answer";
@@ -797,6 +956,10 @@ dispatch(req: ref Req)
 	* =>
 		if(str->prefix("http_status:", svc)){
 			respond(req, int svc[len "http_status:":], nil, nil);
+			return;
+		}
+		if(svc == "inferno_shell"){
+			webshell(req);
 			return;
 		}
 		if(svc == "hello_world"){
@@ -1044,8 +1207,9 @@ httpproxy(req: ref Req, target: string)
 # hang up a connection to an origin (TCP has no half-close in /net)
 hangup(cfd: ref Sys->FD)
 {
-	if(cfd != nil)
-		sys->fprint(cfd, "hangup");
+	# a network connection hangs up; a shell's process group dies
+	if(cfd != nil && sys->fprint(cfd, "hangup") < 0)
+		sys->fprint(cfd, "killgrp");
 }
 
 copyin(req: ref Req, fd: ref Sys->FD, cfd: ref Sys->FD)
@@ -1156,6 +1320,216 @@ wsbridge(req: ref Req, target: string)
 	}
 	wout <-= wsframe(8, array[] of {byte 16r03, byte 16rE8});	# close, 1000
 	wout <-= nil;
+}
+
+#
+# inferno_shell: an Inferno shell in the browser.  GET serves a terminal
+# page; its WebSocket sends the password first (the file passfile on the
+# Sticky), then lines for sh, and gets sh's output back.
+#
+
+passfile := "/data/cftunnel.pass";
+shellfails := 0;
+shelllock: chan of int;
+
+webshell(req: ref Req)
+{
+	if(req.kind != Kws){
+		if(req.method != "GET" && req.method != "HEAD"){
+			respond(req, 405, nil, nil);
+			return;
+		}
+		respond(req, 200, ("Content-Type", "text/html; charset=utf-8") ::
+			("Cache-Control", "no-store") :: ("X-Frame-Options", "DENY") ::
+			("Referrer-Policy", "no-referrer") :: nil, array of byte termpage());
+		return;
+	}
+	key := hval(req.hdrs, "sec-websocket-key");
+	h := sha1(array of byte (key + WSGUID));
+	sendhead(req, 101, ("Connection", "Upgrade") :: ("Sec-Websocket-Accept", base64->enc(h)) ::
+		("Upgrade", "websocket") :: nil);
+	wout := chan of array of byte;
+	spawn wswriter(req.t, wout);
+	inp := array[2] of ref Sys->FD;
+	outp := array[2] of ref Sys->FD;
+	if(sys->pipe(inp) < 0 || sys->pipe(outp) < 0){
+		wout <-= wsframe(1, array of byte sys->sprint("cftunnel: pipe: %r\n"));
+		wout <-= wsframe(8, array[] of {byte 16r03, byte 16rF3});
+		wout <-= nil;
+		return;
+	}
+	pidc := chan of int;
+	spawn shellgate(inp[1], outp[1], pidc);
+	inp[1] = nil;
+	outp[1] = nil;
+	pid := <-pidc;
+	ctl := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+	spawn wsreader(req, inp[0], ctl, wout);
+	inp[0] = nil;
+	b := array[8192] of byte;
+	for(;;){
+		n := sys->read(outp[0], b, len b);
+		if(n <= 0)
+			break;
+		wout <-= wsframe(1, utf8whole(b[0:n]));
+	}
+	wout <-= wsframe(8, array[] of {byte 16r03, byte 16rE8});
+	wout <-= nil;
+	if(ctl != nil)
+		sys->fprint(ctl, "killgrp");
+}
+
+# text frames must be whole UTF-8: a sequence cut at the end of a read
+# is replaced (rare: sh writes lines)
+utf8whole(a: array of byte): array of byte
+{
+	n := len a;
+	i := n - 1;
+	while(i >= 0 && n - i <= 3 && (int a[i] & 16rC0) == 16r80)
+		i--;
+	if(i >= 0 && int a[i] >= 16rC0){
+		need := 2;
+		if(int a[i] >= 16rF0)
+			need = 4;
+		else if(int a[i] >= 16rE0)
+			need = 3;
+		if(n - i < need)
+			return array of byte (string a[0:i] + "?");
+	}
+	return a;
+}
+
+# the password, then sh with the pipes as its fds
+shellgate(in, out: ref Sys->FD, pidc: chan of int)
+{
+	sys->pctl(Sys->NEWPGRP|Sys->FORKNS|Sys->FORKENV, nil);
+	pidc <-= sys->pctl(0, nil);
+	want := readpass();
+	if(want == nil){
+		sys->fprint(out, "cftunnel: no password set; on the Sticky: echo 'a long password' > %s\n", passfile);
+		return;
+	}
+	b := array[256] of byte;
+	n := sys->read(in, b, len b);
+	if(n <= 0)
+		return;
+	got := b[0:n];
+	if(n > 0 && got[n-1] == byte '\n')
+		got = got[0:n-1];
+	ok := ctcmp(got, array of byte want);
+	shelllock <-= 1;
+	f := shellfails;
+	if(ok)
+		shellfails = 0;
+	else
+		shellfails++;
+	<-shelllock;
+	if(!ok){
+		# slow down guessing: 2 s, and more after repeated failures
+		d := 2000;
+		if(f >= 5)
+			d = 30000;
+		sys->sleep(d);
+		sys->fprint(out, "cftunnel: wrong password\n");
+		log("inferno_shell: wrong password");
+		return;
+	}
+	log("inferno_shell: a shell was opened");
+	sys->fprint(out, "\n");	# the page takes the first output as "logged in"
+	sys->pctl(Sys->NEWFD, in.fd :: out.fd :: nil);
+	sys->dup(in.fd, 0);
+	sys->dup(out.fd, 1);
+	sys->dup(out.fd, 2);
+	in = out = nil;
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: nil);
+	sh := load Command "/dis/sh.dis";
+	if(sh == nil){
+		sys->fprint(sys->fildes(2), "cftunnel: load sh: %r\n");
+		return;
+	}
+	sh->init(nil, "sh" :: "-i" :: nil);
+}
+
+readpass(): string
+{
+	fd := sys->open(passfile, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	b := array[256] of byte;
+	n := sys->read(fd, b, len b);
+	if(n <= 0)
+		return nil;
+	s := string b[0:n];
+	while(len s > 0 && (s[len s-1] == '\n' || s[len s-1] == '\r' || s[len s-1] == ' '))
+		s = s[0:len s-1];
+	if(len s < 8)
+		return nil;	# too short to put on the internet
+	return s;
+}
+
+# compare in time independent of where they differ
+ctcmp(a, b: array of byte): int
+{
+	d := len a ^ len b;
+	for(i := 0; i < len b; i++){
+		x := 0;
+		if(i < len a)
+			x = int a[i];
+		d |= x ^ int b[i];
+	}
+	return d == 0;
+}
+
+termpage(): string
+{
+	return "<!DOCTYPE html>\n<html lang=en><head><meta charset=utf-8>" +
+	"<meta name=viewport content='width=device-width,initial-scale=1'>" +
+	"<title>Inferno on " + htmlesc(sysname()) + "</title><style>" +
+	"html,body{margin:0;height:100%;background:#111;color:#ddd;font:15px/1.35 ui-monospace,Menlo,Consolas,monospace}" +
+	"#t{box-sizing:border-box;height:calc(100% - 44px);overflow-y:auto;padding:10px 12px;white-space:pre-wrap;word-break:break-all}" +
+	"form{display:flex;height:44px;border-top:1px solid #333}" +
+	"#p{color:#8c8;padding:0 6px 0 12px;align-self:center}" +
+	"#i{flex:1;background:#111;color:#fff;border:0;outline:0;font:inherit;padding:0 12px 0 0}" +
+	".s{color:#8ab}</style></head><body><div id=t></div>" +
+	"<form id=f autocomplete=off><span id=p>password:</span><input id=i type=password autofocus autocapitalize=off spellcheck=false></form>" +
+	"<script>\n" +
+	"const t=document.getElementById('t'),i=document.getElementById('i'),p=document.getElementById('p');\n" +
+	"let ws=null,authed=false,hist=[],hi=0;\n" +
+	"function put(s,c){const e=document.createElement('span');if(c)e.className=c;e.textContent=s;t.appendChild(e);t.scrollTop=t.scrollHeight;}\n" +
+	"function connect(pw){ws=new WebSocket((location.protocol=='https:'?'wss:':'ws:')+'//'+location.host+'/ws');\n" +
+	" ws.onopen=()=>ws.send(pw+'\\n');\n" +
+	" ws.onmessage=e=>{if(!authed){authed=true;p.textContent='>';i.type='text';put('connected to Inferno on " + jsesc(sysname()) + "\\n','s');}put(e.data);};\n" +
+	" ws.onclose=()=>{put('\\n[closed]\\n','s');authed=false;ws=null;p.textContent='password:';i.type='password';};}\n" +
+	"document.getElementById('f').onsubmit=e=>{e.preventDefault();const v=i.value;i.value='';\n" +
+	" if(!ws){connect(v);return;}if(!authed)return;\n" +
+	" if(v){hist.push(v);}hi=hist.length;put(v+'\\n','s');ws.send(v+'\\n');};\n" +
+	"i.onkeydown=e=>{if(!authed)return;if(e.key=='ArrowUp'&&hi>0){i.value=hist[--hi];e.preventDefault();}\n" +
+	" else if(e.key=='ArrowDown'){hi=Math.min(hi+1,hist.length);i.value=hist[hi]||'';e.preventDefault();}};\n" +
+	"put('Inferno shell through a Cloudflare Tunnel. Type the password.\\n','s');\n" +
+	"</script></body></html>\n";
+}
+
+htmlesc(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		'<' =>	r += "&lt;";
+		'>' =>	r += "&gt;";
+		'&' =>	r += "&amp;";
+		'"' or '\'' =>	r += "&#39;";
+		* =>	r[len r] = s[i];
+		}
+	return r;
+}
+
+jsesc(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++)
+		if((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '-' || s[i] == '.' || s[i] == ' ')
+			r[len r] = s[i];
+	return r;
 }
 
 sha1(a: array of byte): array of byte
