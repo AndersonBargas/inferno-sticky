@@ -178,6 +178,9 @@ pointeropen(Chan* c, int omode)
 		if(!canqlock(&mouse.q))
 			error(Einuse);
 		if(incref(&mouse.ref) != 1){
+			/* refused: give the count back, or the device stays
+			 * "in use" forever once anyone has been refused */
+			decref(&mouse.ref);
 			qunlock(&mouse.q);
 			error(Einuse);
 		}
