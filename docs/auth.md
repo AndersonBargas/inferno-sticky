@@ -12,7 +12,7 @@ once the network stack lands.
 | piece | where | notes |
 |---|---|---|
 | `Keyring`, `IPints`, `Crypt` | `libinterp/keyring.c`, `ipint.c`, `crypt.c` | built with `KEYRING=1` (the default) |
-| `#D` (`devssl`) | `os/port/devssl.c` | RC4, DES, IDEA and the SHA1/MD5 MACs; `pushssl` for `mount -C` |
+| `#D` (`devssl`) | `os/port/devssl.c` | AES-256-GCM (`aes_256_gcm`), RC4, DES, IDEA and the SHA1/MD5 MACs; `pushssl` for `mount -C` |
 | `libsec`, `libmp`, `libkeyring` | linked as archives | `SMALLPRIMES1K` keeps libsec's small-prime table at 1000 entries |
 | `/dev/random` | `os/esp32s3/random.c` | the hardware RNG mixed with the cycle counter; feeds `genrandom` |
 | `#d` on `/fd` | bound at boot | `auth/mkauthinfo` and `getauthinfo` write to `/fd/1` |
@@ -122,6 +122,16 @@ mount: authentication failed: pk doesn't match certificate
 
 Without `-C` the channel is authenticated but not encrypted (`-C none`).
 `-C 'rc4_256 sha1'` adds a MAC.
+
+**Prefer `-C aes_256_gcm`** between two Stickies, or with an InferNode host:
+AES-256 in Galois/Counter Mode seals each record and authenticates it, so it
+needs no separate MAC (and takes none: `aes_256_gcm sha1` is refused). The
+record format, the key derivation (HKDF-SHA-384 from each direction's secret)
+and the per-direction secrets (`ssl->secrets`, HMAC-SHA-384 of the shared
+secret with a label for each direction) are InferNode's (not yet tried against an
+InferNode host, whose certificate format may differ). A stock Inferno `emu` does not have it; use `rc4_256` with that.
+`ssltest` runs both ends over a pipe on the Sticky itself and reports the rate
+(`ssltest`, `ssltest -a rc4_256`, `ssltest -n 200000`).
 
 ### 4. The host mounts the Sticky, authenticated
 

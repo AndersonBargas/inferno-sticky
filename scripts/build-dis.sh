@@ -43,6 +43,7 @@ test/hello.b                              rootimg/dis/hello.dis
 test/loadtest.b                           rootimg/dis/loadtest.dis
 test/spawntest.b                          rootimg/dis/spawntest.dis
 test/termtest.b                           rootimg/dis/termtest.dis
+test/ssltest.b                            rootimg/dis/ssltest.dis
 vt/vt.b                                   rootimg/dis/vt.dis
 lib/arg.b                                 rootimg/dis/lib/arg.dis
 lib/bufio.b                               rootimg/dis/lib/bufio.dis
