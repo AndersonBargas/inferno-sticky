@@ -387,6 +387,9 @@ main(void)
 	print("cpu: %d MHz (flash 80 / psram 40 intocados)\n", clockmhz);
 	uartputc('6'); uartputc('\n');
 	perfmark("clock");
+#ifdef JITTEST
+	jittest();
+#endif
 #ifdef WINTEST
 	/* synthetic register-window test: 24 nested call8 on top of
 	 * psram_romcall (with the clock still masked).
