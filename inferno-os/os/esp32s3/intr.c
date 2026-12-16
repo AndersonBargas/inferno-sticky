@@ -486,6 +486,41 @@ frecfill(int code, ulong epc, ulong vaddr, ulong depc, ulong ps, ulong wb, ulong
 	f->magic = FRECMAGIC;		/* last: a partial record has no magic */
 }
 
+/*
+ * Register file of a generic exception (trap.c exchandler), kept next to
+ * the fault record: magic, pc, ps, a0..a15.
+ */
+enum { FREGBASE = FRECBASE + 0x300, FREGMAGIC = 0x52454753 };	/* "REGS" */
+
+void
+faultregs(ulong pc, ulong ps, ulong *a)
+{
+	volatile ulong *r = (ulong*)FREGBASE;
+	int i;
+
+	r[0] = 0;
+	r[1] = pc;
+	r[2] = ps;
+	for(i = 0; i < 16; i++)
+		r[3+i] = a[i];
+	r[0] = FREGMAGIC;
+}
+
+static void
+faultregsprint(void)
+{
+	volatile ulong *r = (ulong*)FREGBASE;
+	int i;
+
+	if(r[0] != FREGMAGIC)
+		return;
+	print("  exception regs: pc %#.8lux ps %#.8lux\n   ", r[1], r[2]);
+	for(i = 0; i < 16; i++)
+		print(" a%d=%#.8lux%s", i, r[3+i], i == 7 ? "\n   " : "");
+	print("\n");
+	r[0] = 0;
+}
+
 /* boot: print the record a fault left before the last reset, if any */
 int
 faultrecprint(void)
@@ -541,6 +576,7 @@ faultrecprint(void)
 	for(i = 0; i < NFPROF; i++)
 		print(" %#lux", f->prof[i]);
 	print("\n");
+	faultregsprint();
 	f->magic = 0;
 	return 1;
 }

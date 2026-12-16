@@ -205,6 +205,7 @@ extern	int	wintestfail;
 
 void	watchdog(void);
 void	wdtarm(void);
+void	faultregs(ulong, ulong, ulong*);
 void	kproctramp(void);
 extern void (*screenputs)(char*, int);
 
