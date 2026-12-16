@@ -99,6 +99,7 @@ It is not finished — the list below is deliberately blunt.
 | Cloudflare Tunnel | `cftunnel`, a native `cloudflared`: TLS 1.3, HTTP/2 and QUIC in Limbo; serves HTTP, WebSocket (`cloudflared access tcp/ssh`) and TCP origins through the edge; tested in QEMU against a mock edge; see [`docs/cftunnel.md`](docs/cftunnel.md) |
 | Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md) |
 | Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery |
+| Updates | over the air with A/B slots (kernel + root FS as a pair) and rollback by the IDF bootloader: `/dev/ota`, `/dev/otactl`, `/dev/otakernel`, `/dev/otarootfs`; a trial boot that is not confirmed goes back to the old slot; see [`docs/ota.md`](docs/ota.md) |
 | Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
 | Console | `/dis/vt.dis`: the boot lands on a 66x17 text console drawn straight on the glass (embedded 6x13 glyphs, no font file), running the interactive shell over pipes, with a pt-BR on-screen keyboard, scrollback and `wm` handoff |
 | QEMU | full-fidelity SSD1677 panel and GT911 touch emulation; **the same `kernel.bin`** as the hardware, plus scripted taps and screenshots |
@@ -164,21 +165,27 @@ changes. `hostbuild/limbo` (the host Limbo compiler) is not vendored; see
 Build the flash image and write it to the device:
 
 ```sh
-./scripts/mkflash.sh    # bootloader + partition table + app + rootfs -> 16 MB image
+./scripts/mkflash.sh    # bootloader + partition table + slot 0 (app + rootfs) -> 16 MB image
 # or, with the flash in QIO (bootloader built with CONFIG_ESPTOOLPY_FLASHMODE_QIO):
 ./scripts/mkbootloader.sh qio && FLASHMODE=qio ./scripts/mkflash.sh
 ./scripts/flash.sh out/flash-inferno-rootfs.bin /dev/cu.usbmodemXXXX
 ```
 
-`scripts/flash.sh` writes from offset `0x0` and therefore erases `/data`. To
-update only the kernel and the read-only root FS, keep the device's data
-partition and write the two pieces directly (offsets from `partitions.csv`):
+`scripts/flash.sh` writes from offset `0x0` and therefore erases `/data`.
+`KEEPDATA=1` writes everything except the `data` partition, so the files in
+`/data` survive (it is also the one-time cable step from the old one-slot
+table to the A/B table):
 
 ```sh
-esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX --baud 921600 write_flash \
-    0x10000  inferno-os/os/reterminal-sticky/kernel.bin \
-    0x410000 inferno-os/os/reterminal-sticky/rootfs.img
+./scripts/mkbootloader.sh     # once: the bootloader with app rollback
+./scripts/mkflash.sh
+KEEPDATA=1 ./scripts/flash.sh out/flash-inferno-rootfs.bin /dev/cu.usbmodemXXXX
 ```
+
+After that, updates do not need the cable: the device writes the new kernel
+and root FS into its other slot through `/dev/otakernel` and
+`/dev/otarootfs`, boots it on trial, and goes back by itself unless the new
+system is confirmed. See [`docs/ota.md`](docs/ota.md).
 
 ### Build flags
 

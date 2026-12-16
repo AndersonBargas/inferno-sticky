@@ -127,8 +127,12 @@ int	flashinit(void);
 int	flashread(ulong, void*, ulong);
 void*	flashat(ulong);
 int	flashpart(char*, ulong*, ulong*);
+int	flashfind(int, int, char*, ulong*, ulong*, int*);
 extern int	flashok;
 extern ulong	flashrootoff, flashrootlen;
+extern char	flashrootname[];
+extern ulong	flashappoff, flashapplen;
+extern int	flashappsub;
 
 /*
  * flashwr.c: writes to the `data' partition (SPI1).  Offsets INSIDE the
@@ -139,6 +143,12 @@ int	flashwrread(ulong, void*, ulong);
 int	flashwrprog(ulong, void*, ulong);
 int	flashwrerase(ulong, ulong);
 int	flashwrprobe(void);
+int	flashrgnerase(ulong, ulong, ulong, ulong);
+/* ota.c: A/B slots, /dev/ota* */
+void	otainit(void);
+void	otastart(void);
+int	flashrgnprog(ulong, ulong, ulong, void*, ulong);
+int	flashrgnread(ulong, ulong, ulong, void*, ulong);
 extern int	flashwrok;
 extern ulong	flashwrbase, flashwrlen, flashwrid;
 void	uartputs(char*, int);

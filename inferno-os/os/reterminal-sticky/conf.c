@@ -13,7 +13,7 @@
 
 extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab, srvdevtab,
 	envdevtab, drawdevtab, pointerdevtab, sensorsdevtab, buttonsdevtab,
-	ramfsdevtab, datafsdevtab, mntdevtab, uartdevtab, sddevtab,
+	ramfsdevtab, datafsdevtab, otadevtab, mntdevtab, uartdevtab, sddevtab,
 	ipdevtab, etherdevtab;
 #ifdef KEYRING
 extern Dev ssldevtab;
@@ -31,6 +31,7 @@ Dev *devtab[] =
 	&buttonsdevtab,	/* #B: /dev/buttons (events from the 3 buttons) */
 	&ramfsdevtab,	/* #R: RAM FS (the boot mounts it on /tmp) */
 	&datafsdevtab,	/* #P: log-structured FS on the `data' partition (/data) */
+	&otadevtab,	/* #O: OTA, /dev/ota* (A/B slots, ota.c) */
 	&rootdevtab,
 	&XXXdevtab,
 	&uartdevtab,	/* #t: /dev/eia0, UART0 (the USB-C port) as a raw line */

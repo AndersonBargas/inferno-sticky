@@ -599,6 +599,8 @@ psram_romcall:
 .Llit_miscmask:	.word	0xfffffbfe	/* CS0_DIS=0, CS_KEEP_ACTIVE=0 */
 /* .bss counter (DRAM): flashwr.c turns it into the `timeout:' line */
 .Llit_wipstall:	.word	flashwipstall
+/* .bss flag (DRAM): 0 = no markers (flashwr.c, the OTA writes) */
+.Llit_rawmarks:	.word	flashmarks
 
 	.globl	flashwr_safe
 	.type	flashwr_safe, @function
@@ -802,6 +804,9 @@ flashwr_safe:
  * Usa so' registradores (sem pilha), porque roda com a DCache suspensa.
  */
 .Lrawputc:
+	l32r	a8, .Llit_rawmarks
+	l32i	a8, a8, 0
+	beqz	a8, .Lrp_none		/* markers off (OTA image writes) */
 	l32r	a8, .Llit_usbconf
 	movi	a11, 400
 .Lrp_usb:
@@ -829,6 +834,7 @@ flashwr_safe:
 	ret
 .Lrp_up:
 	s32i	a2, a8, 0
+.Lrp_none:
 	ret
 
 	.align 4
