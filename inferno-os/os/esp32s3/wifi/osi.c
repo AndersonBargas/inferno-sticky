@@ -1903,20 +1903,16 @@ osi_phy_update_country_info(char *country)
 void
 osi_wifi_reset_mac(void)
 {
-#ifdef WIFIRST1
-	/* Experimento (round 81): o IDF faz
-	 * periph_module_reset(PERIPH_WIFI_MODULE) = so' SYSTEM_WIFIMAC_RST
-	 * (BIT 2).  Nos pulsamos tambem WIFIBB (BIT 0) e FE (BIT 1) -- e o
-	 * FE/BB ja' estavam calibrados pela PHY, entao o pulso pode
-	 * derrubar o clock/handshake do MAC (0x60033d14 bit 0). */
-	wifi_osi_log("reset_mac: so' WIFIMAC (WIFIRST1)");
+	/*
+	 * IDF: periph_module_reset(PERIPH_WIFI_MODULE), which on the S3 is
+	 * SYSTEM_WIFIMAC_RST (BIT 2) alone (hal/esp32s3 clk_gate_ll.h).  The
+	 * blob calls this slot right AFTER _phy_enable, so pulsing WIFIBB
+	 * and FE too (as we used to) wiped the PHY calibration: round 15
+	 * showed the FE gain tables (0x60006014.., 0x60006184..) set by
+	 * the oracle and all zero here, and the radio heard nothing.
+	 */
 	SYSCON(WIFI_RST_EN) |= WIFIMAC_RST;
 	SYSCON(WIFI_RST_EN) &= ~WIFIMAC_RST;
-	wifi_osi_log("reset_mac: rst_en=0x%ux", SYSCON(WIFI_RST_EN));
-#else
-	SYSCON(WIFI_RST_EN) |= WIFIMAC_RST | WIFIBB_RST | FE_RST;
-	SYSCON(WIFI_RST_EN) &= ~(WIFIMAC_RST | WIFIBB_RST | FE_RST);
-#endif
 }
 
 void

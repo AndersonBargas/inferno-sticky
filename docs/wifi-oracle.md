@@ -79,3 +79,16 @@ the IDF writes `SYSTEM_WIFI_CLK_EN = 0x00FB9FCF` at boot in
 were missing). With it set, the 0x60033d14 handshake answers in one
 poll, `hal_init` returns and `esp_wifi_start` gives 0. The next stop
 is in the scan.
+
+## Round 15: the MAC reset wiped the PHY calibration
+
+With every blob-referenced register dumped (REGX lines) the pos-start diff
+showed the FE block (0x60006000) half empty on our side: the TX gain and
+pbus tables at 0x60006014..0x60006020 and 0x60006184..0x600061ac, which the
+oracle fills during `register_chipv7_phy`, read 0.  The trace explains it:
+the blob calls `_wifi_reset_mac` (slot 61) right after `_phy_enable`, and
+our version pulsed WIFIBB_RST and FE_RST along with WIFIMAC_RST.  IDF's
+`periph_module_reset(PERIPH_WIFI_MODULE)` on the S3 is WIFIMAC_RST alone.
+Other differences still open: the oracle keeps the Bluetooth blocks in
+reset (WIFI_RST_EN 0x3e08) and their clocks off (WIFI_CLK_EN ff87d850,
+ours ffffffff), so the BT registers at 0x6001C000 read as bus noise there.
