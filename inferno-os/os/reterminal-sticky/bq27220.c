@@ -222,15 +222,18 @@ bq27220read0(Bq27220 *b)
 	 * The board's sense resistor is R46 = 100 mOhm (schematic 260609);
 	 * the gauge's default calibration assumes 10 mOhm, so it reports
 	 * 10x the real current (5812 mA while charging at ~580 mA; the
-	 * BQ25616 is set for ~555 mA).  Scale it here.  The gauge's own
-	 * integration (remaining capacity, and so percent) has the same
-	 * 10x error until CC Gain is written to its data memory.
+	 * BQ25616 is set for ~555 mA).  Scale it here.
 	 */
 	b->ma = (short)cur / RSENSEX;	/* int16 com sinal */
 	b->pct = soc;
-	b->remmah = rem;
-	b->fullmah = full;
-	b->designmah = design;
+	/*
+	 * Capacities carry the same factor: the cell is 750 mAh (Seeed's
+	 * hardware overview) and the gauge is configured with 7500, so
+	 * its percent comes out right while every mAh is 10x.
+	 */
+	b->remmah = rem / RSENSEX;
+	b->fullmah = full / RSENSEX;
+	b->designmah = design / RSENSEX;
 	b->flags = flags;
 	b->charge = bqchargestr(b);
 	bqpct = b->pct;
