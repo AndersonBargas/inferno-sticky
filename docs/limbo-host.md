@@ -31,6 +31,47 @@ other, but the type check did nothing and no `.dis` from any other Inferno
 real MD5; **rebuild `hostbuild/limbo` and rerun `gen-headers.sh`** before
 building a kernel, or `make` stops with a message about zero signatures.
 
+## Compiler fixes taken from InferNode (December 2026)
+
+`inferno-os/limbo` carries eight code-generation fixes from
+[InferNode](https://github.com/infernode-os/infernode) (MIT), applied from the
+`limbo/` part of each commit:
+
+| InferNode commit | fix |
+|---|---|
+| df517297 | on LP64 hosts (`long` of 64 bits) negative `big` constants all got the same symbol and the same value; this is what made the old Mac `hostbuild/limbo` compile `lib/bufio` and `lib/string` differently from a 386 limbo |
+| 9f096691 | `ref T` with no initializer emits `newz`; `heap()` (libinterp/heap.c) zero-fills the cell too |
+| 2be7f5f4 | `x ** 0`, the most negative `big` over -1 (SIGFPE in the compiler), an inlined nil |
+| 8971ac40 | a `ref fn` of a module's own function no longer pollutes the link table of equal module types |
+| 71cc5703 | `a[i] = f()` makes the call before finding the element (f could free `a`) |
+| d1375e59 | an inlined call's temporary argument outlives the element read through it |
+| d9996465 | generated code keeps no address into a heap object across what can free it (recv/send/alt/load, order of evaluation) |
+| 595ffce4 | a pointer global past 64 KB of module data ("big offset") |
+
+Plus one local fix: `limbo -t` printed a signature with the top bit set
+sign-extended to 64 bits on LP64 hosts (`0xffffffffb54d9eb5`); it now prints the
+32 bits, as the 386 limbo does.
+
+InferNode's own `.dis` files and headers are **not** usable here: its Dis is
+64-bit (`IBY2WD = sizeof(void*)`). Only the compiler sources were taken; the
+target layout stays 32-bit. Its SHA-256 signature section (`HASSIGS`) was not
+taken.
+
+## Build the compiler: `hostbuild/build-limbo.sh`
+
+```sh
+# native (macOS or Linux); copy MacOSX/386 or Linux/386 from inferno-os upstream first
+./hostbuild/build-limbo.sh                         # -> hostbuild/limbo
+OUT=/tmp/limbo ./hostbuild/build-limbo.sh          # elsewhere
+# the versioned hostbuild/limbo (macOS arm64) was cross-built from Linux with zig:
+CC="zig cc -target aarch64-macos" AR="zig ar" HOSTINC=MacOSX/386 ./hostbuild/build-limbo.sh
+```
+
+Checked before the fixes: a Linux x86-64 build of the old sources compiled the
+133 versioned `.dis` byte for byte as the 386 limbo had (apart from the source
+path at the end of each file), except `lib/bufio` and `lib/string`, the
+negative-`big` bug of df517297.
+
 ## Linux x86-64
 
 The upstream tree builds a 32-bit Linux limbo with `mk` (needs
