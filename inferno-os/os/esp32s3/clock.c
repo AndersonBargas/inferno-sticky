@@ -114,6 +114,46 @@ static Lock	clock0lock;
 int	clockpreempt;		/* preemption on tick (0 = only wake alarms) */
 int	clockirqtrace;		/* prints `irq: N' once per second */
 ulong	clockirqs;		/* clock ISRs since boot */
+
+/*
+ * Hang finder (WiFi bring-up): wdtarm() starts the TIMG0 MWDT with a
+ * ~2 s system-reset stage; every clock tick feeds it.  If the CPU stops
+ * taking clock interrupts (spinning with interrupts masked) the chip
+ * resets and the ROM banner prints "Saved PC" of the stuck CPU.
+ */
+enum {
+	TIMG0		= 0x6001F000,
+	WDTCONFIG0	= 0x48,
+	WDTCONFIG1	= 0x4C,
+	WDTCONFIG2	= 0x50,
+	WDTFEED		= 0x60,
+	WDTWPROTECT	= 0x64,
+	WDTKEY		= 0x50D83AA1,
+};
+#define TG(o)	(*(volatile ulong*)(TIMG0 + (o)))
+static int wdton;
+
+void
+wdtarm(void)
+{
+	TG(WDTWPROTECT) = WDTKEY;
+	TG(WDTCONFIG0) = 0;
+	TG(WDTCONFIG1) = 40000UL << 16;		/* 80 MHz / 40000: 0.5 ms a tick */
+	TG(WDTCONFIG2) = 4000;			/* stage 0 after ~2 s */
+	TG(WDTFEED) = 1;
+	TG(WDTCONFIG0) = (1UL<<31) | (3UL<<29) | (7UL<<18) | (7UL<<15);	/* EN, stage0 = reset system */
+	TG(WDTCONFIG0) |= 1UL<<22;		/* conf_update_en */
+	TG(WDTWPROTECT) = 0;
+	wdton = 1;
+}
+
+static void
+wdtfeed(void)
+{
+	TG(WDTWPROTECT) = WDTKEY;
+	TG(WDTFEED) = 1;
+	TG(WDTWPROTECT) = 0;
+}
 ulong	clocklost;		/* ticks that arrived late (accumulated pending) */
 ulong	clockps0;		/* PS at first initialisation (WOE/INTLEVEL) */
 int	clockok;		/* alarme armado */
@@ -222,6 +262,8 @@ clockintr(Ureg *ur, void *arg)
 	/* the pending belongs to COMP0 itself: clear it before anything else */
 	stset(STINT_CLR, 1);
 	clockirqs++;
+	if(wdton)
+		wdtfeed();
 
 	/* delay: if the counter moved more than one period, the pending
 	 * accumulated (slow handler or masked interrupt).  The first ISR

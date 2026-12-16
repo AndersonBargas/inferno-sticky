@@ -204,6 +204,7 @@ void	wintestkproc(void*);
 extern	int	wintestfail;
 
 void	watchdog(void);
+void	wdtarm(void);
 void	kproctramp(void);
 extern void (*screenputs)(char*, int);
 

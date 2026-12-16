@@ -409,6 +409,11 @@ wifiscan_test(void)
 	 * profile on through the scan, so the 5 s / 10 s dumps say where
 	 * the CPU is and whether the MAC interrupt is storming */
 	wifi_prof_start();
+	/* round 16 froze here with no fault: a hardware watchdog fed by the
+	 * clock tick turns a masked-interrupt hang into a reset whose ROM
+	 * banner names the PC */
+	wdtarm();
+	print("wifi: watchdog TIMG0 armado (2 s sem tick -> reset)\n");
 	memset(a, 0, sizeof a);		/* config = nil, block = 0 */
 	r = (int)wifi_callw((void*)esp_wifi_scan_start, a);
 	print("wifi: esp_wifi_scan_start(nil, 0) -> 0x%ux (%s)\n", (uint)r,
