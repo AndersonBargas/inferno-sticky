@@ -79,6 +79,10 @@ sticky/wm/wmstart.b                       rootimg/dis/wm/wmstart.dis
 cmd/getauthinfo.b                         rootimg/dis/getauthinfo.dis
 cmd/listen.b                              rootimg/dis/listen.dis
 cmd/styxlisten.b                          rootimg/dis/styxlisten.dis
+# cpu: remote execution (docs/cpu.md)
+cmd/cpu.b                                 rootimg/dis/cpu.dis
+cmd/auxi/rstyxd.b                         rootimg/dis/auxi/rstyxd.dis
+cmd/auxi/cpuslave.b                       rootimg/dis/auxi/cpuslave.dis
 cmd/auth/createsignerkey.b                rootimg/dis/auth/createsignerkey.dis
 cmd/auth/changelogin.b                    rootimg/dis/auth/changelogin.dis
 cmd/auth/dsagen.b                         rootimg/dis/auth/dsagen.dis

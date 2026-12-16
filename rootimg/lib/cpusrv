@@ -1,0 +1,11 @@
+#!/dis/sh.dis
+# Serve cpu(1) on the rstyx port (6668), with the classic Inferno
+# authentication: a client gets in only with a certificate from the same
+# signer as /usr/inferno/keyring/default.  See docs/cpu.md.
+#
+#	sh /lib/cpusrv
+#
+# The keys live on /data (the root FS is read-only).
+mkdir -p /data/usr/inferno/keyring
+bind -c /data/usr /usr
+listen -v -k default 'tcp!*!6668' {auxi/rstyxd&}
