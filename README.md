@@ -93,8 +93,10 @@ It is not finished — the list below is deliberately blunt.
 | Sensors | `/dev/rtc`, `/dev/th`, `/dev/imu`, `/dev/battery`, `/dev/buzzer`, `/dev/scan`, `/dev/i2cctl` (text interface) |
 | SD / buzzer | `/dev/sd0data` (microSD, with `disk/kfs` and `dossrv`), buzzer on the LEDC; see [`docs/sd-buzzer.md`](docs/sd-buzzer.md) |
 | 9P | `mount`/`export` over the USB-C serial (`/dev/eia0`, RX by interrupt); see [`docs/9p-serial.md`](docs/9p-serial.md) |
-| IP stack | Inferno's `/net` (IPv4/IPv6, TCP, UDP, ICMP, ARP, DHCP, `dial`/`listen`); tested in QEMU on its `open_eth` card, including 9P over TCP both ways; the radio is not wired to it yet; see [`docs/network.md`](docs/network.md) |
+| IP stack | Inferno's `/net` (IPv4/IPv6, TCP, UDP, ICMP, ARP, DHCP, `dial`/`listen`); tested in QEMU on its `open_eth` card, including 9P over TCP both ways, and `mount -R`/`styxlisten -R`, which survive the network dropping and coming back ([`docs/9p-resilient.md`](docs/9p-resilient.md)); the radio is not wired to it yet; see [`docs/network.md`](docs/network.md) |
+| Discovery | `ndb/mdns`: mDNS/DNS-SD responder and querier; `<sysname>.local` names resolve through `ndb/cs`, `_styx._tcp` services are published and browsed through `/net/mdns`, and found services can feed `ndb/registry`; works with Bonjour and Avahi; tested in QEMU on a tap bridge; see [`docs/mdns.md`](docs/mdns.md) |
 | Security | `Keyring`, SSL (`#D`), `/dev/random`, `auth/*`, `factotum` and `ndb`; authenticated, encrypted `mount -k -C rc4_256` and `export -k` between Inferno nodes; see [`docs/auth.md`](docs/auth.md) |
+| Cloudflare Tunnel | `cftunnel`, a native `cloudflared`: TLS 1.3, HTTP/2 and QUIC in Limbo; serves HTTP, WebSocket (`cloudflared access tcp/ssh`) and TCP origins through the edge; tested in QEMU against a mock edge; see [`docs/cftunnel.md`](docs/cftunnel.md) |
 | Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md) |
 | Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery |
 | Updates | over the air with A/B slots (kernel + root FS as a pair) and rollback by the IDF bootloader: `/dev/ota`, `/dev/otactl`, `/dev/otakernel`, `/dev/otarootfs`; a trial boot that is not confirmed goes back to the old slot; see [`docs/ota.md`](docs/ota.md) |
@@ -297,6 +299,7 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 | [`docs/gc-options.md`](docs/gc-options.md) | how the Dis collector works here and which GC options are worth it |
 | [`docs/infernode-notes.md`](docs/infernode-notes.md) | what the InferNode fork did (JIT, GC, allocator) and what transfers |
 | [`docs/roadmap.md`](docs/roadmap.md) | phases, open items and the principles behind them |
+| [`docs/cftunnel.md`](docs/cftunnel.md) | the Cloudflare Tunnel client: protocol pieces, usage, remote 9P access, tests |
 | [`docs/limbo-host.md`](docs/limbo-host.md) | building Limbo on the host and compiling Dis for the target |
 | [`docs/UPSTREAM.md`](docs/UPSTREAM.md) | the exact Inferno 4e base commit |
 

@@ -570,7 +570,8 @@ rootfs:
 	# mount points for authentication (docs/auth.md): factotum and keyfs
 	# serve on /mnt/factotum and /mnt/keys, keys live under /usr and
 	# /keydb (bound to /data or /tmp at run time), /n for mounts
-	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys \
+	# (and /mnt/registry for ndb/registry, which ndb/mdns -r feeds: docs/mdns.md)
+	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys $(WS)/rootimg/mnt/registry \
 		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/usr \
 		$(WS)/rootimg/keydb $(WS)/rootimg/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \

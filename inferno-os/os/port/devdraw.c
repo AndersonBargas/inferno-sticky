@@ -1061,6 +1061,21 @@ drawclose(Chan *c)
 	poperror();
 }
 
+static int
+drawctlformat(void *a, Client *cl, Memimage *i)
+{
+	char buf[16];
+	int n;
+
+	/* sprint writes a terminator; append the record's final space by hand. */
+	n = sprint(a, "%11d %11d %11s %11d %11d %11d %11d %11d %11d %11d %11d %11d",
+		cl->clientid, cl->infoid, chantostr(buf, i->chan), (i->flags&Frepl)==Frepl,
+		i->r.min.x, i->r.min.y, i->r.max.x, i->r.max.y,
+		i->clipr.min.x, i->clipr.min.y, i->clipr.max.x, i->clipr.max.y);
+	((char*)a)[n++] = ' ';
+	return n;
+}
+
 long
 drawread(Chan *c, void *a, long n, vlong off)
 {
@@ -1072,7 +1087,6 @@ drawread(Chan *c, void *a, long n, vlong off)
 	DImage *di;
 	Memimage *i;
 	ulong offset = off;
-	char buf[16];
 
 	if(c->qid.type & QTDIR)
 		return devdirread(c, a, n, 0, 0, drawgen);
@@ -1098,10 +1112,7 @@ drawread(Chan *c, void *a, long n, vlong off)
 				error(Enodrawimage);
 			i = di->image;
 		}
-		n = sprint(a, "%11d %11d %11s %11d %11d %11d %11d %11d %11d %11d %11d %11d ",
-			cl->clientid, cl->infoid, chantostr(buf, i->chan), (i->flags&Frepl)==Frepl,
-			i->r.min.x, i->r.min.y, i->r.max.x, i->r.max.y,
-			i->clipr.min.x, i->clipr.min.y, i->clipr.max.x, i->clipr.max.y);
+		n = drawctlformat(a, cl, i);
 		cl->infoid = -1;
 		break;
 
@@ -1418,8 +1429,13 @@ drawmesg(Client *client, void *av, int n)
 							drawuninstall(client, dstid);
 							error(Edrawmem);
 						}
+						if(waserror()){
+							free(refx);
+							nexterror();
+						}
 						refx->client = client;
 						refx->dimage = drawlookup(client, dstid, 1);
+						poperror();
 					}
 					memlsetrefresh(l, reffn, refx);
 				}
@@ -1775,6 +1791,10 @@ drawmesg(Client *client, void *av, int n)
 			pp = malloc(ni*sizeof(Point));
 			if(pp == nil)
 				error(Enomem);
+			if(waserror()){
+				free(pp);
+				nexterror();
+			}
 			doflush = 0;
 			if(dst == screenimage || (dst->layer && dst->layer->screen->image->data == screenimage->data))
 				doflush = 1;	/* simplify test in loop */
@@ -1820,6 +1840,7 @@ drawmesg(Client *client, void *av, int n)
 				mempoly(dst, pp, ni, e0, e1, j, src, sp, op);
 			else
 				memfillpoly(dst, pp, ni, e0, src, sp, op);
+			poperror();
 			free(pp);
 			m = u-a;
 			continue;
@@ -1878,6 +1899,10 @@ drawmesg(Client *client, void *av, int n)
 			DRAWPROF(t0 = perfnowus());
 			clipr = dst->clipr;
 			dst->clipr = r;
+			if(waserror()){
+				dst->clipr = clipr;
+				nexterror();
+			}
 			op = drawclientop(client);
 			if(*a == 'x'){
 				/* paint background */
@@ -1891,7 +1916,6 @@ drawmesg(Client *client, void *av, int n)
 				while(--j >= 0){
 					ci = BGSHORT(u);
 					if(ci<0 || ci>=font->nfchar){
-						dst->clipr = clipr;
 						error(Eindex);
 					}
 					r.max.x += font->fchar[ci].width;
@@ -1904,13 +1928,13 @@ drawmesg(Client *client, void *av, int n)
 			while(--ni >= 0){
 				ci = BGSHORT(u);
 				if(ci<0 || ci>=font->nfchar){
-					dst->clipr = clipr;
 					error(Eindex);
 				}
 				q = drawchar(dst, q, src, &sp, font, ci, op);
 				u += 2;
 			}
 			dst->clipr = clipr;
+			poperror();
 			p.y -= font->ascent;
 			DRAWPROF(t1 = perfnowus());
 			dstflush(dst, Rect(p.x, p.y, q.x, p.y+Dy(font->image->r)));
@@ -1957,13 +1981,13 @@ drawmesg(Client *client, void *av, int n)
 				free(lp);
 				nexterror();
 			}
-			for(j=0; j<nw; j++)
+			for(j=0; j<nw; j++){
 				lp[j] = drawimage(client, a+1+1+2+j*4);
-			if(lp[0]->layer == 0)
-				error("images are not windows");
-			for(j=1; j<nw; j++)
+				if(lp[j]->layer == 0)
+					error("images are not windows");
 				if(lp[j]->layer->screen != lp[0]->layer->screen)
 					error("images not on same screen");
+			}
 			if(a[1])
 				memltofrontn(lp, nw);
 			else
