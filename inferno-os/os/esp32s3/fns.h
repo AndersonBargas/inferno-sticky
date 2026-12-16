@@ -222,6 +222,8 @@ void	wintestkproc(void*);
 extern	int	wintestfail;
 
 void	watchdog(void);
+void	wdtarm(void);
+void	faultregs(ulong, ulong, ulong*);
 void	kproctramp(void);
 extern void (*screenputs)(char*, int);
 
@@ -348,6 +350,9 @@ void	idlehands(void);	/* clock.c: waiti until the next interrupt (IDLEWAIT) */
 #define	cycles()	(0)
 #define	procrestore(p)	USED(p)
 #define	procsave(p)	USED(p)
+int	faultrecprint(void);
+extern	int	faultreboot, faultrecseen, *faultslot, *faultprofn, faultprofsz;
+extern	ulong	*faultprofbuf;
 /* jitmem.c */
 int	isjitmem(void*);
 void*	jitexec(void*, ulong);

@@ -40,6 +40,50 @@
 
 /* API do blob (ABI windowed: chamar so' por wifi_callw) */
 extern int	esp_wifi_init_internal(void*);
+extern int	esp_wifi_register_wpa_cb_internal(void*);
+extern ulong	wpacb_funcs[], wpacb_calls[];
+static char *wpacbname[] = {
+	"wpa_sta_init",
+	"wpa_sta_deinit",
+	"wpa_sta_connect",
+	"wpa_sta_connected_cb",
+	"wpa_sta_disconnected_cb",
+	"wpa_sta_rx_eapol",
+	"wpa_sta_in_4way_handshake",
+	"wpa_ap_init",
+	"wpa_ap_deinit",
+	"wpa_ap_join",
+	"wpa_ap_remove",
+	"wpa_ap_get_wpa_ie",
+	"wpa_ap_rx_eapol",
+	"wpa_ap_get_peer_spp_msg",
+	"wpa_config_parse_string",
+	"wpa_parse_wpa_ie",
+	"wpa_config_bss",
+	"wpa_michael_mic_failure",
+	"wpa3_build_sae_msg",
+	"wpa3_parse_sae_msg",
+	"wpa3_hostap_handle_auth",
+	"wpa_sta_rx_mgmt",
+	"wpa_config_done",
+	"owe_build_dhie",
+	"owe_process_assoc_resp",
+	"wpa_sta_clear_curr_pmksa",
+	"wpa_config_reload",
+};
+
+/* which placeholder supplicant callbacks the blob called */
+static void
+wpacb_report(void)
+{
+	int i;
+
+	print("wifi: wpa_funcs calls:");
+	for(i = 0; i < nelem(wpacbname); i++)
+		if(wpacb_calls[i])
+			print(" %s=%lud", wpacbname[i], wpacb_calls[i]);
+	print("\n");
+}
 extern int	esp_wifi_deinit_internal(void*);
 extern int	esp_wifi_start(void);
 extern int	esp_wifi_scan_start(void*, int);
@@ -212,16 +256,54 @@ enum {
 	WIFI_FORCE_ISO	= 1 << 28,
 	BT_COMMON_CLK	= 0x78078F,
 	MODEM_RESET	= 0x2A1F,
+	/* SYSTEM_WIFI_CLK_EN (syscon_reg.h): what esp_perip_clk_init()
+	 * (esp_system/port/soc/esp32s3/clk.c) sets at every IDF boot,
+	 * NuttX's start code does the same.  We never did: the oracle
+	 * diff (docs/wifi-oracle.md) shows bits 6, 11, 12, 16 and 17 set
+	 * on the IDF and clear on us, at pre-start. */
+	WIFI_CLK_ALL	= 0x00FB9FCF,
+
+	MAC_HS		= 0x60033d14,	/* hal_init handshake */
 };
 
 #define REG32(a)	(*(volatile ulong*)(a))
 
 #if WIFI >= 2
+/*
+ * The same handshake hal_init (libpp hal_mac.o) spins on: set bit 1 of
+ * 0x60033d14 and wait for the MAC to answer with bit 0.  Here it is
+ * bounded (about 20 ms) and bit 1 is put back as it was, so the probe
+ * can be run under several clock setups in one boot and tell which one
+ * makes the MAC answer, without hanging.
+ */
+int
+wifi_mac_handshake(char *tag)
+{
+	ulong v0, v;
+	int i;
+
+	v0 = REG32(MAC_HS);
+	REG32(MAC_HS) = v0 | 2;
+	for(i = 0; i < 2000; i++){
+		v = REG32(MAC_HS);
+		if(v & 1)
+			break;
+		microdelay(10);
+	}
+	REG32(MAC_HS) = v0;
+	print("wifi: handshake %s: d14 %p -> %p after %d polls: %s clk=%p\n",
+		tag, (void*)v0, (void*)v, i, (v & 1) ? "OK" : "no answer",
+		(void*)REG32(SYSCON_CLK_EN));
+	return (v & 1) != 0;
+}
+
 static void
 wifi_power_domain_on(void)
 {
 	REG32(RTC_DIG_PWC) &= ~WIFI_FORCE_PD;
 	microdelay(10);				/* IDF: esp_rom_delay_us(10) */
+	wifi_mac_handshake("before-clk");
+	REG32(SYSCON_CLK_EN) |= WIFI_CLK_ALL;	/* esp_perip_clk_init */
 	REG32(SYSCON_CLK_EN) |= BT_COMMON_CLK;
 	REG32(SYSCON_RST_EN) |= MODEM_RESET;
 	REG32(SYSCON_RST_EN) &= ~MODEM_RESET;
@@ -231,6 +313,7 @@ wifi_power_domain_on(void)
 	print("wifi: power_domain_on pwc=%p iso=%p rst=%p clk=%p\n",
 		(void*)REG32(RTC_DIG_PWC), (void*)REG32(RTC_DIG_ISO),
 		(void*)REG32(SYSCON_RST_EN), (void*)REG32(SYSCON_CLK_EN));
+	wifi_mac_handshake("after-power-on");
 }
 #endif
 
@@ -271,6 +354,36 @@ wifi_probe_dump(char *tag)
 	intrputs(b);
 }
 
+/*
+ * The oracle dump (docs/wifi-oracle.md): the same register windows that
+ * tools/wifi-oracle prints from a working ESP-IDF stack, so the two logs
+ * can be diffed address by address.  intrputs: no lock, safe in the ISR.
+ */
+#include "regdump.h"
+
+void
+wifi_regdump(char *tag)
+{
+	char b[128];
+	ulong a;
+	int i;
+
+	for(i = 0; i < nelem(regwin); i++)
+		for(a = regwin[i][0]; a < regwin[i][1]; a += 16){
+			snprint(b, sizeof b, "REG %s %.8lux %.8lux %.8lux %.8lux %.8lux\n", tag, a,
+				REG32(a), REG32(a+4), REG32(a+8), REG32(a+12));
+			intrputs(b);
+		}
+	for(i = 0; i < nelem(regaddr); i += 4){
+		snprint(b, sizeof b, "REGX %s %.8lux=%.8lux %.8lux=%.8lux %.8lux=%.8lux %.8lux=%.8lux\n", tag,
+			regaddr[i], REG32(regaddr[i]),
+			regaddr[i+1 < nelem(regaddr) ? i+1 : i], REG32(regaddr[i+1 < nelem(regaddr) ? i+1 : i]),
+			regaddr[i+2 < nelem(regaddr) ? i+2 : i], REG32(regaddr[i+2 < nelem(regaddr) ? i+2 : i]),
+			regaddr[i+3 < nelem(regaddr) ? i+3 : i], REG32(regaddr[i+3 < nelem(regaddr) ? i+3 : i]));
+		intrputs(b);
+	}
+}
+
 /* ------------------------------------------------------------------ */
 static void
 checklayout(void)
@@ -300,13 +413,14 @@ checklayout(void)
  * dizer onde parou; o scan em si depende da PHY (WIFIPHY) e dos timers.
  *
  * `wifi_ap_record_t` (IDF 5.5): bssid[6] em +0, ssid[33] em +6, primary
- * em +39, second em +40, rssi (int8) em +44, authmode em +48.  O struct
- * tem ~92 B; usamos 128 por registro para nao depender de padding.
+ * em +39, second em +40, rssi (int8) em +44, authmode em +48.  The blob
+ * writes the array with its own stride, sizeof(wifi_ap_record_t) = 92 in
+ * IDF 5.5 (round 20 read record 1 at 128 and got an empty one).
  */
 enum {
 	WIFI_MODE_NULL	= 0,
 	WIFI_MODE_STA	= 1,
-	APRECSZ		= 128,
+	APRECSZ		= 92,
 	NAP		= 16,
 	AP_SSID		= 6,
 	AP_RSSI		= 44,
@@ -327,12 +441,24 @@ wifiscan_test(void)
 {
 	ulong a[6];
 	ushort num;
-	int r, i, tries;
+	int r, i, tries, last;
 	uchar *rec;
 	Rendez rz;
 
+	/* a Rendez on the stack must start zeroed: round 8 slept on this
+	 * one with stack garbage in its lock (key 4) -> lockloop panic */
+	memset(&rz, 0, sizeof rz);
 	wifi_wsave_prepare();
 	print("wifi: --- Fase C: scan (ppTask real + timer kproc) ---\n");
+	/* round 2 froze here with no fault and no output: keep the PC
+	 * profile on through the scan, so the 5 s / 10 s dumps say where
+	 * the CPU is and whether the MAC interrupt is storming */
+	wifi_prof_start();
+	/* round 16 froze here with no fault: a hardware watchdog fed by the
+	 * clock tick turns a masked-interrupt hang into a reset whose ROM
+	 * banner names the PC */
+	wdtarm();
+	print("wifi: watchdog TIMG0 armado (2 s sem tick -> reset)\n");
 	memset(a, 0, sizeof a);		/* config = nil, block = 0 */
 	r = (int)wifi_callw((void*)esp_wifi_scan_start, a);
 	print("wifi: esp_wifi_scan_start(nil, 0) -> 0x%ux (%s)\n", (uint)r,
@@ -346,19 +472,22 @@ wifiscan_test(void)
 	 * numero de APs -- o `tsleep` cede a CPU para o kproc do timer e
 	 * para a ppTask.
 	 */
+	/* let the whole scan run (13 channels): round 20 read the list at
+	 * the first AP and got 1 of the oracle's 5 */
 	num = 0;
-	for(tries = 0; tries < 60; tries++){
+	last = -1;
+	for(tries = 0; tries < 40; tries++){
 		num = 0;
 		memset(a, 0, sizeof a);
 		a[0] = (ulong)&num;
 		r = (int)wifi_callw((void*)esp_wifi_scan_get_ap_num, a);
-		if(tries == 0 || num != 0 || (tries % 10) == 0)
+		if(tries == 0 || num != last || (tries % 10) == 0)
 			print("wifi: scan_get_ap_num -> 0x%ux, %d APs (%d.%01ds)\n",
 				(uint)r, (int)num, tries/10, (tries%10)*10);
-		if(num != 0)
-			break;
+		last = num;
 		tsleep(&rz, wifi_never, nil, 100);
 	}
+	wpacb_report();
 	if(num == 0){
 		print("wifi: 0 APs (ppTask/timers rodando; ver o roteiro de "
 			"silencio no MERGE)\n");
@@ -414,6 +543,7 @@ wifibringup(void)
 	 * fotografia dos registradores do MAC/PHY que o log vai mostrar se
 	 * o `hal_init` travar (o start nao volta para contar o resto) */
 	wifi_probe_dump("pre-start");
+	wifi_regdump("pre-start");
 #if WIFIINT
 	/*
 	 * WIFIINT=1 (experimento, §91.5): o bring-up roda no boot com
@@ -438,6 +568,7 @@ wifibringup(void)
 	print("wifi: esp_wifi_start -> 0x%ux (%s)\n", (uint)r,
 		r == 0 ? "ok" : "FALHOU");
 	wifi_probe_dump("pos-start");
+	wifi_regdump("pos-start");
 }
 
 
@@ -532,9 +663,14 @@ wifishiminit(void)
 	 * os registradores de volta: se o DIG_PWC/DIG_ISO nao aceitarem a
 	 * escrita, o problema e' anterior ao blob.
 	 */
+	{
+		extern int wifi_osi_lastslot;
+		faultslot = &wifi_osi_lastslot;
+	}
 	print("wifi: --- Fase P0: power-up do modem ---\n");
 	wifi_power_domain_on();
 	wifi_probe_dump("pos-powerup");
+	wifi_regdump("pos-powerup");
 
 	wifi_osi_log("chamando esp_wifi_init_internal (config %d palavras)",
 		CFG_WORDS);
@@ -554,6 +690,15 @@ wifishiminit(void)
 	wifi_osi_log("esp_wifi_init_internal -> 0x%ux", (uint)r);
 	wifi_probe_dump("pos-init");
 #if WIFI >= 3
+	/* IDF's esp_supplicant_init registers the supplicant here; the RX
+	 * path dereferences the table (wpacb.S) */
+	if(r == 0){
+		memset(a, 0, sizeof a);
+		a[0] = (ulong)wpacb_funcs;
+		r = (int)wifi_callw((void*)esp_wifi_register_wpa_cb_internal, a);
+		wifi_osi_log("esp_wifi_register_wpa_cb_internal(stubs) -> 0x%ux", (uint)r);
+		r = 0;
+	}
 	/* set_mode/start at boot; the silence stops after _event_post
 	 * (docs/port-plan.md §88/§89). */
 	if(r == 0)
@@ -602,6 +747,10 @@ wifi_afterboot(void)
 	 * sonda do console e' a `pre-start`.
 	 */
 	wifi_probe_dump("pos-boot");
+	{
+		extern void wifi_spill_bootcheck(void);
+		wifi_spill_bootcheck();
+	}
 	wifi_start_tasks();
 	print("wifi: --- Fase C: ppTask/timer kprocs iniciados ---\n");
 	wifi_blocktest();
@@ -619,8 +768,14 @@ wifi_afterboot(void)
 				wifi_block_wakes, wifi_block_count);
 		}
 		wifi_task_dump();
-	}else
+	}else if(faultrecseen)
+		print("wifi: scan skipped: the previous boot faulted (record above)\n");
+	else{
+		faultreboot = 1;	/* a fault in the scan resets; the record
+					 * is printed at the next boot */
 		wifiscan_test();
+		faultreboot = 0;
+	}
 	n = 0;
 	{
 		int i;
