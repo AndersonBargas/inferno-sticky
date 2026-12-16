@@ -64,6 +64,9 @@ sticky/wm/about-orig.b                    rootimg/dis/wm/about-orig.dis
 sticky/wm/about.b                         rootimg/dis/wm/about.dis
 sticky/wm/sh.b                            rootimg/dis/wm/sh.dis
 sticky/wm/toolbar.b                       rootimg/dis/wm/toolbar.dis
+sticky/settings/sysset.b                  rootimg/dis/lib/sysset.dis
+sticky/settings/settings.b                rootimg/dis/settings.dis
+sticky/settings/wmsettings.b              rootimg/dis/wm/settings.dis
 sticky/wm/wm.b                            rootimg/dis/wm/wm.dis
 sticky/wm/wmlog.b                         rootimg/dis/wm/wmlog.dis
 sticky/wm/wmsh.b                          rootimg/dis/wm/wmsh.dis

@@ -48,9 +48,10 @@ startsh:	int;	# -S: sobe /dis/wm/sh.dis junto com a barra
 # but the Sticky's root has no /dis/sh/std.dis: `load std' failed, the
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
-# `menu' inserts at the top, so the items read shell, acme, memory.
+# `menu' inserts at the top, so the items read shell, acme, memory,
+# settings.
 defaultscript :=
-	"{menu memory {wm/memory &}; menu acme {acme &}; menu shell {wm/sh &}}";
+	"{menu settings {wm/settings &}; menu memory {wm/memory &}; menu acme {acme &}; menu shell {wm/sh &}}";
 
 Exitcmd: con "wm-exit";
 
@@ -197,7 +198,12 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			# a request to the wm itself, not a shell command
 			if(sys->fprint(tbtop.ctxt.connfd, "exit") < 0)
 				sys->print("toolbar: exit: %r\n");
-			break;
+			# The toolbar has its own process group, which the wm's
+			# killgrp does not reach.  Left alive it kept /dev/pointer
+			# open (fd 0), and the vt could not read the touch screen
+			# again after the wm ended.
+			kill(sys->pctl(0, nil), "killgrp");
+			exit;
 		}
 		# guard against parallel access to the shctxt environment
 		if (donesetup){
@@ -262,7 +268,10 @@ wmctl(top: ref Tk->Toplevel, c: string)
 		;
 	"delclient" =>
 		# delclient id
-		deiconify(hd tl args);
+		# The client is gone: drop its button, with no untask to send
+		# (the wm answered that with "no such client").
+		tk->cmd(tbtop, "destroy .toolbar." + hd tl args);
+		cmd(tbtop, "update");
 	"rect" =>
 		tkclient->wmctl(top, c);
 		layout(top);
