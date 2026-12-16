@@ -224,6 +224,15 @@ prof_dump(Ureg *ur)
 				intrputs(buf);
 			}
 	}
+	{
+		extern void wifi_wsave_dump_isr(void);
+		extern void *wifi_lastq;
+		extern int wifi_osi_lastslot;
+		wifi_wsave_dump_isr();
+		snprint(buf, sizeof buf, "[wifi] prof: lastq %p lastslot %d\n",
+			wifi_lastq, wifi_osi_lastslot);
+		intrputs(buf);
+	}
 	/* janelas do bloco do MAC em volta do handshake */
 	prof_macwin("c00", 0x60033c00, 8);
 	prof_macwin("d00", 0x60033d00, 8);

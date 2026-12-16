@@ -685,3 +685,24 @@ wifi_spill_bootcheck(void)
 	print("wifi: default spill table after boot: %lud entries%s\n", n,
 		n ? " (dropped: leaked by the boot bring-up)" : "");
 }
+
+/* ISR-safe: every process that ever blocked inside the blob, its state,
+ * where it sleeps and its spill table (called from the WIFIPROF dump) */
+void
+wifi_wsave_dump_isr(void)
+{
+	int i;
+	char b[160];
+	Proc *p;
+	Wsave *w;
+
+	for(i = 0; i < nwsave; i++){
+		p = wsprocs[i];
+		w = wsaves[i];
+		snprint(b, sizeof b, "[wifi] prof: wsave %d proc %p %s state %d pc %#lux r %p | s.r %p s.ms %d busy %d wb %lud | spill %lud\n",
+			i, p, p != nil ? p->text : "?", p != nil ? p->state : -1,
+			p != nil ? p->pc : 0, p != nil ? p->r : nil,
+			w->r, w->ms, w->busy, w->wb, wsspill[i] != nil ? wsspill[i][0] : 0);
+		intrputs(b);
+	}
+}
