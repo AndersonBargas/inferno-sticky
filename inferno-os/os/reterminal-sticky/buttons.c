@@ -104,7 +104,7 @@ enum {
 	NEV		= 64,		/* fila de eventos */
 	EVLEN		= 16,		/* "6 repeat\n" + folga */
 
-	SAMPLE_MS	= 8,		/* uma amostra a cada 8 ms */
+	SAMPLE_MS	= 10,		/* uma amostra por tique do relogio (10 ms) */
 	DEBMS		= 24,		/* 3 amostras = 24 ms (ux: 25 ms) */
 	LONGMS		= 700,		/* long-press do ux-design §4.3 */
 	RPTMS		= 400,		/* repeticao do Up/Down */
@@ -467,9 +467,10 @@ buttonskproc(void *arg)
 {
 	USED(arg);
 	for(;;){
-		delay(SAMPLE_MS);
 		if(up != nil)
-			sched();
+			tsleep(&up->sleep, return0, nil, SAMPLE_MS);
+		else
+			delay(SAMPLE_MS);
 		buttonssample();
 	}
 }
