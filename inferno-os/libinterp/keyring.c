@@ -18,6 +18,8 @@
 
 static Type*	TDigestState;
 static Type*	TAESstate;
+static Type*	TAESGCMstate;
+static Type*	TECpoint;
 static Type*	TDESstate;
 static Type*	TIDEAstate;
 static Type*	TBFstate;
@@ -45,6 +47,8 @@ enum {
 
 static uchar DigestStatemap[] = Keyring_DigestState_map;
 static uchar AESstatemap[] = Keyring_AESstate_map;
+static uchar AESGCMstatemap[] = Keyring_AESGCMstate_map;
+static uchar ECpointmap[] = Keyring_ECpoint_map;
 static uchar DESstatemap[] = Keyring_DESstate_map;
 static uchar IDEAstatemap[] = Keyring_IDEAstate_map;
 static uchar BFstatemap[] = Keyring_BFstate_map;
@@ -2100,6 +2104,10 @@ keyringmodinit(void)
 		sizeof(DigestStatemap));
 	TAESstate = dtype(freeheap, sizeof(XAESstate), AESstatemap,
 		sizeof(AESstatemap));
+	TAESGCMstate = dtype(freeheap, sizeof(XAESGCMstate), AESGCMstatemap,
+		sizeof(AESGCMstatemap));
+	TECpoint = dtype(freeheap, sizeof(XECpoint), ECpointmap,
+		sizeof(ECpointmap));
 	TDESstate = dtype(freeheap, sizeof(XDESstate), DESstatemap,
 		sizeof(DESstatemap));
 	TIDEAstate = dtype(freeheap, sizeof(XIDEAstate), IDEAstatemap,
@@ -3081,3 +3089,428 @@ Keyring_IPint_random(void *fp)
 	acquire();
 	*f->ret = newIPint(b);
 }
+
+/*
+ * AES-GCM, X25519, P-256 and P-384: from InferNode (MIT),
+ * libinterp/keyring.c, for cftunnel's TLS 1.3 and QUIC.
+ */
+
+void
+Keyring_aesgcmsetup(void *fp)
+{
+	F_Keyring_aesgcmsetup *f;
+	Heap *h;
+	XAESGCMstate *is;
+	void *r;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	/*
+	 * a key is 16, 24 or 32 bytes, as aessetup asks: any length was
+	 * taken, and one that is no key's made a state that enciphered
+	 * with no rounds (see libsec/aes.c)
+	 */
+	if(f->key == H || f->key->len != 16 && f->key->len != 24 && f->key->len != 32)
+		error(exBadKey);
+	if(f->iv == H || f->iv->len <= 0)
+		error(exBadIvec);
+
+	h = heap(TAESGCMstate);
+	is = H2D(XAESGCMstate*, h);
+
+	setupAESGCMstate(&is->state, f->key->data, f->key->len, f->iv->data, f->iv->len);
+
+	*f->ret = (Keyring_AESGCMstate*)is;
+}
+
+void
+Keyring_aesgcmencrypt(void *fp)
+{
+	F_Keyring_aesgcmencrypt *f;
+	XAESGCMstate *is;
+	uchar tag[16];
+	uchar *buf;
+	int ndat;
+
+	f = fp;
+	destroy(f->ret->t0);
+	destroy(f->ret->t1);
+	f->ret->t0 = H;
+	f->ret->t1 = H;
+
+	if(f->dat == H)
+		return;
+
+	is = checktype(f->state, TAESGCMstate, exBadState, 0);
+
+	ndat = f->dat->len;
+
+	/* copy plaintext to temp buffer, encrypt in place */
+	buf = malloc(ndat);
+	if(buf == nil)
+		error(exNomem);
+	memmove(buf, f->dat->data, ndat);
+
+	if(aesgcm_encrypt(buf, ndat,
+		f->aad != H ? f->aad->data : nil,
+		f->aad != H ? f->aad->len : 0,
+		tag, &is->state) < 0){
+		free(buf);
+		error(exBadState);
+	}
+
+	f->ret->t0 = mem2array(buf, ndat);
+	f->ret->t1 = mem2array(tag, 16);
+	free(buf);
+}
+
+void
+Keyring_aesgcmdecrypt(void *fp)
+{
+	F_Keyring_aesgcmdecrypt *f;
+	XAESGCMstate *is;
+	uchar *buf;
+	int ndat;
+	void *r;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	if(f->dat == H)
+		return;
+	if(f->tag == H || f->tag->len != 16)
+		error(exBadDigest);
+
+	is = checktype(f->state, TAESGCMstate, exBadState, 0);
+
+	ndat = f->dat->len;
+
+	/* copy ciphertext to temp buffer, decrypt in place */
+	buf = malloc(ndat);
+	if(buf == nil)
+		error(exNomem);
+	memmove(buf, f->dat->data, ndat);
+
+	if(aesgcm_decrypt(buf, ndat,
+		f->aad != H ? f->aad->data : nil,
+		f->aad != H ? f->aad->len : 0,
+		f->tag->data, &is->state) != 0){
+		/* authentication failed - return nil */
+		free(buf);
+		return;
+	}
+
+	*f->ret = mem2array(buf, ndat);
+	free(buf);
+}
+
+void
+Keyring_x25519(void *fp)
+{
+	F_Keyring_x25519 *f;
+	uchar out[32];
+	void *r;
+	int i, nz;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	if(f->scalar == H || f->scalar->len != 32)
+		error(exBadKey);
+	if(f->point == H || f->point->len != 32)
+		error(exBadKey);
+
+	x25519(out, f->scalar->data, f->point->data);
+	nz = 0;
+	for(i = 0; i < nelem(out); i++)
+		nz |= out[i];
+	if(nz == 0){
+		secureZero(out, sizeof(out));
+		return;
+	}
+
+	*f->ret = mem2array(out, 32);
+	secureZero(out, sizeof(out));	/* (a memset here is one compilers drop) */
+}
+
+void
+Keyring_x25519_base(void *fp)
+{
+	F_Keyring_x25519_base *f;
+	uchar out[32];
+	void *r;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	if(f->scalar == H || f->scalar->len != 32)
+		error(exBadKey);
+
+	x25519_base(out, f->scalar->data);
+
+	*f->ret = mem2array(out, 32);
+}
+
+/*
+ *  ChaCha20-Poly1305 AEAD
+ */
+void
+Keyring_p256_keygen(void *fp)
+{
+	F_Keyring_p256_keygen *f;
+	Heap *h;
+	XECpoint *ep;
+	uchar priv[32];
+
+	f = fp;
+	destroy(f->ret->t0);
+	destroy(f->ret->t1);
+	f->ret->t0 = H;
+	f->ret->t1 = H;
+
+	h = heap(TECpoint);
+	ep = H2D(XECpoint*, h);
+
+	if(p256_keygen(priv, &ep->point) != 0){
+		destroy(ep);
+		return;
+	}
+
+	f->ret->t0 = mem2array(priv, 32);
+	f->ret->t1 = (Keyring_ECpoint*)ep;
+	secureZero(priv, 32);
+}
+
+void
+Keyring_p256_ecdh(void *fp)
+{
+	F_Keyring_p256_ecdh *f;
+	XECpoint *ep;
+	uchar shared[32];
+	void *r;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	if(f->priv == H || f->priv->len != 32)
+		error(exBadKey);
+	if(f->pub == H)
+		error(exBadPK);
+
+	ep = checktype(f->pub, TECpoint, exBadPK, 0);
+
+	if(p256_ecdh(shared, f->priv->data, &ep->point) != 0)
+		return;
+
+	*f->ret = mem2array(shared, 32);
+	secureZero(shared, 32);
+}
+
+void
+Keyring_p256_ecdsa_sign(void *fp)
+{
+	F_Keyring_p256_ecdsa_sign *f;
+	uchar sig[64];
+	void *r;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	if(f->priv == H || f->priv->len != 32)
+		error(exBadKey);
+	if(f->hash == H || f->hash->len == 0)
+		error(exBadDigest);
+
+	if(p256_ecdsa_sign(sig, f->priv->data, f->hash->data, f->hash->len) != 0)
+		return;
+
+	*f->ret = mem2array(sig, 64);
+}
+
+void
+Keyring_p256_ecdsa_verify(void *fp)
+{
+	F_Keyring_p256_ecdsa_verify *f;
+	XECpoint *ep;
+
+	f = fp;
+	*f->ret = 0;
+
+	if(f->pub == H)
+		return;
+	if(f->hash == H || f->hash->len == 0)
+		return;
+	if(f->sig == H || f->sig->len != 64)
+		return;
+
+	ep = checktype(f->pub, TECpoint, exBadPK, 0);
+
+	*f->ret = p256_ecdsa_verify(f->sig->data, &ep->point, f->hash->data, f->hash->len);
+}
+
+void
+Keyring_p256_make_point(void *fp)
+{
+	F_Keyring_p256_make_point *f;
+	Heap *h;
+	XECpoint *ep;
+
+	f = fp;
+	destroy(*f->ret);
+	*f->ret = H;
+
+	if(f->pubkey == H || f->pubkey->len != 65 || f->pubkey->data[0] != 0x04)
+		return;
+
+	h = heap(TECpoint);
+	ep = H2D(XECpoint*, h);
+
+	memmove(ep->point.x, f->pubkey->data + 1, 32);
+	memmove(ep->point.y, f->pubkey->data + 33, 32);
+
+	*f->ret = (Keyring_ECpoint*)ep;
+}
+
+void
+Keyring_p256_point_bytes(void *fp)
+{
+	F_Keyring_p256_point_bytes *f;
+	XECpoint *ep;
+	uchar outbuf[65];
+
+	f = fp;
+	destroy(*f->ret);
+	*f->ret = H;
+
+	if(f->pub == H)
+		return;
+
+	ep = checktype(f->pub, TECpoint, exBadPK, 0);
+
+	outbuf[0] = 0x04;
+	memmove(outbuf + 1, ep->point.x, 32);
+	memmove(outbuf + 33, ep->point.y, 32);
+
+	*f->ret = mem2array(outbuf, 65);
+}
+
+/*
+ *  P-384 (secp384r1) ECDSA verify only
+ *  Uses raw byte arrays instead of an ADT.
+ */
+void
+Keyring_p384_ecdsa_verify(void *fp)
+{
+	F_Keyring_p384_ecdsa_verify *f;
+	ECpoint384 pt;
+
+	f = fp;
+	*f->ret = 0;
+
+	/* pubkey must be 97 bytes: 0x04 + x[48] + y[48] */
+	if(f->pubkey == H || f->pubkey->len != 97 || f->pubkey->data[0] != 0x04)
+		return;
+	if(f->hash == H || f->hash->len == 0)
+		return;
+	if(f->sig == H || f->sig->len != 96)
+		return;
+
+	memmove(pt.x, f->pubkey->data + 1, 48);
+	memmove(pt.y, f->pubkey->data + 49, 48);
+
+	*f->ret = p384_ecdsa_verify(f->sig->data, &pt, f->hash->data, f->hash->len);
+}
+
+void
+Keyring_p384_ecdsa_sign(void *fp)
+{
+	F_Keyring_p384_ecdsa_sign *f;
+	uchar sig[96];
+	void *r;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	if(f->priv == H || f->priv->len != 48)
+		error(exBadKey);
+	if(f->hash == H || f->hash->len == 0)
+		error(exBadDigest);
+
+	if(p384_ecdsa_sign(sig, f->priv->data, f->hash->data, f->hash->len) != 0)
+		return;
+
+	*f->ret = mem2array(sig, 96);
+}
+
+void
+Keyring_p384_keygen(void *fp)
+{
+	F_Keyring_p384_keygen *f;
+	uchar priv[48], pubbuf[97];
+	ECpoint384 pub;
+
+	f = fp;
+	destroy(f->ret->t0);
+	destroy(f->ret->t1);
+	f->ret->t0 = H;
+	f->ret->t1 = H;
+
+	if(p384_keygen(priv, &pub) != 0)
+		error(exBadKey);
+
+	pubbuf[0] = 0x04;	/* SEC1 uncompressed point */
+	memmove(pubbuf + 1, pub.x, 48);
+	memmove(pubbuf + 49, pub.y, 48);
+	f->ret->t0 = mem2array(priv, 48);
+	f->ret->t1 = mem2array(pubbuf, 97);
+	secureZero(priv, 48);
+}
+
+void
+Keyring_p384_ecdh(void *fp)
+{
+	F_Keyring_p384_ecdh *f;
+	ECpoint384 peer;
+	uchar shared[48];
+	void *r;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	if(f->priv == H || f->priv->len != 48)
+		error(exBadKey);
+	if(f->pub == H || f->pub->len != 97 || f->pub->data[0] != 0x04)
+		error(exBadPK);
+
+	memmove(peer.x, f->pub->data + 1, 48);
+	memmove(peer.y, f->pub->data + 49, 48);
+
+	/* p384_ecdh validates the peer point (on-curve, non-identity) */
+	if(p384_ecdh(shared, f->priv->data, &peer) != 0)
+		error(exBadPK);
+
+	*f->ret = mem2array(shared, 48);
+	secureZero(shared, 48);
+}
+
+/*
+ *  secp256k1 ECDSA (Ethereum/Bitcoin)
+ *  Uses raw byte arrays: priv[32], pub[65], sig[65]
+ */

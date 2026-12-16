@@ -1,0 +1,69 @@
+#!/bin/bash
+# Test cftunnel in QEMU against a mock Cloudflare edge.
+#
+#   ./scripts/cftunnel/test.sh            # h2 (plain), h2 over TLS 1.3, QUIC
+#   ./scripts/cftunnel/test.sh quic       # one mode: plain, tls or quic
+#   TESTS=hello,cfg ./scripts/cftunnel/test.sh tls
+#
+# The mock edge (scripts/cftunnel/mockedge) is cloudflared's own RPC code
+# playing the edge: it builds inside a cloudflared checkout ($CLOUDFLARED,
+# cloned to /tmp/cloudflared if absent).  It makes a test root CA, which goes
+# into the image as /lib/cftunnel/test-ca.pem (not versioned), so the image is
+# rebuilt here: build-dis, make rootfs, make image QEMUETH=1, mkflash.
+#
+# Inside QEMU the guest reaches the host as 10.0.2.2; the edge listens on
+# 127.0.0.1:7844 (TCP and UDP), the echo origin on 127.0.0.1:8080, and the
+# guest runs `listen tcp!*!2222 {cat}' as the TCP origin for the ws/tcp tests.
+set -e
+R=$(cd "$(dirname "$0")/../.." && pwd)
+H=$R/scripts/cftunnel
+CFD=${CLOUDFLARED:-/tmp/cloudflared}
+CFDREV=a7753e7d3d132c5d93987ed7cd021189edfce97f
+MOCK=$CFD/mockedge.bin
+CA=/tmp/cftunnel-mockca.pem
+MODES=${1:-plain tls quic}
+TESTS=${TESTS:-hello,cfg,http,ws,tcp}
+SECS=${SECS:-60}
+
+# the mock edge
+if [ ! -d "$CFD" ]; then
+	git clone -q https://github.com/cloudflare/cloudflared "$CFD"
+	git -C "$CFD" checkout -q $CFDREV
+fi
+mkdir -p "$CFD/cmd/mockedge"
+cp "$H/mockedge/main.go" "$CFD/cmd/mockedge/main.go"
+(cd "$CFD" && go build -o "$MOCK" ./cmd/mockedge)
+
+# its root CA (made once, kept with its key beside it) into the image
+"$MOCK" -tls -ca $CA -l 127.0.0.1:0 >/dev/null 2>&1 & p=$!; sleep 1; kill $p 2>/dev/null || true
+cp $CA "$R/rootimg/lib/cftunnel/test-ca.pem"
+LIMBO=${LIMBO:-limbo} "$R/scripts/build-dis.sh" cftunnel >/dev/null
+LIMBO=${LIMBO:-limbo} "$R/scripts/build-dis.sh" capnp >/dev/null
+(cd "$R/inferno-os/os/reterminal-sticky" && make rootfs >/dev/null && make image INITMOD=/dis/sh.dis QEMUETH=1 >/dev/null)
+(cd "$R" && ./scripts/mkflash.sh >/dev/null 2>&1)
+
+fail=0
+for mode in $MODES; do
+	case $mode in
+	plain)	EO=; CO="-n";;
+	tls)	EO=-tls; CO="-C /lib/cftunnel/test-ca.pem";;
+	quic)	EO=-quic; CO="-p quic -C /lib/cftunnel/test-ca.pem";;
+	*)	echo "unknown mode $mode"; exit 2;;
+	esac
+	TOK=$("$MOCK" -token)
+	python3 "$H/echoserver.py" 2>/tmp/cftunnel-echo.log & echo=$!
+	"$MOCK" $EO -ca $CA -t "$TESTS" -tcp 127.0.0.1:2222 >/tmp/cftunnel-edge.log 2>&1 & edge=$!
+	( sleep 12; echo 'echo bind ether /net/ether0 > /net/ipifc/clone'; sleep 1; echo 'ip/dhcp /net/ipifc/0'; sleep 6
+	  echo 'echo bind loopback /dev/null > /net/ipifc/clone'; sleep 1; echo 'echo add 127.0.0.1 255.0.0.0 > /net/ipifc/1/ctl'; sleep 1
+	  echo 'listen -A tcp!*!2222 {cat} &'; sleep 2
+	  echo "cftunnel -v $CO -e tcp!10.0.2.2!7844 -t '$TOK' hello_world &"; sleep $SECS
+	) | NET=1 timeout $((SECS + 25)) "$R/scripts/runqemu.sh" "$R/out/flash-inferno-rootfs.bin" $((SECS + 20)) >/tmp/cftunnel-qemu.log 2>&1 || true
+	kill $edge $echo 2>/dev/null || true
+	wait $edge $echo 2>/dev/null || true
+	echo "== $mode"
+	grep "TEST" /tmp/cftunnel-edge.log | sed 's/^[0-9/]* [0-9:]* //' || true
+	n=$(echo "$TESTS" | tr ',' '\n' | wc -l)
+	p=$(grep -c "TEST .*: PASS" /tmp/cftunnel-edge.log || true)
+	[ "$p" = "$n" ] || { fail=1; echo "($p of $n passed; logs in /tmp/cftunnel-{edge,qemu}.log)"; }
+done
+exit $fail

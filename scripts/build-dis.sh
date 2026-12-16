@@ -156,6 +156,14 @@ cmd/netstat.b                             rootimg/dis/netstat.dis
 lib/dhcpclient.b                          rootimg/dis/lib/dhcpclient.dis
 lib/ip.b                                  rootimg/dis/lib/ip.dis
 lib/ipattr.b                              rootimg/dis/lib/ipattr.dis
+# cftunnel, the Cloudflare Tunnel client (docs/cftunnel.md)
+cmd/cftunnel/cftunnel.b                   rootimg/dis/cftunnel.dis
+cmd/cftunnel/h2.b                         rootimg/dis/cftunnel/h2.dis
+cmd/cftunnel/hpack.b                      rootimg/dis/cftunnel/hpack.dis
+cmd/cftunnel/cftls.b                      rootimg/dis/cftunnel/cftls.dis
+cmd/cftunnel/quic.b                       rootimg/dis/cftunnel/quic.dis
+lib/capnp.b                               rootimg/dis/lib/capnp.dis
+lib/json.b                                rootimg/dis/lib/json.dis
 # wm and libraries
 wm/memory.b                               rootimg/dis/wm/memory.dis
 lib/plumbmsg.b                            rootimg/dis/lib/plumbmsg.dis
