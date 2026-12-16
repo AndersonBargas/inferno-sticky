@@ -229,6 +229,10 @@ prof_dump(Ureg *ur)
 		extern void *wifi_lastq;
 		extern int wifi_osi_lastslot;
 		wifi_wsave_dump_isr();
+		{
+			extern void procdumpisr(void (*)(char*));
+			procdumpisr(intrputs);
+		}
 		snprint(buf, sizeof buf, "[wifi] prof: lastq %p lastslot %d\n",
 			wifi_lastq, wifi_osi_lastslot);
 		intrputs(buf);

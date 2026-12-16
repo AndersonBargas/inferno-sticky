@@ -854,3 +854,40 @@ rptproc(char *s, int t, void *o, int (*active)(void*), int (*ck)(void*, int), vo
 	kproc(s, rproc, r, KPDUP);
 	return r;
 }
+
+#ifdef WIFI
+/*
+ * ISR-safe snapshot of the scheduler for the WiFi profile dump: every
+ * live process (pid, name, state, priority, saved pc, wait point) and
+ * each non-empty run queue.  No locks: it is a diagnostic.
+ */
+void
+procdumpisr(void (*puts)(char*))
+{
+	char b[160];
+	Proc *p, *q;
+	int i, n;
+
+	snprint(b, sizeof b, "[sched] up %p nrdy %d occupied %#lux\n", up, nrdy, occupied);
+	puts(b);
+	p = procalloc.arena;
+	for(i = 0; p != nil && i < conf.nproc; i++, p++){
+		if(p->state == Dead)
+			continue;
+		snprint(b, sizeof b, "[sched]  pid %lud %s %s pri %d pc %#lux r %p tw %lud\n",
+			p->pid, p->text != nil ? p->text : "?",
+			p->state < nelem(statename) ? statename[p->state] : "?",
+			p->pri, p->pc, p->r, p->twhen);
+		puts(b);
+	}
+	for(i = 0; i < Nrq; i++){
+		if(runq[i].head == nil)
+			continue;
+		n = snprint(b, sizeof b, "[sched]  runq %d:", i);
+		for(q = runq[i].head; q != nil && n < (int)sizeof b - 24; q = q->rnext)
+			n += snprint(b+n, sizeof b - n, " %lud", q->pid);
+		snprint(b+n, sizeof b - n, "\n");
+		puts(b);
+	}
+}
+#endif
