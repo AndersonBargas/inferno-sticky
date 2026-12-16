@@ -352,13 +352,23 @@ flashwrread(ulong off, void *va, ulong n)
 	if(off > flashwrlen || n > flashwrlen - off)
 		return -1;
 
+	/*
+	 * 2026-12-16: on the silicon the FIRST byte of a READ comes back
+	 * with a bit flipped now and then ('G' -> 'O', 'p' -> 't'), which
+	 * made the datafs replay stop in the middle of the log and lose
+	 * files and writes.  Each read now starts 4 bytes early and drops
+	 * them, so the byte that can come back wrong is never used.
+	 */
 	p = va;
 	while(n > 0){
-		chunk = n < MAXPROG ? n : MAXPROG;
+		int lead;
+
+		lead = off >= 4 ? 4 : off;
+		chunk = n < MAXPROG-4 ? n : MAXPROG-4;
 		memset(flashio, 0, sizeof flashio);
-		flashcmd(MODE_SLOWRD, CMD_READ, 8, flashwrbase + off, 24, 0,
-			nil, 0, flashio, chunk*8, 0);
-		memmove(p, flashio, chunk);
+		flashcmd(MODE_SLOWRD, CMD_READ, 8, flashwrbase + off - lead, 24, 0,
+			nil, 0, flashio, (chunk+lead)*8, 0);
+		memmove(p, flashio+lead, chunk);
 		off += chunk;
 		p += chunk;
 		n -= chunk;

@@ -58,6 +58,8 @@ extern int clockmhz;
 ulong	clockuptimems(void);		/* ms since clockinit (uptime of /dev/power) */
 ulong	screenmemsize(void);
 uchar*	screenfb(int*, int*);
+int	screensetscale(int);
+extern int	scrscale;
 int	epdinit(void);
 void	epdkproc(void*);
 int	epdbusy(void);		/* dirty/refresh in progress */
