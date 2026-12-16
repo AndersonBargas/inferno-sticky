@@ -70,6 +70,7 @@ static char *wpacbname[] = {
 	"owe_process_assoc_resp",
 	"wpa_sta_clear_curr_pmksa",
 	"wpa_config_reload",
+	"eapol_txcb",
 };
 
 /* which placeholder supplicant callbacks the blob called */
@@ -429,6 +430,102 @@ enum {
 
 static uchar	aprec[NAP*APRECSZ];
 
+/*
+ * Connect test: /data/wifi holds two lines, SSID and passphrase.  The
+ * credentials live only on the device (never in the repository); no
+ * file, no connect.
+ */
+typedef struct Stacfg Stacfg;
+struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
+	uchar	ssid[32];
+	uchar	password[64];
+	int	scan_method;
+	uchar	bssid_set;
+	uchar	bssid[6];
+	uchar	channel;
+	ushort	listen_interval;
+	int	sort_method;
+	struct {
+		schar	rssi;
+		int	authmode;
+		uchar	rssi_5g_adjustment;
+	} threshold;
+	struct {
+		uchar	capable;
+		uchar	required;
+	} pmf;
+	ulong	flags1;
+	int	sae_pwe_h2e;
+	int	sae_pk_mode;
+	uchar	failure_retry_cnt;
+	ulong	flags2;
+	uchar	sae_h2e_identifier[32];
+};
+extern int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason;
+extern void	wpa_report(void);
+
+static int
+wifi_never(void *a);
+
+static void
+wificonnect_test(void)
+{
+	static union { Stacfg sta; uchar pad[256]; } cfg;
+	char buf[160], *f[3];
+	ulong a[6];
+	Rendez rz;
+	int fd, n, r, t;
+
+	if(waserror()){
+		print("wifi: connect: no /data/wifi (%s)\n", up->env->errstr);
+		return;
+	}
+	fd = kopen("/data/wifi", OREAD);
+	if(fd < 0){
+		poperror();
+		print("wifi: connect: no /data/wifi; skipped\n");
+		return;
+	}
+	n = kread(fd, buf, sizeof buf - 1);
+	kclose(fd);
+	poperror();
+	if(n <= 0)
+		return;
+	buf[n] = 0;
+	if(getfields(buf, f, nelem(f), 0, "\r\n") < 2 || strlen(f[0]) > 32 || strlen(f[1]) > 63){
+		print("wifi: connect: /data/wifi wants two lines, SSID and passphrase\n");
+		return;
+	}
+	memset(&cfg, 0, sizeof cfg);
+	strncpy((char*)cfg.sta.ssid, f[0], 32);
+	strncpy((char*)cfg.sta.password, f[1], 64);
+	cfg.sta.threshold.authmode = 3;		/* WIFI_AUTH_WPA2_PSK */
+	cfg.sta.failure_retry_cnt = 1;
+	memset(buf, 0, sizeof buf);
+	print("wifi: --- connect to \"%s\" ---\n", (char*)cfg.sta.ssid);
+	memset(a, 0, sizeof a);
+	a[0] = 0;			/* WIFI_IF_STA */
+	a[1] = (ulong)&cfg;
+	r = (int)wifi_callw((void*)esp_wifi_set_config, a);
+	print("wifi: esp_wifi_set_config -> 0x%ux\n", (uint)r);
+	memset(a, 0, sizeof a);
+	r = (int)wifi_callw((void*)esp_wifi_connect_internal, a);
+	print("wifi: esp_wifi_connect_internal -> 0x%ux\n", (uint)r);
+	memset(&rz, 0, sizeof rz);
+	for(t = 0; t < 200; t++){
+		if(wifi_ev_disconnected >= 4)
+			break;
+		tsleep(&rz, wifi_never, nil, 100);
+		if(t % 20 == 19){
+			print("wifi: connect %d.%ds: connected %d disconnected %d (reason %d)\n",
+				(t+1)/10, 0, wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason);
+			wpa_report();
+		}
+	}
+	wpa_report();
+	memset(&cfg, 0, sizeof cfg);
+}
+
 static int
 wifi_never(void *a)
 {
@@ -507,6 +604,7 @@ wifiscan_test(void)
 			i, (char*)rec+AP_SSID, (int)(signed char)rec[AP_RSSI],
 			(int)rec[39], (int)rec[AP_AUTH]);
 	}
+	wificonnect_test();
 }
 
 /*
@@ -688,6 +786,10 @@ wifishiminit(void)
 	a[0] = (ulong)wifi_init_config;
 	r = (int)wifi_callw((void*)esp_wifi_init_internal, a);
 	wifi_osi_log("esp_wifi_init_internal -> 0x%ux", (uint)r);
+	{
+		extern int wpa_selftest(void);
+		wpa_selftest();
+	}
 	wifi_probe_dump("pos-init");
 #if WIFI >= 3
 	/* IDF's esp_supplicant_init registers the supplicant here; the RX
