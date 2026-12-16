@@ -170,13 +170,71 @@ JIT=0 ICOUNT=2 ./scripts/bench.sh qemu 10 900
 # ou, num kernel qualquer: echo 0 > /dev/jit antes de abrir os programas
 ```
 
-## 5. Próximos passos
+## 5. Memória: para onde vão os bytes (2026-12-16)
+
+Medido no QEMU com `make image JIT=2 JITPROF=1 INITMOD=/dis/sh.dis` e, no
+sh, `jitload /dis/*.dis /dis/*/*.dis /dis/*/*/*.dis` (`jitload` carrega cada
+módulo sem rodar, então o JIT compila todos); `python3 scripts/jitprof.py
+<log>` soma as linhas `jitsz`/`jitop`/`jitnarrow`.
+
+Todos os 138 módulos do `/dis` (1,0 MB de `.dis`): 142.847 instruções Dis
+viram **3,18 MB**: código 3,00 MB (21 bytes por instrução Dis), literais
+248 KB (1,7 B/instr.), macros repetidas em cada módulo 77 KB (~560 B por
+módulo). Os maiores: Kfs 162 KB, Dossrv 154 KB, Sh 153 KB, Vt 142 KB, SPKI
+126 KB, Mdns 116 KB.
+
+| opcode | % das instr. | % dos bytes | bytes/instr. |
+|---|---|---|---|
+| `movp` | 27,0 | 32,5 | 26,8 |
+| `mcall` | 4,6 | 9,0 | 44,0 |
+| `mframe` | 3,6 | 5,5 | 34,1 |
+| `movw` | 12,4 | 4,8 | 8,6 |
+| `call` | 4,1 | 4,4 | 23,9 |
+| `frame` | 5,2 | 3,1 | 13,0 |
+| `indw` / `indb` | 3,2 | 4,9 | 33,5 |
+| ops que caem no C (`addc`, `beqc`, `new`, `slicea`, `newa`, `send`, `load`, ...) | ~5 | ~24 | 40–64 |
+
+Das ~1,0 M instruções Xtensa geradas, 544 mil (17% dos bytes) caberiam na
+forma de 2 bytes da opção de densidade (`L32I.N`/`S32I.N` com deslocamento
+≤ 60, `MOV.N`, `ADD.N`, `ADDI.N`, `MOVI.N`, `RET.N`), que o LX7 do S3 tem.
+
+Opções, com o ganho estimado sobre os 3,18 MB:
+
+1. **`movp` numa macro só** (H, cor, troca, `frp`): de ~27 para ~9 bytes,
+   −20%. Custa um `call0`/`ret` por `movp`.
+2. **Instruções de 2 bytes**: −12 a −17%, sem custo de velocidade (o
+   contrário: menos bytes no cache).
+3. **`punt` compacto** (um descritor de operandos por instrução e um
+   tradutor comum, no lugar da sequência inline de 40–64 bytes) e
+   `mcall`/`mframe`/`ind*` com mais trabalho na macro: −10 a −12%. São ops
+   que já chamam C, o `call0` extra não pesa.
+4. **Macros compartilhadas** entre módulos: −2,4%.
+
+Juntas: ~−40 a −45% (3,18 → ~1,8 MB; a sessão vt + wm + acme de 1,26 MB
+para ~0,7 MB).
+
+5. **Compilar só parte dos módulos** (lista em `/lib`, ou deixar de fora os
+   grandes e frios): o ganho depende da escolha; os grandes da sessão (Sh,
+   Vt) são justamente os quentes. Fica como ajuste, não como solução.
+6. **AOT no flash**: compilar no host durante o build e executar o código
+   do flash pelo cache. Zera a PSRAM do código e os 630 ms de compilação.
+   Custo: as constantes que só existem em tempo de carga (`Type*`, endereços
+   de módulo) precisam de relocação num pool de literais em RAM mapeado
+   junto do código (o `L32R` só olha 256 KB para trás), e os endereços do
+   kernel amarram o código ao build (o que a OTA já garante: kernel e root
+   FS vão juntos). Cabe no `rootfsN` (4 MB, root FS de 1,2 MB) depois de
+   1–4; cada OTA levaria ~+30 s.
+
+Recomendação: 1–4 primeiro (dias, não semanas; servem ao JIT e a um AOT
+futuro); decidir o AOT depois, olhando a folga de PSRAM. Hoje a sessão
+pesada usa 3,2 de 7,8 MB.
+
+## 6. Próximos passos
 
 * **Alocador**: alocação e strings ganham pouco porque o tempo está no
   `poolalloc`/`destroy` em C. A *free-list* por tamanho (G5A de
   `gc-options.md`) ajuda interpretado e compilado.
-* **Tamanho do código**: instruções de 2 bytes (densidade) e menos `punt`
-  de operandos baixariam os ~23 bytes por instrução Dis.
+* **Tamanho do código**: §5.
 * **Mais inline**: `big` (soma, comparação), `slice`, `consp`/`headw`.
 * **Interpretador**: o acesso a nil não levanta exceção quando interpretado
   (lê memória perto de `0xFFFFFFFF`). O mesmo desvio de falha do `trap.S`

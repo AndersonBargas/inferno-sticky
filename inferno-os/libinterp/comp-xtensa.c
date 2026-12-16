@@ -222,6 +222,30 @@ urk(char *s)
 static void
 gen(ulong w)
 {
+#ifdef JITPROF
+	if(pass){
+		extern ulong jpnarrow;
+		int op0 = w&15, r = (w>>12)&15, s = (w>>8)&15, t = (w>>4)&15;
+		int i8 = (w>>16)&0xFF, op1 = (w>>16)&15, op2 = (w>>20)&15;
+
+		if(w == 0x80)
+			jpnarrow++;
+		else if(op0 == 2 && (r == 2 || r == 6) && i8 <= 15)
+			jpnarrow++;
+		else if(op0 == 2 && r == 0xA){
+			int v = (int)((((w>>8)&0xF)<<8)|i8);
+			if(v & 0x800)
+				v -= 0x1000;
+			if(v >= -32 && v <= 95)
+				jpnarrow++;
+		}else if(op0 == 2 && r == 0xC){
+			int v = (signed char)i8;
+			if(v == -1 || (v >= 1 && v <= 15))
+				jpnarrow++;
+		}else if(op0 == 0 && op1 == 0 && (op2 == 8 || (op2 == 2 && s == t)))
+			jpnarrow++;
+	}
+#endif
 	if(pass){
 		code[pc] = w;
 		code[pc+1] = w>>8;
@@ -2038,17 +2062,47 @@ patchex(Module *m, ulong *p)
 	}
 }
 
+#ifdef JITPROF
+static ulong jpn[256], jpb[256], jpl[256];
+ulong jpnarrow;
+static void
+jitprof(Module *m, ulong n, ulong lits)
+{
+	int o;
+
+	print("jitsz %s %lud %lud %lud\n", m->name, n, lits, (ulong)patch[m->nprog]);
+	print("jitnarrow %s %lud\n", m->name, jpnarrow);
+	jpnarrow = 0;
+	for(o = 0; o < 256; o++)
+		if(jpn[o])
+			print("jitop %s %d %lud %lud %lud\n", m->name, o, jpn[o], jpb[o], jpl[o]);
+	memset(jpn, 0, sizeof jpn);
+	memset(jpb, 0, sizeof jpb);
+	memset(jpl, 0, sizeof jpl);
+}
+#endif
+
 static void
 gencode(Module *m, int size)
 {
 	int i;
 
 	for(i = 0; i < size; i++){
+#ifdef JITPROF
+		int l0 = nlit;
+#endif
 		if(pass == 0)
 			patch[i] = pc;
 		else if(patch[i] != pc)
 			urk("phase error");
 		comp(&m->prog[i]);
+#ifdef JITPROF
+		if(pass){
+			jpn[m->prog[i].op]++;
+			jpb[m->prog[i].op] += pc - patch[i];
+			jpl[m->prog[i].op] += nlit - l0;
+		}
+#endif
 	}
 	patch[size] = pc;
 	inmacro = 1;
@@ -2146,6 +2200,9 @@ xcompile(Module *m, int size, Modlink *ml)
 	gencode(m, size);
 	if(pc != n || nlit != litmax)
 		urk("phase error at end");
+#ifdef JITPROF
+	jitprof(m, n, litmax);
+#endif
 
 	frpaddr = RELPC(macro[MacFRP]);
 	mibase = ibase;
