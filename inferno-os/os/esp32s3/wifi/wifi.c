@@ -40,6 +40,50 @@
 
 /* API do blob (ABI windowed: chamar so' por wifi_callw) */
 extern int	esp_wifi_init_internal(void*);
+extern int	esp_wifi_register_wpa_cb_internal(void*);
+extern ulong	wpacb_funcs[], wpacb_calls[];
+static char *wpacbname[] = {
+	"wpa_sta_init",
+	"wpa_sta_deinit",
+	"wpa_sta_connect",
+	"wpa_sta_connected_cb",
+	"wpa_sta_disconnected_cb",
+	"wpa_sta_rx_eapol",
+	"wpa_sta_in_4way_handshake",
+	"wpa_ap_init",
+	"wpa_ap_deinit",
+	"wpa_ap_join",
+	"wpa_ap_remove",
+	"wpa_ap_get_wpa_ie",
+	"wpa_ap_rx_eapol",
+	"wpa_ap_get_peer_spp_msg",
+	"wpa_config_parse_string",
+	"wpa_parse_wpa_ie",
+	"wpa_config_bss",
+	"wpa_michael_mic_failure",
+	"wpa3_build_sae_msg",
+	"wpa3_parse_sae_msg",
+	"wpa3_hostap_handle_auth",
+	"wpa_sta_rx_mgmt",
+	"wpa_config_done",
+	"owe_build_dhie",
+	"owe_process_assoc_resp",
+	"wpa_sta_clear_curr_pmksa",
+	"wpa_config_reload",
+};
+
+/* which placeholder supplicant callbacks the blob called */
+static void
+wpacb_report(void)
+{
+	int i;
+
+	print("wifi: wpa_funcs calls:");
+	for(i = 0; i < nelem(wpacbname); i++)
+		if(wpacb_calls[i])
+			print(" %s=%lud", wpacbname[i], wpacb_calls[i]);
+	print("\n");
+}
 extern int	esp_wifi_deinit_internal(void*);
 extern int	esp_wifi_start(void);
 extern int	esp_wifi_scan_start(void*, int);
@@ -442,6 +486,7 @@ wifiscan_test(void)
 			wifi_regdump("mid-scan");	/* same point as the oracle's */
 		tsleep(&rz, wifi_never, nil, 100);
 	}
+	wpacb_report();
 	if(num == 0){
 		print("wifi: 0 APs (ppTask/timers rodando; ver o roteiro de "
 			"silencio no MERGE)\n");
@@ -644,6 +689,15 @@ wifishiminit(void)
 	wifi_osi_log("esp_wifi_init_internal -> 0x%ux", (uint)r);
 	wifi_probe_dump("pos-init");
 #if WIFI >= 3
+	/* IDF's esp_supplicant_init registers the supplicant here; the RX
+	 * path dereferences the table (wpacb.S) */
+	if(r == 0){
+		memset(a, 0, sizeof a);
+		a[0] = (ulong)wpacb_funcs;
+		r = (int)wifi_callw((void*)esp_wifi_register_wpa_cb_internal, a);
+		wifi_osi_log("esp_wifi_register_wpa_cb_internal(stubs) -> 0x%ux", (uint)r);
+		r = 0;
+	}
 	/* set_mode/start at boot; the silence stops after _event_post
 	 * (docs/port-plan.md §88/§89). */
 	if(r == 0)
