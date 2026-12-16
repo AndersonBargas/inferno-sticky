@@ -27,6 +27,13 @@ screenmemsize(void)
 	return 0;	/* no framebuffer to reserve below the stack */
 }
 
+WEAK int
+screensetscale(int s)
+{
+	USED(s);
+	return -1;	/* no screen: /data/scale is ignored */
+}
+
 WEAK void
 fbdump(void)
 {
