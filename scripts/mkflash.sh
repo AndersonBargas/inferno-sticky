@@ -38,7 +38,7 @@ if [ -z "${CSV:-}" ] && [ -f "$KDIR/partitions.csv" ]; then
 	CSV=$KDIR/partitions.csv
 fi
 CSV=${CSV:-$ROOT/partitions.csv}
-PY=$(echo "$ROOT"/.espressif/python_env/*/bin/python)
+PY=$(echo "${IDF_TOOLS_PATH:-$ROOT/.espressif}"/python_env/*/bin/python)
 
 test -f "$APP" || { echo "uso: $0 [app.bin] [saida.bin] [rootfs.img]" >&2; exit 1; }
 test -f "$FS" || {
