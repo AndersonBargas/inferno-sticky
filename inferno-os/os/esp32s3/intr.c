@@ -373,15 +373,17 @@ intrdecputs(ulong v)
  * here is unknown.
  */
 /*
- * Fault record in RTC slow memory (0x50000000).  It survives the software
- * system reset, so a fault that also kills the console (the USB-Serial-
+ * Fault record in RTC FAST memory (0x600FF000, the upper half of the 8 KB
+ * at 0x600FE000; IDF keeps its RTC_NOINIT data there too).  Round 5 used
+ * RTC slow memory (0x50000000) and the writes did not survive the reset.
+ * It survives the software system reset, so a fault that also kills the console (the USB-Serial-
  * JTAG stops sending mid-line) can still be read at the next boot.
  * fatalfault() fills it first, before any output; faultrecprint() prints
  * and clears it at boot.  When `faultreboot` is set the fault resets the
  * chip after printing instead of spinning.
  */
 enum {
-	FRECBASE	= 0x50000000,
+	FRECBASE	= 0x600FF000,
 	FRECMAGIC	= 0x46524543,		/* "FREC" */
 	NFPROF		= 8,
 };
@@ -394,6 +396,7 @@ struct Frec {
 	ulong	ticks, clockirqs, spurious, stuck;
 	long	slot;
 	ulong	nprof, prof[NFPROF];
+	ulong	usbconf;			/* USB-Serial-JTAG EP1_CONF */
 	ulong	sum;
 };
 int	faultreboot;
@@ -454,6 +457,7 @@ frecfill(int code, ulong epc, ulong vaddr, ulong depc, ulong ps, ulong wb, ulong
 	for(i = 0; i < NFPROF; i++)
 		f->prof[i] = (faultprofbuf != nil && faultprofsz > 0 && n - NFPROF + i >= 0)
 			? faultprofbuf[(n - NFPROF + i) % faultprofsz] : 0;
+	f->usbconf = *(volatile ulong*)0x60038004;
 	f->magic = FRECMAGIC;
 	f->sum = frecsum((Frec*)f);
 }
@@ -476,6 +480,7 @@ faultrecprint(void)
 		print("  level %d: epc %#lux eps %#lux\n", i+2, f->epc[i], f->eps[i]);
 	print("  ticks %lud clockirqs %lud spurious %lud stuck %lud last slot %ld\n",
 		f->ticks, f->clockirqs, f->spurious, f->stuck, f->slot);
+	print("  usb ep1_conf %#lux\n", f->usbconf);
 	print("  profile (%lud samples), last %d PCs:", f->nprof, NFPROF);
 	for(i = 0; i < NFPROF; i++)
 		print(" %#lux", f->prof[i]);
