@@ -121,32 +121,45 @@ For `127.0.0.1` to exist inside Inferno, bind the loopback interface once:
 
 ## Remote access to the Sticky
 
-Inferno has no `sshd`. Its remote access is 9P: you mount the Sticky's
-namespace (files, devices, `/prog`) from another machine. Over a tunnel:
+Inferno's remote access is 9P: you mount the Sticky's namespace (files,
+devices, `/prog`) from another machine. Over a named tunnel, with Cloudflare
+Access doing the authentication:
 
-On the Sticky, export the namespace with authentication (see [`auth.md`](auth.md)
-for the keys) and point the tunnel at it:
+On the Sticky, serve 9P on the loopback interface only (a listener on
+`tcp!127.0.0.1!564` refuses connections from the LAN; checked in QEMU), so the
+tunnel is the only way in:
 
 ```
-; styxlisten -k default 'tcp!*!564' export / &
-; cftunnel -f /data/cftunnel.token -r sticky9p.example.com=tcp://127.0.0.1:564 &
+; echo bind loopback /dev/null > /net/ipifc/clone
+; echo add 127.0.0.1 255.0.0.0 > /net/ipifc/1/ctl
+; styxlisten -A 'tcp!127.0.0.1!564' export / &
+; cftunnel -f /data/cftunnel.token &
 ```
 
-On the other computer:
+In the Zero Trust dashboard: a published application route, hostname for
+example `sticky9p.example.com`, type TCP, URL `tcp://127.0.0.1:564`; then an
+Access application (self-hosted) on that hostname with a policy that allows
+only you. **Without the Access application anyone who knows the hostname
+mounts the Sticky**, because `-A` serves without authentication.
+
+On the other computer (`cloudflared` opens a browser for the Access login the
+first time):
 
 ```
 $ cloudflared access tcp --hostname sticky9p.example.com --url localhost:5640
 ```
 
-and, from Inferno (`emu`) there:
+and, from Inferno there (`emu`, or InferNode):
 
 ```
-; mount -k default -C rc4_256 tcp!127.0.0.1!5640 /n/sticky
+; mount -A tcp!127.0.0.1!5640 /n/sticky
 ; ls /n/sticky/prog
 ```
 
-Put the hostname behind a Cloudflare Access policy as well, so only you get
-through the edge.
+Inferno's own certificate authentication (`styxlisten -k`, `mount -k`, see
+[`auth.md`](auth.md)) works between two classic Inferno nodes. InferNode
+dropped it (ed25519 certificates and a post-quantum key exchange that refuses
+classic peers), so between InferNode and the Sticky use Access as above.
 
 ## Testing without a Cloudflare account
 
