@@ -352,7 +352,7 @@ endif
 # nunca voltava).  O talarm vem de la'; o stub saiu do stubs.c.
 # A board with a display adds devdraw and devpointer through BOARDPORT
 # (they need its screen.h).
-PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock random sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache $(BOARDPORT)
+PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache $(BOARDPORT)
 ifneq ($(KEYRING),0)
 PORT += devssl
 endif
@@ -424,7 +424,7 @@ wtest.o: wtest.c
 
 # SoC objects; the board Makefile lists its own in BOARDOBJ (board.o,
 # conf.o, the root FS tables and its drivers).
-SOCOBJ = boarddef.o devuart.o i2c.o klog.o beat.o perf.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
+SOCOBJ = boarddef.o devuart.o random.o i2c.o klog.o beat.o perf.o profile.o psram.o flash.o flashwr.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
 AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 
 # iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot
