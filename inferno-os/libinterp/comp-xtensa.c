@@ -116,6 +116,7 @@ enum
 	MacRELQ,
 	MacBNDS,
 	MacNIL,
+	MacMOVP,
 	NMACRO,
 
 	MAXCODE	= 120*1024,	/* J reaches +-128 KB */
@@ -189,6 +190,7 @@ static	void	macmfra(void);
 static	void	macrelq(void);
 static	void	macbnds(void);
 static	void	macnil(void);
+static	void	macmovp(void);
 
 struct
 {
@@ -207,6 +209,7 @@ struct
 	MacRELQ,	macrelq,	"RELQ",	/* reschedule */
 	MacBNDS,	macbnds,	"BNDS",	/* array bounds error */
 	MacNIL,		macnil,		"NIL",	/* nil reference error */
+	MacMOVP,	macmovp,	"MOVP",	/* store a pointer: colour new, free old */
 };
 
 int	jitstats[4];	/* modules compiled, refused, failed; bytes of code */
@@ -1045,15 +1048,9 @@ movmem(Inst *i)
 static void
 commovp(Inst *i)
 {
-	ulong l;
-
-	l = bh(RA1, 1);
-	callmac(MacCOLR);		/* colour if not H */
-	patch12(l);
+	/* new pointer in RA1; MOVP colours it, stores it and frees the old */
 	opwst(i, Lea, RA2);
-	L32I(RA0, RA2, 0);
-	S32I(RA1, RA2, 0);
-	callmac(MacFRP);
+	callmac(MacMOVP);
 }
 
 static void
@@ -1734,6 +1731,36 @@ maccolr(void)
 	con((ulong)&nprop, RA2);
 	S32I(RA2, RA2, 0);	/* nprop = !0 */
 	RET;
+}
+
+/*
+ * movp and friends (27% of all Dis instructions): the whole store in one
+ * macro, so each one costs ~9 bytes instead of ~27.  New pointer in RA1,
+ * destination address in RA2.  Same work as COLR + swap + FRP, with the
+ * colour step on RT0/RT2 so that RA2 survives; FRP is a tail jump.
+ */
+static void
+macmovp(void)
+{
+	ulong l, l2;
+
+	l = bh(RA1, 1);			/* H: nothing to colour */
+	mem(Ldw, O(Heap, ref)-sizeof(Heap), RA1, RT0);
+	ADDI(RT0, RT0, 1);
+	mem(Stw, O(Heap, ref)-sizeof(Heap), RA1, RT0);	/* h->ref++ */
+	con((ulong)&mutator, RT2);
+	mem(Ldw, O(Heap, color)-sizeof(Heap), RA1, RT0);
+	L32I(RT2, RT2, 0);
+	l2 = bfwd(EQ, RT0, RT2);	/* h->color == mutator */
+	con(propagator, RT2);
+	mem(Stw, O(Heap, color)-sizeof(Heap), RA1, RT2);
+	con((ulong)&nprop, RT2);
+	S32I(RT2, RT2, 0);		/* nprop = !0 */
+	patch8(l2);
+	patch12(l);
+	L32I(RA0, RA2, 0);
+	S32I(RA1, RA2, 0);
+	jmac(MacFRP);			/* destroy the old one in RA0 */
 }
 
 static void
