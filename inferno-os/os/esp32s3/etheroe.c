@@ -32,6 +32,8 @@ enum {
 	TxBdNum		= 0x20,
 	MacAddr0	= 0x40,
 	MacAddr1	= 0x44,
+	Hash0		= 0x48,		/* multicast hash filter, 64 bits */
+	Hash1		= 0x4C,
 	Desc		= 0x400,
 
 	MRxen		= 1<<0,
@@ -62,6 +64,7 @@ struct Ctlr {
 	int	rxi;
 	Rendez	r;
 	ulong	ntx, nrx, rxdrop;
+	int	nmulti;		/* multicast groups joined */
 };
 
 static uchar	txbuf[Ntx][Bufsize];
@@ -170,22 +173,53 @@ oeifstat(Ether *e, void *a, long n, ulong off)
 	return readstr(off, a, n, buf);
 }
 
+/*
+ * The card drops every multicast frame whose CRC bucket is not set in
+ * Hash0/Hash1.  Rather than reproduce the hash, open all 64 buckets while
+ * any group is joined: devether's activemulti() already keeps only the
+ * groups the stack asked for (mDNS on 224.0.0.251, IPv6 all-nodes...).
+ */
+static void
+oemulticast(void *arg, uchar *addr, int on)
+{
+	Ctlr *c;
+
+	USED(addr);
+	c = ((Ether*)arg)->ctlr;
+	if(on)
+		c->nmulti++;
+	else if(c->nmulti > 0)
+		c->nmulti--;
+	R(Hash0) = c->nmulti ? ~0UL : 0;
+	R(Hash1) = c->nmulti ? ~0UL : 0;
+}
+
 static int
 oereset(Ether *e)
 {
 	int i;
+	ulong m0, m1;
 
 	if(R(Moder) != ModerDefault)
 		return -1;	/* no card (or not QEMU) */
+	/* QEMU loads the -nic mac=... address into the card; keep it */
+	m0 = R(MacAddr0);
+	m1 = R(MacAddr1);
 	R(Moder) |= MRst;
 	R(Moder) &= ~MRst;
 	R(IntMask) = 0;
 	R(TxBdNum) = Ntx;
 	R(Packetlen) = (64 << 16) | Bufsize;
 
-	/* a locally administered address */
-	e->ea[0] = 0x02; e->ea[1] = 0x00; e->ea[2] = 0x5e;
-	e->ea[3] = 0x10; e->ea[4] = 0x00; e->ea[5] = 0x01;
+	if(m0 != 0 || (m1 & 0xFFFF) != 0){
+		e->ea[0] = m1>>8; e->ea[1] = m1;
+		e->ea[2] = m0>>24; e->ea[3] = m0>>16;
+		e->ea[4] = m0>>8; e->ea[5] = m0;
+	}else{
+		/* a locally administered address */
+		e->ea[0] = 0x02; e->ea[1] = 0x00; e->ea[2] = 0x5e;
+		e->ea[3] = 0x10; e->ea[4] = 0x00; e->ea[5] = 0x01;
+	}
 	R(MacAddr0) = e->ea[5] | (e->ea[4]<<8) | (e->ea[3]<<16) | ((ulong)e->ea[2]<<24);
 	R(MacAddr1) = e->ea[1] | (e->ea[0]<<8);
 
@@ -203,6 +237,8 @@ oereset(Ether *e)
 	e->attach = oeattach;
 	e->transmit = oetransmit;
 	e->ifstat = oeifstat;
+	e->arg = e;
+	e->multicast = oemulticast;
 	return 0;
 }
 

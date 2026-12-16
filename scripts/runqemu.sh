@@ -18,6 +18,11 @@
 # is forwarded to the guest's 564 (9P), so `listen ... {export /}' inside is
 # reachable from the host at 127.0.0.1:5641:
 #   NET=1 ./scripts/runqemu.sh out/flash-inferno-rootfs.bin
+# NET=tap puts the card on a host tap interface instead (TAP=tap0 by
+# default, created beforehand: see docs/mdns.md).  slirp carries no
+# multicast; a tap link does, which is what mDNS needs:
+#   NET=tap ./scripts/runqemu.sh out/flash-inferno-rootfs.bin
+# Two guests on one bridge need different MACs: MAC=52:54:00:12:34:57.
 set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,7 +32,9 @@ Q=$(echo "$ROOT"/.espressif/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa)
 
 PSRAM=${PSRAM:-8}
 NIC=
-if [ -n "$NET" ] && [ "$NET" != 0 ]; then
+if [ "$NET" = tap ]; then
+	NIC="-nic tap,model=open_eth,ifname=${TAP:-tap0},script=no,downscript=no${MAC:+,mac=$MAC}"
+elif [ -n "$NET" ] && [ "$NET" != 0 ]; then
 	NIC="-nic user,model=open_eth,hostfwd=tcp:127.0.0.1:5641-:564"
 fi
 

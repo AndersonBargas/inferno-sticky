@@ -302,6 +302,22 @@ checkdisplay(Draw_Display *dd)
 	return d;
 }
 
+/*
+ * Take the old value out of the program's variable before destroying it:
+ * freeing an image or screen locks the display and may let the VM go,
+ * and another Prog reading the variable meanwhile would take a reference
+ * to what is being freed (InferNode 4d236e0b5).
+ */
+static void
+setret(void **ret, void *v)
+{
+	void *old;
+
+	old = *ret;
+	*ret = v;
+	destroy(old);
+}
+
 void
 Display_allocate(void *fp)
 {
@@ -316,8 +332,7 @@ Display_allocate(void *fp)
 	Cache *c;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	if(cacheqlock == nil){
 		cacheqlock = libqlalloc();
 		if(cacheqlock == nil)
@@ -494,8 +509,7 @@ Display_color(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	d = checkdisplay(f->d);
 	locked = lockdisplay(d);
 	*f->ret = color((DDisplay*)f->d, f->color);
@@ -1084,8 +1098,7 @@ Display_newimage(void *fp)
 
 	f = fp;
 	d = checkdisplay(f->d);
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	locked = lockdisplay(d);
 	*f->ret = allocdrawimage((DDisplay*)f->d, f->r, f->chans.desc,
 				nil, f->repl, f->color);
@@ -1102,8 +1115,7 @@ Display_colormix(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	disp = checkdisplay(f->d);
 	locked = lockdisplay(disp);
 	i = allocimagemix(disp, f->c1, f->c2);
@@ -1205,8 +1217,7 @@ Display_open(void *fp)
 	F_Display_open *f;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	disp = lookupdisplay(f->d);
 	if(disp == nil)
 		return;
@@ -1226,8 +1237,7 @@ Display_namedimage(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	d = checkdisplay(f->d);
 	locked = lockdisplay(d);
 	i = namedimage(d, string2c(f->name));
@@ -1258,8 +1268,7 @@ Display_readimage(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	fd = f->fd;
 	if(fd == H)
 		return;
@@ -1359,8 +1368,7 @@ Screen_allocate(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	image = checkimage(f->image);
 	checkimage(f->fill);
 	locked = lockdisplay(image->display);
@@ -1382,8 +1390,7 @@ Display_publicscreen(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	disp = checkdisplay(f->d);
 	locked = lockdisplay(disp);
 	s = publicscreen(disp, f->id, disp->image->chan);
@@ -1449,8 +1456,7 @@ Font_build(void *fp)
 	int locked;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	disp = checkdisplay(f->d);
 
 	name = string2c(f->name);
@@ -1626,8 +1632,7 @@ Font_open(void *fp)
 
 	f = fp;
 
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	disp = checkdisplay(f->d);
 
 	font = font_open(disp, string2c(f->name));
@@ -1712,8 +1717,7 @@ Chans_text(void *fp)
 	char buf[16];
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret(f->ret, H);
 	if(chantostr(buf, f->c.desc) != nil)
 		retstr(buf, f->ret);
 }
@@ -2211,6 +2215,55 @@ startrefresh(Display *disp)
 	USED(disp);
 }
 
+/*
+ * A local display's write goes out from a copy.
+ *
+ * lockdisplay keeps a drawing Prog's requests together, and every caller
+ * in Draw and Tk takes it; but not every Prog that fills a local
+ * display's buffer does, because before the VM was let go for the write
+ * none had to (the VM was the buffer's lock). CI found two that don't:
+ * editor_capability_test aborted in bufimage's owner check on Linux amd64,
+ * and on Windows imgload_test's buffer was written while it was being sent
+ * (a garbage rectangle, then the heap's free list broken). Writing a copy
+ * makes such a Prog harmless: the buffer is only ever read and emptied
+ * under the VM, and devdraw is sent what was taken.
+ *
+ * flushq keeps it to one write at a time, each batch taken under the VM
+ * and sent before the next is taken, so devdraw sees requests in the order
+ * they were made. It is taken before the buffer is looked at: another
+ * Prog's flush may have taken this one's requests and still be writing
+ * them, and an empty buffer is not a flushed one until it is done.
+ * unloadimage, which writes a request and then reads its answer, holds
+ * flushq and the VM throughout (holdvm).
+ */
+static int
+localflush(Display *d)
+{
+	int m, n;
+	char err[ERRMAX];
+
+	libqlock(d->flushq);
+	n = d->bufp-d->buf;
+	if(n <= 0){
+		libqunlock(d->flushq);
+		return 1;
+	}
+	memmove(d->flushbuf, d->buf, n);
+	d->bufp = d->buf;
+	release();
+	m = kchanio(d->datachan, d->flushbuf, n, OWRITE);
+	if(m != n)
+		kgerrstr(err, sizeof err);
+	acquire();
+	libqunlock(d->flushq);
+	if(m != n){
+		if(_drawdebug || strcmp(err, "screen id in use") != 0 && strcmp(err, exImage) != 0)
+			print("flushimage fail: (%d not %d) d=%lux: %s\n", m, n, (ulong)d, err);
+		return -1;
+	}
+	return 1;
+}
+
 static
 int
 doflush(Display *d)
@@ -2219,14 +2272,21 @@ doflush(Display *d)
 	char err[ERRMAX];
 	uchar *tp;
 
+	if(d->local && !d->holdvm)
+		return localflush(d);
+
 	n = d->bufp-d->buf;
 	if(n <= 0)
 		return 1;
 
-	if(d->local == 0)
+	/*
+	 * a remote display's buffer is kept by its lock; a local one's, written
+	 * here only for unloadimage (holdvm), is written with the VM held
+	 */
+	if(!d->holdvm)
 		release();
 	if((m = kchanio(d->datachan, d->buf, n, OWRITE)) != n){
-		if(d->local == 0)
+		if(!d->holdvm)
 			acquire();
 		kgerrstr(err, sizeof err);
 		if(_drawdebug || strcmp(err, "screen id in use") != 0 && strcmp(err, exImage) != 0){
@@ -2239,7 +2299,7 @@ doflush(Display *d)
 		return -1;
 	}
 	d->bufp = d->buf;
-	if(d->local == 0)
+	if(!d->holdvm)
 		acquire();
 	return 1;
 }
@@ -2337,7 +2397,12 @@ bufimage(Display *d, int n)
 		kwerrstr("bad count in bufimage");
 		return 0;
 	}
-	if(d->bufp+n > d->buf+Displaybufsize){
+	/*
+	 * a loop, not a test: a local flush lets the VM go while it writes,
+	 * and other Progs may fill the buffer again before this one has it back.
+	 * A remote display's filler must hold it; a local one's need not.
+	 */
+	while(d->bufp+n > d->buf+Displaybufsize){
 		if(d->local==0 && currun()!=libqlowner(d->qlock)) {
 			print("bufimage: %lux %lux\n", (ulong)libqlowner(d->qlock), (ulong)currun());
 			abort();
@@ -2349,6 +2414,23 @@ bufimage(Display *d, int n)
 	d->bufp += n;
 	/* return with buffer locked */
 	return p;
+}
+
+/* the operator and its drawing command as one record, so a flush cannot split them */
+uchar*
+_bufimageop(Display *d, int n, Drawop op)
+{
+	uchar *a;
+
+	if(op != SoverD){
+		a = bufimage(d, 2+n);
+		if(a == nil)
+			return nil;
+		a[0] = 'O';
+		a[1] = op;
+		return a+2;
+	}
+	return bufimage(d, n);
 }
 
 void

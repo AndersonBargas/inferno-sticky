@@ -176,6 +176,9 @@ initdisplay(char *dev, char *win, void(*error)(Display*, char*))
 	disp->windir = t;
 	disp->devdir = strdup(dev);
 	disp->qlock = q;
+	disp->flushq = libqlalloc();
+	if(disp->flushq == nil)
+		goto Error5;
 	libqlock(q);
 	disp->white = allocimage(disp, Rect(0, 0, 1, 1), GREY1, 1, DWhite);
 	disp->black = allocimage(disp, Rect(0, 0, 1, 1), GREY1, 1, DBlack);
@@ -239,14 +242,23 @@ closedisplay(Display *disp)
 	/* should cause refresh slave to shut down */
 	libqunlock(disp->qlock);
 	libqlfree(disp->qlock);
+	if(disp->flushq != nil)
+		libqlfree(disp->flushq);
 	free(disp);
 }
 
 int
 lockdisplay(Display *disp)
 {
-	if(disp->local)
-		return 0;
+	/*
+	 * A local display is locked as a remote one is. Its buffer was
+	 * guarded by the VM alone, which meant holding the VM while devdraw
+	 * drew everything in it: on a Pi Zero 2 W a drawing program froze
+	 * its whole VM for up to 4.7 s at a time, and with it the card's
+	 * file server and /tmp, served from the same VM. Now the write to
+	 * /dev/draw lets the VM go, and this lock keeps the buffer, and an
+	 * operation that writes and then reads its answer, to one Prog.
+	 */
 	if(libqlowner(disp->qlock) != currun()){
 		libqlock(disp->qlock);
 		return 1;
@@ -257,8 +269,6 @@ lockdisplay(Display *disp)
 void
 unlockdisplay(Display *disp)
 {
-	if(disp->local)
-		return;
 	libqunlock(disp->qlock);
 }
 
@@ -339,6 +349,23 @@ bufimage(Display *d, int n)
 	p = d->bufp;
 	d->bufp += n;
 	return p;
+}
+
+/* Reserve the operator and its drawing command as one indivisible record. */
+uchar*
+_bufimageop(Display *d, int n, Drawop op)
+{
+	uchar *a;
+
+	if(op != SoverD){
+		a = bufimage(d, 2+n);
+		if(a == nil)
+			return nil;
+		a[0] = 'O';
+		a[1] = op;
+		return a+2;
+	}
+	return bufimage(d, n);
 }
 
 #endif
