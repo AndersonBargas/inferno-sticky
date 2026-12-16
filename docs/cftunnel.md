@@ -175,6 +175,19 @@ Measured in QEMU (emulated CPU, slirp network, so far slower than the device):
 | HTTP/2 on TLS 1.3 | 17 s | |
 | QUIC | 18 s | 26 to 55 s |
 
+## On the real edge
+
+Tested on the Sticky over WiFi (2026-12-16):
+
+- A quick tunnel with `inferno_shell` registers over QUIC (`gru11`) and the page
+  opens from the `trycloudflare.com` address. The name took about 3.5 minutes to
+  appear in DNS; asking earlier caches a negative answer for a while.
+- A named tunnel with `-f /data/cftunnel.token` opens its two default
+  connections over QUIC to both regions (`gru11`, `gru22`), and the dashboard
+  shows the tunnel as Healthy.
+- The edge only accepts the key-exchange groups `cloudflared` offers
+  (X25519MLKEM768 and P-256), not plain X25519; `cftls` offers P-256.
+
 ## Memory
 
 Flow control bounds what waits in memory: the edge may send 128 KB per stream
@@ -191,6 +204,3 @@ acknowledged. In QEMU one idle connection and the loaded modules take about
 - QUIC: no connection migration, no path MTU discovery (datagrams stay at 1200
   bytes), no DATAGRAM frames (so no UDP/ICMP proxying for WARP).
 - No post-quantum key exchange (`cloudflared --post-quantum`).
-- Not yet tested against the real edge (the Sticky's WiFi has just come up). The
-  QEMU tests use `cloudflared`'s RPC code and `quic-go`, the same libraries the edge
-  speaks to.
