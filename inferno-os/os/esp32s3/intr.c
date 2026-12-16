@@ -386,6 +386,7 @@ enum {
 	FRECBASE	= 0x600FF000,
 	FRECMAGIC	= 0x46524543,		/* "FREC" */
 	NFPROF		= 8,
+	NFSPILL		= 8,
 };
 typedef struct Frec Frec;
 struct Frec {
@@ -397,6 +398,9 @@ struct Frec {
 	long	slot;
 	ulong	nprof, prof[NFPROF];
 	ulong	usbconf;			/* USB-Serial-JTAG EP1_CONF */
+	ulong	up;
+	ulong	spillp, spilln;			/* current window spill table */
+	ulong	spill[NFSPILL][4];		/* top entries: wb, pc, a0, a1 */
 	ulong	sum;
 };
 int	faultreboot;
@@ -412,7 +416,7 @@ frecsum(Frec *f)
 	ulong *p, s;
 
 	s = 0;
-	for(p = (ulong*)f; p < &f->sum; p++)
+	for(p = &f->code; p < &f->sum; p++)
 		s = (s << 1 | s >> 31) ^ *p;
 	return s;
 }
@@ -458,8 +462,28 @@ frecfill(int code, ulong epc, ulong vaddr, ulong depc, ulong ps, ulong wb, ulong
 		f->prof[i] = (faultprofbuf != nil && faultprofsz > 0 && n - NFPROF + i >= 0)
 			? faultprofbuf[(n - NFPROF + i) % faultprofsz] : 0;
 	f->usbconf = *(volatile ulong*)0x60038004;
-	f->magic = FRECMAGIC;
+	f->up = (ulong)up;
+	{
+		extern ulong *_winspillp;
+		ulong *t = _winspillp, c, *e;
+
+		f->spillp = (ulong)t;
+		c = t != nil ? t[0] : 0;
+		f->spilln = c;
+		for(i = 0; i < NFSPILL; i++){
+			if(t == nil || c < (ulong)i + 1 || c > 128){
+				f->spill[i][0] = f->spill[i][1] = f->spill[i][2] = f->spill[i][3] = ~0UL;
+				continue;
+			}
+			e = t + 16 + 16*(c - 1 - i);	/* i = 0: top of the table */
+			f->spill[i][0] = e[12];		/* WINDOWBASE when spilled */
+			f->spill[i][1] = e[13];		/* PC that spilled */
+			f->spill[i][2] = e[0];
+			f->spill[i][3] = e[1];
+		}
+	}
 	f->sum = frecsum((Frec*)f);
+	f->magic = FRECMAGIC;		/* last: a partial record has no magic */
 }
 
 /* boot: print the record a fault left before the last reset, if any */
@@ -509,7 +533,10 @@ faultrecprint(void)
 		print("  level %d: epc %#lux eps %#lux\n", i+2, f->epc[i], f->eps[i]);
 	print("  ticks %lud clockirqs %lud spurious %lud stuck %lud last slot %ld\n",
 		f->ticks, f->clockirqs, f->spurious, f->stuck, f->slot);
-	print("  usb ep1_conf %#lux\n", f->usbconf);
+	print("  usb ep1_conf %#lux up %#lux\n", f->usbconf, f->up);
+	print("  spill table %#lux count %lud, top entries (wb pc a0 a1):\n", f->spillp, f->spilln);
+	for(i = 0; i < NFSPILL; i++)
+		print("    %d: %lud %#lux %#lux %#lux\n", i, f->spill[i][0], f->spill[i][1], f->spill[i][2], f->spill[i][3]);
 	print("  profile (%lud samples), last %d PCs:", f->nprof, NFPROF);
 	for(i = 0; i < NFPROF; i++)
 		print(" %#lux", f->prof[i]);
@@ -526,8 +553,16 @@ fatalfault(int code, ulong epc, ulong vaddr, ulong depc)
 	asm volatile("rsr %0, ps" : "=r"(ps));
 	asm volatile("rsr %0, windowbase" : "=r"(wb));
 	asm volatile("rsr %0, windowstart" : "=r"(ws));
-	*(volatile ulong*)0x60008050 = 0xFA000000 | (code & 0xFF);	/* STORE0 */
-	frecfill(code, epc, vaddr, depc, ps, wb, ws);
+	{
+		static int infault;
+
+		/* a second fault inside this one must not overwrite the
+		 * record of the first */
+		if(infault++ == 0){
+			*(volatile ulong*)0x60008050 = 0xFA000000 | (code & 0xFF);	/* STORE0 */
+			frecfill(code, epc, vaddr, depc, ps, wb, ws);
+		}
+	}
 	{
 		extern int consslow;
 		consslow = 1;

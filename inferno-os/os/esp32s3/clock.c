@@ -196,6 +196,21 @@ windowbase(void)
  * EXCM=0; it must not call print() (the interrupted code may hold
  * fmtlock) nor sleep.
  */
+/* a process may be preempted only in call0 at rest: inside a windowed
+ * chain (the WiFi blob) the switch would lose the windows.  With WIFI the
+ * test also covers a chain that wrapped back to WINDOWBASE 0. */
+static int
+windowrest(void)
+{
+#ifdef WIFI
+	extern int wifi_win_active(void);
+
+	return windowbase() == 0 && !wifi_win_active();
+#else
+	return windowbase() == 0;
+#endif
+}
+
 void
 clockintr(Ureg *ur, void *arg)
 {
@@ -244,7 +259,7 @@ clockintr(Ureg *ur, void *arg)
 	 * handler (the ISR return finishes the context afterwards).
 	 */
 	if(clockpreempt && up != nil && up->state == Running && anyready()
-	&& windowbase() == 0){
+	&& windowrest()){
 		sched();
 		/* sched() returns with spllo(); trap.S's rfe restores the
 		 * interrupted PS anyway. */

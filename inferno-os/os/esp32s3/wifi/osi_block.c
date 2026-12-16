@@ -193,6 +193,11 @@ winspill_switch(Proc *p)
 {
 	int i;
 
+	/* the scheduler runs at WINDOWBASE=0; a process resumed here is
+	 * either plain call0 (only window 0 live) or resumes inside
+	 * wifi_win_block, which writes its own WINDOWSTART back */
+	asm volatile("movi a8, 1; wsr a8, windowstart; rsync" ::: "a8");
+
 	for(i = 0; i < nwsave; i++)
 		if(wsprocs[i] == p){
 			_winspillp = wsspill[i];
@@ -401,10 +406,8 @@ wifi_win_sched(void)
 
 	if(up == nil)
 		return -1;
-	wb = getwb();
-	if(wb == 0)		/* not windowed (wifi_win_block saves the whole
-				 * register file, any WINDOWBASE works) */
-		return -1;
+	wb = getwb();		/* any WINDOWBASE: wifi_win_block saves the
+				 * whole register file */
 	s = wsave_of();
 	if(s == nil){
 		wifi_win_fallback("nowsave", wb);
@@ -428,10 +431,20 @@ wifi_win_sched(void)
 	return 0;
 }
 
+/*
+ * Is the running process inside a windowed chain?  WINDOWBASE != 0 is
+ * not enough: a chain deeper than the 16 register units wraps, and can
+ * sit at WINDOWBASE 0 with its older windows live (WINDOWSTART) or
+ * spilled (the process's spill table).  A process at rest in call0 has
+ * WINDOWBASE 0 and nothing spilled.
+ */
 int
 wifi_win_active(void)
 {
-	return up != nil && (getwb() & 15) != 0;
+	if(up == nil)
+		return 0;
+	/* a chain that wrapped to 0 has spilled at least window 0 */
+	return (getwb() & 15) != 0 || _winspillp[0] != 0;
 }
 
 /* ------------------------------------------------------------------ */
