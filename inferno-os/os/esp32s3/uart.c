@@ -319,8 +319,10 @@ uartrawmode(int on)
 	if(on){
 		if(uartiq == nil)
 			uartiq = qopen(8*1024, 0, nil, nil);
-		else
+		else{
 			qreopen(uartiq);
+			qflush(uartiq);	/* qreopen keeps what the last session left */
+		}
 		s = splhi();
 		rxr = rxw;
 		while((STATUS & 0x3ff) != 0)

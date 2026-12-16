@@ -32,6 +32,7 @@ Dev *devtab[] =
 	&XXXdevtab,
 	&uartdevtab,	/* #t: /dev/eia0, UART0 (the USB-C port) as a raw line */
 	&mntdevtab,	/* #M: 9P client; mount(2) of any server, local or remote */
+	&dupdevtab,	/* #d: /fd, the process's open files (/fd/0, /fd/1, ...) */
 #ifdef KEYRING
 	&ssldevtab,	/* #D: SSL record layer; encrypts and signs an authenticated channel */
 #endif

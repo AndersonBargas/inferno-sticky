@@ -546,7 +546,7 @@ rootfs:
 	# /keydb (bound to /data or /tmp at run time), /n for mounts
 	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys \
 		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/usr \
-		$(WS)/rootimg/keydb
+		$(WS)/rootimg/keydb $(WS)/rootimg/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
 	# fontpacks (round 79): `mkfontpack.py --dir <dir>' junta cada .font
