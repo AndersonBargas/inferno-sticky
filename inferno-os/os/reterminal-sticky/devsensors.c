@@ -176,7 +176,7 @@ static long
 sensorsread(Chan *c, void *a, long n, vlong off)
 {
 	char buf[160];
-	char st[192];		/* I2CSTATMAX em i2c.c */
+	char st[320];		/* I2CSTATMAX em i2c.c */
 	int f, m, r;
 
 	switch((ulong)c->qid.path){
@@ -261,7 +261,7 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 static void
 i2cctl(char *cmd)
 {
-	char *s, *e, st[192];
+	char *s, *e, st[320];
 	int busa, addr, r;
 
 	while(*cmd == ' ' || *cmd == '\t' || *cmd == '\n' || *cmd == '\r')
@@ -276,8 +276,19 @@ i2cctl(char *cmd)
 		rtcok = rtcinit() == 0;
 		thok = thinit() == 0;
 		imuok = imuinit() == 0;
+		bq27220init();
 		i2cscan();
-		print("i2cctl: rtc=%d th=%d imu=%d\n", rtcok, thok, imuok);
+		print("i2cctl: rtc=%d th=%d imu=%d bq=%d\n", rtcok, thok, imuok, bqok);
+		return;
+	}
+	if(strncmp(cmd, "stretch", 7) == 0){
+		/* "stretch N": per-bit clock stretching limit of the sensor bus,
+		 * in us (the BQ27220 holds SCL for tens of ms) */
+		s = cmd + 7;
+		while(*s == ' ' || *s == '\t')
+			s++;
+		i2cstretch(I2CSENS, strtol(s, nil, 0));
+		print("i2cctl: %s", i2cstatstr(st, sizeof st));
 		return;
 	}
 	if(strncmp(cmd, "touchwake", 9) == 0){
@@ -388,7 +399,7 @@ i2cctl(char *cmd)
 			r == 0 ? "ack" : r == I2CTMO ? "timeout" : "sem ack");
 		return;
 	}
-	error("i2cctl: use stats, probe [bus] 0xNN, rescan, touch, touchwake [on|off], touchrearm, touchstats, lowpwr N, power, poweroff, pads, padtest, holdtest, beepbeat on|off, arm N ou irq on|off|stats");
+	error("i2cctl: use stats, probe [bus] 0xNN, rescan, stretch us, touch, touchwake [on|off], touchrearm, touchstats, lowpwr N, power, poweroff, pads, padtest, holdtest, beepbeat on|off, arm N ou irq on|off|stats");
 }
 
 static long

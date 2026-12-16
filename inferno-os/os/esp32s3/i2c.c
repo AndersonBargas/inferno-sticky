@@ -106,13 +106,17 @@ enum {
 	 * between packets addressed to it (6.3).  With 750 us per bit and
 	 * 4 ms per transaction the driver gave up in the middle of a legal
 	 * stretch and sent a "STOP" while the gauge still held SCL: the gauge
-	 * saw a broken packet and NACKed the next register byte.  The sensor
-	 * bus waits up to 6 ms per bit and 30 ms per transaction; the other
+	 * saw a broken packet and NACKed the next register byte.  On the
+	 * Sticky the gauge held SCL for more than 6 ms after the register
+	 * byte (earlier traces measured ~35 ms), so the sensor bus waits up
+	 * to 60 ms per bit and 200 ms per transaction ("stretch N" in
+	 * /dev/i2cctl changes the per-bit limit at run time); the other
 	 * chips on it never stretch, so a dead address still fails fast
 	 * enough (and the dead-address table keeps it from repeating).
 	 */
-	SCLWAIT_SENS	= 6000,	/* us por bit no barramento dos sensores */
-	TMOWAIT_SENS	= 30000,/* us de espera por transacao (sensores) */
+	SCLWAIT_SENS	= 60000,	/* us por bit no barramento dos sensores */
+	TMOWAIT_SENS	= 200000,	/* us de espera por transacao (sensores) */
+	TMOTRANS_SENS	= 250000,	/* us no total por transacao (sensores) */
 	TBUFUS		= 70,	/* t(BUF) entre pacotes no barramento dos sensores */
 	TMOTRANS	= 60000,/* duracao total por transacao: 60 ms */
 	YIELDUS		= 256,	/* sched() a cada ~0,25 ms de espera */
@@ -127,7 +131,7 @@ enum {
 	SCANLO		= 0x08,
 	SCANHI		= 0x77,
 	SCANMAX		= 400,	/* texto da varredura em i2cscanstr() */
-	I2CSTATMAX	= 192,
+	I2CSTATMAX	= 320,
 };
 
 /* fases da transacao (o log de timeout diz em qual travou) */
@@ -155,6 +159,8 @@ struct Bus
 	int	dly;		/* microdelay por flanco */
 	int	sclwait;	/* teto de clock stretching por bit (0 = SCLWAIT) */
 	int	tmowait;	/* teto de espera por transacao (0 = TMOWAIT) */
+	int	tmotrans;	/* teto total por transacao (0 = TMOTRANS) */
+	ulong	tmostretch;	/* stretch no ultimo timeout, us (diagnostico) */
 	int	tbuf;		/* pausa depois do STOP (bus-free time), us */
 	int	nopullup;	/* SCL em 0 no i2cinit (QEMU): sem os tetos longos */
 	ulong	maxstretch;	/* maior stretch visto num bit, us (diagnostico) */
@@ -189,7 +195,8 @@ struct Bus
 
 static Bus i2cbus[Ni2cbus] = {
 	{ .scl = BOARD_I2C0_SCL, .sda = BOARD_I2C0_SDA, .dly = I2CDLY_SENS, .name = "sensores",
-	  .sclwait = SCLWAIT_SENS, .tmowait = TMOWAIT_SENS, .tbuf = TBUFUS },
+	  .sclwait = SCLWAIT_SENS, .tmowait = TMOWAIT_SENS, .tmotrans = TMOTRANS_SENS,
+	  .tbuf = TBUFUS },
 	{ .scl = BOARD_I2C1_SCL, .sda = BOARD_I2C1_SDA, .dly = I2CDLY_TOUCH, .name = "touch" },
 };
 
@@ -295,7 +302,8 @@ i2cdelay(Bus *b)
 static int
 overbudget(Bus *b)
 {
-	if(b->wus > (b->tmowait && !b->nopullup ? b->tmowait : TMOWAIT) || b->vus > TMOTRANS){
+	if(b->wus > (b->tmowait && !b->nopullup ? b->tmowait : TMOWAIT) ||
+	   b->vus > (b->tmotrans && !b->nopullup ? b->tmotrans : TMOTRANS)){
 		b->stuck = 1;
 		return 1;
 	}
@@ -339,11 +347,32 @@ sclhigh(Bus *b)
 				b->maxstretch = i+1;
 			return 0;
 		}
-		if(overbudget(b))
+		if(overbudget(b)){
+			b->tmostretch = i+1;
 			return -1;
+		}
 	}
+	b->tmostretch = n;
 	b->stuck = 1;
 	return -1;
+}
+
+/* "stretch N" do /dev/i2cctl: teto de clock stretching por bit, em us */
+void
+i2cstretch(int bi, int us)
+{
+	Bus *b;
+
+	if(bi < 0 || bi >= Ni2cbus || us <= 0)
+		return;
+	b = &i2cbus[bi];
+	qlock(&b->lk);
+	b->sclwait = us;
+	if(b->tmowait < 3*us)
+		b->tmowait = 3*us;
+	if(b->tmotrans < 4*us)
+		b->tmotrans = 4*us;
+	qunlock(&b->lk);
 }
 
 /*
@@ -729,7 +758,8 @@ i2cstatstr(char *buf, int n)
 		}
 	if(nd == 0)
 		p = seprint(p, e, "-");
-	p = seprint(p, e, " stretch=%ludus", i2cbus[0].maxstretch);
+	p = seprint(p, e, " stretch=%ludus tmostretch=%ludus limite=%dus",
+		i2cbus[0].maxstretch, i2cbus[0].tmostretch, i2cbus[0].sclwait);
 	p = seprint(p, e, " | bus1 tx=%lud tmo=%lud err=%lud skip=%lud mortos=",
 		i2cbus[1].ntx, i2cbus[1].ntmo, i2cbus[1].nerr, i2cbus[1].nskip);
 	for(i = 0, k = 0; i < NTMO; i++)
