@@ -480,6 +480,9 @@ kdemoproc(void *arg)
 	 * is what the writable FS needs. */
 	fsr = kbind("#R", "/tmp", MREPL|MCREATE);
 	fsd = kbind("#P", "/data", MREPL|MCREATE);
+	/* /fd (#d): auth/mkauthinfo, getauthinfo and others write to /fd/1 */
+	if(kbind("#d", "/fd", MREPL) < 0)
+		print("bind #d /fd: %s\n", up->env->errstr);
 	/*
 	 * BUGFIX round 81: `int=` is the interrupt check after flashwr in a
 	 * normal kproc context (the `boot: apos flashwr' still runs with the

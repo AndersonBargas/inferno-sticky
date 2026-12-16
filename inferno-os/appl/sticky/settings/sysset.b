@@ -27,12 +27,30 @@ readfile(name: string): string
 	return string buf[0:n];
 }
 
+# /data is a log-structured FS whose writes do not truncate: a shorter
+# text written over a longer one keeps the old tail ("profile saver\nnce\n").
+# So a text for /data is padded with spaces before its final newline to the
+# old length; the readers (the kernel's profload, the vt) ignore the blanks.
+# /data/scale has no newline at all: the vt trims blanks but not '\n'.
 writefile(name, s: string, create: int): string
 {
 	fd: ref Sys->FD;
-	if(create)
-		fd = sys->create(name, Sys->OWRITE, 8r664);
-	else
+	if(create){
+		(ok, d) := sys->stat(name);
+		if(ok >= 0 && int d.length > len array of byte s){
+			pad := int d.length - len array of byte s;
+			nl := len s > 0 && s[len s-1] == '\n';
+			if(nl)
+				s = s[0:len s-1];
+			for(; pad > 0; pad--)
+				s += " ";
+			if(nl)
+				s += "\n";
+		}
+		fd = sys->open(name, Sys->OWRITE|Sys->OTRUNC);
+		if(fd == nil)
+			fd = sys->create(name, Sys->OWRITE, 8r664);
+	}else
 		fd = sys->open(name, Sys->OWRITE);
 	if(fd == nil)
 		return sys->sprint("%s: %r", name);
@@ -135,14 +153,14 @@ setscale(n: int): string
 	if(!canscale())
 		return "this system cannot change the scale (no /dev/epdctl)";
 	old := readfile("/data/scale");
-	e := writefile("/data/scale", string n+"\n", 1);
+	e := writefile("/data/scale", string n, 1);
 	if(e != nil)
 		return e;
 	e = writefile("/dev/epdctl", "reboot", 0);
 	if(old != nil)
 		writefile("/data/scale", old, 1);
-	else
-		sys->remove("/data/scale");
+	else if(sys->remove("/data/scale") < 0)
+		writefile("/data/scale", "", 1);
 	return "restart failed: "+e;
 }
 

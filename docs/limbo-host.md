@@ -22,12 +22,51 @@ Three fixes were needed:
    `getcallerpc`, `NaN`, `__readflm`, `__setflm`, `FPcontrol`, `FPinit`, `md5`
    — implemented in `hostbuild/compat.c`.
 
+`md5` matters: Limbo hashes each function's type into the 32-bit signature
+that the Dis loader compares at link time (`link typecheck`). Until December
+2026 `compat.c` had a stub that returned a zero digest, so every signature
+was 0 (or 0x66). The `.dis` files and the kernel headers agreed with each
+other, but the type check did nothing and no `.dis` from any other Inferno
+(nor a kernel built with a correct limbo) could link. `compat.c` now has a
+real MD5; **rebuild `hostbuild/limbo` and rerun `gen-headers.sh`** before
+building a kernel, or `make` stops with a message about zero signatures.
+
+## Linux x86-64
+
+The upstream tree builds a 32-bit Linux limbo with `mk` (needs
+`gcc-multilib`); its `md5` comes from libsec, so the signatures are right:
+
+```sh
+git clone --depth 1 https://github.com/inferno-os/inferno-os.git /opt/inferno
+cd /opt/inferno
+sed -i 's|^ROOT=.*|ROOT=/opt/inferno|; s|^SYSHOST=.*|SYSHOST=Linux|; s|^OBJTYPE=.*|OBJTYPE=386|' mkconfig
+mkdir -p Linux/386/lib
+export PATH=/opt/inferno/Linux/386/bin:$PATH
+for d in lib9 libbio libmath libsec libmp limbo; do (cd $d && mk install); done
+# -> /opt/inferno/Linux/386/bin/limbo
+```
+
+The `module/` directories of the two trees are the same (the Sticky only
+adds `wm.m`), so this compiler serves both.
+
+## Rebuild the root FS programs
+
+Every versioned `.dis` in `rootimg/` and `rootimg-console/` has its source
+in `inferno-os/appl` (the list is in `scripts/build-dis.sh`):
+
+```sh
+LIMBO=/opt/inferno/Linux/386/bin/limbo ./hostbuild/gen-headers.sh
+LIMBO=/opt/inferno/Linux/386/bin/limbo ./scripts/build-dis.sh
+cd inferno-os/os/reterminal-sticky && make rootfs && make image
+```
+
 The result is `hostbuild/limbo` (arm64, ~400 KB).
 
 ## Generate the headers
 
 ```sh
-./hostbuild/gen-headers.sh
+./hostbuild/gen-headers.sh                       # uses hostbuild/limbo
+LIMBO=/path/to/limbo ./hostbuild/gen-headers.sh  # or another compiler
 ```
 
 It writes into `inferno-os/libinterp/`: `runt.h` (interfaces of all modules,
@@ -54,35 +93,3 @@ also compiles.
 One adjustment needed in the tree: `include/mathi.h` declared
 `strtod(const char *, char **)`, conflicting with the kernel's `lib9.h`
 (`char *`); the declaration was aligned.
-
-## Linux x86-64
-
-The upstream tree builds a 32-bit Linux Limbo with no source changes; it
-only needs the 32-bit C runtime (`gcc-multilib` on Debian/Ubuntu):
-
-```sh
-git clone --depth 1 https://github.com/inferno-os/inferno-os.git /tmp/up
-cd /tmp/up
-sed -i "s|^ROOT=.*|ROOT=$PWD|; s|^SYSHOST=.*|SYSHOST=Linux|; s|^OBJTYPE=.*|OBJTYPE=386|" mkconfig
-./makemk.sh
-export PATH=$PWD/Linux/386/bin:$PATH
-for d in lib9 libbio libmath libmp libsec; do (cd $d && mk nuke && mk install); done
-(cd utils/iyacc && mk install) && (cd limbo && mk install)
-```
-
-One more change is required. The macOS Limbo's `md5` is a stub
-(`hostbuild/compat.c`), so every type signature it emits is 0, in the
-`.dis` files in `rootimg/` and in the kernel's `sysmod.h`/`runt.h` alike.
-A Limbo with a real md5 produces `.dis` files that fail to link against
-that kernel (`link typecheck $Sys->...() 0/6584767b`). Zero the
-signature in `limbo/types.c` before `mk install`:
-
-```sh
-sed -i 's/\tmd5(sig, sigend, md5sig, nil);/\tUSED(sigend); memset(md5sig, 0, sizeof md5sig);/' limbo/types.c
-```
-
-`/tmp/up/Linux/386/bin/limbo` then compiles this tree's `.b` files into
-`.dis` that match the committed ones byte for byte (apart from the source path
-at the end), and generates the headers (`gen-headers.sh` with `R` and `L`
-pointed at it). The `mk nuke` matters: `makemk.sh` leaves 64-bit objects in
-`lib9`.

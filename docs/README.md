@@ -29,6 +29,7 @@ are translated; see the "Language" column below.
 | [`power-profiles.md`](power-profiles.md) | The three energy profiles (80/160/240 MHz, with the core voltage for 240 from eFuse), `/dev/power` and `/data/power`, and the settings programs (`wm/settings`, `settings`). | English |
 | [`roadmap.md`](roadmap.md) | Phases from the first boot to networking, memory and display; open items and the project's working principles. | English |
 | [`limbo-host.md`](limbo-host.md) | Building the Limbo compiler on the host (macOS arm64), generating headers, and cross-compiling `libinterp` for the ESP32-S3. | English |
+| [`auth.md`](auth.md) | Authentication, factotum and ndb: what the Keyring/SSL build carries, where keys live, and a step-by-step authenticated, encrypted mount between the Sticky and a hosted Inferno over the serial line (both directions). | English |
 | [`UPSTREAM.md`](UPSTREAM.md) | The exact Inferno 4e base commit this tree is derived from. | n/a |
 | [`inferno-os-vs-upstream.patch`](inferno-os-vs-upstream.patch) | Complete diff of `inferno-os/` against the upstream base commit (large; useful for reviewing what the port changed). | n/a |
 | [`img/`](img/) | Screenshots of the emulated panel and of the touch flow. | n/a |

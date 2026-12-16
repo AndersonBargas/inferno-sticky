@@ -73,12 +73,18 @@ retries cover that.
 glitch ignores the file and stays on `balanced`, so a profile that does not
 hold on a given unit cannot put it in a reset loop.
 
+`/data` is log-structured and a write does not truncate: a shorter text
+written over a longer one keeps the old tail. The settings programs pad what
+they write with blanks up to the old length, and the readers ignore blanks.
+From the shell, remove the file first (`rm /data/power`) or write a line at
+least as long as the one there.
+
 From the shell:
 
 ```sh
 cat /dev/power
 echo performance > /dev/power             # now, until the next restart
-echo 'profile saver' > /data/power        # also at every boot
+rm /data/power; echo 'profile saver' > /data/power   # also at every boot
 echo 'cpu 240' > /dev/power               # only the CPU
 ```
 
