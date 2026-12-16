@@ -345,6 +345,21 @@ wpacb_eapol_txcb:
 	mov	a0, a12
 	retw.n
 
+	/* the rx callback etherwifi.c registers (esp_wifi_internal_reg_rxcb) */
+	.align	4
+.L_etherwifi_rx:
+	.word	etherwifi_rx
+	.globl	wpacb_wifi_rx
+	.align	4
+	.type	wpacb_wifi_rx, @function
+wpacb_wifi_rx:
+	entry	a1, 32
+	mov	a12, a0
+	l32r	a8, .L_etherwifi_rx
+	callx0	a8
+	mov	a0, a12
+	retw.n
+
 	.section .data.wpacb, "aw"
 	.align	4
 	.globl	wpacb_funcs

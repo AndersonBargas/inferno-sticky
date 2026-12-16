@@ -208,6 +208,14 @@ SECTIONS
 
 	_stack_top = ORIGIN(dram) + LENGTH(dram) - 16;
 
+	/* The boot stack (the context that runs main(), and the WiFi init
+	 * and start under it) grows down from _stack_top over the last
+	 * 16 KB of the region, and nothing else reserves that space.  Round
+	 * 27/28: .bss had grown into it and the blob's init, deep in the
+	 * boot stack, overwrote fmtalloc -- the next print jumped into data. */
+	ASSERT(_bss_end <= ORIGIN(dram) + LENGTH(dram) - 0x4000,
+		".bss runs into the 16 KB boot stack at the top of DRAM")
+
 	/* O DROM tem que caber em UMA pagina de 64 KB da MMU do cache: o
 	 * bootloader (e o ckimage.py) so' mapeiam o primeiro segmento DROM.
 	 * Hoje so' o app_desc (0x100 B) mora aqui; se um dia o rodata do

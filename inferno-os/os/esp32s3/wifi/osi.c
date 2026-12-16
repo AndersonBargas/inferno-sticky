@@ -1367,6 +1367,8 @@ static ulong	osi_evseen;
  */
 int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
 
+extern void	etherwifi_link(int);	/* etherwifi.c */
+
 int
 osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
 {
@@ -1379,12 +1381,14 @@ osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
 		break;
 	case 4:		/* STA_CONNECTED: ssid[32] len bssid[6] channel authmode aid */
 		wifi_ev_connected++;
+		etherwifi_link(1);
 		if(d != nil)
 			wifi_osi_log("event: STA_CONNECTED \"%.*s\" channel %d authmode %d",
 				d[32] > 32 ? 32 : d[32], (char*)d, d[39], *(int*)(d+40));
 		break;
 	case 5:		/* STA_DISCONNECTED: ssid[32] len bssid[6] reason rssi */
 		wifi_ev_disconnected++;
+		etherwifi_link(0);
 		if(d != nil){
 			wifi_ev_reason = d[39];
 			if(wifi_ev_disconnected <= 8)

@@ -344,12 +344,15 @@ CFLAGS += -DWIFIPHY=$(WIFIPHY)
 endif
 ifdef WIFI
 CFLAGS += -DWIFI=$(WIFI)
+# libmemdraw's draw buffers: 4 instead of 10 (17 KB of .bss) so the blob's
+# data fits under the 16 KB boot stack (linker.ld)
+CFLAGS += -DNDBUF=4
 -include $(SOC)/wifi/obj.mk
 WIFIOBJS := $(addprefix $(SOC)/,$(WIFIOBJS))
 ROM_LD = $(SOC)/wifi/rom.ld
 WIFI_OBJ = wifi/osi.o wifi/osi_stubs.o wifi/osi_vtable.o wifi/syms.o \
 	   wifi/syms_stubs.o wifi/regdata.o wifi/phyinit.o wifi/fakephy.o \
-	   wifi/osi_block.o wifi/wblock.o wifi/wpacb.o wifi/wpa.o wifi/wifiprof.o wifi/blocktest.o wifi/wifi.o
+	   wifi/osi_block.o wifi/wblock.o wifi/wpacb.o wifi/wpa.o wifi/etherwifi.o wifi/wifiprof.o wifi/blocktest.o wifi/wifi.o
 WIFI_EXTRACT = $(SOC)/wifi/.extracted
 endif
 

@@ -52,6 +52,9 @@ extern void ethermediumlink(void), loopbackmediumlink(void);
 #ifdef QEMUETH
 extern void etheroelink(void);
 #endif
+#if defined(WIFI) && WIFI >= 3
+extern void etherwifilink(void);	/* the station as #l (wifi/etherwifi.c) */
+#endif
 
 void
 links(void)
@@ -60,6 +63,9 @@ links(void)
 	loopbackmediumlink();
 #ifdef QEMUETH
 	etheroelink();
+#endif
+#if defined(WIFI) && WIFI >= 3
+	etherwifilink();
 #endif
 }
 
