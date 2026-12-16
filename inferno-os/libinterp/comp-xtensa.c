@@ -117,6 +117,7 @@ enum
 	MacBNDS,
 	MacNIL,
 	MacMOVP,
+	MacPUNT,
 	NMACRO,
 
 	MAXCODE	= 120*1024,	/* J reaches +-128 KB */
@@ -201,6 +202,7 @@ static	void	macrelq(void);
 static	void	macbnds(void);
 static	void	macnil(void);
 static	void	macmovp(void);
+static	void	macpunt(void);
 
 struct
 {
@@ -220,6 +222,7 @@ struct
 	MacBNDS,	macbnds,	"BNDS",	/* array bounds error */
 	MacNIL,		macnil,		"NIL",	/* nil reference error */
 	MacMOVP,	macmovp,	"MOVP",	/* store a pointer: colour new, free old */
+	MacPUNT,	macpunt,	"PUNT",	/* call the C op in RT0 */
 };
 
 int	jitstats[4];	/* modules compiled, refused, failed; bytes of code */
@@ -355,6 +358,42 @@ l32r(int r, int n)
 	gen(1|(r<<4)|(((off>>2)&0xFFFF)<<8));
 }
 
+/*
+ * Constants known in both passes (C functions, kernel data, numbers) get
+ * one literal each per block: the same lookups happen in the same order
+ * in both passes, so the indices agree.  A full table just stops sharing.
+ */
+enum { NLITTAB = 1024 };
+static struct {
+	ulong	v;
+	int	n;	/* literal index + 1; 0 = free */
+} littab[NLITTAB];
+
+static void
+litreset(void)
+{
+	nlit = 0;
+	memset(littab, 0, sizeof littab);
+}
+
+static int
+sharedlit(ulong v)
+{
+	int h, k;
+
+	h = (v ^ (v>>11) ^ (v>>21)) & (NLITTAB-1);
+	for(k = 0; k < 16; k++, h = (h+1) & (NLITTAB-1)){
+		if(littab[h].n == 0){
+			littab[h].v = v;
+			littab[h].n = newlit(v) + 1;
+			return littab[h].n - 1;
+		}
+		if(littab[h].v == v)
+			return littab[h].n - 1;
+	}
+	return newlit(v);
+}
+
 /* load a constant: MOVI when it fits, a literal otherwise */
 static void
 con(ulong o, int r)
@@ -366,7 +405,7 @@ con(ulong o, int r)
 		MOVI(r, v);
 		return;
 	}
-	l32r(r, newlit(o));
+	l32r(r, sharedlit(o));
 }
 
 /* a constant whose value may only be known in pass 1 (code addresses) */
@@ -795,7 +834,7 @@ punt(Inst *i, int m, void (*fn)(void))
 		opwst(i, Lea, RA0);
 		S32I(RA0, RREG, O(REG, d));
 	}
-	if((m & WRTPC) || inprog(i)){
+	if(((m & WRTPC) || inprog(i)) && inmacro){
 		conlit(nextpc(i), RA0);
 		S32I(RA0, RREG, O(REG, PC));
 	}
@@ -820,6 +859,17 @@ punt(Inst *i, int m, void (*fn)(void))
 		mem(Lea, i->reg, RMP, RA2);
 		S32I(RA2, RREG, O(REG, m));
 		break;
+	}
+	if(!inmacro){
+		/*
+		 * The common tail in one macro: PUNT stores its return
+		 * address (the code right after this call, nextpc) in R.PC,
+		 * calls fn, goes to xec if R.t, and returns to R.PC, which
+		 * is nextpc unless fn branched.  ~30 bytes less per op.
+		 */
+		con((ulong)fn, RT0);
+		callmac(MacPUNT);
+		return;
 	}
 	S32I(RFP, RREG, O(REG, FP));
 	if(m & TCHECK){
@@ -1592,7 +1642,7 @@ preamble(void)
 	ibase = jitibus(code);
 	pass = 1;
 	pc = 0;
-	nlit = 0;
+	litreset();
 
 	ADDI(ASP, ASP, -32);
 	S32I(A0, ASP, 0);
@@ -1808,6 +1858,27 @@ macmovp(void)
 	L32I(RA0, RA2, 0);
 	S32I(RA1, RA2, 0);
 	jmac(MacFRP);			/* destroy the old one in RA0 */
+}
+
+/* the tail of punt(): C op in RT0, its operands already in R */
+static void
+macpunt(void)
+{
+	ulong l;
+
+	S32I(A0, RREG, O(REG, PC));	/* nextpc */
+	S32I(RFP, RREG, O(REG, FP));
+	MOVI(RA0, 0);
+	S32I(RA0, RREG, O(REG, t));
+	CALLX0(RT0);
+	L32I(RA0, RREG, O(REG, t));
+	l = bzfwd(EQZ, RA0);
+	toxec();			/* if(R.t) return to xec */
+	patch12(l);
+	L32I(RFP, RREG, O(REG, FP));
+	L32I(RMP, RREG, O(REG, MP));
+	L32I(A0, RREG, O(REG, PC));
+	RET;				/* to R.PC: nextpc, or where fn branched */
 }
 
 static void
@@ -2070,7 +2141,7 @@ typecom(Type *t)
 	/* pass 0: count */
 	pass = 0;
 	pc = 0;
-	nlit = 0;
+	litreset();
 	l32r(RT0, newlit(0));	/* keep literal 0 for MacFRP */
 	pc = 0;
 	comi(t);
@@ -2093,7 +2164,7 @@ typecom(Type *t)
 	ibase = jitibus(code);
 	pass = 1;
 	pc = 0;
-	nlit = 0;
+	litreset();
 	newlit(frpaddr);
 	comi(t);
 	if(pc != doff)
@@ -2235,7 +2306,7 @@ xcompile(Module *m, int size, Modlink *ml)
 	mod = m;
 	pass = 0;
 	pc = 0;
-	nlit = 0;
+	litreset();
 	ibase = 0x42800000;
 	litbase = nil;
 	far = 0;
@@ -2245,7 +2316,7 @@ xcompile(Module *m, int size, Modlink *ml)
 		/* too big for J: again, with every jump through a literal */
 		far = 1;
 		pc = 0;
-		nlit = 0;
+		litreset();
 		gencode(m, size);
 		n = pc;
 	}
@@ -2270,7 +2341,7 @@ xcompile(Module *m, int size, Modlink *ml)
 	/* pass 1: the code */
 	pass = 1;
 	pc = 0;
-	nlit = 0;
+	litreset();
 	gencode(m, size);
 	if(pc != n || nlit != litmax)
 		urk("phase error at end");
