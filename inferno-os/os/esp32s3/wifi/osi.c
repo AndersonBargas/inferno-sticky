@@ -204,11 +204,130 @@ osi_malloc(ulong n)
 	return p;
 }
 
+/*
+ * Internal (DRAM) allocations: the blob's _malloc_internal & co.  IDF
+ * gives these MALLOC_CAP_INTERNAL memory because the MAC's DMA
+ * descriptors and the static RX buffers live there; our malloc() hands
+ * out PSRAM (DRAM has ~24 KB free), and round 13 scanned 6 s with the
+ * MAC receiving nothing.  A static DRAM arena with a first-fit free list;
+ * if it runs out the allocation falls back to PSRAM, with a warning.
+ */
+enum {
+	IARENA	= 16*1024,
+	IHDR	= 8,		/* size word + magic word, keeps 8-byte alignment */
+	IMAGIC	= 0x494e5452,	/* 'INTR' */
+};
+void*	osi_realloc(void*, ulong);
+static uchar	iarena[IARENA] __attribute__((aligned(16)));
+static ulong	iused;		/* bump pointer */
+static ulong	*ifree;		/* free list: [0]=size [1]=next */
+static ulong	iallocs, ifallback, ipeak;
+
+static int
+isinternal(void *p)
+{
+	return (uchar*)p >= iarena && (uchar*)p < iarena + IARENA;
+}
+
+void*
+osi_malloc_internal(ulong n)
+{
+	ulong *h, **pp;
+	int x;
+
+	if(n == 0)
+		n = 1;
+	n = (n + 7) & ~7UL;
+	x = splhi();
+	for(pp = &ifree; *pp != nil; pp = (ulong**)&(*pp)[1])
+		if((*pp)[0] >= n){
+			h = *pp;
+			*pp = (ulong*)h[1];
+			h[1] = IMAGIC;
+			splx(x);
+			iallocs++;
+			return h + 2;
+		}
+	if(iused + IHDR + n <= IARENA){
+		h = (ulong*)(iarena + iused);
+		iused += IHDR + n;
+		if(iused > ipeak)
+			ipeak = iused;
+		h[0] = n;
+		h[1] = IMAGIC;
+		splx(x);
+		iallocs++;
+		if(iallocs <= 40)
+			wifi_osi_log("heap: interna %lud B em %p (arena %lud/%d)",
+				n, h + 2, iused, IARENA);
+		return h + 2;
+	}
+	splx(x);
+	ifallback++;
+	wifi_osi_log("heap: arena interna cheia (%lud/%d), %lud B vao para a PSRAM",
+		iused, IARENA, n);
+	return osi_malloc(n);
+}
+
+void*
+osi_calloc_internal(ulong n, ulong sz)
+{
+	void *p;
+
+	p = osi_malloc_internal(n * sz);
+	if(p != nil)
+		memset(p, 0, n * sz);
+	return p;
+}
+
+void*
+osi_zalloc_internal(ulong n)
+{
+	return osi_calloc_internal(1, n);
+}
+
+void*
+osi_realloc_internal(void *p, ulong n)
+{
+	void *q;
+	ulong old;
+
+	if(p == nil)
+		return osi_malloc_internal(n);
+	if(!isinternal(p))
+		return osi_realloc(p, n);
+	old = ((ulong*)p)[-2];
+	if(n <= old)
+		return p;
+	q = osi_malloc_internal(n);
+	if(q != nil){
+		memmove(q, p, old);
+		osi_free(p);
+	}
+	return q;
+}
+
 void
 osi_free(void *p)
 {
-	if(p != nil)
-		free(p);
+	ulong *h;
+	int x;
+
+	if(p == nil)
+		return;
+	if(isinternal(p)){
+		h = (ulong*)p - 2;
+		if(h[1] != IMAGIC){
+			wifi_osi_log("heap: free interno invalido %p", p);
+			return;
+		}
+		x = splhi();
+		h[1] = (ulong)ifree;
+		ifree = h;
+		splx(x);
+		return;
+	}
+	free(p);
 }
 
 void*
@@ -1835,12 +1954,15 @@ osi_read_mac(uchar *mac, uint type)
 		return ESP_ERR_INVALID_ARG;
 	lo = *(volatile uint*)(EFUSE_BASE + EFUSE_MAC0);
 	hi = *(volatile uint*)(EFUSE_BASE + EFUSE_MAC1);
-	mac[0] = lo;
-	mac[1] = lo >> 8;
-	mac[2] = lo >> 16;
-	mac[3] = lo >> 24;
-	mac[4] = hi;
-	mac[5] = hi >> 8;
+	/* the efuse keeps the MAC byte-reversed; IDF's
+	 * esp_efuse_mac_get_default() turns it around.  Round 13's register
+	 * diff (0x60033000/04 against the IDF oracle) showed ours reversed. */
+	mac[0] = hi >> 8;
+	mac[1] = hi;
+	mac[2] = lo >> 24;
+	mac[3] = lo >> 16;
+	mac[4] = lo >> 8;
+	mac[5] = lo;
 	if(lo == 0 && (hi & 0xffff) == 0){
 		/* efuse ilegivel/vazia: MAC localmente administrada */
 		mac[0] = 0x02; mac[1] = 0x00; mac[2] = 0x00;
