@@ -601,7 +601,9 @@ find(e: string, l: list of string) : int
 
 isipnet(s: string) : int
 {
-	return s == "net" || s == "tcp" || s == "udp" || s == "il";
+	# icmp too, so ip/ping by name gets an address: otherwise the name went
+	# to /net/icmp/clone as is and the connect never resolved
+	return s == "net" || s == "tcp" || s == "udp" || s == "il" || s == "icmp";
 }
 
 xlatesvc(proto: string, s: string): string
