@@ -54,7 +54,7 @@ lib/readdir.b                             rootimg/dis/lib/readdir.dis
 lib/string.b                              rootimg/dis/lib/string.dis
 lib/styx.b                                rootimg/dis/lib/styx.dis
 lib/winplace.b                            rootimg/dis/lib/winplace.dis
-lib/wmclient.b                            rootimg/dis/lib/wmclient.dis
+sticky/lib/wmclient.b                     rootimg/dis/lib/wmclient.dis
 lib/wmlib.b                               rootimg/dis/lib/wmlib.dis
 lib/wmsrv.b                               rootimg/dis/lib/wmsrv.dis
 sticky/lib/titlebar.b                     rootimg/dis/lib/titlebar.dis

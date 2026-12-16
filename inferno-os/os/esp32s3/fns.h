@@ -178,6 +178,11 @@ void	perfdraw(int, ulong, ulong, long, int);
 /* xalloc.c: free bytes per memory bank (baseline metrics) */
 void	xbankfree(ulong*, ulong*);
 
+/* main.c: allocator use of the internal SRAM and of the PSRAM, in bytes,
+ * and the /dev/memstat text built from it (devsensors.c, beat.c) */
+void	memstat(ulong*, ulong*, ulong*, ulong*);
+int	memstatstr(char*, int);
+
 /* os/port/dis.c: time the Dis VM spent with no runnable prog (baseline) */
 extern uvlong	disidleus;
 

@@ -24,6 +24,9 @@
  *   ref     refreshes do painel (epd.c)
  *   draw    escritas no /dev/draw (o wm/Tk desenhando)
  *   mem     memoria comprometida pelos pools do kernel / blocos vivos
+ *   ram     SRAM interna do alocador, usado/total em KB (a parte fixa do
+ *           kernel fica de fora; ver /dev/memstat e memstatstr em main.c)
+ *   psram   PSRAM do alocador, usado/total em KB (sem o framebuffer)
  *   idle    segundos desde a ultima atividade (ev/rd/ref/draw)
  *
  * E, quando passa 10 s sem atividade NENHUMA:
@@ -267,19 +270,14 @@ beatpools(ulong *kb, ulong *live)
 static void
 beatprint(uvlong now, int stallms)
 {
-	ulong mem, live, dramfree, psramfree;
+	ulong mem, live, sused, stotal, pused, ptotal;
 	int vmidle;
 
 	mem = 0;
 	live = 0;
 	beatpools(&mem, &live);
-	/* with PSRAM, bank 0 is the internal DRAM and bank 1 the PSRAM;
-	 * without it every mapped bank is DRAM */
-	xbankfree(&dramfree, &psramfree);
-	if(!psramok){
-		dramfree += psramfree;
-		psramfree = 0;
-	}
+	/* used/total per memory, the same numbers as /dev/memstat */
+	memstat(&sused, &stotal, &pused, &ptotal);
 	vmidle = now ? (int)(disidleus*100/now) : 0;
 	if(stallms > 0)
 		print("beat: ALERTA o laco do console ficou %ds sem rodar (era %ds) "
@@ -287,12 +285,13 @@ beatprint(uvlong now, int stallms)
 			stallms/1000, beatperiodms/1000,
 			beatevents, beatreads, beatpolls, beatrefs, beatdraws);
 	print("beat: %d ev=%lud rd=%lud poll=%lud ref=%lud(+%lud) draw=%lud "
-		"flush=%lud skip=%lud/%lud/%lud mem=%ludKB/%lud free=%lud/%ludKB "
+		"flush=%lud skip=%lud/%lud/%lud mem=%ludKB/%lud ram=%lud/%ludK psram=%lud/%ludK "
 		"procs=%d/%d vm=%d%% gc=%lud/%lud/%lud idle=%ds\n",
 		beatseq, beatevents, beatreads, beatpolls, beatrefs,
 		beatrefs - beatrefline, beatdraws,
 		epdflushcalls, epdskiphash, epdskipaa, epdskipnofb,
-		mem, live, dramfree/1024, psramfree/1024,
+		mem, live, (sused+1023)/1024, stotal/1024,
+		(pused+1023)/1024, ptotal/1024,
 		nprocs(), conf.nproc, vmidle,
 		(ulong)gcidle, gcsweeps, gcepochs, beatidlems(now)/1000);
 	beatrefline = beatrefs;

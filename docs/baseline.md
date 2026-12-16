@@ -77,7 +77,7 @@ averaged.
 | CPU | `idle_vm_pct` | `beat`: `vm=N%`, the share of uptime the Dis VM spent blocked with no runnable prog (`disidleus` in `os/port/dis.c`) |
 | CPU | `idle_delta_gcsweeps/epochs/idle` | `beat`: `gc=I/S/E`, from `gc.c`/`dis.c` |
 | memory | `dis_pool_kb`, `dis_heap_blocks` | `beat`: `mem=KB/blocks` (`poolread`) |
-| memory | `dram_free/used/total_kb`, `psram_free/used/total_kb` | `beat`: `free=DRAM/PSRAM`, from `xbankfree()` (`xalloc.c`); totals from the boot line |
+| memory | `dram_free/used/total_kb`, `psram_free/used/total_kb` | `beat`: `ram=used/total` and `psram=used/total` (KB), from `memstat()` (`main.c`, over `xbankfree()`); the same numbers as `/dev/memstat`. Older logs have `free=DRAM/PSRAM` (free KB) instead |
 | memory | `build_kernel_mesa_bytes`, `build_rootfs_bytes`, `build_rootfs_files` | the build |
 | latency | `tap_dedo/hit/handler/compose/commit/total_ms`, `tap_total_max_ms` | Mesa's `mesa: toque tap #N ...` (`mesa.b`), one line for the first 8 taps |
 | latency | `type_key_count`, `type_campo_ms`, `type_total_ms`, `type_epd_*` | Mesa's `TapTrace` build: `mesa: tecla ... dedo= campo= total=` |

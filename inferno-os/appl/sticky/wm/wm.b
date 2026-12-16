@@ -762,6 +762,15 @@ sanitizerect(r: Rect): Rect
 		w = scr.dx();
 	if(h > scr.dy())
 		h = scr.dy();
+	# Uma janela inteira alem do canto inferior direito e' o "minimizar"
+	# dos clientes wmclient (acme): eles nao tem unmap como o Tk e tiram
+	# a janela do caminho assim, voltando com outro reshape no untask.
+	# Encaixar na tela deixava a janela atravessada no canto.
+	if(r.min.x >= scr.max.x && r.min.y >= scr.max.y){
+		r.min = scr.max;
+		r.max = r.min.add((w, h));
+		return r;
+	}
 	# depois a origem, para o retangulo caber inteiro na tela
 	if(r.min.x < scr.min.x)
 		r.min.x = scr.min.x;

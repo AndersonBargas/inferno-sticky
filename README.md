@@ -31,6 +31,50 @@ to Dis bytecode. This repository contains the whole Inferno 4e source tree plus
 the `os/esp32s3` port, the console, the host-side build tools, and the QEMU
 device models.
 
+## Memory map
+
+The ESP32-S3 has two working memories: the internal **SRAM** and the external
+**PSRAM**. "IRAM" and "DRAM" are not more memories: they are two address
+windows onto the same SRAM (IRAM when the CPU fetches code, DRAM when it reads
+data). The **flash** holds the kernel code (run in place through the cache),
+the root FS and `/data`; it is not RAM. The ROM and the 16 KB of RTC memory are
+not used for data.
+
+```
+SRAM 512K
+├─ cache 96K .............. flash and PSRAM cache
+└─ D/IRAM window 416K
+   ├─ kernel ~356K ........ IRAM code, .data, .bss, boot stack (fixed)
+   └─ bank 0: ~60K ─┐
+                    ├──► xalloc (one allocator over both banks)
+PSRAM 8192K         │         │
+├─ framebuffer 400K │         ├─► pool main   kernel: Dis code, Prog, channels...
+└─ bank 1: 7792K ───┘         ├─► pool heap   Limbo objects, garbage-collected
+                              ├─► pool image  draw/wm images (cap 2 MB)
+                              └─► directly: Proc, kproc stacks
+```
+
+`xalloc` joins the two banks into one allocator. The three Inferno pools ask
+it for chunks (64 KB for main and heap, 16 KB for image) and split those
+chunks among their own blocks, so a pool is not tied to one memory. Plain
+`xalloc` hands out PSRAM first; kernel stacks ask for SRAM first because it is
+faster.
+
+How the numbers add up (one reading of the QEMU image with `wm`, acme and
+Memory open):
+
+| where | reading | meaning |
+|---|---|---|
+| `/dev/memstat` | `sram 41/60K kernel 356K` | 41 KB of bank 0 handed out by xalloc; 356 + 60 = the 416 KB window |
+| | `psram 1460/7792K fb 400K` | 1460 KB of bank 1 handed out; 400 + 7792 = 8192 KB |
+| `wm/memory` | main 776K, heap 230K, image 242K | what each pool has allocated: 1248 KB |
+
+Banks used (41 + 1460 = 1501 KB) minus pools (1248 KB) is about 250 KB: the
+Procs and kernel stacks that come straight from xalloc, plus the free space
+inside chunks the pools already hold. The 7852K limit that `wm/memory` shows
+for main and heap is a cap, not a reservation: both draw on the same PSRAM, so
+what is really left is the PSRAM line (7792 − 1460 KB, about 6.3 MB here).
+
 ## Status
 
 The port is usable on hardware today: it boots, runs the shell, and drives the
@@ -43,7 +87,7 @@ It is not finished — the list below is deliberately blunt.
 | Area | What works |
 |---|---|
 | Kernel | boots from flash (entry in IRAM), 100 Hz SYSTIMER tick, level-1 interrupts, windowed-ABI spill/fill, kproc scheduler, alarms, `sleep` |
-| Memory | 8 MB octal PSRAM initialised by the kernel itself; 268 KB DRAM + 8064 KB PSRAM pool; boots on DRAM alone if PSRAM fails |
+| Memory | 8 MB octal PSRAM initialised by the kernel itself; one pool over the free internal SRAM and the PSRAM; boots on DRAM alone if PSRAM fails; `/dev/memstat` (`sram 33/56K kernel 360K`, `psram 973/7792K fb 400K`) and the `ram=`/`psram=` fields of `beat:` show used/total of each; see [Memory map](#memory-map) |
 | Display | SSD1677 800×480, 4 tones, init + grey-full + partial mono updates; SPI2 hardware path with bit-bang fallback |
 | Touch | GT911 probe, config, polling and wake; portrait→landscape mapping; verified with a real finger on glass |
 | Sensors | `/dev/rtc`, `/dev/th`, `/dev/imu`, `/dev/battery`, `/dev/buzzer`, `/dev/scan`, `/dev/i2cctl` (text interface) |
