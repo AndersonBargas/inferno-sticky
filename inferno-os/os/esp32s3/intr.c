@@ -488,8 +488,18 @@ faultrecprint(void)
 		*st0 = 0;
 	}
 
-	if(f->magic != FRECMAGIC || f->sum != frecsum(f))
+	if(f->magic != FRECMAGIC)
 		return 0;
+	if(f->sum != frecsum(f)){
+		ulong *w = (ulong*)f;
+
+		/* rounds 7 and 9 had the magic but not the sum: print the
+		 * raw words anyway, in the field order of Frec */
+		print("fault record: checksum %#lux, expected %#lux; raw words:\n", f->sum, frecsum(f));
+		for(i = 0; i < (int)(sizeof(Frec)/sizeof(ulong)); i++)
+			print("%s%#.8lux", (i % 8) == 0 ? (i ? "\n  " : "  ") : " ", w[i]);
+		print("\n");
+	}
 	faultrecseen = 1;
 	print("fault record from the previous boot (RTC memory):\n");
 	print("  code %lud epc1 %#lux vaddr %#lux depc %#lux ps %#lux wb %lud ws %#lux exccause %lud\n",

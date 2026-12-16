@@ -402,11 +402,9 @@ wifi_win_sched(void)
 	if(up == nil)
 		return -1;
 	wb = getwb();
-	if(wb == 0 || (wb & 1) != 0 || wb > 14){
-		if(wb != 0)
-			wifi_win_fallback("wb", wb);
+	if(wb == 0)		/* not windowed (wifi_win_block saves the whole
+				 * register file, any WINDOWBASE works) */
 		return -1;
-	}
 	s = wsave_of();
 	if(s == nil){
 		wifi_win_fallback("nowsave", wb);
