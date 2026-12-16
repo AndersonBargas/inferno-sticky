@@ -392,6 +392,9 @@ wifiscan_test(void)
 	uchar *rec;
 	Rendez rz;
 
+	/* a Rendez on the stack must start zeroed: round 8 slept on this
+	 * one with stack garbage in its lock (key 4) -> lockloop panic */
+	memset(&rz, 0, sizeof rz);
 	wifi_wsave_prepare();
 	print("wifi: --- Fase C: scan (ppTask real + timer kproc) ---\n");
 	/* round 2 froze here with no fault and no output: keep the PC
