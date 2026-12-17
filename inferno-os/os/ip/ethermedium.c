@@ -358,6 +358,14 @@ etherread4(void *a)
 	ifc = a;
 	er = ifc->arg;
 	er->read4p = up;	/* hide identity under a rock for unbind */
+	/*
+	 * Above the Dis interpreter (PriNormal): a frame that arrives while
+	 * Dis computes is handled at its next unlock instead of at its next
+	 * sleep.  Without clock preemption (esp32s3) that was ~100 ms per
+	 * LAN ping while the remote wm ran.  These procs only sleep or move
+	 * one frame at a time.
+	 */
+	setpri(PriHi);
 	if(waserror()){
 		er->read4p = 0;
 		pexit("hangup", 1);
@@ -397,6 +405,7 @@ etherread6(void *a)
 	ifc = a;
 	er = ifc->arg;
 	er->read6p = up;	/* hide identity under a rock for unbind */
+	setpri(PriHi);	/* see etherread4 */
 	if(waserror()){
 		er->read6p = 0;
 		pexit("hangup", 1);
@@ -706,6 +715,7 @@ recvarpproc(void *v)
 	Etherrock *er = ifc->arg;
 
 	er->arpp = up;
+	setpri(PriHi);	/* see etherread4 */
 	if(waserror()){
 		er->arpp = 0;
 		pexit("hangup", 1);

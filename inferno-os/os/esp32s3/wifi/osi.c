@@ -1267,6 +1267,14 @@ wifi_task_proc(void *arg)
 	ulong a[6];
 
 	t->p = up;
+	/*
+	 * Above Dis (PriNormal), as the blob's FreeRTOS priorities (23 and
+	 * up) ask: without clock preemption a ready ppTask/wifi task runs at
+	 * Dis's next unlock (anyhigher() in unlock) and not at its next
+	 * sleep.  With both at PriNormal, LAN pings took 90-200 ms while
+	 * the remote wm ran (11 ms with Dis idle).
+	 */
+	setpri(PriHi);
 	/* a Wsave tem que existir antes de entrar no blob: o hook do
 	 * sched() nao pode alocar no meio da cadeia windowed */
 	wifi_wsave_prepare();
