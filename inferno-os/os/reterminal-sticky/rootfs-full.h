@@ -1,2 +1,2 @@
 /* gerado por hostbuild/mkroot.py -- nao editar */
-#define FULLNQID 387
+#define FULLNQID 388

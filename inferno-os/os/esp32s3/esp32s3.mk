@@ -563,6 +563,21 @@ FORCE:
 ALLOBJ = $(AOBJ) $(WIFI_OBJ) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) $(SEC_OBJ) $(MP_OBJ) $(KR_OBJ)
 $(ALLOBJ) wtest.o wintest.o wifi/blocktest.o: $(IMGSTAMP)
 
+# The git commit the kernel was built from goes into esp_app_desc_t's
+# version ("inferno 52ef8c68"), which /dev/ota shows on its first line
+# (neofetch reads it).  Only main.o depends on it, through its own stamp,
+# so a new commit does not rebuild every object.  Outside a git tree the
+# version stays "inferno-esp32s3".
+KERNREV := $(shell git -c safe.directory='*' -C $(WS) rev-parse --short=8 HEAD 2>/dev/null)
+ifneq ($(KERNREV),)
+CFLAGS_MAIN = -DKERNREV=\"$(KERNREV)\"
+endif
+REVSTAMP = .kernrev
+$(REVSTAMP): FORCE
+	@echo '$(KERNREV)' | cmp -s - $@ 2>/dev/null || echo '$(KERNREV)' > $@
+main.o: main.c $(REVSTAMP)
+	$(CC) $(CFLAGS) $(CFLAGS_MAIN) -c $< -o $@
+
 # Header dependencies (-MMD -MP in CFLAGS): a change to dat.h, fns.h,
 # portdat.h, interp.h and the rest now rebuilds the objects that include it.
 -include $(wildcard $(ALLOBJ:.o=.d) wtest.d wintest.d wifi/blocktest.d)
@@ -678,7 +693,7 @@ kernel.bin: kernel.elf $(IMGSTAMP)
 	@$(PYTHON) $(WS)/scripts/ckimage.py $@ $< || { rm -f $@; echo "kernel.bin apagado"; exit 1; }
 
 clean:
-	rm -f $(IMGSTAMP) $(WIFI_EXTRACT) $(AOBJ) iramhot.ld wtest.o wintest.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
+	rm -f $(IMGSTAMP) $(REVSTAMP) $(WIFI_EXTRACT) $(AOBJ) iramhot.ld wtest.o wintest.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
 	rm -f *.d port/*.d wifi/*.d $(WIFI_OBJ) libsec.a libmp.a libkeyring.a
 	rm -rf port
 	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp libsec libmp libkeyring

@@ -44,12 +44,23 @@ typedef struct {
 __attribute__((section(".app_desc"), used))
 static const esp_app_desc_t app_desc = {
 	.magic_word = 0xABCD5432,
+#ifdef KERNREV
+	.version = "inferno " KERNREV,
+#else
 	.version = "inferno-esp32s3",
+#endif
 	.project_name = "inferno",
 	.time = "00:00:00",
 	.date = "Nov 05 2026",
 	.idf_ver = "v5.5.6",
 };
+
+/* the kernel's version string, for /dev/ota (ota.c) */
+char*
+kernversion(void)
+{
+	return (char*)app_desc.version;
+}
 
 Mach	Mach0;
 Mach	*m = (Mach*)MACHADDR;
