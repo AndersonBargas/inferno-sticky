@@ -57,7 +57,11 @@ depends on what was in the flash before:
 | **Update** | `0x0 .. 0xE10000` | `KEEPDATA=1 ./scripts/flash.sh` | kept: WiFi, tunnel token, keys, settings |
 
 An update by cable rewrites the bootloader, the table, both slots and a blank
-`otadata`: the unit boots slot 0 with the new system. It is also the way back
+`otadata`: the unit boots slot 0 with the new system.
+It is also the one-time move from the old one-slot table (`factory` at
+`0x10000`, `rootfs` at `0x410000`, 10 MB; the kernel says `ota: desligada ...
+(tabela antiga?)` at boot) to the A/B table: `data` is at `0xE10000` in both,
+so `/data` survives the move. It is also the way back
 for a unit whose two slots are bad. Updates over the air (`/dev/otakernel`,
 [`ota.md`](ota.md)) take `kernel.bin` and `rootfs.img` from the same release.
 
