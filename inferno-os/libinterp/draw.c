@@ -2289,11 +2289,20 @@ doflush(Display *d)
 		if(!d->holdvm)
 			acquire();
 		kgerrstr(err, sizeof err);
-		if(_drawdebug || strcmp(err, "screen id in use") != 0 && strcmp(err, exImage) != 0){
+		/*
+		 * Sticky: a remote display (cpu from the Mac) that went away
+		 * fails every flush with Hangup; dumping the buffer in hex on
+		 * the UART took ~100 ms each time, so keep one line and leave
+		 * the dump to _drawdebug.
+		 */
+		if(_drawdebug){
 			print("flushimage fail: (%d not %d) d=%lux: %s\nbuffer: ", m, n, (ulong)d, err);
 			for(tp = d->buf; tp < d->bufp; tp++)
 				print("%.2x ", (int)*tp);
 			print("\n");
+		}else if(strcmp(err, "screen id in use") != 0 && strcmp(err, exImage) != 0 && !d->failed){
+			print("flushimage fail: %s\n", err);
+			d->failed = 1;
 		}
 		d->bufp = d->buf;	/* might as well; chance of continuing */
 		return -1;
