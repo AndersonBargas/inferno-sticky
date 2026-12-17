@@ -417,6 +417,40 @@ LI += keyring ipint crypt
 CFLAGS += -DKEYRING=1
 endif
 LI += comp-xtensa
+
+# Floating point (docs/float.md).  The core has a single-precision FPU
+# that the kernel leaves off (CPENABLE 0, no FP context switch), and Dis
+# `real' is a double: every double operation is a call into libgcc's
+# soft-float, which the toolchain only ships for the windowed ABI.  The
+# same routines (libgcc/config/xtensa/ieee754-{df,sf}.S, hand-written
+# Xtensa assembly with CALL0 support) are assembled here with
+# -mabi=call0 into libsoftfp.a, one object per routine, so the linker
+# takes only what the kernel calls.  MATH=1 adds the Limbo Math module
+# (libinterp/math.c), fdlibm and dtoa (libmath): sqrt, pow, exp, sin,
+# %g in print, strtod.  MATH=0 leaves the soft-float alone (the Dis
+# real instructions still work) and drops Math and libmath.
+MATH ?= 1
+SOFTFP = negdf2 addsubdf3 muldf3 divdf3 cmpdf2 fixdfsi fixdfdi fixunsdfsi \
+	fixunsdfdi floatsidf floatdidf truncdfsf2 extendsfdf2 negsf2 addsubsf3 \
+	mulsf3 divsf3 cmpsf2 fixsfsi fixsfdi fixunssfsi fixunssfdi floatsisf \
+	floatdisf umulsidi3
+SOFTFP_OBJ = $(SOFTFP:%=softfp/%.o)
+ifneq ($(MATH),0)
+CFLAGS += -DMATH=1
+LI += math
+MATH_C = blas dtoa fdim gemm g_fmt gfltconv pow10
+FDLIBM_C = e_acos e_acosh e_asin e_atan2 e_atanh e_cosh e_exp e_fmod e_hypot \
+	e_j0 e_j1 e_jn e_lgamma_r e_log e_log10 e_pow e_rem_pio2 e_remainder \
+	e_sinh e_sqrt k_cos k_rem_pio2 k_sin k_tan s_asinh s_atan s_cbrt s_ceil \
+	s_copysign s_cos s_erf s_expm1 s_fabs s_finite s_floor s_ilogb s_log1p \
+	s_nextafter s_rint s_scalbn s_sin s_tan s_tanh
+MATH_OBJ = $(MATH_C:%=libmath/%.o) $(FDLIBM_C:%=libmath/fdlibm/%.o)
+MATHLIB = libmath.a
+# libmath brings its own strtod (dtoa.c, correctly rounded) and fdlibm's
+# floor, ceil, sin, cos, sqrt, exp, log, pow (fdlibmw.c): libkern's
+# shorter, less exact ones stay out so the names are not defined twice
+LIBKERN_MATHEXCL = $(addprefix $(ROOT)/libkern/,strtod.c charstod.c floor.c sin.c sqrt.c exp.c log.c pow.c)
+endif
 LI_OBJ = $(LI:%=libinterp/%.o)
 
 # libsec, libmp and libkeyring go in as archives: the linker takes only
@@ -433,10 +467,8 @@ KR_OBJ = $(patsubst $(ROOT)/%.c,%.o,$(KR_SRC))
 # print), so they are searched as one group
 ifneq ($(KEYRING),0)
 SECLIBS = libsec.a libmp.a libkeyring.a
-SECLINK = -Wl,--start-group $(SECLIBS) $(LIBKERN_OBJ) -Wl,--end-group
-else
-SECLINK = $(LIBKERN_OBJ)
 endif
+SECLINK = -Wl,--start-group $(SECLIBS) $(MATHLIB) libsoftfp.a $(LIBKERN_OBJ) -Wl,--end-group
 
 PORT_OBJ = $(PORT:%=port/%.o)
 
@@ -458,8 +490,11 @@ endif
 KERN_ARCH = 386 arm mips power sparc spim thumb
 LIBKERN_EXCL = $(ROOT)/libkern/netmkaddr.c $(ROOT)/libkern/strtoll.c $(ROOT)/libkern/snprint.c \
   $(foreach a,$(KERN_ARCH),$(ROOT)/libkern/frexp-$(a).c $(ROOT)/libkern/nan-$(a).c $(ROOT)/libkern/vlrt-$(a).c \
-    $(ROOT)/libkern/strchr-$(a).c)
-LIBKERN_SRC = $(filter-out $(LIBKERN_EXCL),$(wildcard $(ROOT)/libkern/*.c))
+    $(ROOT)/libkern/strchr-$(a).c) $(LIBKERN_MATHEXCL)
+# frexp/ldexp/modf and NaN/Inf/isNaN/isInf: the ARM versions are plain C
+# for a little-endian IEEE double, which is the Xtensa layout too
+LIBKERN_SRC = $(filter-out $(LIBKERN_EXCL),$(wildcard $(ROOT)/libkern/*.c)) \
+	$(ROOT)/libkern/frexp-arm.c $(ROOT)/libkern/nan-arm.c
 LIBKERN_OBJ = $(patsubst $(ROOT)/libkern/%.c,libkern/%.o,$(LIBKERN_SRC))
 
 all: kernel.elf
@@ -483,7 +518,7 @@ AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 iramhot.ld: .imgconf
 	@if [ "$(IRAMHOT)" != "0" ]; then cp $(SOC)/iramhot.in $@; else echo '/* IRAMHOT=0 */' > $@; fi
 
-kernel.elf: $(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(SECLIBS) $(LIBKERN_OBJ) $(SOC)/linker.ld iramhot.ld $(SOC)/iramhot.in $(ROM_LD) .imgconf | $(WIFI_EXTRACT)
+kernel.elf: $(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(SECLIBS) $(MATHLIB) libsoftfp.a $(LIBKERN_OBJ) $(SOC)/linker.ld iramhot.ld $(SOC)/iramhot.in $(ROM_LD) .imgconf | $(WIFI_EXTRACT)
 	$(CC) $(CFLAGS) $(CACHE_LD) -T $(SOC)/linker.ld $(if $(ROM_LD),-T $(ROM_LD)) -Wl,--gc-sections -Wl,-Map=kernel.map -nostdlib -o $@ \
 		$(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) \
 		$(SECLINK) \
@@ -541,7 +576,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(JIT)|$(JITPROF)
+IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(JIT)|$(JITPROF)|$(MATH)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -560,7 +595,7 @@ FORCE:
 # missing entry produced an image mixing objects built with different
 # flags.  Rebuilding everything when the configuration changes is slower,
 # but the image is always built from one configuration.
-ALLOBJ = $(AOBJ) $(WIFI_OBJ) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) $(SEC_OBJ) $(MP_OBJ) $(KR_OBJ)
+ALLOBJ = $(AOBJ) $(WIFI_OBJ) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) $(SEC_OBJ) $(MP_OBJ) $(KR_OBJ) $(MATH_OBJ) fpcontrol.o fdlibmw.o $(SOFTFP_OBJ)
 $(ALLOBJ) wtest.o wintest.o wifi/blocktest.o: $(IMGSTAMP)
 
 # The git commit the kernel was built from goes into esp_app_desc_t's
@@ -683,6 +718,27 @@ libkern/%.o: $(ROOT)/libkern/%.c
 	@mkdir -p libkern
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# libgcc's soft-float routines, one object per L_<name> (see SOFTFP)
+softfp/%.o: $(SOC)/softfp/lib1funcs.S $(SOC)/softfp/ieee754-df.S $(SOC)/softfp/ieee754-sf.S $(SOC)/softfp/xtensa-config-builtin.h
+	@mkdir -p softfp
+	$(CC) $(CFLAGS) -I$(SOC)/softfp -DL_$* -c $< -o $@
+libsoftfp.a: $(SOFTFP_OBJ)
+	rm -f $@ && $(AR) rcs $@ $^
+
+# fdlibm and dtoa read the halves of a double through int pointers: no
+# strict aliasing for them (nor for math.c, which does the same)
+libmath/%.o: $(ROOT)/libmath/%.c
+	@mkdir -p libmath
+	$(CC) $(CFLAGS) -fno-strict-aliasing -c $< -o $@
+libmath/fdlibm/%.o: $(ROOT)/libmath/fdlibm/%.c
+	@mkdir -p libmath/fdlibm
+	$(CC) $(CFLAGS) -fno-strict-aliasing -I$(ROOT)/libmath/fdlibm -c $< -o $@
+libmath.a: $(MATH_OBJ) fpcontrol.o fdlibmw.o
+	rm -f $@ && $(AR) rcs $@ $^
+libinterp/math.o: $(ROOT)/libinterp/math.c
+	@mkdir -p libinterp
+	$(CC) $(CFLAGS) -fno-strict-aliasing -I$(ROOT)/libinterp -c $< -o $@
+
 image: kernel.bin
 
 # O ckimage.py confere a imagem contra as regras do bootloader da IDF e
@@ -694,8 +750,8 @@ kernel.bin: kernel.elf $(IMGSTAMP)
 
 clean:
 	rm -f $(IMGSTAMP) $(REVSTAMP) $(WIFI_EXTRACT) $(AOBJ) iramhot.ld wtest.o wintest.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img
-	rm -f *.d port/*.d wifi/*.d $(WIFI_OBJ) libsec.a libmp.a libkeyring.a
+	rm -f *.d port/*.d wifi/*.d $(WIFI_OBJ) libsec.a libmp.a libkeyring.a libmath.a libsoftfp.a fpcontrol.o fdlibmw.o
 	rm -rf port
-	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp libsec libmp libkeyring
+	rm -rf libkern libdraw libmemdraw libmemlayer libtk libinterp libsec libmp libkeyring libmath softfp
 
 .PHONY: all image clean rootfs wifi-gen
