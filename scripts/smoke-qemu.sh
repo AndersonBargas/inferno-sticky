@@ -11,7 +11,8 @@
 #
 # esp32s3-devkitc: the shell is the init and reads the UART.  Types two
 #   commands and expects their output.
-# reterminal-sticky: types `wm' on the UART and expects the window manager
+# reterminal-sticky: types the setting commands (power, charge, sound) and
+#   `wm' on the UART and expects the window manager
 #   to start the toolbar and the About window; saves a screendump next to
 #   the log.
 #
@@ -68,10 +69,16 @@ esp32s3-devkitc)
 	;;
 reterminal-sticky)
 	python3 "$ROOT/scripts/vt-session.py" --img "$IMG" \
-		--at 18 --send 'wm' --shotat 55 --shot "$SMOKE/$BOARD.png" \
+		--at 18 --send 'power -t balanced; charge -t off; charge -t on; sound -t on; sound -t off; wm' --shotat 55 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true
 	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/vt.dis"'
 	expect "panel refreshed"             '^epd: r#1 '
+	# the setting commands (appl/sticky/cmd): the kernel logs each write
+	expect "power writes /dev/power"     'power: profile=balanced '
+	expect "charge off"                  '^charge: off$'
+	expect "charge on"                   '^charge: on$'
+	expect "sound on"                    'buttons: som ligado'
+	expect "sound off"                   'buttons: som desligado'
 	expect "wm starts the toolbar"       'command: calling /dis/wm/toolbar.dis'
 	expect "toolbar starts About"        'wm: join client id=2'
 	test -s "$SMOKE/$BOARD.png" && echo "smoke: ok   screendump $SMOKE/$BOARD.png" || {
