@@ -31,6 +31,12 @@
  *                 sem segurar a CPU); "0" silencia; "sw 440 200" usa o
  *                 tom por software; "mode ledc|sw" escolhe o padrao;
  *                 so' ms = 200 por omissao
+ *   /dev/mic      the PDM microphone (GPIO19 clock, GPIO20 data, GPIO38
+ *                 power; ../esp32s3/pdm.c): raw PCM, 16 kHz, 16-bit
+ *                 little-endian, mono.  Opening it powers the microphone;
+ *                 one reader at a time.  /dev/micctl reads the state
+ *                 ("rate 16000 bits 16 chans 1 gain 4 on 1 bytes ...")
+ *                 and takes "gain N" (1..64).
  *   /dev/scan     texto da varredura do barramento I2C dos sensores
  *   /dev/i2cctl   controle do barramento (0666; ler = contadores):
  *                   "stats"            imprime os contadores dos 2 barramentos
@@ -78,6 +84,8 @@ enum {
 	Qi2cctl,
 	Qepdctl,
 	Qmemstat,
+	Qmic,
+	Qmicctl,
 };
 
 static Dirtab sensorstab[] = {
@@ -94,6 +102,8 @@ static Dirtab sensorstab[] = {
 	"i2cctl",	{Qi2cctl, 0},		0,	0666,
 	"epdctl",	{Qepdctl, 0},		0,	0666,
 	"memstat",	{Qmemstat, 0},		0,	0444,
+	"mic",		{Qmic, 0},		0,	0444,
+	"micctl",	{Qmicctl, 0},		0,	0666,
 };
 
 /*
@@ -155,13 +165,20 @@ sensorsopen(Chan *c, int omode)
 	 */
 	if((ulong)c->qid.path == Qlog)
 		c->offset = klogstart();
+	if((ulong)c->qid.path == Qmic){
+		/* aux marks the one chan that owns the microphone: a failed
+		 * pdmopen must not let its close stop another reader's */
+		pdmopen();
+		c->aux = (void*)1;
+	}
 	return c;
 }
 
 static void
 sensorsclose(Chan *c)
 {
-	USED(c);
+	if((ulong)c->qid.path == Qmic && c->aux != nil)
+		pdmclose();
 }
 
 /*
@@ -232,6 +249,11 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		break;
 	case Qscan:
 		return readstr(off, a, n, i2cscanstr());
+	case Qmic:
+		return pdmread(a, n);
+	case Qmicctl:
+		pdmstat(st, st+sizeof st);
+		return readstr(off, a, n, st);
 	case Qlog:
 		return klogread(c, a, n, off);
 	case Qlogctl:
@@ -484,6 +506,15 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		ms = nf > 1 ? v[1] : 200;
 		if((sw ? beepsoft(v[0], ms) : beep(v[0], ms)) < 0)
 			error("buzzer ocupado");
+		break;
+	case Qmicctl:
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		if((p = strchr(buf, '\n')) != nil)
+			*p = 0;
+		pdmctl(buf);
 		break;
 	case Qpower:
 		if(n >= (long)sizeof buf)

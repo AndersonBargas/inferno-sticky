@@ -261,6 +261,16 @@ int	i2cdead(int, int);		/* 1 = endereco desativado */
 void	i2crevive(int);			/* re-arms the disabled table */
 char*	i2cstatstr(char*, int);		/* summary for /dev/i2cctl and the beat */
 
+/*
+ * pdm.c: PDM microphone on I2S0 + GDMA, 16 kHz 16-bit mono PCM (boards
+ * that define BOARD_MIC_CLK/DATA/EN link it)
+ */
+void	pdmopen(void);
+void	pdmclose(void);
+long	pdmread(void*, long);
+char*	pdmstat(char*, char*);
+void	pdmctl(char*);
+
 /* rtc.c (PCF8563, 0x51), th.c (SHT40, 0x44), imu.c (LSM6DS3TR-C, 0x6a) */
 int	rtcinit(void);
 int	rtcread(int*, int*, int*, int*, int*, int*, int*);

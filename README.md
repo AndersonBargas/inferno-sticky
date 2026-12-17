@@ -92,6 +92,7 @@ It is not finished — the list below is deliberately blunt.
 | Touch | GT911 probe, config, polling and wake; portrait→landscape mapping; verified with a real finger on glass |
 | Sensors | `/dev/rtc`, `/dev/th`, `/dev/imu`, `/dev/battery`, `/dev/buzzer`, `/dev/scan`, `/dev/i2cctl` (text interface) |
 | SD / buzzer | `/dev/sd0data` (microSD, with `disk/kfs` and `dossrv`), buzzer on the LEDC; see [`docs/sd-buzzer.md`](docs/sd-buzzer.md) |
+| Microphone | `/dev/mic` (PDM on I2S0 + GDMA, 16 kHz 16-bit mono PCM) and the `mic` command (record or show the level); see [`docs/microphone.md`](docs/microphone.md) |
 | 9P | `mount`/`export` over the USB-C serial (`/dev/eia0`, RX by interrupt); see [`docs/9p-serial.md`](docs/9p-serial.md) |
 | IP stack | Inferno's `/net` (IPv4/IPv6, TCP, UDP, ICMP, ARP, DHCP, `dial`/`listen`); tested in QEMU on its `open_eth` card, including 9P over TCP both ways, and `mount -R`/`styxlisten -R`, which survive the network dropping and coming back ([`docs/9p-resilient.md`](docs/9p-resilient.md)); the radio is not wired to it yet; see [`docs/network.md`](docs/network.md) |
 | Discovery | `ndb/mdns`: mDNS/DNS-SD responder and querier; `<sysname>.local` names resolve through `ndb/cs`, `_styx._tcp` services are published and browsed through `/net/mdns`, and found services can feed `ndb/registry`; works with Bonjour and Avahi; tested in QEMU on a tap bridge; see [`docs/mdns.md`](docs/mdns.md) |
