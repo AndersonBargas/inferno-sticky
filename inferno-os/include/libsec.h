@@ -427,6 +427,12 @@ int	p256_keygen(uchar priv[32], ECpoint *pub);
 int	p256_ecdh(uchar shared[32], uchar priv[32], ECpoint *peerpub);
 int	p256_ecdsa_sign(uchar sig[64], uchar priv[32], uchar *hash, int hashlen);
 int	p256_ecdsa_verify(uchar sig[64], ECpoint *pub, uchar *hash, int hashlen);
+/* group arithmetic for WPA3 SAE (ecc.c) */
+int	p256_lift_x(uchar x[32], ECpoint *r);
+int	p256_on_curve(ECpoint *a);
+void	p256_neg(ECpoint *r, ECpoint *a);
+int	p256_mul(ECpoint *r, uchar k[32], ECpoint *a);
+int	p256_add(ECpoint *r, ECpoint *a, ECpoint *b);
 
 typedef struct ECpoint384 ECpoint384;
 struct ECpoint384 {

@@ -851,6 +851,136 @@ ecdsaverify(const Curve *C, const uchar *sig, const uchar *pubx, const uchar *pu
 	return fequal(x, r, Q->n) != 0;
 }
 
+
+/*
+ * Group arithmetic for SAE (802.11 Simultaneous Authentication of Equals,
+ * os/esp32s3/wifi/sae.c), on P-256.  Points are affine, big-endian; the
+ * identity has no affine form, so a result that is the identity is -1.
+ */
+
+/* r = a^e (e a public exponent, nbytes big-endian), Montgomery domain */
+static void
+mpow(const Mont *M, limb *r, const limb *a, const limb *e)
+{
+	felem x;
+	int i;
+
+	mone(M, x);
+	for(i = 64*M->n - 1; i >= 0; i--){
+		msqr(M, x, x);
+		if((e[i/64] >> (i%64)) & 1)
+			mmul(M, x, x, a);
+	}
+	fcopy(r, x, M->n);
+}
+
+static int
+ptstore(const Curve *C, ECpoint *r, const Pt *a)
+{
+	felem x, y;
+
+	if(ptaffine(C, x, y, a) < 0)
+		return -1;
+	ftobytes(r->x, x, C->p.n);
+	ftobytes(r->y, y, C->p.n);
+	return 0;
+}
+
+/*
+ * The point with this x, if x < p and x^3 - 3x + b is a square: one of
+ * its two y (the caller picks the parity with p256_neg).  -1 otherwise.
+ */
+int
+p256_lift_x(uchar x[32], ECpoint *r)
+{
+	const Curve *C;
+	const Mont *F;
+	felem fx, rx, rhs, t, bm, e, y, yy;
+	int i;
+
+	C = &P256;
+	F = &C->p;
+	bytestof(fx, x, F->n);
+	if(!fless(fx, F->m, F->n))
+		return -1;
+	mto(F, rx, fx);
+	msqr(F, rhs, rx);
+	mmul(F, rhs, rhs, rx);
+	madd(F, t, rx, rx);
+	madd(F, t, t, rx);
+	msub(F, rhs, rhs, t);
+	mto(F, bm, C->b);
+	madd(F, rhs, rhs, bm);
+	/* p = 3 mod 4: sqrt(a) = a^((p+1)/4) */
+	fcopy(e, F->m, F->n);
+	for(i = 0; i < F->n; i++){		/* e = (p+1)/4 = (p>>2)+1, p's low bits are 11 */
+		e[i] >>= 2;
+		if(i+1 < F->n)
+			e[i] |= F->m[i+1] << 62;
+	}
+	for(i = 0; i < F->n && ++e[i] == 0; i++)	/* + 1, with carry */
+		;
+	mpow(F, y, rhs, e);
+	msqr(F, yy, y);
+	if(!fequal(yy, rhs, F->n))
+		return -1;
+	mfrom(F, t, y);
+	memmove(r->x, x, 32);
+	ftobytes(r->y, t, F->n);
+	return 0;
+}
+
+int
+p256_on_curve(ECpoint *a)
+{
+	Pt p;
+
+	return ptload(&P256, &p, a->x, a->y) == 0;
+}
+
+/* r = -a */
+void
+p256_neg(ECpoint *r, ECpoint *a)
+{
+	felem y, t;
+
+	bytestof(y, a->y, 4);
+	fzero(t, 4);
+	if(!fiszero(y, 4))
+		fsubb(t, P256.p.m, y, 4);
+	memmove(r->x, a->x, 32);
+	ftobytes(r->y, t, 4);
+}
+
+/* r = k*a (k: 32 bytes big-endian) */
+int
+p256_mul(ECpoint *r, uchar k[32], ECpoint *a)
+{
+	Pt p, q;
+	int n;
+
+	if(ptload(&P256, &p, a->x, a->y) < 0)
+		return -1;
+	ptmul(&P256, &q, k, &p);
+	n = ptstore(&P256, r, &q);
+	secureZero(&q, sizeof q);
+	return n;
+}
+
+/* r = a + b */
+int
+p256_add(ECpoint *r, ECpoint *a, ECpoint *b)
+{
+	Pt p, q, s;
+	felem bm;
+
+	if(ptload(&P256, &p, a->x, a->y) < 0 || ptload(&P256, &q, b->x, b->y) < 0)
+		return -1;
+	mto(&P256.p, bm, P256.b);
+	ptadd(&P256, &s, &p, &q, bm);
+	return ptstore(&P256, r, &s);
+}
+
 /*
  * Public API
  */
