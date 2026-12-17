@@ -476,7 +476,7 @@ wificonnect_test(void)
 	char buf[160], *f[3];
 	ulong a[6];
 	Rendez rz;
-	int fd, n, r, t;
+	int fd, n, nf, r, t;
 
 	if(waserror()){
 		print("wifi: connect: no /data/wifi (%s)\n", up->env->errstr);
@@ -494,7 +494,8 @@ wificonnect_test(void)
 	if(n <= 0)
 		return;
 	buf[n] = 0;
-	if(getfields(buf, f, nelem(f), 0, "\r\n") < 2 || strlen(f[0]) > 32 || strlen(f[1]) > 63){
+	nf = getfields(buf, f, nelem(f), 0, "\r\n");
+	if(nf < 2 || strlen(f[0]) > 32 || strlen(f[1]) > 63){
 		print("wifi: connect: /data/wifi wants two lines, SSID and passphrase\n");
 		return;
 	}
@@ -502,6 +503,18 @@ wificonnect_test(void)
 	strncpy((char*)cfg.sta.ssid, f[0], 32);
 	strncpy((char*)cfg.sta.password, f[1], 64);
 	cfg.sta.threshold.authmode = 3;		/* WIFI_AUTH_WPA2_PSK */
+	/*
+	 * An optional third line "wpa3" asks for SAE: the blob only picks it
+	 * on a WPA2/WPA3 transition AP when the threshold rules WPA2 out
+	 * (round 40b: with the SAE hooks in, it still joined with PSK).
+	 */
+	if(nf >= 3 && strcmp(f[2], "wpa3") == 0){
+#if defined(WIFISAE) && WIFISAE
+		cfg.sta.threshold.authmode = 6;	/* WIFI_AUTH_WPA3_PSK */
+#else
+		print("wifi: connect: /data/wifi asks for wpa3, but this image has no WIFISAE\n");
+#endif
+	}
 	cfg.sta.pmf.capable = 1;		/* IDF 5 always sets it (the field is deprecated) */
 	cfg.sta.failure_retry_cnt = 1;
 	memset(buf, 0, sizeof buf);
