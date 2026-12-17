@@ -69,7 +69,7 @@ def parse_args(argv):
         raise SystemExit(__doc__)
     src = argv[1]
     opts = {"prefix": None, "section": ".iromdata", "hdr": False,
-            "out": None, "image": None, "c": None}
+            "out": None, "image": None, "c": None, "exclude": [], "max": None}
     i = 2
     while i < len(argv):
         a = argv[i]
@@ -79,6 +79,15 @@ def parse_args(argv):
         elif a == "--section":
             i += 1
             opts["section"] = argv[i]
+        elif a == "--exclude":
+            # a path under <dir> left out of the image (a board without a
+            # screen drops the wm, acme and the fonts)
+            i += 1
+            opts["exclude"].append(argv[i].strip("/"))
+        elif a == "--max":
+            # the rootfs partition size: a bigger image is an error
+            i += 1
+            opts["max"] = int(argv[i], 0)
         elif a == "--hdr":
             opts["hdr"] = True
         elif a == "--image":
@@ -106,7 +115,11 @@ def parse_args(argv):
     return src, opts
 
 
-def walk_tree(src):
+def excluded(path, exclude):
+    return any(path == e or path.startswith(e + os.sep) for e in exclude)
+
+
+def walk_tree(src, exclude=()):
     paths = []
     for dirpath, dirnames, filenames in os.walk(src):
         dirnames.sort()
@@ -115,6 +128,7 @@ def walk_tree(src):
             paths.append((os.path.relpath(os.path.join(dirpath, d), src), True))
         for f in filenames:
             paths.append((os.path.relpath(os.path.join(dirpath, f), src), False))
+    paths = [(p, d) for p, d in paths if not excluded(p, exclude)]
 
     name = {0: "."}
     dotdot = {0: 0}
@@ -209,7 +223,7 @@ def write_h(hout, p, N):
 def embedded(src, opts):
     p = opts["prefix"]
     sec = opts["section"]
-    name, dotdot, isdir, data, children, order, N = walk_tree(src)
+    name, dotdot, isdir, data, children, order, N = walk_tree(src, opts["exclude"])
     check_names(N, name)
     pos = {q: i for i, q in enumerate(order)}
     total, csum = tree_sums(src, order, data)
@@ -261,7 +275,7 @@ def embedded(src, opts):
 def image(src, opts):
     p = opts["prefix"]
     sec = opts["section"]
-    name, dotdot, isdir, data, children, order, N = walk_tree(src)
+    name, dotdot, isdir, data, children, order, N = walk_tree(src, opts["exclude"])
     check_names(N, name)
     pos = {q: i for i, q in enumerate(order)}
     total = sum(len(v) for v in data.values())
@@ -283,6 +297,9 @@ def image(src, opts):
         csum = (csum * SUM_MUL + b) & 0xFFFFFFFF
     struct.pack_into(FHDR, blob, 0, MAGIC, FMT_VERSION, N, len(data),
                      total, csum, HDRSIZE, len(blob), datasize)
+    if opts["max"] is not None and len(blob) > opts["max"]:
+        raise SystemExit("mkroot: %s tem %d bytes, a particao rootfs tem %d"
+                         % (opts["image"], len(blob), opts["max"]))
     open(opts["image"], "wb").write(blob)
 
     # ---- saida .c: tabelas (sem bytes) --------------------------------
