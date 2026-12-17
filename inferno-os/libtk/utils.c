@@ -2043,6 +2043,14 @@ doblink(void *v)
 
 	if (blinkw == nil)
 		return;
+	/*
+	 * On a remote display (the Sticky's wm drawing on a Mac through
+	 * cpu) each blink is a synchronous write of the draw protocol, one
+	 * round trip on the network every half second that keystrokes queue
+	 * behind.  Leave the caret as it is (shown) there.
+	 */
+	if (blinkw->env->top->display != nil && !blinkw->env->top->display->local)
+		return;
 	blinkcb(blinkw, blinkon++ & 1);
 	tkupdate(blinkw->env->top);
 }
