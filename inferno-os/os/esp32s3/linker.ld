@@ -91,6 +91,12 @@ SECTIONS
 		 * arquivo avisa se passar.  O motivo e' DRAM: com esta mudanca
 		 * o blob custa ~14 KB de DRAM (data+bss) em vez de ~65 KB. */
 		*(.wifiro .wifiro.* .wifiro_*)
+		/* Floating point (docs/float.md): fdlibm's and dtoa's constant
+		 * tables, the Math module's function table (Mathmodtab: only
+		 * read, by builtinmod) and its names.  ~5.4 KB that would
+		 * otherwise be DRAM. */
+		*libmath.a:*(.rodata .rodata.*)
+		*libinterp/math.o(.rodata .rodata.* .data.Mathmodtab)
 		_dromro_end = .;
 	} > drom
 

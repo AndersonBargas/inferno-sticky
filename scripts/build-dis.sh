@@ -43,6 +43,7 @@ bench/jitcheck.b                          rootimg/dis/jitcheck.dis
 bench/jitload.b                           rootimg/dis/jitload.dis
 test/chtest.b                             rootimg/dis/chtest.dis
 test/hello.b                              rootimg/dis/hello.dis
+test/floattest.b                          rootimg/dis/floattest.dis
 test/loadtest.b                           rootimg/dis/loadtest.dis
 test/spawntest.b                          rootimg/dis/spawntest.dis
 test/termtest.b                           rootimg/dis/termtest.dis
