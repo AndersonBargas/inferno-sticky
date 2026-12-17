@@ -377,16 +377,31 @@ l32r(int r, int n)
  * in both passes, so the indices agree.  A full table just stops sharing.
  */
 enum { NLITTAB = 1024 };
-static struct {
+typedef struct Littab Littab;
+struct Littab {
 	ulong	v;
 	int	n;	/* literal index + 1; 0 = free */
-} littab[NLITTAB];
+};
+/*
+ * On the heap, allocated by the first compile: 8 KB of .bss pushed the
+ * kernel's static data into the 16 KB boot stack (esp32s3/linker.ld),
+ * and an image without the JIT never needs it.  No table: no sharing.
+ */
+static Littab	*littab;
 
 static void
 litreset(void)
 {
+	static int tried;
+
 	nlit = 0;
-	memset(littab, 0, sizeof littab);
+	/* one try only: both passes must see the same table, or none */
+	if(!tried){
+		tried = 1;
+		littab = malloc(NLITTAB * sizeof(Littab));
+	}
+	if(littab != nil)
+		memset(littab, 0, NLITTAB * sizeof(Littab));
 }
 
 static int
@@ -394,6 +409,8 @@ sharedlit(ulong v)
 {
 	int h, k;
 
+	if(littab == nil)
+		return newlit(v);
 	h = (v ^ (v>>11) ^ (v>>21)) & (NLITTAB-1);
 	for(k = 0; k < 16; k++, h = (h+1) & (NLITTAB-1)){
 		if(littab[h].n == 0){
