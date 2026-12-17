@@ -159,17 +159,49 @@ wattach(Ether *e)
 	USED(e);
 }
 
+extern long	wifi_ctl(char*);		/* wifi.c */
+extern char*	wifi_status(char*, char*, int);
+
 static long
 wifstat(Ether *e, void *a, long n, ulong off)
 {
-	char buf[192];
+	enum { Nbuf = 192 + 16*80 };
+	char *buf, *p;
+	long r;
 
 	USED(e);
-	snprint(buf, sizeof buf,
+	buf = smalloc(Nbuf);
+	if(waserror()){
+		free(buf);
+		nexterror();
+	}
+	p = seprint(buf, buf+Nbuf,
 		"link %d tx %lud rx %lud txerr %lud (last 0x%ux) txdown %lud rxdrop %lud multi %d\n",
 		wctlr.up, wctlr.ntx, wctlr.nrx, wctlr.txerr, (uint)wctlr.lasterr,
 		wctlr.txdown, wctlr.rxdrop, wctlr.nmulti);
-	return readstr(off, a, n, buf);
+	wifi_status(p, buf+Nbuf, wctlr.up);
+	r = readstr(off, a, n, buf);
+	poperror();
+	free(buf);
+	return r;
+}
+
+/* scan, join, leave (see wifi_ctl in wifi.c) */
+static long
+wctl(Ether *e, void *a, long n)
+{
+	char cmd[16];
+	int i;
+
+	USED(e);
+	if(n >= sizeof cmd)
+		error(Ebadctl);
+	memmove(cmd, a, n);
+	cmd[n] = 0;
+	for(i = n-1; i >= 0 && (cmd[i] == '\n' || cmd[i] == ' '); i--)
+		cmd[i] = 0;
+	wifi_ctl(cmd);
+	return n;
 }
 
 static void
@@ -199,6 +231,7 @@ wreset(Ether *e)
 	e->attach = wattach;
 	e->transmit = wtransmit;
 	e->ifstat = wifstat;
+	e->ctl = wctl;
 	e->arg = e;
 	e->multicast = wmulticast;
 	wether = e;
