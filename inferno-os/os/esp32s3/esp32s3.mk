@@ -544,8 +544,11 @@ $(SOC)/wifi/.extracted: $(SOC)/wifi/extract.py
 	python3 $(SOC)/wifi/extract.py
 	touch $@
 
-# os objetos extraidos sao gerados; o alvo nao tem receita propria
-$(WIFIOBJS): | $(WIFI_EXTRACT)
+# os objetos extraidos sao gerados pelo extract.py.  A receita vazia (`;')
+# e' necessaria: sem ela o make procura uma regra implicita para cada .o,
+# cai no `%.o: %.c' (o .c nao existe) e falha num checkout limpo, onde
+# wifi/obj/ ainda nao existe.
+$(WIFIOBJS): | $(WIFI_EXTRACT) ;
 
 wifi-gen:
 	python3 $(SOC)/wifi/gen.py
