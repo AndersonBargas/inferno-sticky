@@ -58,6 +58,14 @@ init(nil: ref Draw->Context, nil: list of string)
 	if(sys->bind("/n/client/dev", "/dev", Sys->MBEFORE) < 0)
 		err(sys->sprint("cannot bind /n/client/dev to /dev: %r"));
 
+	# The client's /dev now hides this machine's own console files, so
+	# wm/memory would show the client's pools and /dev/sysname its name.
+	# Put back the ones that describe this machine; the display, pointer,
+	# keyboard, cons and snarf stay the client's.
+	for(l := "memory" :: "sysname" :: "sysctl" :: "drivers" :: "time" :: "msec" ::
+			"jit" :: "random" :: "notquiterandom" :: "hostowner" :: nil; l != nil; l = tl l)
+		sys->bind("#c/" + hd l, "/dev/" + hd l, Sys->MREPL);
+
 	fd = sys->open("/dev/cons", sys->OREAD);
 	sys->dup(fd.fd, 0);
 	fd = sys->open("/dev/cons", sys->OWRITE);

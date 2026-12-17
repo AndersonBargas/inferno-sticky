@@ -209,6 +209,7 @@ struct Display
 	void*		flushq;		/* local: one flush at a time, in the VM's order */
 	uchar		flushbuf[Displaybufsize+1];	/* local: what that flush is writing */
 	int		holdvm;		/* local: a write then read of its answer; keep the VM */
+	int		failed;		/* a flush already failed and was reported once */
 	Font		*defaultfont;
 	Subfont		*defaultsubfont;
 	Image		*windows;

@@ -234,10 +234,21 @@ main(ctxt: ref Draw->Context, argv: list of string)
 	# O painel do Sticky e' 400x240 e a toolbar ocupa os 32 px de baixo:
 	# sem -w/-h a janela nasce 390x~300 e cobre a tela toda (inclusive a
 	# barra).  O padrao daqui e' o que cabe acima dela.
-	if(width == nil)
+	# Numa tela maior (o wm do Sticky numa tela remota via cpu, por
+	# exemplo a do Mac em tela cheia) o 396x196 fica minusculo: ai' a
+	# janela nasce com metade da tela.
+	sr := t.screenr;
+	large := sr.dx() > 800 && sr.dy() > 480;
+	if(width == nil){
 		width = "396";
-	if(height == nil)
+		if(large)
+			width = string (sr.dx()/2);
+	}
+	if(height == nil){
 		height = "196";
+		if(large)
+			height = string (sr.dy()/2);
+	}
 	cmd(t, ". configure -width " + width);
 	cmd(t, ". configure -height " + height);
 	cmd(t, ". configure -x " + string (t.screenr.min.x + 2) +
