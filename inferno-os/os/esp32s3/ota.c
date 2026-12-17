@@ -792,6 +792,7 @@ otastatus(char *buf, long len)
 
 	p = buf;
 	e = buf + len;
+	p = seprint(p, e, "kernel: %s\n", kernversion());
 	if(!ota.ok){
 		p = seprint(p, e, "ota: desligada: %s\n", ota.why);
 		return p - buf;
