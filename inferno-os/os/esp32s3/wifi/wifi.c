@@ -517,6 +517,14 @@ wificonnect_test(void)
 	}
 	cfg.sta.pmf.capable = 1;		/* IDF 5 always sets it (the field is deprecated) */
 	cfg.sta.failure_retry_cnt = 1;
+	/*
+	 * Scan every channel and join the strongest BSS of the SSID.  The
+	 * default (WIFI_FAST_SCAN) takes the first match: round 40 joined
+	 * "Celas Victoria" on channel 3 at -74 dBm with the same network on
+	 * channel 6 at -45, and pings from the LAN took 60-450 ms.
+	 */
+	cfg.sta.scan_method = 1;		/* WIFI_ALL_CHANNEL_SCAN */
+	cfg.sta.sort_method = 0;		/* WIFI_CONNECT_AP_BY_SIGNAL */
 	memset(buf, 0, sizeof buf);
 	print("wifi: --- connect to \"%s\" ---\n", (char*)cfg.sta.ssid);
 	memset(a, 0, sizeof a);
@@ -555,8 +563,27 @@ wificonnect_test(void)
 		t/10, t%10, wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason);
 	wpa_report();
 	wpacb_report();
-	if(wifi_ev_connected)
+	if(wifi_ev_connected){
+		extern int esp_wifi_set_ps(int);
+		extern int esp_wifi_get_ps(int*);
+		extern int esp_wifi_sta_get_rssi(int*);
+		int ps, rssi;
+
+		/* power save off again, now that the link is up: the modem
+		 * sleep holds frames for us until the next DTIM beacon */
+		ps = rssi = -1;
+		memset(a, 0, sizeof a);
+		a[0] = (ulong)&ps;
+		wifi_callw((void*)esp_wifi_get_ps, a);
+		memset(a, 0, sizeof a);
+		a[0] = 0;		/* WIFI_PS_NONE */
+		r = (int)wifi_callw((void*)esp_wifi_set_ps, a);
+		memset(a, 0, sizeof a);
+		a[0] = (ulong)&rssi;
+		wifi_callw((void*)esp_wifi_sta_get_rssi, a);
+		print("wifi: up: ps was %d, set_ps(NONE) -> 0x%ux; rssi %d\n", ps, (uint)r, rssi);
 		etherwifi_up();
+	}
 	memset(&cfg, 0, sizeof cfg);
 }
 
