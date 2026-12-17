@@ -464,6 +464,7 @@ struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
 extern int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason;
 extern void	wpa_report(void);
 extern void	etherwifi_up(void);	/* etherwifi.c */
+extern char	etherwifi_ssid[33];	/* etherwifi.c: ifstats */
 int	wifi_inited;		/* esp_wifi_init_internal returned 0 */
 
 static int
@@ -582,6 +583,7 @@ wificonnect_test(void)
 		a[0] = (ulong)&rssi;
 		wifi_callw((void*)esp_wifi_sta_get_rssi, a);
 		print("wifi: up: ps was %d, set_ps(NONE) -> 0x%ux; rssi %d\n", ps, (uint)r, rssi);
+		strncpy(etherwifi_ssid, (char*)cfg.sta.ssid, sizeof etherwifi_ssid - 1);
 		etherwifi_up();
 	}
 	memset(&cfg, 0, sizeof cfg);

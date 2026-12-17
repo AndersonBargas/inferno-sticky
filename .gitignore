@@ -53,6 +53,7 @@ qemu/build-src/
 
 # per-build configuration stamp (os/*/Makefile)
 inferno-os/os/*/.imgconf
+inferno-os/os/*/.kernrev
 
 # generated from iramhot.in by the Makefile (IRAMHOT)
 inferno-os/os/*/iramhot.ld
