@@ -51,6 +51,8 @@ extern uchar*	esp_wifi_sta_get_ap_info_prof_pmk_internal(void);
 extern int	esp_wifi_sta_get_reset_nvs_pmk_internal(void);
 extern int	esp_wifi_sta_set_reset_nvs_pmk_internal(int);
 extern int	esp_wifi_sta_update_ap_info_internal(void);
+extern int	esp_wifi_sta_pmf_enabled(void);
+extern int	esp_wifi_set_igtk_internal(int, uchar*);
 
 extern void	wpacb_eapol_txcb(void);	/* windowed entry, wpacb.S */
 
@@ -151,6 +153,7 @@ struct Wsm {
 	int	gtklen, gtkidx, gtktx;
 	uchar	gtkrsc[8];
 	int	havegtk;
+	int	pmf;		/* 802.11w negotiated: MFPC in our IE, IGTK */
 	uchar	ie[2+64];		/* [0..1] reserved, RSN IE at +2 (IDF layout) */
 	int	ielen;
 	ulong	nrx, ntx, ninstall;
@@ -331,6 +334,7 @@ suite2akm(uchar *s, int wpa)
 typedef struct Iedata Iedata;
 struct Iedata {
 	int	proto, pairwise, group, keymgmt, caps, mgmtgroup;
+	int	rsnxe;
 };
 
 /* hostap wpa_parse_wpa_ie_rsn / _wpa, with their defaults */
@@ -355,6 +359,14 @@ parseie(uchar *ie, int len, Iedata *d)
 		if(e - p < 2 || be16(p) != 0x0100)	/* version 1, little endian */
 			return -1;
 		p += 2;
+	}else if(ie[0] == 0xF4){
+		/* RSNXE (hostap wpa_parse_wpa_ie_rsnxe): the AP's extended
+		 * capabilities, e.g. SAE hash-to-element.  We never insist on
+		 * H2E, so any RSNXE is acceptable. */
+		if(ie[1] < 1)
+			return -1;
+		d->rsnxe = ie[2];
+		return 0;
 	}else if(ie[0] == 0xDD && ie[1] >= 6 && ie[2] == 0x00 && ie[3] == 0x50 && ie[4] == 0xF2 && ie[5] == 1){
 		wpa = 1;
 		d->proto = PROTO_WPA;
@@ -416,7 +428,7 @@ cipher2pub(int c)
 	return PUB_UNKNOWN;
 }
 
-/* our RSN IE: version 1, group from the AP, CCMP pairwise, PSK, caps 0 */
+/* our RSN IE: version 1, group from the AP, CCMP pairwise, PSK, MFPC if PMF */
 static int
 genrsnie(uchar *p)
 {
@@ -431,7 +443,10 @@ genrsnie(uchar *p)
 	*q++ = 0x00; *q++ = 0x0F; *q++ = 0xAC; *q++ = 4;
 	*q++ = 1; *q++ = 0;
 	*q++ = 0x00; *q++ = 0x0F; *q++ = 0xAC; *q++ = 2;
-	*q++ = 0; *q++ = 0;
+	/* RSN capabilities: MFPC when the blob negotiated PMF (802.11w)
+	 * with an AP that offers it; BIP-CMAC-128 is the default group
+	 * management cipher, so no suite follows */
+	*q++ = sm.pmf ? 0x80 : 0; *q++ = 0;
 	p[1] = q - p - 2;
 	return q - p;
 }
@@ -508,6 +523,39 @@ derive_ptk(void)
 	memmove(sm.kek, ptk+16, 16);
 	memmove(sm.tk, ptk+32, sm.tklen);
 	memset(ptk, 0, sizeof ptk);
+}
+
+/*
+ * IGTK KDE (00-0F-AC:9): key id (2), IPN (6), IGTK (16), the layout of
+ * the blob's wifi_wpa_igtk_t, which esp_wifi_set_igtk_internal takes
+ * (IDF wpa_supplicant_install_igtk).
+ */
+static void
+findigtk(uchar *p, int n)
+{
+	uchar *e, igtk[2+6+32];
+	int l;
+
+	if(!sm.pmf)
+		return;
+	e = p + n;
+	while(e - p >= 2){
+		if(p[0] == 0xDD && p[1] == 0)
+			break;
+		l = p[1];
+		if(p + 2 + l > e)
+			break;
+		if(p[0] == 0xDD && l >= 4+2+6+16 && l <= 4+2+6+32 && p[2] == 0x00 && p[3] == 0x0F && p[4] == 0xAC && p[5] == 9){
+			memset(igtk, 0, sizeof igtk);
+			memmove(igtk, p+6, l-4);
+			blob((void*)esp_wifi_set_igtk_internal, 0, (ulong)igtk, 0, 0, 0, 0);
+			wifi_osi_log("wpa: IGTK installed (id %d)", p[6] | p[7]<<8);
+			memset(igtk, 0, sizeof igtk);
+			return;
+		}
+		p += 2 + l;
+	}
+	wifi_osi_log("wpa: PMF on but no IGTK in the key data");
 }
 
 /* GTK KDE (00-0F-AC:1) in decrypted key data */
@@ -637,6 +685,7 @@ msg3of4(uchar *k, int info, int dlen)
 		return;
 	}
 	memmove(sm.gtkrsc, k+K_RSC, 8);
+	findigtk(k+K_DATA, dlen);
 	sm.renew_snonce = 1;
 	sm.installptk = (info & KI_INSTALL) != 0;
 	sm.pending44 = 1;
@@ -657,6 +706,7 @@ msg1of2(uchar *k, int info, int dlen)
 	}
 	memmove(sm.gtkrsc, k+K_RSC, 8);
 	installgtk();
+	findigtk(k+K_DATA, dlen);
 	sendkey((info & KI_VER) | KI_MIC | KI_SECURE, k+K_REPLAY, nil, nil, 0);
 	wifi_osi_log("wpa: group 1/2 -> 2/2");
 }
@@ -765,6 +815,8 @@ wpa_c_sta_connect(uchar *bssid)
 	sm.pairwise = 1 << ((int)blob((void*)esp_wifi_sta_get_pairwise_cipher_internal, 0, 0, 0, 0, 0, 0) & 0xff);
 	sm.group = 1 << ((int)blob((void*)esp_wifi_sta_get_group_cipher_internal, 0, 0, 0, 0, 0, 0) & 0xff);
 
+	sm.pmf = (int)blob((void*)esp_wifi_sta_pmf_enabled, 0, 0, 0, 0, 0, 0) & 0xff;
+
 	/* the IE goes first: the blob keeps the pointer (flag 1) and reads
 	 * it when it builds the association request */
 	memset(sm.ie, 0, sizeof sm.ie);
@@ -784,8 +836,8 @@ wpa_c_sta_connect(uchar *bssid)
 		blob((void*)esp_wifi_sta_set_reset_nvs_pmk_internal, 0, 0, 0, 0, 0, 0);
 	}
 	memmove(sm.pmk, pmk, PMKLEN);
-	wifi_osi_log("wpa: connect %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux pairwise %#ux group %#ux authmode %d",
-		bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], sm.pairwise, sm.group,
+	wifi_osi_log("wpa: connect %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux pairwise %#ux group %#ux pmf %d authmode %d",
+		bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], sm.pairwise, sm.group, sm.pmf,
 		(int)blob((void*)esp_wifi_sta_get_prof_authmode_internal, 0, 0, 0, 0, 0, 0));
 	r = (int)blob((void*)esp_wifi_sta_connect_internal, (ulong)bssid, 0, 0, 0, 0, 0);
 	return r;
@@ -853,7 +905,7 @@ wpa_c_parse_ie(uchar *ie, ulong len, int *data)
 	data[5] = 0;
 	data[6] = 0;
 	data[7] = cipher2pub(d.mgmtgroup);
-	((uchar*)&data[8])[0] = 0;
+	((uchar*)&data[8])[0] = d.rsnxe;
 	return r;
 }
 
