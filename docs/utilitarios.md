@@ -31,3 +31,11 @@ fonte Limbo, compilados pelo nosso limbo de 32 bits. O `history` lê um dump em
 - **tcs:** precisa das tabelas de conversão em `/lib/convcs`.
 - **chmod / gettar:** os comandos funcionam, mas o /tmp e o /data do Sticky
   não aceitam mudar permissão (wstat), então respondem `permission denied`.
+
+## Espaço
+
+O `mkroot.py` recebe o tamanho da partição `rootfs0` (`--max`, lido do
+partitions.csv da placa) e falha se o rootfs.img não couber. A esp32s3-devkitc
+tem 1,5 MB e não tem tela, então deixa de fora o wm, o acme, as fontes e os
+ícones (`ROOTEXCLUDE` no Makefile dela): fica com ~1,08 MB. O Sticky usa ~1,56
+MB dos 4 MB.

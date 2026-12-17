@@ -575,6 +575,12 @@ $(SOC)/%.h: ;
 # Regenera as tabelas do devroot e a imagem do FS a partir dos diretorios:
 #   make rootfs && make image [INITMOD=...]
 #
+# The rootfs partition size (rootfs0 in the board's partitions.csv, or the
+# top-level one): mkroot fails when rootfs.img does not fit.  ROOTEXCLUDE
+# (set by the board) lists paths of rootimg/ that it leaves out.
+ROOTPARTS = $(firstword $(wildcard partitions.csv) $(WS)/partitions.csv)
+ROOTFSMAX = $(shell awk -F, '$$1 ~ /^rootfs0/ {gsub(/ /,"",$$5); print $$5}' $(ROOTPARTS))
+
 # O FS completo (rootimg/) NAO vai mais no app: vira a imagem binaria
 # rootfs.img, que o scripts/mkflash.sh grava na particao `rootfs' (offset
 # e tamanho em ../../partitions.csv).  O kernel so' leva as TABELAS
@@ -606,7 +612,8 @@ rootfs:
 	# e as subfontes que ele referencia num .pack (uma abertura por familia
 	# no openfont).  Nenhuma familia do rootimg usa pack hoje.
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg \
-		--prefix full --image rootfs.img --c rootfs-full.c
+		--prefix full --image rootfs.img --c rootfs-full.c \
+		--max $(ROOTFSMAX) $(foreach e,$(ROOTEXCLUDE),--exclude $(e))
 
 port/%.o: $(ROOT)/os/port/%.c
 	@mkdir -p port
