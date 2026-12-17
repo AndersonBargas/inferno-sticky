@@ -784,8 +784,9 @@ wpa_c_sta_connect(uchar *bssid)
 		blob((void*)esp_wifi_sta_set_reset_nvs_pmk_internal, 0, 0, 0, 0, 0, 0);
 	}
 	memmove(sm.pmk, pmk, PMKLEN);
-	wifi_osi_log("wpa: connect %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux pairwise %#ux group %#ux",
-		bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], sm.pairwise, sm.group);
+	wifi_osi_log("wpa: connect %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux pairwise %#ux group %#ux authmode %d",
+		bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], sm.pairwise, sm.group,
+		(int)blob((void*)esp_wifi_sta_get_prof_authmode_internal, 0, 0, 0, 0, 0, 0));
 	r = (int)blob((void*)esp_wifi_sta_connect_internal, (ulong)bssid, 0, 0, 0, 0, 0);
 	return r;
 }

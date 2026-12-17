@@ -382,8 +382,15 @@ wpacb_funcs:
 	.word	wpacb_15
 	.word	wpacb_16
 	.word	wpacb_17
-	.word	wpacb_18
-	.word	wpacb_19
+	/*
+	 * 18/19, the SAE hooks, stay NULL until wpa.c does SAE: that is how
+	 * an IDF build without CONFIG_WPA3_SAE registers the table, and the
+	 * blob then joins a WPA2/WPA3 transition AP with WPA2-PSK.  With a
+	 * hook that returned NULL the blob chose SAE, got no commit, and
+	 * gave up with reason 210 (NO_AP_FOUND).
+	 */
+	.word	0	/* wpacb_18 wpa3_build_sae_msg */
+	.word	0	/* wpacb_19 wpa3_parse_sae_msg */
 	.word	wpacb_20
 	.word	wpacb_21
 	.word	wpacb_22

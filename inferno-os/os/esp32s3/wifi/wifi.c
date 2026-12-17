@@ -540,6 +540,7 @@ wificonnect_test(void)
 	print("wifi: connect %d.%ds: connected %d disconnected %d (reason %d)\n",
 		t/10, t%10, wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason);
 	wpa_report();
+	wpacb_report();
 	if(wifi_ev_connected)
 		etherwifi_up();
 	memset(&cfg, 0, sizeof cfg);
