@@ -1,0 +1,150 @@
+# Build the Sticky image from source and publish it as a GitHub release
+# (docs/release.md).
+#
+#   push a tag v*        build at that tag, publish release <tag>
+#   workflow_dispatch    the same for an existing tag; `flags' overrides
+#                        the make flags of the image
+#
+# The release carries boot.bin, kernel.bin, rootfs.img, manifest.json,
+# SHA256SUMS and the whole 16 MB image (scripts/mkrelease.py).  The web
+# flasher at andersonbargas.com/infernoos reads
+# releases/latest/download/manifest.json when the site is built; if the
+# NETLIFY_BUILD_HOOK secret is set, this workflow asks Netlify to rebuild
+# the site once the release is out.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'existing tag to build and publish (e.g. v0.1.0)'
+        required: true
+      flags:
+        description: 'make flags of the image (empty: the default below)'
+        required: false
+        default: ''
+      prerelease:
+        description: 'mark as a pre-release (the site only offers the latest full release)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  # The delivery image of the README, with the radio that `wifi join' needs
+  # (WIFI=3 WIFIPHY=1, docs/network.md).
+  DEFAULT_FLAGS: EPDPARTIAL=1 WIFI=3 WIFIPHY=1 LATEINIT=1 BATGUARD=1 BATLOW=15 IDLEGC=1 HOTDEC=1
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 1
+
+      - name: Image flags
+        env:
+          FLAGS_IN: ${{ github.event.inputs.flags }}
+        run: |
+          flags=$FLAGS_IN
+          [ -n "$flags" ] || flags=$DEFAULT_FLAGS
+          case "$flags" in
+          *[!A-Za-z0-9=_\ /.-]*) echo "bad flags: $flags" >&2; exit 1 ;;
+          esac
+          echo "IMAGE_FLAGS=$flags" >> "$GITHUB_ENV"
+
+      # same IDF install and cache as ci.yml
+      - name: ESP-IDF cache
+        id: idf
+        uses: actions/cache@v4
+        with:
+          path: |
+            esp-idf
+            .espressif
+          key: idf-v5.5.6-esp32s3-${{ runner.os }}-24.04-v1
+
+      - name: Host packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bison ninja-build cmake
+
+      - name: Install ESP-IDF v5.5.6
+        if: steps.idf.outputs.cache-hit != 'true'
+        run: |
+          git clone -q -b v5.5.6 --depth 1 --recursive --shallow-submodules \
+            https://github.com/espressif/esp-idf.git esp-idf
+          IDF_TOOLS_PATH=$PWD/.espressif ./esp-idf/install.sh esp32s3
+
+      - name: Build the Sticky image
+        run: |
+          . ./scripts/env.sh
+          # the flags reach make through the environment (ifdef WIFI, ...)
+          env $IMAGE_FLAGS BOARDS=reterminal-sticky ./scripts/build-all.sh
+
+      - name: Regenerated files match the committed ones
+        run: ./scripts/check-tree.sh
+
+      - name: Release files
+        run: python3 scripts/mkrelease.py --tag "$TAG" --flags "$IMAGE_FLAGS"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
+        run: |
+          {
+            echo "InfernoOS for the Seeed reTerminal Sticky, built from \`$(git rev-parse --short HEAD)\` by the release workflow."
+            echo
+            echo "Flash it from the browser at https://andersonbargas.com/infernoos/ or with esptool (docs/release.md)."
+            echo
+            echo "Image flags: \`$IMAGE_FLAGS\`"
+            echo
+            echo '```'
+            cat out/release/SHA256SUMS
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+          pre=
+          [ "$PRERELEASE" = true ] && pre=--prerelease
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/release/* --clobber
+          else
+            gh release create "$TAG" out/release/* --verify-tag $pre \
+              --title "InfernoOS $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+
+      - name: Rebuild the site
+        env:
+          HOOK: ${{ secrets.NETLIFY_BUILD_HOOK }}
+        run: |
+          if [ -n "$HOOK" ]; then
+            curl -fsS -X POST -d '{}' "$HOOK" && echo "site rebuild requested"
+          else
+            echo "NETLIFY_BUILD_HOOK not set: rebuild the site by hand to pick up $TAG"
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Release $TAG"
+            echo
+            echo "Flags: \`$IMAGE_FLAGS\`"
+            echo
+            echo '| file | bytes | sha256 |'
+            echo '|---|---|---|'
+            for f in out/release/*; do
+              [ -f "$f" ] || continue
+              echo "| \`$(basename "$f")\` | $(stat -c %s "$f") | \`$(sha256sum "$f" | cut -c1-16)…\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
