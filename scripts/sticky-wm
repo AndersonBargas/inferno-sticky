@@ -1,0 +1,151 @@
+#!/bin/sh
+# sticky-wm: o wm do Sticky em tela cheia no Mac (docs/cpu.md).
+#
+#   sticky-wm [IP-do-Sticky]      # padrao 192.168.1.128
+#   sticky-wm --janela [IP]       # numa janela 1600x1000 em vez de tela cheia
+#   sticky-wm --chaves-novas [IP] # refaz o signer e os certificados
+#
+# Na primeira vez: baixa e compila o inferno64sdl (Inferno 64 bits com SDL3)
+# em ~/.sticky-wm, cria o signer e os certificados do Mac e do Sticky, e
+# serve o certificado do Sticky por 9P ate' o Sticky busca-lo -- o script
+# mostra a linha para colar no console do Sticky.  Nas vezes seguintes so'
+# abre o wm.  Funciona no Linux tambem (o inferno64sdl compila nos dois).
+set -eu
+
+STICKY=192.168.1.128
+WINDOW=0
+NEWKEYS=0
+for a in "$@"; do
+	case "$a" in
+	--janela|-w) WINDOW=1 ;;
+	--chaves-novas) NEWKEYS=1 ;;
+	-h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-*) echo "sticky-wm: opcao desconhecida $a (use --help)" >&2; exit 1 ;;
+	*) STICKY=$a ;;
+	esac
+done
+
+DIR=${STICKY_WM_DIR:-$HOME/.sticky-wm}
+INF=$DIR/inferno64sdl
+REPO=${STICKY_WM_REPO:-https://github.com/pkreyenhop/inferno64sdl}
+PORT=6668	# rstyx, o cpu do Sticky (/lib/cpusrv)
+SHARE=5640	# so' para entregar o certificado na primeira vez
+
+case "$(uname -s)" in Darwin) SYSHOST=MacOSX ;; *) SYSHOST=Linux ;; esac
+case "$(uname -m)" in arm64|aarch64) OBJ=arm64 ;; *) OBJ=amd64 ;; esac
+EMU=$INF/$SYSHOST/$OBJ/bin/emu
+
+say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
+
+# porta TCP aberta?  (nc vem no macOS; sem ele, tenta o /dev/tcp do bash)
+open_port() {
+	if command -v nc >/dev/null 2>&1; then
+		nc -z -w 2 "$1" "$2" >/dev/null 2>&1
+	else
+		bash -c "exec 3<>/dev/tcp/$1/$2" >/dev/null 2>&1
+	fi
+}
+
+myip() {
+	if [ "$SYSHOST" = MacOSX ]; then
+		for i in en0 en1 en2; do
+			ip=$(ipconfig getifaddr $i 2>/dev/null || true)
+			[ -n "$ip" ] && { echo "$ip"; return; }
+		done
+	fi
+	# a interface que sai para o Sticky
+	ip route get "$STICKY" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1
+}
+
+# roda um script do Inferno (arquivo dentro de $INF) sem janela
+emu_run() { (cd "$INF" && "$EMU" -r "$INF" sh "$1" </dev/null); }
+
+# 1. o emu
+if [ ! -x "$EMU" ]; then
+	say "Baixando e compilando o inferno64sdl em $INF (uns minutos, so' na primeira vez)"
+	mkdir -p "$DIR"
+	[ -d "$INF/.git" ] || git clone --depth 1 "$REPO" "$INF"
+	(cd "$INF" && ./build.sh --deps)
+fi
+[ -x "$EMU" ] || { echo "sticky-wm: o build nao gerou $EMU" >&2; exit 1; }
+
+# 2. o signer e os certificados (o usuario do emu e' o login do sistema)
+U=$(id -un)
+KEY=$INF/usr/$U/keyring/default
+if [ "$NEWKEYS" = 1 ]; then
+	rm -f "$KEY" "$INF/keydb/signerkey" "$INF/tmp/share/sticky.key" "$DIR/.entregue"
+fi
+if [ ! -s "$KEY" ] || [ ! -s "$INF/tmp/share/sticky.key" ]; then
+	say "Criando o signer e os certificados"
+	mkdir -p "$INF/usr/$U/keyring" "$INF/keydb" "$INF/tmp/share"
+	rm -f "$KEY" "$INF/tmp/share/sticky.key" "$DIR/.entregue"
+	cat > "$INF/tmp/sticky-keys.sh" <<'EOF'
+u=`{cat /dev/user}
+auth/createsignerkey sticky-wm
+auth/mkauthinfo -k 'key=/keydb/signerkey' $u > /usr/$u/keyring/default
+auth/mkauthinfo -k 'key=/keydb/signerkey' inferno > /tmp/share/sticky.key
+EOF
+	emu_run /tmp/sticky-keys.sh
+	[ -s "$KEY" ] && [ -s "$INF/tmp/share/sticky.key" ] ||
+		{ echo "sticky-wm: os certificados nao foram criados" >&2; exit 1; }
+fi
+
+# 3. entregar o certificado ao Sticky (uma vez)
+if [ ! -f "$DIR/.entregue" ]; then
+	# o script que o Sticky roda: guarda a chave no /data e liga o cpu
+	cat > "$INF/tmp/share/instalar" <<'EOF'
+mkdir -p /data/usr/inferno/keyring
+bind -c /data/usr /usr
+rm -f /usr/inferno/keyring/default
+cat /n/remote/sticky.key > /usr/inferno/keyring/default
+sh /lib/cpusrv
+echo ok > /n/remote/ok
+echo sticky-wm: certificado instalado, cpu ligado na porta 6668
+EOF
+	cat > "$INF/tmp/sticky-share.sh" <<EOF
+styxlisten -A 'tcp!*!$SHARE' export /tmp/share
+sleep 3600
+EOF
+	rm -f "$INF/tmp/share/ok"
+	(cd "$INF" && "$EMU" -r "$INF" sh /tmp/sticky-share.sh </dev/null >/dev/null 2>&1) &
+	SHAREPID=$!
+	trap 'kill $SHAREPID 2>/dev/null || true' EXIT INT TERM
+	sleep 2
+	MAC=$(myip)
+	[ -n "$MAC" ] || MAC=IP-DO-MAC
+	say "Cole esta linha no console do Sticky (vt ou shell web):"
+	echo
+	echo "    mount -A -c tcp!$MAC!$SHARE /n/remote; sh /n/remote/instalar"
+	echo
+	say "Esperando o Sticky buscar o certificado (Ctrl-C cancela)..."
+	n=0
+	until [ -f "$INF/tmp/share/ok" ]; do
+		sleep 2
+		n=$((n+1))
+		[ $n -lt 300 ] || { echo "sticky-wm: o Sticky nao respondeu em 10 min" >&2; exit 1; }
+	done
+	kill $SHAREPID 2>/dev/null || true
+	trap - EXIT INT TERM
+	touch "$DIR/.entregue"
+	say "Certificado entregue."
+fi
+
+# 4. o wm do Sticky na tela
+if ! open_port "$STICKY" "$PORT"; then
+	say "O Sticky ($STICKY) nao esta' servindo o cpu.  No console dele, rode:"
+	echo
+	echo "    sh /lib/cpusrv &"
+	echo
+	say "Esperando (Ctrl-C cancela)..."
+	until open_port "$STICKY" "$PORT"; do sleep 2; done
+fi
+cat > "$INF/tmp/sticky-wm.sh" <<EOF
+bind -a '#i' /dev
+cpu tcp!$STICKY!$PORT wm/wmstart
+EOF
+say "Abrindo o wm do Sticky ($STICKY)"
+cd "$INF"
+if [ "$WINDOW" = 1 ]; then
+	exec "$EMU" -pimage=256m -r "$INF" -g1600x1000 sh /tmp/sticky-wm.sh
+fi
+INFERNO_FULLSCREEN=1 exec "$EMU" -pimage=256m -r "$INF" sh /tmp/sticky-wm.sh

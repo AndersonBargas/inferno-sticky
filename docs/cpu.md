@@ -19,6 +19,27 @@ A autenticação é a clássica do Inferno (`Keyring`, certificados de um
 mesmo signer), a mesma de [`auth.md`](auth.md). Sem certificado do mesmo
 signer o `listen` recusa a conexão.
 
+## Jeito fácil: `scripts/sticky-wm`
+
+Um script faz todo o lado do Mac (ou Linux): na primeira vez baixa e
+compila o inferno64sdl em `~/.sticky-wm`, cria o signer e os dois
+certificados e serve o do Sticky; ele mostra uma linha para colar no
+console do Sticky, que guarda a chave no `/data` e liga o `cpu`. Nas
+vezes seguintes só abre o wm do Sticky em tela cheia.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/AndersonBargas/inferno-sticky/master/scripts/sticky-wm -o ~/sticky-wm
+chmod +x ~/sticky-wm
+~/sticky-wm 192.168.1.128        # o IP do Sticky (este é o padrão)
+```
+
+Precisa do Homebrew e das ferramentas de linha de comando do Xcode (o
+`build.sh --deps` do inferno64sdl instala SDL3, pkg-config e bison).
+`--janela` abre numa janela 1600x1000; `--chaves-novas` refaz os
+certificados. Depois de um reboot do Sticky, rode `sh /lib/cpusrv &` no
+console dele (o script avisa e espera). As seções abaixo são o mesmo
+processo à mão.
+
 ## O que está na imagem
 
 | peça | onde |
