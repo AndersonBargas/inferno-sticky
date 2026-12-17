@@ -444,9 +444,14 @@ genrsnie(uchar *p)
 	*q++ = 1; *q++ = 0;
 	*q++ = 0x00; *q++ = 0x0F; *q++ = 0xAC; *q++ = 2;
 	/* RSN capabilities: MFPC when the blob negotiated PMF (802.11w)
-	 * with an AP that offers it; BIP-CMAC-128 is the default group
-	 * management cipher, so no suite follows */
+	 * with an AP that offers it.  Then, as IDF's wpa_gen_wpa_ie_rsn,
+	 * a PMKID count of 0 and the group management cipher
+	 * (BIP-CMAC-128) follow. */
 	*q++ = sm.pmf ? 0x80 : 0; *q++ = 0;
+	if(sm.pmf){
+		*q++ = 0; *q++ = 0;
+		*q++ = 0x00; *q++ = 0x0F; *q++ = 0xAC; *q++ = 6;
+	}
 	p[1] = q - p - 2;
 	return q - p;
 }
@@ -822,6 +827,14 @@ wpa_c_sta_connect(uchar *bssid)
 	memset(sm.ie, 0, sizeof sm.ie);
 	sm.ielen = genrsnie(sm.ie+2);
 	blob((void*)esp_wifi_set_appie_internal, APPIE_RSN, (ulong)sm.ie, sm.ielen, 1, 0, 0);
+	{
+		char hex[2*40+1];
+		int i;
+
+		for(i = 0; i < sm.ielen && i < 40; i++)
+			snprint(hex+2*i, 3, "%.2ux", sm.ie[2+i]);
+		wifi_osi_log("wpa: our RSN IE %s", hex);
+	}
 
 	/* PMK: computed once per profile, cached by the blob (IDF does the same) */
 	ssid = blob((void*)esp_wifi_sta_get_prof_ssid_internal, 0, 0, 0, 0, 0, 0);
