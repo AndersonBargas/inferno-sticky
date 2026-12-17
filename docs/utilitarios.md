@@ -15,6 +15,7 @@ kernel. A lista de fontes está em `scripts/build-dis.sh`.
 | sh | `load std` (if, for, and, or...), `load expr`, `load string` |
 | outros | cal, zeros |
 | do InferNode | cut, edit, getline, esort, pipefile, localcron (cron), newuser, history |
+| ponto flutuante | awk e seq (do InferNode), calc, units, fc, iostats ([float.md](float.md)) |
 
 Sem `head` no Inferno: use `sed 10q`.
 
@@ -24,10 +25,6 @@ fonte Limbo, compilados pelo nosso limbo de 32 bits. O `history` lê um dump em
 
 ## O que ficou de fora e por quê
 
-- **Ponto flutuante:** o kernel não tem `double` (soft-float), e um `real` em
-  qualquer .dis derruba o Sticky com `panic: soft-float __floatsidf`. Por isso
-  `time` e `gzip -v` foram reescritos com inteiros, e `calc`, `units`, `fc` e
-  `iostats` ficaram de fora.
 - **tcs:** precisa das tabelas de conversão em `/lib/convcs`.
 - **chmod / gettar:** os comandos funcionam, mas o /tmp e o /data do Sticky
   não aceitam mudar permissão (wstat), então respondem `permission denied`.
@@ -37,5 +34,5 @@ fonte Limbo, compilados pelo nosso limbo de 32 bits. O `history` lê um dump em
 O `mkroot.py` recebe o tamanho da partição `rootfs0` (`--max`, lido do
 partitions.csv da placa) e falha se o rootfs.img não couber. A esp32s3-devkitc
 tem 1,5 MB e não tem tela, então deixa de fora o wm, o acme, as fontes e os
-ícones (`ROOTEXCLUDE` no Makefile dela): fica com ~1,08 MB. O Sticky usa ~1,56
+ícones (`ROOTEXCLUDE` no Makefile dela): fica com ~1,2 MB. O Sticky usa ~1,68
 MB dos 4 MB.
