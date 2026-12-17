@@ -19,8 +19,7 @@ are translated; see the "Language" column below.
 | [`port-plan.md`](port-plan.md) | The main engineering log: the original port plan, then every bring-up round (§10–§89) — kernel, ABI, PSRAM, e-ink, touch, WiFi shim, Mesa integration, filesystems, measurements and dead ends. The `§NN` references used across the source and other docs point here. | English summary; body pt-BR |
 | [`vt-wm-handoff.md`](vt-wm-handoff.md) | The VT → `wm` handoff: why the wm hung at `startinput("kbd")` (the VT owned the single-consumer `/dev/pointer` and `/dev/keyboard`), the fd-group release, and the two dead-tap bugs at the wm startup (window mapped before `start ptr`; the console window covering the About) with QEMU evidence and the roteiro. | English |
 | [`qemu-display.md`](qemu-display.md) | The QEMU SSD1677 panel and GT911 touch emulation: how to build and run it, what the device models do, measured results, and their limits. Same `kernel.bin` as the hardware. | English summary; body pt-BR |
-| [`design-language.md`](design-language.md) | Visual language of the Mesa UI (removed from the tree; kept as reference): the card model, four tones and the pixel-level "paper rule", grid, typography, components, navigation, identity, and the firmware contract. Supersedes `ux-design.md` where they differ. | English summary; body pt-BR |
-| [`ux-design.md`](ux-design.md) | The interaction and UX specification: e-ink latency budget, state model, layout, touch targets, three physical buttons, `wm` chrome, toolbar and anchor applications. Historical — written before Mesa. | English summary; body pt-BR |
+| [`ux-design.md`](ux-design.md) | The interaction and UX specification: e-ink latency budget, state model, layout, touch targets, three physical buttons, `wm` chrome, toolbar and anchor applications. Written before Mesa; the `wm` and the button driver cite its sections. | English summary; body pt-BR |
 | [`wifi-recon.md`](wifi-recon.md) | Feasibility study of running the Espressif WiFi/BLE blobs inside the kernel: inventories, the 120-slot OS vtable, memory and interrupt cost, alternatives, and the walking skeleton. | English summary; body pt-BR |
 | [`dis-performance.md`](dis-performance.md) | Dis interpreter cost model and QEMU measurements: the `vmachine()`/`xec()` loop, decode table, GC gate, allocation and syscall costs, the `bench.dis` micro-benchmark and the `DISPROF` instrumentation; what to optimize and what not to. | English summary; body pt-BR |
 | [`reterminal-perf.md`](reterminal-perf.md) | Memory-system round: kernel stacks in DRAM (`DRAMSTACK`), bigger caches (`CACHEBIG`), hot code in IRAM (`IRAMHOT`), QIO bootloader (`mkbootloader.sh`); the QEMU gate and the silicon A/B roteiro. | English body; pt-BR summary |
@@ -41,8 +40,6 @@ are translated; see the "Language" column below.
 
 - [`../qemu/README.md`](../qemu/README.md) — QEMU provenance (fork, tag, commit,
   patch checksums) and build requirements.
-- [`../MERGE.md`](../MERGE.md) — hand-off notes from the parallel development
-  sessions (performance, terminal, filesystem); Portuguese, historical.
 - [`../inferno-os/os/esp32s3/Makefile`](../inferno-os/os/esp32s3/Makefile) — the
   image flags (`INITMOD`, `EPDPARTIAL`, `WIFI`, `BEAT`, `LATEINIT`, …) documented
   next to their definitions.
@@ -51,7 +48,7 @@ are translated; see the "Language" column below.
 
 - **Using the port / building it:** project README → `roadmap.md` →
   `limbo-host.md` if you need to rebuild Limbo.
-- **Understanding the UI:** `design-language.md` → `ux-design.md` for the
+- **Understanding the UI:** `ux-design.md` for the
   interaction rationale → `port-plan.md` §56/§61/§83 for the measurements.
 - **Understanding Dis performance / GC:** `dis-performance.md` → `dis-jit.md` → `gc-options.md` → `infernode-notes.md` for the outside comparison; the `DISPROF` knobs are in the Makefile and `scripts/bench.sh` runs the benchmark.
 - **Understanding the kernel:** `port-plan.md` §10–§89 in order; the section

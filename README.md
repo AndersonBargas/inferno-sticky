@@ -293,7 +293,7 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 | `inferno-os/appl/vt/` | the VT console, in Limbo (`vt.b`): the boot UI on the glass |
 | `inferno-os/libdraw/`, `libinterp/` | Inferno libraries patched for this target (font packs, Dis VM) |
 | `rootimg/`, `rootimg-console/` | root FS contents: full image and small console fallback |
-| `hostbuild/` | host tools: Limbo compiler, `mkroot.py`, `mkfontpack.py`, image helpers |
+| `hostbuild/` | host tools: Limbo compiler, `mkroot.py`, image helpers |
 | `qemu/` | SSD1677/GT911 device patches and the QEMU build script |
 | `scripts/` | environment, flash, QEMU launcher, image checker |
 | `docs/` | engineering log, design documents, QEMU notes (see below) |
@@ -308,8 +308,7 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 |---|---|
 | [`docs/port-plan.md`](docs/port-plan.md) | the complete engineering log: every bring-up round, measurements, dead ends and fixes |
 | [`docs/qemu-display.md`](docs/qemu-display.md) | SSD1677 and GT911 emulation, how to run, measured results, limits |
-| [`docs/design-language.md`](docs/design-language.md) | the visual language of the former Mesa UI (removed; kept as reference): four tones, cards, typography, navigation |
-| [`docs/ux-design.md`](docs/ux-design.md) | (former Mesa UI) UX decisions, e-ink latency budget, layout, interaction model |
+| [`docs/ux-design.md`](docs/ux-design.md) | UX decisions for the `wm`: e-ink latency budget, layout, touch targets, buttons |
 | [`docs/wifi-recon.md`](docs/wifi-recon.md) | feasibility study of running the Espressif WiFi/BLE blobs inside the kernel |
 | [`docs/dis-performance.md`](docs/dis-performance.md) | Dis interpreter cost model, `bench.dis` and the `DISPROF` measurements |
 | [`docs/dis-jit.md`](docs/dis-jit.md) | the Dis-to-Xtensa JIT: executable PSRAM, code layout, what is inlined, measurements |

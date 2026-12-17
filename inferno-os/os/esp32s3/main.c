@@ -623,18 +623,6 @@ kdemoproc(void *arg)
 	kproc("wintest", wintestkproc, nil, 0);
 #endif
 
-	/*
-	 * Mesa font packs (round 79, see docs/port-plan.md §78): there is NO
-	 * preload in the kernel.  Round 79 read the 5 packs here with
-	 * kopen/kread and silicon measured the boot WORSE: +1.8 s in `dis0'
-	 * (126 KB read from the flash window, no cache) and `mesa: init
-	 * fonts' from 11.6 s to 16.2 s (the contention with `lateinit' got
-	 * worse with PSRAM fuller).  The path that works is `openfont' ON
-	 * DEMAND: 1 open of the `.pack' per family (~4 lib* calls, ~1.3 s)
-	 * and the subfonts come from the pack's own RAM, with no open during
-	 * compose.  That is: the pack gain (zero subfonts on the first frame)
-	 * stays, the preload cost goes.  See this round's MERGE.md.
-	 */
 #ifdef WIFI
 	/*
 	 * WiFi Phase C: with the scheduler up, create the kprocs the blob

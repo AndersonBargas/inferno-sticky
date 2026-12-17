@@ -137,10 +137,7 @@ boardinit(void)
 	 * in the namespace (/dev/buttons, /dev/buttonsctl, /dev/buttonsinfo). */
 	buttonsinit();
 	perfmark("btn");
-	/* buttonstest (BUTTONSTEST=4, QEMU only): the script injects events and
-	 * the sampling kproc must not run (it would read the pins at 0 and
-	 * generate false downs).  On the board/delivery buttonstest==0. */
-	if(buttonsok && buttonstest == 0)
+	if(buttonsok)
 		kproc("buttons", buttonskproc, nil, 0);
 	if(FBDUMPMS > 0)
 		kproc("fbdump", fbdumpkproc, nil, 0);

@@ -99,8 +99,6 @@ void	powerkproc(void*);
 int	buttonsinit(void);
 void	buttonskproc(void*);
 extern	int	buttonsok;
-extern	int	buttonstest;		/* BUTTONSTEST=4: injection without a kproc */
-void	btninject(int, int);		/* TEST only (BUTTONSTEST=4) */
 void	powerstatus(void);
 int	powerarm(int);			/* arming strategy (0..4, see power.c) */
 void	powerdump(void);		/* raw registers of pads 45/46 */
@@ -332,9 +330,6 @@ int	profidx(char*);			/* index of the name, -1 if it does not exist */
 char*	profstr(char*, int);		/* profile=... cpu=... beat=... ... */
 extern int	powprofile;
 
-/* Mesa font packs (libdraw/fontpack.c; see docs/port-plan.md §78) */
-int	fontpackpreload(char*);
-uchar*	fontpackdata(char*, long*);
 
 void	kprocreturn(void*);	/* kproctramp: a kproc returned (bug; parks it) */
 
