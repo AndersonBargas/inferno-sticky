@@ -37,7 +37,7 @@
  * se nao cabe no setor corrente, pula para o proximo.
  *
  * Limites (v1): arquivo de 64 KB, 192 nos, 1 MB de dados, log de 1,94 MB.
- * Quando o log enche (nao acontece sozinho em uso normal de config/notas),
+ * Quando o log enche (nao acontece sozinho em uso normal de config),
  * `echo compact > /data/ctl` reescreve tudo: apaga a particao inteira e
  * reemite a arvore viva (~25 s no silicio).  O boot NAO compacta sozinho.
  */
@@ -1443,8 +1443,7 @@ mkdefaults(Rfs *fs)
 		"\tcarimbo=desligado\n"
 		"\tperfil=equilibrado\n"
 		"\twifi-ssid=\n"
-		"\twifi-senha=\n"
-		"\tnotas=/data/notas\n";
+		"\twifi-senha=\n";
 	ulong len;
 
 	root = &fs->node[0];
@@ -1454,9 +1453,6 @@ mkdefaults(Rfs *fs)
 		ctlid = n->id;
 	else if((n = mklog(fs, root, "ctl", 0)) != nil)
 		ctlid = n->id;
-
-	if(findchild(fs, root, "notas") == nil)
-		mklog(fs, root, "notas", 1);
 
 	lib = findchild(fs, root, "lib");
 	if(lib == nil)
