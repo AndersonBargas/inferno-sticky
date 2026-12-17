@@ -52,11 +52,19 @@ esp32s3-devkitc)
 		sleep 3
 		printf 'ls /dis/lib | wc -l\n'
 		sleep 3
-		sleep 10
+		# OTRUNC: a shorter file over a longer one must not keep the tail
+		printf 'echo trunc-long-old-tail > /tmp/t; echo trunc-new > /tmp/t; cat /tmp/t\n'
+		sleep 3
+		sleep 7
 	) | "$ROOT/scripts/runqemu.sh" "$IMG" 45 2>&1 | tr -d '\r' >"$LOG" || true
 	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/sh.dis"'
 	expect "shell runs echo"             '^smoke-ok$'
 	expect "ls through a pipe"           '^ +[0-9]+$'
+	expect "OTRUNC shortens a file"      '^trunc-new$'
+	if grep -v 'echo trunc' "$LOG" | grep -q 'old-tail'; then
+		echo "smoke: FAIL OTRUNC kept the old tail" >&2
+		FAIL=1
+	fi
 	;;
 reterminal-sticky)
 	python3 "$ROOT/scripts/vt-session.py" --img "$IMG" \
