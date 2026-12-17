@@ -38,7 +38,6 @@ extern int	esp_wifi_get_macaddr_internal(int, uchar*);
 extern int	esp_wifi_internal_tx(int, void*, int);
 extern void	esp_wifi_internal_free_rx_buffer(void*);
 extern int	esp_wifi_internal_reg_rxcb(int, void*);
-extern int	esp_wifi_sta_get_rssi(int*);
 extern void	wpacb_wifi_rx(void);		/* windowed entry, wpacb.S */
 extern int	wifi_inited;			/* wifi.c */
 extern int	nopreempt;			/* port/taslock.c */
@@ -56,9 +55,6 @@ struct Ctlr {
 	int	lasterr;
 	int	nmulti;
 };
-
-/* the network joined, for ifstats (wifi.c sets it before etherwifi_up) */
-char	etherwifi_ssid[33];
 
 static Ctlr	wctlr;
 static int	registered;	/* the blob has our rx callback */
@@ -163,34 +159,49 @@ wattach(Ether *e)
 	USED(e);
 }
 
+extern long	wifi_ctl(char*);		/* wifi.c */
+extern char*	wifi_status(char*, char*, int);
+
 static long
 wifstat(Ether *e, void *a, long n, ulong off)
 {
-	char buf[256];
-
-	char *p, *ep;
-	int rssi;
+	enum { Nbuf = 192 + 16*80 };
+	char *buf, *p;
+	long r;
 
 	USED(e);
-	p = buf;
-	ep = buf + sizeof buf;
-	p = seprint(p, ep,
+	buf = smalloc(Nbuf);
+	if(waserror()){
+		free(buf);
+		nexterror();
+	}
+	p = seprint(buf, buf+Nbuf,
 		"link %d tx %lud rx %lud txerr %lud (last 0x%ux) txdown %lud rxdrop %lud multi %d\n",
 		wctlr.up, wctlr.ntx, wctlr.nrx, wctlr.txerr, (uint)wctlr.lasterr,
 		wctlr.txdown, wctlr.rxdrop, wctlr.nmulti);
-	/*
-	 * One line each, so an SSID with spaces stays whole.  The rssi is
-	 * read live from the blob (wtransmit calls it from any process too),
-	 * only while associated and only for the first read of the file.
-	 */
-	if(etherwifi_ssid[0] != 0)
-		p = seprint(p, ep, "ssid %s\n", etherwifi_ssid);
-	if(wctlr.up && off == 0){
-		rssi = 0;
-		if(blob((void*)esp_wifi_sta_get_rssi, (ulong)&rssi, 0, 0) == 0 && rssi < 0)
-			seprint(p, ep, "rssi %d\n", rssi);
-	}
-	return readstr(off, a, n, buf);
+	wifi_status(p, buf+Nbuf, wctlr.up);
+	r = readstr(off, a, n, buf);
+	poperror();
+	free(buf);
+	return r;
+}
+
+/* scan, join, leave (see wifi_ctl in wifi.c) */
+static long
+wctl(Ether *e, void *a, long n)
+{
+	char cmd[16];
+	int i;
+
+	USED(e);
+	if(n >= sizeof cmd)
+		error(Ebadctl);
+	memmove(cmd, a, n);
+	cmd[n] = 0;
+	for(i = n-1; i >= 0 && (cmd[i] == '\n' || cmd[i] == ' '); i--)
+		cmd[i] = 0;
+	wifi_ctl(cmd);
+	return n;
 }
 
 static void
@@ -220,6 +231,7 @@ wreset(Ether *e)
 	e->attach = wattach;
 	e->transmit = wtransmit;
 	e->ifstat = wifstat;
+	e->ctl = wctl;
 	e->arg = e;
 	e->multicast = wmulticast;
 	wether = e;

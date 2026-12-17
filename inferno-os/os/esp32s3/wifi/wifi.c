@@ -429,6 +429,9 @@ enum {
 };
 
 static uchar	aprec[NAP*APRECSZ];
+static int	napr;		/* records in aprec from the last scan */
+static char	curssid[33];	/* the network of the last connect */
+static QLock	wifictl;	/* scan/join/leave from /net/ether0 (etherwifi.c) */
 
 /*
  * Connect test: /data/wifi holds two lines, SSID and passphrase.  The
@@ -461,49 +464,52 @@ struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
 	ulong	flags2;
 	uchar	sae_h2e_identifier[32];
 };
-extern int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason;
+extern int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
 extern void	wpa_report(void);
 extern void	etherwifi_up(void);	/* etherwifi.c */
-extern char	etherwifi_ssid[33];	/* etherwifi.c: ifstats */
 int	wifi_inited;		/* esp_wifi_init_internal returned 0 */
 
 static int
 wifi_never(void *a);
 
-static void
+static int
 wificonnect_test(void)
 {
 	static union { Stacfg sta; uchar pad[256]; } cfg;
 	char buf[160], *f[3];
 	ulong a[6];
 	Rendez rz;
-	int fd, n, nf, r, t;
+	int fd, n, nf, r, t, c0, d0;
 
+	c0 = wifi_ev_connected;
+	d0 = wifi_ev_disconnected;
 	if(waserror()){
 		print("wifi: connect: no /data/wifi (%s)\n", up->env->errstr);
-		return;
+		return 0;
 	}
 	fd = kopen("/data/wifi", OREAD);
 	if(fd < 0){
 		poperror();
 		print("wifi: connect: no /data/wifi; skipped\n");
-		return;
+		return 0;
 	}
 	n = kread(fd, buf, sizeof buf - 1);
 	kclose(fd);
 	poperror();
 	if(n <= 0)
-		return;
+		return 0;
 	buf[n] = 0;
 	nf = getfields(buf, f, nelem(f), 0, "\r\n");
 	if(nf < 2 || strlen(f[0]) > 32 || strlen(f[1]) > 63){
 		print("wifi: connect: /data/wifi wants two lines, SSID and passphrase\n");
-		return;
+		return 0;
 	}
 	memset(&cfg, 0, sizeof cfg);
 	strncpy((char*)cfg.sta.ssid, f[0], 32);
 	strncpy((char*)cfg.sta.password, f[1], 64);
 	cfg.sta.threshold.authmode = 3;		/* WIFI_AUTH_WPA2_PSK */
+	if(f[1][0] == 0)
+		cfg.sta.threshold.authmode = 0;	/* an empty passphrase: an open network */
 	/*
 	 * An optional third line "wpa3" asks for SAE: the blob only picks it
 	 * on a WPA2/WPA3 transition AP when the threshold rules WPA2 out
@@ -554,9 +560,10 @@ wificonnect_test(void)
 	 * Wait (up to 20 s) for the association, then hand the link to the
 	 * #l card: from here the blob delivers data frames to etherwifi.c.
 	 */
+	strncpy(curssid, (char*)cfg.sta.ssid, 32);
 	memset(&rz, 0, sizeof rz);
-	for(t = 0; t < 200 && wifi_ev_connected == 0; t++){
-		if(wifi_ev_disconnected >= 4)
+	for(t = 0; t < 200 && wifi_ev_connected == c0; t++){
+		if(wifi_ev_disconnected - d0 >= 4)
 			break;
 		tsleep(&rz, wifi_never, nil, 100);
 	}
@@ -564,7 +571,7 @@ wificonnect_test(void)
 		t/10, t%10, wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason);
 	wpa_report();
 	wpacb_report();
-	if(wifi_ev_connected){
+	if(wifi_ev_connected != c0){
 		extern int esp_wifi_set_ps(int);
 		extern int esp_wifi_get_ps(int*);
 		extern int esp_wifi_sta_get_rssi(int*);
@@ -583,10 +590,10 @@ wificonnect_test(void)
 		a[0] = (ulong)&rssi;
 		wifi_callw((void*)esp_wifi_sta_get_rssi, a);
 		print("wifi: up: ps was %d, set_ps(NONE) -> 0x%ux; rssi %d\n", ps, (uint)r, rssi);
-		strncpy(etherwifi_ssid, (char*)cfg.sta.ssid, sizeof etherwifi_ssid - 1);
 		etherwifi_up();
 	}
 	memset(&cfg, 0, sizeof cfg);
+	return wifi_ev_connected != c0;
 }
 
 static int
@@ -596,34 +603,32 @@ wifi_never(void *a)
 	return 0;
 }
 
-static void
-wifiscan_test(void)
+/*
+ * One scan of every channel (the blob's ets_timers step the channels, the
+ * MAC ISR takes the beacons; we sleep and count).  Fills aprec/napr and
+ * returns the number of records; verbose prints them (the boot scan).
+ */
+static int
+scanrun(int verbose)
 {
 	ulong a[6];
 	ushort num;
-	int r, i, tries, last;
+	int r, i, tries, last, done0;
 	uchar *rec;
 	Rendez rz;
 
 	/* a Rendez on the stack must start zeroed: round 8 slept on this
 	 * one with stack garbage in its lock (key 4) -> lockloop panic */
 	memset(&rz, 0, sizeof rz);
-	wifi_wsave_prepare();
-	print("wifi: --- Fase C: scan (ppTask real + timer kproc) ---\n");
-	/* round 2 froze here with no fault and no output: keep the PC
-	 * profile on through the scan, so the 5 s / 10 s dumps say where
-	 * the CPU is and whether the MAC interrupt is storming */
-	wifi_prof_start();
-	/* round 16 froze here with no fault: a hardware watchdog fed by the
-	 * clock tick turns a masked-interrupt hang into a reset whose ROM
-	 * banner names the PC */
-	wdtarm();
-	print("wifi: watchdog TIMG0 armado (2 s sem tick -> reset)\n");
+	napr = 0;
+	done0 = wifi_ev_scandone;
 	memset(a, 0, sizeof a);		/* config = nil, block = 0 */
 	r = (int)wifi_callw((void*)esp_wifi_scan_start, a);
-	print("wifi: esp_wifi_scan_start(nil, 0) -> 0x%ux (%s)\n", (uint)r,
-		r == 0 ? "ok" : "FALHOU");
-	USED(r);
+	if(verbose || r != 0)
+		print("wifi: esp_wifi_scan_start(nil, 0) -> 0x%ux (%s)\n", (uint)r,
+			r == 0 ? "ok" : "FALHOU");
+	if(r != 0)
+		return 0;
 
 	/*
 	 * O scan e' assincrono: quem avanca os canais sao os ets_timer do
@@ -641,18 +646,18 @@ wifiscan_test(void)
 		memset(a, 0, sizeof a);
 		a[0] = (ulong)&num;
 		r = (int)wifi_callw((void*)esp_wifi_scan_get_ap_num, a);
-		if(tries == 0 || num != last || (tries % 10) == 0)
+		if(verbose && (tries == 0 || num != last || (tries % 10) == 0))
 			print("wifi: scan_get_ap_num -> 0x%ux, %d APs (%d.%01ds)\n",
 				(uint)r, (int)num, tries/10, (tries%10)*10);
 		last = num;
+		if(wifi_ev_scandone != done0)	/* SCAN_DONE: every channel seen */
+			break;
 		tsleep(&rz, wifi_never, nil, 100);
 	}
-	wpacb_report();
-	if(num == 0){
-		print("wifi: 0 APs (ppTask/timers rodando; ver o roteiro de "
-			"silencio no MERGE)\n");
-		return;
-	}
+	if(verbose)
+		wpacb_report();
+	if(num == 0)
+		return 0;
 	if(num > NAP)
 		num = NAP;
 	memset(aprec, 0, sizeof aprec);
@@ -660,6 +665,11 @@ wifiscan_test(void)
 	a[0] = (ulong)&num;
 	a[1] = (ulong)aprec;
 	r = (int)wifi_callw((void*)esp_wifi_scan_get_ap_records, a);
+	if(r != 0)
+		return 0;
+	napr = num;
+	if(!verbose)
+		return num;
 	print("wifi: scan_get_ap_records -> 0x%ux, %d APs\n", (uint)r, (int)num);
 	for(i = 0; i < num; i++){
 		rec = aprec + i*APRECSZ;
@@ -667,7 +677,97 @@ wifiscan_test(void)
 			i, (char*)rec+AP_SSID, (int)(signed char)rec[AP_RSSI],
 			(int)rec[39], (int)rec[AP_AUTH]);
 	}
-	wificonnect_test();
+	return num;
+}
+
+static void
+wifiscan_test(void)
+{
+	wifi_wsave_prepare();
+	print("wifi: --- Fase C: scan (ppTask real + timer kproc) ---\n");
+	/* round 2 froze here with no fault and no output: keep the PC
+	 * profile on through the scan, so the 5 s / 10 s dumps say where
+	 * the CPU is and whether the MAC interrupt is storming */
+	wifi_prof_start();
+	/* round 16 froze here with no fault: a hardware watchdog fed by the
+	 * clock tick turns a masked-interrupt hang into a reset whose ROM
+	 * banner names the PC */
+	wdtarm();
+	print("wifi: watchdog TIMG0 armado (2 s sem tick -> reset)\n");
+	if(scanrun(1) > 0)
+		wificonnect_test();
+	else
+		print("wifi: 0 APs (ppTask/timers rodando; ver o roteiro de "
+			"silencio no MERGE)\n");
+}
+
+/*
+ * The `wifi' command's side (appl/cmd/wifi.b), through /net/ether0:
+ *   echo scan > /net/ether0/clone	a new scan (about 3 s)
+ *   echo join > /net/ether0/clone	(re)connect with /data/wifi
+ *   echo leave > /net/ether0/clone	disconnect
+ * and ifstats lists the state and the last scan (wifi_status).
+ */
+long
+wifi_ctl(char *cmd)
+{
+	extern int esp_wifi_disconnect_internal(void);
+	ulong a[6];
+	int r;
+
+	if(!wifi_inited)
+		error("wifi: radio not started");
+	qlock(&wifictl);
+	if(waserror()){
+		qunlock(&wifictl);
+		nexterror();
+	}
+	if(strcmp(cmd, "scan") == 0){
+		if(scanrun(0) <= 0)
+			error("wifi: scan found nothing");
+	}else if(strcmp(cmd, "join") == 0){
+		memset(a, 0, sizeof a);
+		wifi_callw((void*)esp_wifi_disconnect_internal, a);
+		if(!wificonnect_test())
+			error("wifi: join failed (see the console)");
+	}else if(strcmp(cmd, "leave") == 0){
+		memset(a, 0, sizeof a);
+		r = (int)wifi_callw((void*)esp_wifi_disconnect_internal, a);
+		if(r != 0)
+			error("wifi: disconnect failed");
+		curssid[0] = 0;
+	}else
+		error("wifi: ctl is scan, join or leave");
+	poperror();
+	qunlock(&wifictl);
+	return 0;
+}
+
+/* `ssid rssi channel auth bssid' per AP, after the link state */
+char*
+wifi_status(char *p, char *e, int up)
+{
+	extern int esp_wifi_sta_get_rssi(int*);
+	ulong a[6];
+	uchar *rec;
+	int i, rssi;
+
+	rssi = 0;
+	if(up){
+		memset(a, 0, sizeof a);
+		a[0] = (ulong)&rssi;
+		wifi_callw((void*)esp_wifi_sta_get_rssi, a);
+	}
+	p = seprint(p, e, "ssid %s\n", up ? curssid : "");
+	p = seprint(p, e, "rssi %d\n", rssi);
+	p = seprint(p, e, "reason %d\n", wifi_ev_reason);
+	for(i = 0; i < napr; i++){
+		rec = aprec + i*APRECSZ;
+		p = seprint(p, e, "ap %d %d %d %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux %.32s\n",
+			(int)(signed char)rec[AP_RSSI], (int)rec[39], (int)rec[AP_AUTH],
+			rec[0], rec[1], rec[2], rec[3], rec[4], rec[5], (char*)rec+AP_SSID);
+	}
+	return p;
 }
 
 /*

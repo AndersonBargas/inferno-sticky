@@ -348,7 +348,8 @@ battery(): string
 	return r;
 }
 
-# the station's network (ifstats: "ssid ..." and "rssi ..." lines) and
+# the station's network (ifstats: "ssid ..." and "rssi ..." lines, empty
+# and 0 while not associated) and
 # the first address that is not loopback
 wifi(): (string, string)
 {
@@ -364,9 +365,9 @@ wifi(): (string, string)
 			l := hd lines;
 			if(prefix("link 1", l))
 				link = 1;
-			else if(prefix("ssid ", l))
+			else if(prefix("ssid ", l) && len l > 5)
 				ssid = l[5:];
-			else if(prefix("rssi ", l))
+			else if(prefix("rssi ", l) && l != "rssi 0")
 				rssi = l[5:];
 		}
 		if(ssid == nil)
