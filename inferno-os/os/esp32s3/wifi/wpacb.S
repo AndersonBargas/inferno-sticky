@@ -32,6 +32,10 @@
 	.word	wpa_c_sta_init
 .L_wpa_c_eapol_txcb:
 	.word	wpa_c_eapol_txcb
+.L_wpa_c_sae_build:
+	.word	wpa_c_sae_build
+.L_wpa_c_sae_parse:
+	.word	wpa_c_sae_parse
 	/* 0 wpa_sta_init -> wpa_c_sta_init */
 	.align	4
 	.type	wpacb_0, @function
@@ -242,23 +246,29 @@ wpacb_17:		/* wpa_michael_mic_failure -> 0 */
 	retw.n
 	.align	4
 	.type	wpacb_18, @function
-wpacb_18:		/* wpa3_build_sae_msg -> 0 */
+wpacb_18:		/* wpa3_build_sae_msg -> wpa_c_sae_build */
 	entry	a1, 32
 	l32r	a8, .Lwpacnt
 	l32i	a9, a8, 72
 	addi	a9, a9, 1
 	s32i	a9, a8, 72
-	movi	a2, 0
+	mov	a12, a0
+	l32r	a8, .L_wpa_c_sae_build
+	callx0	a8
+	mov	a0, a12
 	retw.n
 	.align	4
 	.type	wpacb_19, @function
-wpacb_19:		/* wpa3_parse_sae_msg -> -1 */
+wpacb_19:		/* wpa3_parse_sae_msg -> wpa_c_sae_parse */
 	entry	a1, 32
 	l32r	a8, .Lwpacnt
 	l32i	a9, a8, 76
 	addi	a9, a9, 1
 	s32i	a9, a8, 76
-	movi	a2, -1
+	mov	a12, a0
+	l32r	a8, .L_wpa_c_sae_parse
+	callx0	a8
+	mov	a0, a12
 	retw.n
 	.align	4
 	.type	wpacb_20, @function
@@ -382,8 +392,19 @@ wpacb_funcs:
 	.word	wpacb_15
 	.word	wpacb_16
 	.word	wpacb_17
+	/*
+	 * 18/19, the SAE hooks (wpa.c, sae.c).  Without WIFISAE they stay
+	 * NULL, as in an IDF build without CONFIG_WPA3_SAE: the blob then
+	 * joins a WPA2/WPA3 transition AP with WPA2-PSK and skips WPA3-only
+	 * ones.
+	 */
+#if defined(WIFISAE) && WIFISAE
 	.word	wpacb_18
 	.word	wpacb_19
+#else
+	.word	0	/* wpacb_18 wpa3_build_sae_msg */
+	.word	0	/* wpacb_19 wpa3_parse_sae_msg */
+#endif
 	.word	wpacb_20
 	.word	wpacb_21
 	.word	wpacb_22

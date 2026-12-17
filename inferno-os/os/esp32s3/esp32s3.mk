@@ -341,6 +341,10 @@ endif
 ifdef WIFIINT
 CFLAGS += -DWIFIINT=$(WIFIINT)
 endif
+# WIFISAE=1: WPA3-Personal (SAE) hooks in the supplicant table (wpacb.S)
+ifdef WIFISAE
+CFLAGS += -DWIFISAE=$(WIFISAE)
+endif
 ifdef WIFIPHY
 CFLAGS += -DWIFIPHY=$(WIFIPHY)
 endif
@@ -354,7 +358,7 @@ WIFIOBJS := $(addprefix $(SOC)/,$(WIFIOBJS))
 ROM_LD = $(SOC)/wifi/rom.ld
 WIFI_OBJ = wifi/osi.o wifi/osi_stubs.o wifi/osi_vtable.o wifi/syms.o \
 	   wifi/syms_stubs.o wifi/regdata.o wifi/phyinit.o wifi/fakephy.o \
-	   wifi/osi_block.o wifi/wblock.o wifi/wpacb.o wifi/wpa.o wifi/etherwifi.o wifi/wifiprof.o wifi/blocktest.o wifi/wifi.o
+	   wifi/osi_block.o wifi/wblock.o wifi/wpacb.o wifi/wpa.o wifi/sae.o wifi/etherwifi.o wifi/wifiprof.o wifi/blocktest.o wifi/wifi.o
 WIFI_EXTRACT = $(SOC)/wifi/.extracted
 endif
 
@@ -537,7 +541,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(JIT)|$(JITPROF)
+IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(JIT)|$(JITPROF)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo

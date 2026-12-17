@@ -1,11 +1,13 @@
 /*
- * A small WPA2-PSK supplicant for the Espressif WiFi blob.
+ * A small WPA2/WPA3-Personal supplicant for the Espressif WiFi blob.
  *
  * The blob calls the supplicant through `struct wpa_funcs` (wpacb.S has
  * the windowed entry points; the ones that do real work land here).  It
  * follows ESP-IDF 5.5's esp_supplicant (esp_wpa_main.c, rsn_supp/wpa.c,
- * esp_wpas_glue.c) step by step, for the one case we need: RSN (WPA2),
- * PSK, CCMP pairwise, CCMP or TKIP group, no PMF, no PMKSA cache.
+ * esp_wpas_glue.c, esp_wpa3.c) step by step, for the cases we need: RSN,
+ * PSK, PSK-SHA256 or SAE (sae.c, with WIFISAE=1), CCMP pairwise, CCMP
+ * or TKIP group, PMF (MFPC, IGTK) when the blob negotiates it, no PMKSA
+ * cache.
  *
  *   wpa_sta_init        register the EAPOL tx-done callback
  *   wpa_sta_connect     RSN IE for the association request, PMK
@@ -28,6 +30,7 @@
 #include "dat.h"
 #include "fns.h"
 #include "libsec.h"
+#include "sae.h"
 
 extern ulong	wifi_callw(void*, ulong*);
 extern void	wifi_osi_log(char*, ...);
@@ -51,6 +54,8 @@ extern uchar*	esp_wifi_sta_get_ap_info_prof_pmk_internal(void);
 extern int	esp_wifi_sta_get_reset_nvs_pmk_internal(void);
 extern int	esp_wifi_sta_set_reset_nvs_pmk_internal(int);
 extern int	esp_wifi_sta_update_ap_info_internal(void);
+extern int	esp_wifi_sta_pmf_enabled(void);
+extern int	esp_wifi_set_igtk_internal(int, uchar*);
 
 extern void	wpacb_eapol_txcb(void);	/* windowed entry, wpacb.S */
 
@@ -94,6 +99,8 @@ enum {
 
 	APPIE_RSN	= 4,
 	AUTH_OPEN	= 0,
+	AUTH_WPA2_PSK_SHA256 = 8,	/* the blob's internal auth modes (esp_wifi_driver.h) */
+	AUTH_WPA3_PSK	= 9,
 
 	/* EAPOL-Key key_info */
 	KI_VER		= 7,
@@ -151,6 +158,8 @@ struct Wsm {
 	int	gtklen, gtkidx, gtktx;
 	uchar	gtkrsc[8];
 	int	havegtk;
+	int	pmf;		/* 802.11w negotiated: MFPC in our IE, IGTK */
+	int	akm;		/* KM_PSK, KM_PSK_SHA256 or KM_SAE */
 	uchar	ie[2+64];		/* [0..1] reserved, RSN IE at +2 (IDF layout) */
 	int	ielen;
 	ulong	nrx, ntx, ninstall;
@@ -224,6 +233,74 @@ prf_sha1(uchar *key, int klen, char *label, uchar *data, int dlen, uchar *out, i
 		pos += SHA1dlen;
 	}
 	memset(buf, 0, sizeof buf);
+}
+
+static void
+xorblk(uchar *a, uchar *b)
+{
+	int i;
+
+	for(i = 0; i < 16; i++)
+		a[i] ^= b[i];
+}
+
+/* AES-128-CMAC (RFC 4493), the EAPOL-Key MIC of descriptor versions 0 and 3 */
+static void
+dbl(uchar *b)
+{
+	int i, c;
+
+	c = b[0] & 0x80;
+	for(i = 0; i < 15; i++)
+		b[i] = b[i]<<1 | b[i+1]>>7;
+	b[15] <<= 1;
+	if(c)
+		b[15] ^= 0x87;
+}
+
+static void
+cmac(uchar *key, uchar *data, int n, uchar out[16])
+{
+	AESstate s;
+	uchar k1[16], x[16], last[16];
+	int i, nb, full;
+
+	setupAESstate(&s, key, 16, nil);
+	memset(x, 0, 16);
+	aesEncryptBlock(&s, x, k1);
+	dbl(k1);			/* K1 */
+	nb = (n + 15) / 16;
+	full = n > 0 && n % 16 == 0;
+	if(nb == 0)
+		nb = 1;
+	for(i = 0; i < nb-1; i++){
+		xorblk(x, data+16*i);
+		aesEncryptBlock(&s, x, x);
+	}
+	memset(last, 0, 16);
+	memmove(last, data+16*(nb-1), n - 16*(nb-1));
+	if(!full){
+		last[n - 16*(nb-1)] = 0x80;
+		dbl(k1);		/* K2 */
+	}
+	xorblk(last, k1);
+	xorblk(x, last);
+	aesEncryptBlock(&s, x, out);
+	memset(&s, 0, sizeof s);
+	memset(k1, 0, sizeof k1);
+}
+
+/* the EAPOL-Key MIC: HMAC-SHA1 (version 2) or AES-CMAC (0 and 3) */
+static void
+keymic(int ver, uchar *kck, uchar *data, int n, uchar mic[16])
+{
+	uchar h[SHA1dlen];
+
+	if(ver == 2){
+		hmac1(kck, 16, data, n, h);
+		memmove(mic, h, 16);
+	}else
+		cmac(kck, data, n, mic);
 }
 
 /* PBKDF2-HMAC-SHA1 (IEEE 802.11 PSK): 4096 rounds, 32 bytes */
@@ -331,6 +408,7 @@ suite2akm(uchar *s, int wpa)
 typedef struct Iedata Iedata;
 struct Iedata {
 	int	proto, pairwise, group, keymgmt, caps, mgmtgroup;
+	int	rsnxe;
 };
 
 /* hostap wpa_parse_wpa_ie_rsn / _wpa, with their defaults */
@@ -355,6 +433,14 @@ parseie(uchar *ie, int len, Iedata *d)
 		if(e - p < 2 || be16(p) != 0x0100)	/* version 1, little endian */
 			return -1;
 		p += 2;
+	}else if(ie[0] == 0xF4){
+		/* RSNXE (hostap wpa_parse_wpa_ie_rsnxe): the AP's extended
+		 * capabilities, e.g. SAE hash-to-element.  We never insist on
+		 * H2E, so any RSNXE is acceptable. */
+		if(ie[1] < 1)
+			return -1;
+		d->rsnxe = ie[2];
+		return 0;
 	}else if(ie[0] == 0xDD && ie[1] >= 6 && ie[2] == 0x00 && ie[3] == 0x50 && ie[4] == 0xF2 && ie[5] == 1){
 		wpa = 1;
 		d->proto = PROTO_WPA;
@@ -416,7 +502,7 @@ cipher2pub(int c)
 	return PUB_UNKNOWN;
 }
 
-/* our RSN IE: version 1, group from the AP, CCMP pairwise, PSK, caps 0 */
+/* our RSN IE: version 1, group from the AP, CCMP pairwise, PSK, MFPC if PMF */
 static int
 genrsnie(uchar *p)
 {
@@ -430,8 +516,17 @@ genrsnie(uchar *p)
 	*q++ = 1; *q++ = 0;
 	*q++ = 0x00; *q++ = 0x0F; *q++ = 0xAC; *q++ = 4;
 	*q++ = 1; *q++ = 0;
-	*q++ = 0x00; *q++ = 0x0F; *q++ = 0xAC; *q++ = 2;
-	*q++ = 0; *q++ = 0;
+	*q++ = 0x00; *q++ = 0x0F; *q++ = 0xAC;
+	*q++ = sm.akm == KM_SAE ? 8 : sm.akm == KM_PSK_SHA256 ? 6 : 2;
+	/* RSN capabilities: MFPC when the blob negotiated PMF (802.11w)
+	 * with an AP that offers it.  Then, as IDF's wpa_gen_wpa_ie_rsn,
+	 * a PMKID count of 0 and the group management cipher
+	 * (BIP-CMAC-128) follow. */
+	*q++ = sm.pmf ? (sm.akm == KM_SAE ? 0xC0 : 0x80) : 0; *q++ = 0;	/* SAE: MFPR too, as IDF */
+	if(sm.pmf){
+		*q++ = 0; *q++ = 0;
+		*q++ = 0x00; *q++ = 0x0F; *q++ = 0xAC; *q++ = 6;
+	}
 	p[1] = q - p - 2;
 	return q - p;
 }
@@ -442,7 +537,7 @@ genrsnie(uchar *p)
 static int
 sendkey(int info, uchar *replay, uchar *nonce, uchar *data, int dlen)
 {
-	uchar f[ETHLEN + HDR + K_DATA + 64], mic[SHA1dlen];
+	uchar f[ETHLEN + HDR + K_DATA + 64], mic[16];
 	uchar *h, *k;
 	int n;
 
@@ -468,7 +563,7 @@ sendkey(int info, uchar *replay, uchar *nonce, uchar *data, int dlen)
 	if(dlen)
 		memmove(k+K_DATA, data, dlen);
 	if(info & KI_MIC){
-		hmac1(sm.kck, 16, h, HDR+n, mic);
+		keymic(info & KI_VER, sm.kck, h, HDR+n, mic);
 		memmove(k+K_MIC, mic, 16);
 	}
 	sm.ntx++;
@@ -478,13 +573,13 @@ sendkey(int info, uchar *replay, uchar *nonce, uchar *data, int dlen)
 static int
 checkmic(uchar *h, int flen)
 {
-	uchar save[16], mic[SHA1dlen];
+	uchar save[16], mic[16];
 	uchar *k;
 
 	k = h + HDR;
 	memmove(save, k+K_MIC, 16);
 	memset(k+K_MIC, 0, 16);
-	hmac1(sm.kck, 16, h, flen, mic);
+	keymic(be16(k+K_INFO) & KI_VER, sm.kck, h, flen, mic);
 	memmove(k+K_MIC, save, 16);
 	return memcmp(save, mic, 16) == 0 ? 0 : -1;
 }
@@ -503,11 +598,47 @@ derive_ptk(void)
 	memmove(d+12+NONCELEN, c < 0 ? sm.anonce : sm.snonce, NONCELEN);
 	sm.tklen = sm.pairwise == CIPHER_TKIP ? 32 : 16;
 	n = 32 + sm.tklen;
-	prf_sha1(sm.pmk, PMKLEN, "Pairwise key expansion", d, sizeof d, ptk, n);
+	if(sm.akm == KM_SAE || sm.akm == KM_PSK_SHA256)	/* KDF-SHA256, 12.7.1.7.2 */
+		kdfsha256(ptk, 8*n, sm.pmk, PMKLEN, "Pairwise key expansion", d, sizeof d);
+	else
+		prf_sha1(sm.pmk, PMKLEN, "Pairwise key expansion", d, sizeof d, ptk, n);
 	memmove(sm.kck, ptk, 16);
 	memmove(sm.kek, ptk+16, 16);
 	memmove(sm.tk, ptk+32, sm.tklen);
 	memset(ptk, 0, sizeof ptk);
+}
+
+/*
+ * IGTK KDE (00-0F-AC:9): key id (2), IPN (6), IGTK (16), the layout of
+ * the blob's wifi_wpa_igtk_t, which esp_wifi_set_igtk_internal takes
+ * (IDF wpa_supplicant_install_igtk).
+ */
+static void
+findigtk(uchar *p, int n)
+{
+	uchar *e, igtk[2+6+32];
+	int l;
+
+	if(!sm.pmf)
+		return;
+	e = p + n;
+	while(e - p >= 2){
+		if(p[0] == 0xDD && p[1] == 0)
+			break;
+		l = p[1];
+		if(p + 2 + l > e)
+			break;
+		if(p[0] == 0xDD && l >= 4+2+6+16 && l <= 4+2+6+32 && p[2] == 0x00 && p[3] == 0x0F && p[4] == 0xAC && p[5] == 9){
+			memset(igtk, 0, sizeof igtk);
+			memmove(igtk, p+6, l-4);
+			blob((void*)esp_wifi_set_igtk_internal, 0, (ulong)igtk, 0, 0, 0, 0);
+			wifi_osi_log("wpa: IGTK %d", p[6] | p[7]<<8);
+			memset(igtk, 0, sizeof igtk);
+			return;
+		}
+		p += 2 + l;
+	}
+	wifi_osi_log("wpa: PMF but no IGTK");
 }
 
 /* GTK KDE (00-0F-AC:1) in decrypted key data */
@@ -547,7 +678,7 @@ decryptdata(uchar *k, int info, int *dlen)
 	n = *dlen;
 	if(!(info & KI_ENCDATA))
 		return 0;
-	if((info & KI_VER) != 2 || n < 24 || n % 8 || n > sizeof buf + 8)
+	if(n < 24 || n % 8 || n > sizeof buf + 8)
 		return -1;
 	if(aes_unwrap(sm.kek, k+K_DATA, n, buf) < 0)
 		return -1;
@@ -637,6 +768,7 @@ msg3of4(uchar *k, int info, int dlen)
 		return;
 	}
 	memmove(sm.gtkrsc, k+K_RSC, 8);
+	findigtk(k+K_DATA, dlen);
 	sm.renew_snonce = 1;
 	sm.installptk = (info & KI_INSTALL) != 0;
 	sm.pending44 = 1;
@@ -657,6 +789,7 @@ msg1of2(uchar *k, int info, int dlen)
 	}
 	memmove(sm.gtkrsc, k+K_RSC, 8);
 	installgtk();
+	findigtk(k+K_DATA, dlen);
 	sendkey((info & KI_VER) | KI_MIC | KI_SECURE, k+K_REPLAY, nil, nil, 0);
 	wifi_osi_log("wpa: group 1/2 -> 2/2");
 }
@@ -680,8 +813,9 @@ wpa_c_rx_eapol(uchar *src, uchar *buf, ulong len)
 	if(k[K_TYPE] != 2)
 		return 0;
 	info = be16(k+K_INFO);
-	if((info & KI_VER) != 2){
-		wifi_osi_log("wpa: descriptor version %d (only 2 is done)", info & KI_VER);
+	/* 2: HMAC-SHA1 (PSK); 3: AES-CMAC (PSK-SHA256); 0: by the AKM (SAE) */
+	if((info & KI_VER) != (sm.akm == KM_SAE ? 0 : sm.akm == KM_PSK_SHA256 ? 3 : 2)){
+		wifi_osi_log("wpa: desc ver %d akm %#ux", info & KI_VER, sm.akm);
 		return 0;
 	}
 	if(sm.replayset && memcmp(k+K_REPLAY, sm.replay, 8) <= 0)
@@ -765,11 +899,31 @@ wpa_c_sta_connect(uchar *bssid)
 	sm.pairwise = 1 << ((int)blob((void*)esp_wifi_sta_get_pairwise_cipher_internal, 0, 0, 0, 0, 0, 0) & 0xff);
 	sm.group = 1 << ((int)blob((void*)esp_wifi_sta_get_group_cipher_internal, 0, 0, 0, 0, 0, 0) & 0xff);
 
+	sm.pmf = (int)blob((void*)esp_wifi_sta_pmf_enabled, 0, 0, 0, 0, 0, 0) & 0xff;
+	switch((int)blob((void*)esp_wifi_sta_get_prof_authmode_internal, 0, 0, 0, 0, 0, 0)){
+	case AUTH_WPA3_PSK:
+		sm.akm = KM_SAE;
+		break;
+	case AUTH_WPA2_PSK_SHA256:
+		sm.akm = KM_PSK_SHA256;
+		break;
+	default:
+		sm.akm = KM_PSK;
+	}
+
 	/* the IE goes first: the blob keeps the pointer (flag 1) and reads
 	 * it when it builds the association request */
 	memset(sm.ie, 0, sizeof sm.ie);
 	sm.ielen = genrsnie(sm.ie+2);
 	blob((void*)esp_wifi_set_appie_internal, APPIE_RSN, (ulong)sm.ie, sm.ielen, 1, 0, 0);
+	{
+		char hex[2*40+1];
+		int i;
+
+		for(i = 0; i < sm.ielen && i < 40; i++)
+			snprint(hex+2*i, 3, "%.2ux", sm.ie[2+i]);
+		wifi_osi_log("wpa: ie %s", hex);
+	}
 
 	/* PMK: computed once per profile, cached by the blob (IDF does the same) */
 	ssid = blob((void*)esp_wifi_sta_get_prof_ssid_internal, 0, 0, 0, 0, 0, 0);
@@ -784,8 +938,9 @@ wpa_c_sta_connect(uchar *bssid)
 		blob((void*)esp_wifi_sta_set_reset_nvs_pmk_internal, 0, 0, 0, 0, 0, 0);
 	}
 	memmove(sm.pmk, pmk, PMKLEN);
-	wifi_osi_log("wpa: connect %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux pairwise %#ux group %#ux",
-		bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], sm.pairwise, sm.group);
+	wifi_osi_log("wpa: connect %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux pairwise %#ux group %#ux pmf %d akm %#ux authmode %d",
+		bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], sm.pairwise, sm.group, sm.pmf, sm.akm,
+		(int)blob((void*)esp_wifi_sta_get_prof_authmode_internal, 0, 0, 0, 0, 0, 0));
 	r = (int)blob((void*)esp_wifi_sta_connect_internal, (ulong)bssid, 0, 0, 0, 0, 0);
 	return r;
 }
@@ -830,7 +985,7 @@ wpa_c_parse_ie(uchar *ie, ulong len, int *data)
 	data[5] = 0;
 	data[6] = 0;
 	data[7] = cipher2pub(d.mgmtgroup);
-	((uchar*)&data[8])[0] = 0;
+	((uchar*)&data[8])[0] = d.rsnxe;
 	return r;
 }
 
@@ -838,6 +993,137 @@ void
 wpa_report(void)
 {
 	print("wifi: wpa state %d rx %lud tx %lud keys %lud\n", sm.state, sm.nrx, sm.ntx, sm.ninstall);
+}
+
+/* ---- SAE (WPA3): wpa_funcs 18 and 19, as IDF's esp_wpa3.c --------- */
+
+enum {
+	SaeCommit	= 1,		/* SAE_MSG_COMMIT */
+	SaeConfirm	= 2,
+	StAntiClog	= 76,		/* WLAN_STATUS_ANTI_CLOGGING_TOKEN_REQ */
+	StGroupUnsup	= 77,		/* WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED */
+	EDiscard	= 0x3000+27,	/* ESP_ERR_WIFI_DISCARD */
+	Sidle = 0, Scommitted, Sconfirmed, Saccepted,
+};
+
+/* on the heap: .bss is full (the boot stack sits right above it) */
+typedef struct Saest Saest;
+struct Saest {
+	Sae	s;
+	int	state;
+	uchar	msg[2+64+32+64];	/* group, token, scalar, element */
+	uchar	tok[64];
+	int	ntok;
+};
+static Saest *saep;
+#define sae (*saep)
+
+static void
+stackroom(char *where)
+{
+	uchar here;
+
+	if(up != nil && up->kstack != nil)
+		wifi_osi_log("wpa: %s: stack %ld", where, (long)(&here - (uchar*)up->kstack));
+}
+
+uchar*
+wpa_c_sae_build(uchar *bssid, ulong type, ulong *len)
+{
+	uchar own[6];
+	char *pw;
+	ulong t0;
+	int n;
+
+	*len = 0;
+	if(saep == nil && (saep = mallocz(sizeof *saep, 1)) == nil)
+		return nil;
+	switch(type){
+	case SaeCommit:
+		stackroom("sae commit");
+		t0 = clockus();
+		pw = (char*)blob((void*)esp_wifi_sta_get_prof_password_internal, 0, 0, 0, 0, 0, 0);
+		blob((void*)esp_wifi_get_macaddr_internal, 0, (ulong)own, 0, 0, 0, 0);
+		memset(&sae.s, 0, sizeof sae.s);
+		if(saepwe(&sae.s, own, bssid, (uchar*)pw, strlen(pw)) < 0 || saecommit(&sae.s, nil, nil) < 0){
+			wifi_osi_log("wpa: sae no commit");
+			return nil;
+		}
+		n = saewritecommit(&sae.s, sae.msg, sae.tok, sae.ntok);
+		wifi_osi_log("wpa: sae commit %d tok %d %lud ms", n, sae.ntok, (clockus()-t0)/1000);
+		sae.ntok = 0;
+		sae.state = Scommitted;
+		*len = n;
+		return sae.msg;
+	case SaeConfirm:
+		if(sae.state != Scommitted)
+			return nil;
+		n = saewriteconfirm(&sae.s, sae.msg);
+		sae.state = Sconfirmed;
+		*len = n;
+		return sae.msg;
+	}
+	return nil;
+}
+
+int
+wpa_c_sae_parse(uchar *buf, ulong len, ulong type, ulong status)
+{
+	ulong t0;
+	int r;
+
+	status &= 0xffff;
+	if(saep == nil)
+		return -1;
+	switch(type){
+	case SaeCommit:
+		if(sae.state != Scommitted)
+			return EDiscard;
+		if(status == StAntiClog){
+			sae.ntok = len - 2;
+			if(len < 2 || sae.ntok > sizeof sae.tok){
+				sae.ntok = 0;
+				return -1;
+			}
+			memmove(sae.tok, buf+2, sae.ntok);
+			wifi_osi_log("wpa: sae token %d", sae.ntok);
+			return 0;
+		}
+		stackroom("sae peer");
+		t0 = clockus();
+		r = saepeercommit(&sae.s, buf, len);
+		if(r == SaeBadgroup){
+			wifi_osi_log("wpa: sae group %d", len >= 2 ? buf[0]|buf[1]<<8 : -1);
+			return StGroupUnsup;
+		}
+		if(r < 0){
+			wifi_osi_log("wpa: sae bad commit %d st %lud", r, status);
+			return -1;
+		}
+		wifi_osi_log("wpa: sae AP commit %lud ms", (clockus()-t0)/1000);
+		return 0;
+	case SaeConfirm:
+		if(sae.state != Sconfirmed)
+			return -1;
+		r = saecheckconfirm(&sae.s, buf, len);
+		if(r < 0){
+			wifi_osi_log("wpa: sae bad confirm (password?)");
+			memset(saep, 0, sizeof *saep);
+			return -1;
+		}
+		memmove(sm.pmk, sae.s.pmk, PMKLEN);
+		/* the association request that follows must say SAE (and
+		 * MFPC|MFPR): rebuild the IE the blob will send */
+		sm.akm = KM_SAE;
+		sm.pmf = 1;
+		sm.ielen = genrsnie(sm.ie+2);
+		blob((void*)esp_wifi_set_appie_internal, APPIE_RSN, (ulong)sm.ie, sm.ielen, 1, 0, 0);
+		sae.state = Saccepted;
+		memset(&sae.s, 0, sizeof sae.s);
+		wifi_osi_log("wpa: sae accepted");
+		return 0;
+	}
+	return -1;
 }
 
 /* ---- self test (boot, before the radio): known answers ------------- */
