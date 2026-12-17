@@ -161,6 +161,9 @@ fi
 cat > "$INF/tmp/sticky-wm.sh" <<EOF
 bind -a '#i' /dev
 cpu tcp!$STICKY!$PORT wm/wmstart
+# Exit do menu: o wm sai, o cpu volta e o emu fecha (no macOS o emu nao
+# sai sozinho quando o sh termina; sem isto ficava preso ate o Cmd+Q).
+echo halt > /dev/sysctl
 EOF
 LOG=$DIR/wm.log
 say "Abrindo o wm do Sticky ($STICKY); o log do wm vai para $LOG"
