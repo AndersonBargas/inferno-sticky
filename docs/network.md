@@ -146,3 +146,22 @@ traffic was tested there. Still to do:
 * the SSID and key through the card's `ctl`, instead of only at boot;
 * WPA3 (SAE), PMF and 64-hex PSKs;
 * modem power save. It loses the AP's beacons today, so it stays off.
+
+## The `wifi` command
+
+`wifi` (appl/cmd/wifi.b, after InferNode's) shows and changes the link from the shell:
+
+```
+; wifi                         # joined network and RSSI, or "not joined"
+; wifi scan                    # what is in range, strongest first (about 3 s)
+; echo passphrase | wifi join 'My Network'     # writes /data/wifi, then joins
+; echo passphrase | wifi -3 join 'My Network'  # asks for WPA3-SAE (WIFISAE=1 images)
+; wifi -n join 'Cafe'          # an open network
+; wifi leave
+; wifi known                   # the network of /data/wifi
+; wifi forget                  # removes /data/wifi
+```
+
+The passphrase comes from standard input, never from an argument (arguments are readable in `/prog`). `join` writes `/data/wifi`, so the network is also the one the next boot joins. It does not touch the IP address. After joining a different network, run `ip/dhcp /net/ipifc/0` again.
+
+Under the command, the driver takes `scan`, `join` and `leave` written to `/net/ether0/clone`. `/net/ether0/ifstats` lists the state (`link`, `ssid`, `rssi`, `reason` of the last disconnect) and one `ap rssi channel auth bssid essid` line per network of the last scan.

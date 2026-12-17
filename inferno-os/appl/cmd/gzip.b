@@ -168,11 +168,13 @@ gzip(nil: string, nil: int, bin, bout: ref Iobuf, fin, fout: string): int
 		Info =>
 			sys->fprint(stderr, "%s\n", m.msg);
 		Finished =>
-			comp := 0.0;
+			# Sticky: integer math; the kernel has no floating point
+			# (a real here panics it), so hundredths of a percent.
+			comp := big 0;
 			if (incount > 0)
-				comp = 1.0 - real outcount / real incount;
+				comp = big 10000 - big outcount * big 10000 / big incount;
 			if (verbose)
-				sys->fprint(stderr, "%s: %5.2f%%\n", fin, comp * 100.0);
+				sys->fprint(stderr, "%s: %bd.%.2bd%%\n", fin, comp / big 100, comp % big 100);
 			return 1;
 		Error =>
 			sys->fprint(stderr, "%s: error compressing %s: %s\n", argv0, fin, m.e);

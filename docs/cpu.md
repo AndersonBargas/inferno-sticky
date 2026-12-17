@@ -133,6 +133,7 @@ Na pasta do `inferno64sdl`, crie uma vez o script (ele aparece como
 cat > sticky.sh <<'EOF'
 bind -a '#i' /dev
 cpu tcp!sticky.local!6668 wm/wmstart
+echo halt > /dev/sysctl
 EOF
 ```
 
