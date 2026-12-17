@@ -48,13 +48,21 @@ cd inferno64sdl
 ./build.sh --deps          # brew install sdl3 pkg-config bison + build
 ```
 
-### 2. Criar o signer e os certificados (uma vez, no emu do Mac)
+### 2. Criar o signer e os certificados (uma vez)
 
-Abra o shell do emu: `./start-inferno.sh --shell`. Nele:
+No Terminal, na pasta do `inferno64sdl`, crie as pastas das chaves (o
+emu une o `/usr` da árvore com a sua pasta de usuário do macOS e não deixa
+criar diretório novo no `/usr` lá de dentro):
+
+```sh
+mkdir -p usr/$USER/keyring keydb tmp/share
+./start-inferno.sh --shell
+```
+
+No shell do emu:
 
 ```
 u=`{cat /dev/user}
-mkdir -p /keydb /usr/$u/keyring /tmp/share
 auth/createsignerkey macsigner
 auth/mkauthinfo -k 'key=/keydb/signerkey' $u > /usr/$u/keyring/default
 auth/mkauthinfo -k 'key=/keydb/signerkey' inferno > /tmp/share/sticky.key
@@ -64,8 +72,9 @@ styxlisten -A 'tcp!*!5640' export /tmp/share
 O primeiro `mkauthinfo` é o certificado do Mac (o usuário do emu é o seu
 login do macOS), o segundo o do Sticky (usuário `inferno`). O `styxlisten
 -A` serve `/tmp/share` sem autenticação só para o Sticky buscar o
-certificado dele; feche o emu (ou mate o `styxlisten`) depois do passo 3.
-Se o macOS perguntar sobre conexões de entrada para o `emu`, permita.
+certificado dele; feche o emu (`exit` ou Ctrl-C no Terminal) depois do
+passo 3. Se o macOS perguntar sobre conexões de entrada para o `emu`,
+permita.
 
 ### 3. Entregar o certificado ao Sticky (uma vez, no console do Sticky)
 
@@ -132,7 +141,15 @@ feitos pelo emu, `mount -A` para entregar o do Sticky, `sh /lib/cpusrv`,
 emu, o `wm` do Sticky ocupou os 1920x1080 com a barra embaixo, o menu
 abriu com o mouse, `wm/sh` (960x540) recebeu teclado e listou o `/dev`
 do Sticky (com `/dev/th` etc. por baixo do `/dev` do cliente) e o acme
-abriu. O `inferno64sdl` ainda não foi testado contra o Sticky.
+abriu.
+
+Depois, o mesmo roteiro com o `inferno64sdl` (commit `f0e534e`,
+compilado no Linux amd64 com SDL3 3.2 sobre X11, `INFERNO_FULLSCREEN=1`
+numa tela de 1920x1080): o signer e os certificados feitos por ele (64
+bits) foram aceitos pelo Sticky, o `cpu` autenticou, e o wm do Sticky
+ocupou a tela cheia do emu com mouse e teclado funcionando. Para o teste
+o emu foi compilado com `ipif-posix` (o container não tem IPv6) e sem
+áudio; no Mac o `./build.sh` normal serve.
 
 ## Limites conhecidos
 
