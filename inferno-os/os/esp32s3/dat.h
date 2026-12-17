@@ -9,6 +9,11 @@
 #define SET(...)		((void)0)
 #endif
 
+/* devroot's roottab/rootdata are pointers allocated by rootsel.c at boot
+ * (xalloc, PSRAM first): as arrays in .bss they grew with every file in
+ * the root FS and ran into the boot stack at the top of DRAM. */
+#define ROOTTABPTR 1
+
 typedef struct Conf	Conf;
 typedef struct FPU	FPU;
 typedef struct FPenv	FPenv;

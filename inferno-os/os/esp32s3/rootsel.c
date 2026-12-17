@@ -55,17 +55,20 @@ enum {
 };
 
 /*
- * Active devroot tables (/).  MAXQ is the larger of the two FS, so the
- * mount always fits.  See the comment above: they must be writable.
+ * Active devroot tables (/).  See the comment above: they must be
+ * writable.  They are allocated by roottabs() for the FS that is mounted
+ * (xalloc, so PSRAM first): about 80 bytes per qid, which as .bss arrays
+ * of MAXQ entries took ~24 KB of DRAM and ran into the boot stack once
+ * the root FS passed ~290 qids.
  */
-Dirtab		roottab[MAXQ];
-Rootdata	rootdata[MAXQ];
+Dirtab		*roottab;
+Rootdata	*rootdata;
 int		rootmaxq;
 
 int	rootfsfull;			/* 1 = FS from the partition (flash) */
 
 /* file sizes of the partition FS: rootattach() reads *sizep */
-static int	rootlen[MAXQ];
+static int	*rootlen;
 
 extern Dirtab	consoleroottab[];
 extern Rootdata	consolerootdata[];
@@ -91,6 +94,7 @@ hdrerrstr(int e)
 	case -6: return "nbytes/soma de outro build";
 	case -7: return "geometria da imagem";
 	case -8: return "soma dos dados nao confere";
+	case -9: return "sem memoria para as tabelas";
 	}
 	return "erro desconhecido";
 }
@@ -205,6 +209,16 @@ consolemount(void)
 	rootmaxq = consolemaxq;
 }
 
+/* allocate the active tables for n qids; 0 if memory ran out */
+static int
+roottabs(int n)
+{
+	roottab = xallocz(n*sizeof(Dirtab), 1);
+	rootdata = xallocz(n*sizeof(Rootdata), 1);
+	rootlen = xallocz(n*sizeof(int), 1);
+	return roottab != nil && rootdata != nil && rootlen != nil;
+}
+
 void
 rootfsinit(void)
 {
@@ -212,9 +226,16 @@ rootfsinit(void)
 
 	e = flashcheck();
 	rootfsfull = (e == 0);
+	if(rootfsfull && !roottabs(FULLNQID)){
+		print("rootfs: sem memoria para as tabelas de %d qids\n", FULLNQID);
+		rootfsfull = 0;
+		e = -9;
+	}
 	if(rootfsfull){
 		flashmount();
 	}else{
+		if(!roottabs(CONSOLENQID))
+			panic("rootfs: sem memoria para as tabelas do console");
 		consolemount();
 		print("rootfs: console na DRAM (%d qids); FS da particao recusado: %d (%s)\n",
 			rootmaxq, e, hdrerrstr(e));

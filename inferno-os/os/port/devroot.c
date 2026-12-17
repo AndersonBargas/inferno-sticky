@@ -5,8 +5,14 @@
 #include	"fns.h"
 #include	"../port/error.h"
 
+#ifdef ROOTTABPTR
+/* the port allocates the tables at boot (esp32s3: PSRAM, see rootsel.c) */
+extern Rootdata *rootdata;
+extern Dirtab *roottab;
+#else
 extern Rootdata rootdata[];
 extern Dirtab roottab[];
+#endif
 extern int	rootmaxq;
 
 static Chan*
