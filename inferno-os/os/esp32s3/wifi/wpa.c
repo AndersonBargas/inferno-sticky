@@ -823,6 +823,28 @@ wpa_c_parse_ie(uchar *ie, ulong len, int *data)
 	int r;
 
 	r = parseie(ie, len, &d);
+	{
+		/* the first few IEs the blob asks about, raw and parsed */
+		static ulong seen[8];
+		static int nseen;
+		ulong h;
+		char hex[2*48+1];
+		int i, n;
+
+		h = len;
+		for(i = 0; i < len; i++)
+			h = h*31 + ie[i];
+		for(i = 0; i < nseen && seen[i] != h; i++)
+			;
+		if(i == nseen && nseen < nelem(seen)){
+			seen[nseen++] = h;
+			n = len > 48 ? 48 : len;
+			for(i = 0; i < n; i++)
+				snprint(hex+2*i, 3, "%.2ux", ie[i]);
+			wifi_osi_log("wpa: ie %s -> r %d proto %#ux pw %#ux grp %#ux akm %#ux caps %#ux mgmt %#ux",
+				hex, r, d.proto, d.pairwise, d.group, d.keymgmt, d.caps, d.mgmtgroup);
+		}
+	}
 	data[0] = d.proto;
 	data[1] = cipher2pub(d.pairwise);
 	data[2] = cipher2pub(d.group);

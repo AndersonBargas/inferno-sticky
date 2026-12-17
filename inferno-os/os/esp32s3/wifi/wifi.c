@@ -502,6 +502,7 @@ wificonnect_test(void)
 	strncpy((char*)cfg.sta.ssid, f[0], 32);
 	strncpy((char*)cfg.sta.password, f[1], 64);
 	cfg.sta.threshold.authmode = 3;		/* WIFI_AUTH_WPA2_PSK */
+	cfg.sta.pmf.capable = 1;		/* IDF 5 always sets it (the field is deprecated) */
 	cfg.sta.failure_retry_cnt = 1;
 	memset(buf, 0, sizeof buf);
 	print("wifi: --- connect to \"%s\" ---\n", (char*)cfg.sta.ssid);
