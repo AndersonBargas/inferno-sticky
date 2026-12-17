@@ -6,7 +6,8 @@
  *                 (the power latch: on battery the rail only stays up
  *                 while the user holds Power);
  *   boardinit()   from the boot kproc, with the scheduler running: power
- *                 button, e-ink panel, touch, sensors and buttons.
+ *                 button, e-ink panel, touch, sensors and buttons, after
+ *                 the saved settings of /data (boardload).
  * Moved here from main.c; the comments keep their history.
  */
 #include "u.h"
@@ -15,6 +16,7 @@
 #include "dat.h"
 #include "fns.h"
 #include "../port/error.h"
+#include "kernel.h"
 
 void
 boardearly(void)
@@ -95,9 +97,65 @@ touchtestkproc(void *arg)
 static void	lateinitkproc(void*);
 #endif
 
+/*
+ * The board's settings saved in /data, applied once at boot (main.c
+ * mounts /data before boardinit).  Each file holds one word, written by
+ * the `charge' and `sound' commands (appl/sticky/cmd); /data does not
+ * truncate, so trailing blanks are ignored.
+ *
+ *   /data/charge   off: the charger stays off (powerhold turned it on),
+ *                  for a Sticky that lives on USB.  /dev/charge reads it.
+ *   /data/sound    on: the release tick of the buttons (buttons.c `sound',
+ *                  off at boot).  /dev/buttonsctl "sound on|off".
+ *
+ * A missing file, or any other word, keeps the boot default.
+ */
+void	chargeenable(int);	/* power.c */
+extern int	sound;		/* buttons.c */
+
+static int
+dataword(char *name, char *w, int n)
+{
+	int fd, r, i;
+
+	if(waserror())
+		return -1;
+	fd = kopen(name, OREAD);
+	if(fd < 0){
+		poperror();
+		return -1;
+	}
+	r = kread(fd, w, n - 1);
+	kclose(fd);
+	poperror();
+	if(r <= 0)
+		return -1;
+	w[r] = 0;
+	for(i = 0; i < r && w[i] != ' ' && w[i] != '\t' && w[i] != '\n' && w[i] != '\r'; i++)
+		;
+	w[i] = 0;
+	return i;
+}
+
+static void
+boardload(void)
+{
+	char w[16];
+
+	if(dataword("/data/charge", w, sizeof w) > 0 && strcmp(w, "off") == 0){
+		chargeenable(0);
+		print("charge: off (/data/charge)\n");
+	}
+	if(dataword("/data/sound", w, sizeof w) > 0 && strcmp(w, "on") == 0){
+		sound = 1;
+		print("sound: on (/data/sound)\n");
+	}
+}
+
 void
 boardinit(void)
 {
+	boardload();
 	/* Power: the latch was already taken in main(); here only the state on
 	 * the console and the Power button kproc (4 s panic, see power.c). */
 	powerstatus();
