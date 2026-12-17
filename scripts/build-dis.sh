@@ -183,6 +183,8 @@ cmd/cftunnel/cftls.b                      rootimg/dis/cftunnel/cftls.dis
 cmd/cftunnel/quic.b                       rootimg/dis/cftunnel/quic.dis
 lib/capnp.b                               rootimg/dis/lib/capnp.dis
 lib/json.b                                rootimg/dis/lib/json.dis
+# neofetch: the Inferno flame and the state of the device
+sticky/neofetch/neofetch.b                rootimg/dis/neofetch.dis
 # wm and libraries
 wm/memory.b                               rootimg/dis/wm/memory.dis
 lib/plumbmsg.b                            rootimg/dis/lib/plumbmsg.dis

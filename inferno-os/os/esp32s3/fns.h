@@ -192,6 +192,7 @@ void	xbankfree(ulong*, ulong*);
  * and the /dev/memstat text built from it (devsensors.c, beat.c) */
 void	memstat(ulong*, ulong*, ulong*, ulong*);
 int	memstatstr(char*, int);
+char*	kernversion(void);
 
 /* os/port/dis.c: time the Dis VM spent with no runnable prog (baseline) */
 extern uvlong	disidleus;
