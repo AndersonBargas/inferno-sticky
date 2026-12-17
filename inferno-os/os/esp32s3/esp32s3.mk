@@ -596,8 +596,9 @@ rootfs:
 	# serve on /mnt/factotum and /mnt/keys, keys live under /usr and
 	# /keydb (bound to /data or /tmp at run time), /n for mounts
 	# (and /mnt/registry for ndb/registry, which ndb/mdns -r feeds: docs/mdns.md)
+	# (/n/temp: pipefile binds its pipe there)
 	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys $(WS)/rootimg/mnt/registry \
-		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/usr \
+		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/n/temp $(WS)/rootimg/usr \
 		$(WS)/rootimg/keydb $(WS)/rootimg/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata

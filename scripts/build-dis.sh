@@ -266,6 +266,15 @@ cmd/crypt.b                               rootimg/dis/crypt.dis
 lib/crc.b                                 rootimg/dis/lib/crc.dis
 lib/nametree.b                            rootimg/dis/lib/nametree.dis
 lib/styxlib.b                             rootimg/dis/lib/styxlib.dis
+# do InferNode (docs/utilitarios.md)
+cmd/cut.b                                 rootimg/dis/cut.dis
+cmd/edit.b                                rootimg/dis/edit.dis
+cmd/getline.b                             rootimg/dis/getline.dis
+cmd/esort.b                               rootimg/dis/esort.dis
+cmd/pipefile.b                            rootimg/dis/pipefile.dis
+cmd/localcron.b                           rootimg/dis/localcron.dis
+cmd/newuser.b                             rootimg/dis/newuser.dis
+cmd/history.b                             rootimg/dis/history.dis
 '
 
 echo "$LIST" | while read src dst; do

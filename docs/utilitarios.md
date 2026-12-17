@@ -14,8 +14,13 @@ kernel. A lista de fontes está em `scripts/build-dis.sh`.
 | rede e 9P | webgrab (só http), dial, import, telnet, whois, styxchat, memfs, mntgen, ramfile, logfile |
 | sh | `load std` (if, for, and, or...), `load expr`, `load string` |
 | outros | cal, zeros |
+| do InferNode | cut, edit, getline, esort, pipefile, localcron (cron), newuser, history |
 
 Sem `head` no Inferno: use `sed 10q`.
+
+Os comandos do InferNode (github.com/infernode-os/infernode, licença MIT) vêm como
+fonte Limbo, compilados pelo nosso limbo de 32 bits. O `history` lê um dump em
+`/n/dump`, que o Sticky ainda não tem.
 
 ## O que ficou de fora e por quê
 
