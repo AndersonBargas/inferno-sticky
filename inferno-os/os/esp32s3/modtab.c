@@ -13,6 +13,7 @@
 
 extern void keyringmodinit(void);
 extern void cryptmodinit(void);
+extern void mathmodinit(void);
 
 void
 modinit(void)
@@ -20,6 +21,9 @@ modinit(void)
 	sysmodinit();
 	drawmodinit();
 	tkmodinit();
+#ifdef MATH
+	mathmodinit();		/* Math: fdlibm, dtoa, %g/%e/%f in print (docs/float.md) */
+#endif
 #ifdef KEYRING
 	keyringmodinit();	/* Keyring (and IPints): authentication, certificates */
 	cryptmodinit();		/* Crypt: hashes, ciphers, RSA/DSA/ElGamal for factotum */
