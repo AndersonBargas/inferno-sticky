@@ -64,6 +64,7 @@ enum {
 	Logcreate	= 'c',
 	Logwrite	= 'w',
 	Logremove	= 'r',
+	Logtrunc	= 't',	/* length do arquivo = offset (OTRUNC, wstat) */
 };
 
 typedef struct Rnode Rnode;
@@ -406,6 +407,52 @@ logappend(Rfs *fs, int op, ulong id, ulong parent, ulong perm, ulong off,
  * no primeiro registro invalido (magic/versao/soma) -- e' assim que o log
  * "termina" e o que descarta um registro parcial de queda de energia.
  */
+/*
+ * Muda o `length' de um arquivo na RAM: corta (OTRUNC, wstat) ou estende
+ * com zeros.  Chamado com o fs travado.
+ */
+static void
+settrunc(Rfs *fs, Rnode *n, ulong len)
+{
+	if(len < n->length){
+		fs->nbytes -= n->length - len;
+		n->length = len;
+		return;
+	}
+	if(len > n->length){
+		if(fs->nbytes + (len - n->length) > Maxtotal)
+			error("sem espaco (RAM)");
+		grow(fs, n, len);
+		memset(n->data + n->length, 0, len - n->length);
+		fs->nbytes += len - n->length;
+		n->length = len;
+	}
+}
+
+/*
+ * Antes nao havia como encurtar um arquivo: o open com OTRUNC era
+ * ignorado e o log so' fazia o `length' crescer, entao `echo x > f' por
+ * cima de um f maior deixava o rabo antigo (o /data/wifi ficou com a
+ * senha errada assim).  Agora o truncate e' um registro proprio
+ * (Logtrunc), escrito antes de mudar a RAM.
+ */
+static void
+rtrunc(Rfs *fs, Rnode *n, ulong len)
+{
+	if(n->isdir)
+		error(Eisdir);
+	if(len > Maxfile)
+		error("arquivo grande demais");
+	if(len == n->length)
+		return;
+	if(len > n->length && fs->nbytes + (len - n->length) > Maxtotal)
+		error("sem espaco (RAM)");
+	if(fs->persist && logappend(fs, Logtrunc, n->id, 0, 0, len, nil, nil, 0) != 0)
+		error(fs->readonly ? "somente leitura (imagem sem escrita)" :
+			"log da flash cheio ou com erro (ver /data/ctl)");
+	settrunc(fs, n, len);
+}
+
 static void
 logreplay(Rfs *fs)
 {
@@ -487,6 +534,14 @@ logreplay(Rfs *fs)
 					fs->nbytes += off + len - n->length;
 					n->length = off + len;
 				}
+				break;
+			case Logtrunc:
+				n = idnode(fs, id);
+				if(n == nil || n->isdir || off > Maxfile)
+					break;
+				if(off > n->length && fs->nbytes + (off - n->length) > Maxtotal)
+					break;		/* settrunc daria error() aqui */
+				settrunc(fs, n, off);
 				break;
 			case Logremove:
 				n = idnode(fs, id);
@@ -725,7 +780,61 @@ rstat(Chan *c, uchar *db, int n)
 static Chan*
 ropen(Chan *c, int omode)
 {
-	return devopen(c, omode, 0, 0, rgen);
+	Rfs *fs;
+	Rnode *n;
+
+	c = devopen(c, omode, 0, 0, rgen);
+	if((omode & OTRUNC) && !(c->qid.type & QTDIR)){
+		fs = fsfor(c);
+		qlock(&fs->QLock);
+		if(waserror()){
+			qunlock(&fs->QLock);
+			c->flag &= ~COPEN;
+			nexterror();
+		}
+		n = pathnode(fs, c->qid.path);
+		if(n == nil)
+			error(Enonexist);
+		/* /data/ctl recebe comandos: nao ha' o que truncar */
+		if(!(fs->persist && ctlid != 0 && n->id == ctlid))
+			rtrunc(fs, n, 0);
+		poperror();
+		qunlock(&fs->QLock);
+	}
+	return c;
+}
+
+/* wstat: so' o tamanho (truncate); o resto continua sem suporte */
+static int
+rwstat(Chan *c, uchar *db, int n)
+{
+	Rfs *fs;
+	Rnode *node;
+	Dir d;
+	char strs[128];
+
+	if(convM2D(db, n, &d, strs) == 0)
+		error(Eshortstat);
+	fs = fsfor(c);
+	qlock(&fs->QLock);
+	if(waserror()){
+		qunlock(&fs->QLock);
+		nexterror();
+	}
+	node = pathnode(fs, c->qid.path);
+	if(node == nil)
+		error(Enonexist);
+	if((d.name[0] != 0 && strcmp(d.name, node->name) != 0) ||
+	   (d.mode != ~0UL && (d.mode & 0777) != (node->perm & 0777)))
+		error(Eperm);
+	if(d.length != ~0LL){
+		if(d.length < 0 || d.length > Maxfile)
+			error("arquivo grande demais");
+		rtrunc(fs, node, d.length);
+	}
+	poperror();
+	qunlock(&fs->QLock);
+	return n;
 }
 
 static void
@@ -1267,7 +1376,7 @@ Dev ramfsdevtab = {
 	rwrite,
 	devbwrite,
 	rremove,
-	devwstat,
+	rwstat,
 };
 
 Dev datafsdevtab = {
@@ -1288,7 +1397,7 @@ Dev datafsdevtab = {
 	rwrite,
 	devbwrite,
 	rremove,
-	devwstat,
+	rwstat,
 };
 
 /* ------------------------------------------------------------------ */
