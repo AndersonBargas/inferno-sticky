@@ -1,0 +1,4 @@
+# Run by wm/toolbar when it starts (with sh's `menu' builtin).  With no
+# `menu' lines here the toolbar puts in its default items (shell, acme,
+# memory, settings) and Exit.  Example:
+#	menu clock {wm/clock &}

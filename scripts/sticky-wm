@@ -3,6 +3,8 @@
 #
 #   sticky-wm [IP-do-Sticky]      # padrao 192.168.1.128
 #   sticky-wm --janela [IP]       # numa janela 1600x1000 em vez de tela cheia
+#   sticky-wm -g 1280x800 [IP]    # tela cheia com menos pixels (esticada);
+#                                 # com --janela, o tamanho da janela
 #   sticky-wm --chaves-novas [IP] # refaz o signer e os certificados
 #
 # Na primeira vez: baixa e compila o inferno64sdl (Inferno 64 bits com SDL3)
@@ -15,15 +17,20 @@ set -eu
 STICKY=192.168.1.128
 WINDOW=0
 NEWKEYS=0
-for a in "$@"; do
+GEOM=
+while [ $# -gt 0 ]; do
+	a=$1; shift
 	case "$a" in
 	--janela|-w) WINDOW=1 ;;
 	--chaves-novas) NEWKEYS=1 ;;
-	-h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-g) GEOM=${1:-}; shift || true ;;
+	-g*) GEOM=${a#-g} ;;
+	-h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	-*) echo "sticky-wm: opcao desconhecida $a (use --help)" >&2; exit 1 ;;
 	*) STICKY=$a ;;
 	esac
 done
+case "$GEOM" in ""|[0-9]*x[0-9]*) ;; *) echo "sticky-wm: -g quer LARGURAxALTURA, como 1280x800" >&2; exit 1 ;; esac
 
 DIR=${STICKY_WM_DIR:-$HOME/.sticky-wm}
 INF=$DIR/inferno64sdl
@@ -68,6 +75,18 @@ if [ ! -x "$EMU" ]; then
 	(cd "$INF" && ./build.sh --deps)
 fi
 [ -x "$EMU" ] || { echo "sticky-wm: o build nao gerou $EMU" >&2; exit 1; }
+
+# tela cheia com -g: o inferno64sdl usa sempre o tamanho do monitor em
+# tela cheia.  Este ajuste (INFERNO_KEEPSIZE) mantem o -g e o SDL estica
+# a imagem para a tela inteira.  Aplicado uma vez, com rebuild do emu.
+WIN=$INF/emu/port/win-sdl3.c
+if [ -n "$GEOM" ] && [ "$WINDOW" = 0 ] && ! grep -q INFERNO_KEEPSIZE "$WIN"; then
+	say "Ajustando o emu para tela cheia com resolucao menor (rebuild rapido)"
+	sed 's/if(dm != nil \&\& dm->w > 0 \&\& dm->h > 0){/if(dm != nil \&\& dm->w > 0 \&\& dm->h > 0 \&\& getenv("INFERNO_KEEPSIZE") == nil){/' \
+		"$WIN" > "$WIN.new" && mv "$WIN.new" "$WIN"
+	grep -q INFERNO_KEEPSIZE "$WIN" || { echo "sticky-wm: nao consegui ajustar $WIN" >&2; exit 1; }
+	(cd "$INF" && ./build.sh --emu-only)
+fi
 
 # 2. o signer e os certificados (o usuario do emu e' o login do sistema)
 U=$(id -un)
@@ -143,9 +162,13 @@ cat > "$INF/tmp/sticky-wm.sh" <<EOF
 bind -a '#i' /dev
 cpu tcp!$STICKY!$PORT wm/wmstart
 EOF
-say "Abrindo o wm do Sticky ($STICKY)"
+LOG=$DIR/wm.log
+say "Abrindo o wm do Sticky ($STICKY); o log do wm vai para $LOG"
 cd "$INF"
 if [ "$WINDOW" = 1 ]; then
-	exec "$EMU" -pimage=256m -r "$INF" -g1600x1000 sh /tmp/sticky-wm.sh
+	exec "$EMU" -pimage=256m -r "$INF" -g"${GEOM:-1600x1000}" sh /tmp/sticky-wm.sh >"$LOG" 2>&1
 fi
-INFERNO_FULLSCREEN=1 exec "$EMU" -pimage=256m -r "$INF" sh /tmp/sticky-wm.sh
+if [ -n "$GEOM" ]; then
+	INFERNO_FULLSCREEN=1 INFERNO_KEEPSIZE=1 exec "$EMU" -pimage=256m -r "$INF" -g"$GEOM" sh /tmp/sticky-wm.sh >"$LOG" 2>&1
+fi
+INFERNO_FULLSCREEN=1 exec "$EMU" -pimage=256m -r "$INF" sh /tmp/sticky-wm.sh >"$LOG" 2>&1

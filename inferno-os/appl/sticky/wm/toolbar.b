@@ -347,7 +347,11 @@ toolbar(ctxt: ref Draw->Context, startmenu: int,
 	tk->namechan(tbtop, task, "task");
 	cmd(tbtop, "frame .toolbar");
 	if (startmenu) {
-		cmd(tbtop, "menubutton .toolbar.start -menu .m -borderwidth 0 -bitmap vitasmall.bit");
+		# Sem -menu ainda: o menu so' e' ligado ao botao no fim do setup(),
+		# ja' com os itens.  Um clique antes disso postava o .m vazio (2 px)
+		# abaixo do botao; quando os itens chegavam o wm o encaixava na
+		# tela por cima da barra, e o clique seguinte no botao caia no Exit.
+		cmd(tbtop, "menubutton .toolbar.start -borderwidth 0 -bitmap vitasmall.bit");
 		cmd(tbtop, "pack .toolbar.start -side left");
 	}
 	cmd(tbtop, "pack .toolbar -fill x");
@@ -367,6 +371,7 @@ setup(shctxt: ref Context, finished: chan of int)
 	# gives the glass back to the console (see wmexit in wm.b).
 	cmd(tbtop, ".m add command -label Exit -command {send exec " + Exitcmd + "}");
 	sys->print("toolbar: menu last index=%q\n", tk->cmd(tbtop, ".m index end"));
+	tk->cmd(tbtop, ".toolbar.start configure -menu .m");	# sem startmenu nao existe
 	cmd(tbtop, "update");
 	finished <-= 1;
 }
