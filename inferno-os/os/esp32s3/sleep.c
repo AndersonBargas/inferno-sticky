@@ -835,6 +835,7 @@ lightsleep(int secs, char *who)
 			pins |= 1UL<<i;
 	if(mask)
 		wakepins(mask, 0);
+	boardsleepwoke(slp.raw & SLP_REJECT_INT ? 0 : pins);
 	R(SLPTIMER1) &= ~MAIN_TIMER_ALARM_EN;
 	R(INTCLR) = MAIN_TIMER_INT;
 	/* the clocks as the kernel had them (the PLL and XTAL run again) */

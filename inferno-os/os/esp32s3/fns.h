@@ -73,6 +73,7 @@ char*	sleepstr(char*, int);
 ulong	boardsleepmask(void);
 void	boardsleepprep(void);
 void	boardsleepdone(ulong);
+void	boardsleepwoke(ulong);
 char*	boardpinname(ulong);
 int	boardonbattery(void);
 ulong	boardinputs(void);
@@ -106,7 +107,7 @@ void	touchresume(void);
 ulong	touchinputs(void);
 void	epdsleeplock(void);	/* light sleep: no refresh in flight */
 void	epdsleepunlock(void);
-void	buttonswoke(void);	/* light sleep: swallow the waking press */
+void	buttonswoke(ulong);	/* light sleep: swallow the waking press */
 ulong	buttonsinputs(void);
 
 /*

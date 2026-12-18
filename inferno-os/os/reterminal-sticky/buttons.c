@@ -730,17 +730,22 @@ Dev buttonsdevtab = {
 
 /*
  * Light sleep (sleep.c, through board.c): the press that woke the device
- * is not an event.  Take the current levels as the stable state with
- * nothing pressed, so neither its down, its long nor its up reach the
- * wm.
+ * is not an event.  Called right at the wake, with interrupts still
+ * masked, before the poll can see the press.  A button that woke it (in
+ * pins) or is still down is taken as down with nothing pressed: its
+ * down, long and up never reach the wm, even if it is let go before the
+ * next sample.  The Power press must not toggle the keyboard.
  */
 void
-buttonswoke(void)
+buttonswoke(ulong pins)
 {
-	int i;
+	int i, v;
 
 	for(i = 0; i < Nbtn; i++){
-		stable[i] = i2cpinread(btns[i].gpio);
+		v = i2cpinread(btns[i].gpio);
+		if(btns[i].gpio < 32 && (pins & (1UL<<btns[i].gpio)))
+			v = 0;
+		stable[i] = v;
 		count[i] = 0;
 		pressed[i] = 0;
 		longdone[i] = 0;

@@ -238,10 +238,15 @@ boardsleepprep(void)
 }
 
 void
+boardsleepwoke(ulong pins)
+{
+	buttonswoke(pins);	/* the waking press is not an event */
+}
+
+void
 boardsleepdone(ulong pins)
 {
 	USED(pins);
-	buttonswoke();		/* the waking press is not an event */
 	epdsleepunlock();
 	touchresume();
 }

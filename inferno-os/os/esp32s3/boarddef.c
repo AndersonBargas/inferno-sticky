@@ -79,6 +79,13 @@ boardsleepprep(void)
 {
 }
 
+/* right at the wake, interrupts still masked: only register reads */
+WEAK void
+boardsleepwoke(ulong pins)
+{
+	USED(pins);
+}
+
 WEAK void
 boardsleepdone(ulong pins)
 {
