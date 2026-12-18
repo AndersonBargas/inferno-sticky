@@ -205,7 +205,13 @@ enum {
 	PIN_INT_TYPE_M	= 7,
 	PIN_WAKEUP	= 1<<10,
 	LOW_LEVEL	= 4,		/* GPIO_INTR_LOW_LEVEL */
+	GPIO_IN		= GPIOBASE+0x3C,
+	NGPIO		= 49,
 	RTCGPIO_PIN0	= 0x60008400+0x28,
+	RTCGPIO_STATUS	= 0x60008400+0x18,	/* [31:10]: RTC GPIO n at bit n+10 */
+	RTCGPIO_STATUS_W1TC= 0x60008400+0x20,
+	RTCGPIO_IN	= 0x60008400+0x24,	/* [31:10] */
+	RTCGPIO_S	= 10,
 	NRTCGPIO	= 22,
 
 	UART0_STATUS	= 0x6000001C,	/* TXFIFO_CNT [25:16] */
@@ -224,6 +230,15 @@ enum {
 	SlpPll,
 	SlpFull,
 };
+
+/* which side of the pads arms the wake (`sleepio' in /dev/power) */
+enum {
+	IoGpio,		/* GPIO_PINn only: the light-sleep path of the TRM */
+	IoRtc,		/* RTC_GPIO_PINn only */
+	IoBoth,		/* both, as IDF's gpio_wakeup_enable does */
+	IoNone,		/* buttons not armed: timer only (a test) */
+};
+static char *ionames[] = { "gpio", "rtc", "both", "none" };
 
 /*
  * Everything sleepcore() touches: in DRAM (.bss), never on the caller's
@@ -261,6 +276,7 @@ extern ulong	consrxchars;
 
 /* configuration (sleepctl) */
 static int	sleepmode = SlpPll;
+static int	sleepio = IoGpio;
 static ulong	autosleepms;		/* 0 = off */
 
 /* state and statistics (sleepstr) */
@@ -564,29 +580,57 @@ rtcgpiopin(int p)
 }
 
 static ulong	savepin[Nwakepin], savertc[Nwakepin];
+static uvlong	straygpio;	/* pins outside the mask that had the wake bit */
+static ulong	strayrtc;
 
 /*
- * Arm `low level' wake on the pins of mask (gpio_wakeup_enable): the
- * digital GPIO and, for the RTC-capable pads (0..21), the RTC IO as well,
- * as IDF does.  The pads keep their function; no interrupt is enabled.
+ * Arm `low level' wake on the pins of mask: the digital GPIO_PINn
+ * and/or the RTC IO pin, as sleepio says (IDF's gpio_wakeup_enable sets
+ * both).  The pads keep their function; no interrupt is enabled.  Any
+ * other pin with a wake bit left over would turn the GPIO source on by
+ * itself: those are cleared for the sleep and put back afterwards.
+ * The pending status of both sides is cleared before arming.
  */
 static void
 wakepins(ulong mask, int on)
 {
-	int p, i;
+	int p, i, dig, rtc;
+	ulong v;
 
+	dig = sleepio == IoGpio || sleepio == IoBoth;
+	rtc = sleepio == IoRtc || sleepio == IoBoth;
+	if(on){
+		straygpio = 0;
+		strayrtc = 0;
+		for(p = 0; p < NGPIO; p++)
+			if((p >= 32 || (mask & (1UL<<p)) == 0) && (*gpiopin(p) & PIN_WAKEUP)){
+				straygpio |= 1ULL<<p;
+				*gpiopin(p) &= ~PIN_WAKEUP;
+			}
+		for(p = 0; p < NRTCGPIO; p++)
+			if((mask & (1UL<<p)) == 0 && (*rtcgpiopin(p) & PIN_WAKEUP)){
+				strayrtc |= 1UL<<p;
+				*rtcgpiopin(p) &= ~PIN_WAKEUP;
+			}
+		R(GPIO_STATUS_W1TC) = mask;
+		R(RTCGPIO_STATUS_W1TC) = (mask & ((1UL<<NRTCGPIO)-1)) << RTCGPIO_S;
+	}
 	i = 0;
 	for(p = 0; p < 32 && i < Nwakepin; p++){
 		if((mask & (1UL<<p)) == 0)
 			continue;
 		if(on){
 			savepin[i] = *gpiopin(p);
-			*gpiopin(p) = (savepin[i] & ~((ulong)PIN_INT_TYPE_M<<PIN_INT_TYPE_S)) |
-				((ulong)LOW_LEVEL<<PIN_INT_TYPE_S) | PIN_WAKEUP;
+			if(dig){
+				v = savepin[i] & ~((ulong)PIN_INT_TYPE_M<<PIN_INT_TYPE_S);
+				*gpiopin(p) = v | ((ulong)LOW_LEVEL<<PIN_INT_TYPE_S) | PIN_WAKEUP;
+			}
 			if(p < NRTCGPIO){
 				savertc[i] = *rtcgpiopin(p);
-				*rtcgpiopin(p) = (savertc[i] & ~((ulong)PIN_INT_TYPE_M<<PIN_INT_TYPE_S)) |
-					((ulong)LOW_LEVEL<<PIN_INT_TYPE_S) | PIN_WAKEUP;
+				if(rtc){
+					v = savertc[i] & ~((ulong)PIN_INT_TYPE_M<<PIN_INT_TYPE_S);
+					*rtcgpiopin(p) = v | ((ulong)LOW_LEVEL<<PIN_INT_TYPE_S) | PIN_WAKEUP;
+				}
 			}
 		}else{
 			*gpiopin(p) = savepin[i];
@@ -595,8 +639,51 @@ wakepins(ulong mask, int on)
 		}
 		i++;
 	}
-	if(!on)
+	if(!on){
+		for(p = 0; p < NGPIO; p++)
+			if(straygpio & (1ULL<<p))
+				*gpiopin(p) |= PIN_WAKEUP;
+		for(p = 0; p < NRTCGPIO; p++)
+			if(strayrtc & (1UL<<p))
+				*rtcgpiopin(p) |= PIN_WAKEUP;
 		R(GPIO_STATUS_W1TC) = mask;
+		R(RTCGPIO_STATUS_W1TC) = (mask & ((1UL<<NRTCGPIO)-1)) << RTCGPIO_S;
+	}
+}
+
+/*
+ * What the pads looked like just before the sleep request, printed when
+ * the chip rejects it: the levels on both sides, the pending status and
+ * the stray wake bits say which source was already active.
+ */
+typedef struct Iodiag Iodiag;
+struct Iodiag {
+	ulong	in, rtcin, st, rtcst;
+};
+static Iodiag	iobefore;
+
+static void
+iosnap(Iodiag *d)
+{
+	d->in = R(GPIO_IN);
+	d->rtcin = R(RTCGPIO_IN) >> RTCGPIO_S;
+	d->st = R(GPIO_STATUS);
+	d->rtcst = R(RTCGPIO_STATUS) >> RTCGPIO_S;
+}
+
+static void
+iodiag(ulong mask)
+{
+	Iodiag a;
+
+	iosnap(&a);
+	print("sleep: diag io=%s mask=%#lux in=%#lux/%#lux rtcin=%#lux/%#lux "
+		"st=%#lux/%#lux rtcst=%#lux/%#lux stray=%#llux/%#lux raw=%#lux cause=%#lux rcause=%#lux wake=%#lux\n",
+		ionames[sleepio], mask,
+		iobefore.in & mask, a.in & mask,
+		iobefore.rtcin & mask, a.rtcin & mask,
+		iobefore.st, a.st, iobefore.rtcst, a.rtcst,
+		straygpio, strayrtc, slp.raw, slp.cause, slp.rcause, slp.wakeena);
 }
 
 /* is any wake pin low (a button still held)? */
@@ -662,6 +749,10 @@ lightsleep(int secs, char *who)
 	}
 	err = nil;
 	mask = boardsleepmask();
+	if(sleepio == IoNone && secs == 0){
+		err = "sleep: sleepio none wakes only by the timer; give a time";
+		goto out;
+	}
 	if(mask == 0 && secs == 0){
 		err = "sleep: this board has no wake button; give a time";
 		goto out;
@@ -702,6 +793,8 @@ lightsleep(int secs, char *who)
 	memset(&slp, 0, sizeof slp);
 	slp.mode = sleepmode;
 	slp.wakeena = 0;
+	if(sleepio == IoNone)
+		mask = 0;	/* secs > 0: checked before the sleep */
 	if(mask){
 		wakepins(mask, 1);
 		slp.wakeena |= GPIO_TRIG_EN;
@@ -718,11 +811,14 @@ lightsleep(int secs, char *who)
 		slp.wakeena |= TIMER_TRIG_EN;
 	}
 	slp.rejectena = slp.wakeena;
+	iosnap(&iobefore);
 
 	sleep_onstack(sleepcore, nil, slpstack + nelem(slpstack));
 
 	r1 = rtcnow();
 	s1 = clockst();
+	if(slp.raw & SLP_REJECT_INT)
+		iodiag(mask);	/* before wakepins() puts the pins back */
 	pins = R(GPIO_STATUS) & mask;
 	for(i = 0; pins == 0 && i < 32; i++)	/* the status may not latch: the level */
 		if((mask & (1UL<<i)) && i2cpinread(i) == 0)
@@ -835,13 +931,14 @@ int
 issleepcmd(char *s)
 {
 	return strcmp(s, "sleep") == 0 || strcmp(s, "autosleep") == 0 ||
-		strcmp(s, "sleepmode") == 0;
+		strcmp(s, "sleepmode") == 0 || strcmp(s, "sleepio") == 0;
 }
 
 /*
  *   sleep [seconds]          sleep now, until a button (or the time)
  *   autosleep <seconds>|off  sleep after that long without input
  *   sleepmode pll|full       see the header
+ *   sleepio gpio|rtc|both|none  which pad side arms the button wake
  */
 char*
 sleepctl(int nf, char **f)
@@ -880,20 +977,28 @@ sleepctl(int nf, char **f)
 			return "sleepmode: use sleepmode pll|full";
 		return nil;
 	}
+	if(strcmp(f[0], "sleepio") == 0){
+		for(n = 0; n < nelem(ionames); n++)
+			if(nf == 2 && strcmp(f[1], ionames[n]) == 0){
+				sleepio = n;
+				return nil;
+			}
+		return "sleepio: use sleepio gpio|rtc|both|none";
+	}
 	return "sleep: unknown command";
 }
 
 /*
  * The sleep half of the /dev/power line (profstr appends it):
  *
- *   autosleep=300 sleepmode=pll sleeps=4 slept=812s lastwake=power
+ *   autosleep=300 sleepmode=pll sleepio=gpio sleeps=4 rejects=0 slept=812s lastwake=power
  */
 char*
 sleepstr(char *buf, int n)
 {
-	snprint(buf, n, "autosleep=%lud sleepmode=%s sleeps=%lud slept=%luds lastwake=%s",
-		autosleepms/1000, sleepmode == SlpFull ? "full" : "pll",
-		nsleeps, (ulong)(sleptus/1000000), lastwhy);
+	snprint(buf, n, "autosleep=%lud sleepmode=%s sleepio=%s sleeps=%lud rejects=%lud slept=%luds lastwake=%s",
+		autosleepms/1000, sleepmode == SlpFull ? "full" : "pll", ionames[sleepio],
+		nsleeps, nrejects, (ulong)(sleptus/1000000), lastwhy);
 	return buf;
 }
 

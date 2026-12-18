@@ -287,7 +287,7 @@ profload(void)
  * any program can read it with the same simple parser as /dev/battery:
  *
  *   profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms
- *     autosleep=0 sleepmode=pll sleeps=0 slept=0s lastwake=none
+ *     autosleep=0 sleepmode=pll sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none
  *
  * (one line; the second half comes from sleep.c, sleepstr).
  * `cpu' is the real frequency (it differs from the profile's after a
@@ -298,7 +298,7 @@ profload(void)
 char*
 profstr(char *buf, int n)
 {
-	char sb[128];
+	char sb[192];
 
 	snprint(buf, n, "profile=%s cpu=%d beat=%d wake=%d quiet=%d maxcpu=%d saved=%s uptime=%ludms %s\n",
 		profnames[powprofile], clockmhz, proftab[powprofile].beatms,

@@ -36,6 +36,7 @@ echo 'sleep 60' > /dev/power       # until a button, or 60 s at most
 echo 'autosleep 300' > /dev/power  # sleep after 5 min without input
 echo 'autosleep off' > /dev/power
 echo 'sleepmode full' > /dev/power # see below; the default is pll
+echo 'sleepio gpio' > /dev/power   # which pad side arms the buttons, see below
 cat /dev/power
 ```
 
@@ -43,12 +44,35 @@ The write returns when the device wakes up. `/dev/power` reports the state
 at the end of its line:
 
 ```
-... uptime=812345ms autosleep=300 sleepmode=pll sleeps=4 slept=1830s lastwake=power
+... uptime=812345ms autosleep=300 sleepmode=pll sleepio=gpio sleeps=4 rejects=0 slept=1830s lastwake=power
 ```
 
 `lastwake` is `power`, `up`, `down`, `timer`, `rejected(0x…)` (a wake
 source was already active when the sleep started) or `nosleep` (the chip
 did not take the request; this is what QEMU shows).
+
+When the chip rejects the request the console also prints one `sleep: diag`
+line: the button levels seen by the digital GPIO and by the RTC IO side
+(before the request / after the reject), the pending interrupt status of
+both, any other pin that had a wake bit left set (`stray`, cleared for the
+sleep and put back after it), and the raw, wake and reject cause registers.
+
+### Which pad side wakes it: `sleepio`
+
+The button wake is a low level on GPIO 4/5/6. The ESP32-S3 can watch it on
+two sides of the pad, and `sleepio` picks which ones are armed:
+
+| `sleepio` | Arms |
+|---|---|
+| `gpio` (default) | `GPIO_PINn` wake bit only (the TRM's light sleep path) |
+| `rtc` | `RTC_GPIO_PINn` only |
+| `both` | both, as IDF's `gpio_wakeup_enable` does |
+| `none` | no button: timer only (`sleep N` needed), a test that leaves the GPIO source out |
+
+The first silicon round armed `both` and every request was rejected with
+cause 0x4 (GPIO) and no button pressed; `gpio` is the default since. If a
+mode is rejected, the `diag` line says which side saw a low level.
+`sleepio` can also go in `/data/sleep`.
 
 The console prints one line on each side:
 
@@ -75,7 +99,7 @@ connections may have timed out by then. Autosleep is off by default.
 
 ### At boot
 
-`/data/sleep` holds `autosleep` and `sleepmode` lines, applied once at boot
+`/data/sleep` holds `autosleep`, `sleepmode` and `sleepio` lines, applied once at boot
 after `/data/power`. It is a separate file because the settings programs
 rewrite `/data/power`. A `sleep` line there is ignored: the boot never puts
 the device to sleep.
@@ -138,6 +162,11 @@ the panel and touch rails and the charger enable stay as they were.
 
 Built and run in QEMU (which does not model the sleep: the request comes
 back as `nosleep` and the rest of the path runs). On silicon, to check:
+
+- first, `echo 'sleepio none' > /dev/power; echo 'sleep 10' > /dev/power`:
+  a timer-only sleep must not be rejected (if it is, the problem is not the
+  pins); then `sleepio gpio`, `rtc` and `both` with `sleep 10`, noting the
+  `sleep: diag` line of any reject;
 
 - `echo sleep > /dev/power` on battery, wake with each button; the screen
   and the shell must be where they were, and the waking press must not
