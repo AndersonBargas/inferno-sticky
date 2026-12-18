@@ -63,7 +63,7 @@ retries cover that.
 
 | File | Read | Write |
 |---|---|---|
-| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms autosleep=0 sleepmode=pll sleeps=0 slept=0s lastwake=none` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240`; `sleep [s]`, `autosleep <s>\|off`, `sleepmode pll\|full` ([light-sleep.md](light-sleep.md)) |
+| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms autosleep=0 sleepmode=xtal sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240`; `sleep [s]`, `autosleep <s>\|off`, `sleepmode xtal\|pll\|full`, `sleepio gpio\|rtc\|both\|none` ([light-sleep.md](light-sleep.md)) |
 | `/data/power` | the profile applied at boot | the same commands, one per line (`#` comments); a `sleep` line is ignored |
 | `/data/sleep` | `autosleep` and `sleepmode` applied at boot | the same lines |
 | `/dev/epdctl` | `scale N` | `reboot` restarts the device |

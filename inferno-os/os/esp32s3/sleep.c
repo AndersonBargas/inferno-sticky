@@ -39,13 +39,19 @@
  *                   time slept (measured on the RTC timer), splx, restore
  *                   the CPU frequency, the board wakes its devices.
  *
- * Two modes (`sleepmode' in /dev/power):
+ * Three modes (`sleepmode' in /dev/power):
+ *
+ *   xtal  the default: the CPU goes to the 40 MHz XTAL for the sleep
+ *         (as IDF always does), the BBPLL and XTAL stay forced on, and
+ *         at wake the CPU goes straight back to the PLL (no
+ *         recalibration).  On silicon `pll' slept and never came back:
+ *         the CPU waking on the PLL source is the suspect.
  *
  *   pll   the CPU stays on the PLL at 80 MHz and the BBPLL and XTAL are
  *         forced on during the sleep.  The CPU core and the digital
  *         clocks stop; every clock the kernel runs on stays as it was, so
- *         nothing has to be brought back.  The conservative mode and the
- *         default until silicon says `full' holds.
+ *         nothing has to be brought back.  The first default; on silicon
+ *         it slept and did not wake (sleep-r2).
  *   full  what IDF does: CPU on XTAL, BBPLL and XTAL off during the sleep
  *         (digital LDO at its sleep level), BBPLL reconfigured on the
  *         analog I2C bus at wake (rtc_clk_bbpll_configure).  The lowest
@@ -59,7 +65,7 @@
  * tsleep that expired during the sleep fires at the next tick.
  *
  * Everything is a file: /dev/power takes `sleep [seconds]',
- * `autosleep <seconds>|off' and `sleepmode pll|full', and shows the
+ * `autosleep <seconds>|off' and `sleepmode xtal|pll|full', and shows the
  * state in its line (profile.c, profstr).  /data/sleep holds the same
  * commands for the boot (sleepload).  See docs/light-sleep.md.
  */
@@ -228,8 +234,10 @@ enum {
 
 enum {
 	SlpPll,
+	SlpXtal,
 	SlpFull,
 };
+static char *modenames[] = { "pll", "xtal", "full" };
 
 /* which side of the pads arms the wake (`sleepio' in /dev/power) */
 enum {
@@ -275,7 +283,7 @@ extern ulong	uartrxbytes;
 extern ulong	consrxchars;
 
 /* configuration (sleepctl) */
-static int	sleepmode = SlpPll;
+static int	sleepmode = SlpXtal;
 static int	sleepio = IoGpio;
 static ulong	autosleepms;		/* 0 = off */
 
@@ -382,16 +390,16 @@ sleepcore(void *a)
 	slp.iauto = sleep_romcall((void*)ROM_SUSPEND_ICACHE, slp.args);
 	slp.dauto = sleep_romcall((void*)ROM_SUSPEND_DCACHE, slp.args);
 
-	if(slp.mode == SlpFull){
+	if(slp.mode != SlpPll){
 		/* rtc_clk_cpu_freq_to_xtal(40, 1): divider first, then source */
 		slp.sysclk = R(SYSCLK_CONF);
 		R(SYSCLK_CONF) = slp.sysclk & ~0x3FFUL;
 		R(SYSCLK_CONF) = slp.sysclk & ~(0x3FFUL | (3UL<<10));
 		slp.date = R(RTCDATE);
 		R(RTCDATE) = (slp.date & ~(0x3FUL<<SLAVE_PD_S)) | ((ulong)DEFAULT_LDO_SLAVE<<SLAVE_PD_S);
-		/* rtc_clk_bbpll_disable */
-		R(OPTIONS0) |= PLLPD;
 	}
+	if(slp.mode == SlpFull)
+		R(OPTIONS0) |= PLLPD;	/* rtc_clk_bbpll_disable */
 
 	/* rtc_sleep_start */
 	v = R(WAKEUPSTATE) & ~((ulong)WAKEUP_ENA_M<<WAKEUP_ENA_S);
@@ -425,6 +433,8 @@ sleepcore(void *a)
 		/* rtc_clk_bbpll_enable + rtc_clk_bbpll_configure */
 		R(OPTIONS0) &= ~PLLPD;
 		corepllconfig();
+	}
+	if(slp.mode != SlpPll){
 		/* rtc_clk_cpu_freq_to_pll_mhz(80): LDO slaves first, then the source */
 		R(RTCDATE) = slp.date;
 		R(SYSCLK_CONF) = slp.sysclk;
@@ -765,8 +775,10 @@ lightsleep(int secs, char *who)
 		goto out;
 	}
 
+	if(sleepio == IoNone)
+		mask = 0;	/* secs > 0: checked above */
 	print("sleep: %s, mode %s, wake on %s%s%s\n", who,
-		sleepmode == SlpFull ? "full" : "pll",
+		modenames[sleepmode],
 		mask ? "buttons" : "",
 		mask && secs ? " or " : "",
 		secs ? "timer" : "");
@@ -775,7 +787,6 @@ lightsleep(int secs, char *who)
 	tsleep(&up->sleep, return0, nil, 50);
 	sleeping = 1;
 	boardsleepprep();
-	uartdrain();
 
 	i = slowcal();
 	if(i > 0)
@@ -784,6 +795,7 @@ lightsleep(int secs, char *who)
 	old = clockmhz;
 	if(old != 80)
 		cpuset(80);
+	uartdrain();	/* after cpuset, which prints */
 
 	s = splhi();
 	wd = wdtpause();
@@ -793,8 +805,6 @@ lightsleep(int secs, char *who)
 	memset(&slp, 0, sizeof slp);
 	slp.mode = sleepmode;
 	slp.wakeena = 0;
-	if(sleepio == IoNone)
-		mask = 0;	/* secs > 0: checked before the sleep */
 	if(mask){
 		wakepins(mask, 1);
 		slp.wakeena |= GPIO_TRIG_EN;
@@ -937,7 +947,7 @@ issleepcmd(char *s)
 /*
  *   sleep [seconds]          sleep now, until a button (or the time)
  *   autosleep <seconds>|off  sleep after that long without input
- *   sleepmode pll|full       see the header
+ *   sleepmode xtal|pll|full       see the header
  *   sleepio gpio|rtc|both|none  which pad side arms the button wake
  */
 char*
@@ -968,14 +978,13 @@ sleepctl(int nf, char **f)
 	}
 	if(strcmp(f[0], "sleepmode") == 0){
 		if(nf != 2)
-			return "sleepmode: use sleepmode pll|full";
-		if(strcmp(f[1], "pll") == 0)
-			sleepmode = SlpPll;
-		else if(strcmp(f[1], "full") == 0)
-			sleepmode = SlpFull;
-		else
-			return "sleepmode: use sleepmode pll|full";
-		return nil;
+			return "sleepmode: use sleepmode xtal|pll|full";
+		for(n = 0; n < nelem(modenames); n++)
+			if(strcmp(f[1], modenames[n]) == 0){
+				sleepmode = n;
+				return nil;
+			}
+		return "sleepmode: use sleepmode xtal|pll|full";
 	}
 	if(strcmp(f[0], "sleepio") == 0){
 		for(n = 0; n < nelem(ionames); n++)
@@ -991,13 +1000,13 @@ sleepctl(int nf, char **f)
 /*
  * The sleep half of the /dev/power line (profstr appends it):
  *
- *   autosleep=300 sleepmode=pll sleepio=gpio sleeps=4 rejects=0 slept=812s lastwake=power
+ *   autosleep=300 sleepmode=xtal sleepio=gpio sleeps=4 rejects=0 slept=812s lastwake=power
  */
 char*
 sleepstr(char *buf, int n)
 {
 	snprint(buf, n, "autosleep=%lud sleepmode=%s sleepio=%s sleeps=%lud rejects=%lud slept=%luds lastwake=%s",
-		autosleepms/1000, sleepmode == SlpFull ? "full" : "pll", ionames[sleepio],
+		autosleepms/1000, modenames[sleepmode], ionames[sleepio],
 		nsleeps, nrejects, (ulong)(sleptus/1000000), lastwhy);
 	return buf;
 }
@@ -1042,5 +1051,5 @@ sleepload(void)
 			print("sleep: /data/sleep: bad line '%s'\n", f[0]);
 	}
 	print("sleep: /data/sleep applied: autosleep=%lud s mode=%s\n",
-		autosleepms/1000, sleepmode == SlpFull ? "full" : "pll");
+		autosleepms/1000, modenames[sleepmode]);
 }

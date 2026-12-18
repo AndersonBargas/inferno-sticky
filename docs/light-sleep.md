@@ -35,7 +35,7 @@ echo sleep > /dev/power            # sleep now, until a button
 echo 'sleep 60' > /dev/power       # until a button, or 60 s at most
 echo 'autosleep 300' > /dev/power  # sleep after 5 min without input
 echo 'autosleep off' > /dev/power
-echo 'sleepmode full' > /dev/power # see below; the default is pll
+echo 'sleepmode full' > /dev/power # see below; the default is xtal
 echo 'sleepio gpio' > /dev/power   # which pad side arms the buttons, see below
 cat /dev/power
 ```
@@ -44,7 +44,7 @@ The write returns when the device wakes up. `/dev/power` reports the state
 at the end of its line:
 
 ```
-... uptime=812345ms autosleep=300 sleepmode=pll sleepio=gpio sleeps=4 rejects=0 slept=1830s lastwake=power
+... uptime=812345ms autosleep=300 sleepmode=xtal sleepio=gpio sleeps=4 rejects=0 slept=1830s lastwake=power
 ```
 
 `lastwake` is `power`, `up`, `down`, `timer`, `rejected(0x…)` (a wake
@@ -70,14 +70,17 @@ two sides of the pad, and `sleepio` picks which ones are armed:
 | `none` | no button: timer only (`sleep N` needed), a test that leaves the GPIO source out |
 
 The first silicon round armed `both` and every request was rejected with
-cause 0x4 (GPIO) and no button pressed; `gpio` is the default since. If a
+cause 0x4 (GPIO) and no button pressed: the RTC IO side reads Up and Down
+(GPIO 5/6) low while they are released (`rtcin=0x10`, `rtcst=0x60` in
+sleep-r2), so `rtc` and `both` cannot work on this board as it is; `gpio`
+is the default. If a
 mode is rejected, the `diag` line says which side saw a low level.
 `sleepio` can also go in `/data/sleep`.
 
 The console prints one line on each side:
 
 ```
-sleep: autosleep, mode pll, wake on buttons
+sleep: autosleep, mode xtal, wake on buttons
 sleep: woke by power after 312.418 s (rtc 136250 Hz)
 ```
 
@@ -108,22 +111,24 @@ the device to sleep.
 rm /data/sleep; echo 'autosleep 300' > /data/sleep
 ```
 
-## The two modes
+## The three modes
 
-| | `pll` (default) | `full` |
-|---|---|---|
-| CPU clock during the sleep | PLL, 80 MHz, stalled | XTAL, stalled |
-| BBPLL and XTAL | forced on | off |
-| digital LDO in sleep | 1.10 V | sleep level (`RTC_CNTL_DBIAS_SLP`) |
-| wake path | nothing to restart | BBPLL power-up, calibration on the analog I2C bus, back to PLL |
-| SYSTIMER during the sleep | may keep counting | stops |
-| expected current | higher | the datasheet's light sleep |
+| | `xtal` (default) | `pll` | `full` |
+|---|---|---|---|
+| CPU clock during the sleep | XTAL, stalled | PLL, 80 MHz, stalled | XTAL, stalled |
+| BBPLL and XTAL | forced on | forced on | off |
+| digital LDO in sleep | 1.10 V | 1.10 V | sleep level (`RTC_CNTL_DBIAS_SLP`) |
+| wake path | back to PLL, no recalibration | nothing to restart | BBPLL power-up, calibration on the analog I2C bus, back to PLL |
+| SYSTIMER during the sleep | may keep counting | may keep counting | stops |
+| expected current | higher | higher | the datasheet's light sleep |
 
 `full` is what ESP-IDF's `esp_light_sleep_start` does on the S3. `pll`
-keeps every clock the kernel runs on as it was, so the only thing that
-stops is the CPU and the digital clock tree; it is the safer one to bring
-up and the default until `full` has been checked on silicon. The wake line
-in `full` mode says `pll ok` when the BBPLL calibration finished (or
+was the first default: it keeps the CPU on the PLL, and on silicon
+(sleep-r2) it went to sleep and never came back, not even by the timer.
+IDF always moves the CPU to the XTAL before the sleep, so `xtal` does that
+and nothing else: the PLL stays on and the CPU goes back to it at wake. It
+is the default until silicon shows which mode holds. The wake line in
+`full` mode says `pll ok` when the BBPLL calibration finished (or
 `PLL CAL TIMEOUT` when it did not).
 
 ## How it works
@@ -176,7 +181,7 @@ back as `nosleep` and the rest of the path runs). On silicon, to check:
 - `echo 'sleep 10' > /dev/power`: wakes by `timer` after ~10 s, and
   `date` / the wm clock did not lose those 10 s;
 - current on the battery (`cat /dev/battery` before and during, or a meter
-  in series) in `pll` and in `full`;
+  in series) in `xtal` and in `full`;
 - `autosleep 60` on battery: sleeps after a minute without input; on USB it
   does not.
 
