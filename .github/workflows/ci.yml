@@ -7,8 +7,8 @@
 #   qemu          Espressif QEMU + qemu/patches (SSD1677 panel, GT911 touch),
 #                 cached by the hash of the patches and qemu/build.sh.
 #   smoke         both images in that QEMU: the devkitc shell answers on
-#                 the UART; on the Sticky vt boots and `wm' starts the
-#                 toolbar and About (screendump as an artifact).
+#                 the UART; on the Sticky vt boots, `wm' starts the
+#                 toolbar and its menu opens About (screendump as an artifact).
 name: ci
 
 on:
