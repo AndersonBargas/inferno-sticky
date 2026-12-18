@@ -679,6 +679,7 @@ sensorsinit(void)
 	 * silicio e o boot ja' tem o que fazer.
 	 */
 	bq27220init();
+	beathook = bqbeat;	/* battery log + bqpct refresh, once a minute */
 	buzzerinit();
 	n = rtcok + thok + imuok;
 	print("sensors: rtc=%d th=%d imu=%d bq=%d buzzer=1 (%d de 3 no barramento)\n",
