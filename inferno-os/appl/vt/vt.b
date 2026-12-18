@@ -1673,7 +1673,7 @@ nowclock(): string
 #   battery    /dev/battery (BQ27220): percent=N, status=charging
 #   Wi-Fi      /net/ether0/ifstats: link 1 and rssi N (wifi/etherwifi.c)
 #   Bluetooth  no driver yet: always disconnected
-#   sound      /dev/buttonsctl: sound 0|1 (the buzzer's tick, buttons.c)
+#   sound      /dev/buttonsinfo: sound 0|1 (the buzzer's tick, buttons.c)
 #   microSD    /dev/sd0ctl: a type other than none (the card is probed on
 #              the first open of sd0data; there is no card-detect pin)
 #   cftunnel   /tmp/cftunnel, written by cftunnel: its pid and how many
@@ -1793,7 +1793,7 @@ statpoll(st: ref State): int
 	st.bt = 0;
 
 	snd := -1;
-	s = readsmall("/dev/buttonsctl");
+	s = readsmall("/dev/buttonsinfo");
 	if(s != nil){
 		for(ln := fieldlines(s); ln != nil; ln = tl ln){
 			f := hd ln;
