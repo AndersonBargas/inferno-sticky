@@ -192,6 +192,8 @@ tkcolormix(TkCtxt *c, ulong one, ulong three)
 	Image *i;
 	Display *d;
 
+	if(tkmono)
+		return tkcolor(c, one);
 	i = tkfindcol(c, one, three);
 	if(i != nil)
 		return i;
@@ -214,6 +216,8 @@ tkcolor(TkCtxt *c, ulong pix)
 	Rectangle r;
 
 	d = c->display;
+	if(tkmono)
+		pix = tkmonorgba(pix);
 	if(pix == DWhite)
 		return d->white;
 	if(pix == DBlack)
@@ -415,6 +419,8 @@ tkrgbashade(ulong rgba, int shade)
 
 	if (shade == TkSameshade)
 		return rgba;
+	if (tkmono)	/* 1-bit reliefs: paper above, ink below */
+		return (rgba & 0xff) | (shade == TkLightshade ? 0xffffff00UL : 0);
 
 	tkrgbavals(rgba, &R, &G, &B, &A);
 	h = s = v = 0;

@@ -1,29 +1,20 @@
 implement Wmstart;
 
 #
-# Sobe o wm com um cliente no argv -- e' o que o disinit nao faz (ele
-# carrega o INITMOD sem argumentos).  O wm.b so' sobe cliente quando
-# recebe argv (protecao para o boot nao morrer com o servidor de janelas
-# ainda subindo), entao esta casca e' o jeito de ter "wm + cliente" no
-# boot sem mudar o wm.
+# The Sticky's init: the window system is home.  The kernel loads this
+# module first (INITMOD, os/esp32s3/main.c) with no arguments; it
 #
-# O cliente padrao e' a toolbar classica (wm/toolbar) -- ela e' o primeiro
-# cliente, entao fica com o "control" do wm e poe a janela do console como
-# botao "Log".  O About classico (wm/about-orig, o banner e a versao do
-# /dev/sysctl) nao abre mais sozinho: e' o item "about" do menu da barra.
+#   1. applies the screen scale kept in /data/scale (/dev/epdctl takes it
+#      only before the screen is attached, so it has to be the first
+#      thing anyone does with the display);
+#   2. applies the theme kept in /data/theme (module/theme.m): the Tk
+#      colours go to /dev/theme before the first toplevel exists;
+#   3. runs wm with the toolbar as its first client (wm.b only starts a
+#      client when it gets an argv, which the kernel does not give).
 #
-# Dando um argumento da' para escolher outro cliente sem recompilar a
-# imagem:
+# An argument picks another first client without rebuilding the image:
 #
-#   make image INITMOD=/dis/wm/wmstart.dis            # toolbar (About no menu)
-#   wmstart.dis /dis/wm/about-orig.dis               # so' o About classico
-#   wmstart.dis /dis/wm/about.dis                    # o nosso about minimo
-#
-# O wm sobe primeiro e o cliente e' um cliente como outro qualquer; se
-# ele falhar, o wm (e o resto do boot) continua, como no fallback "wm
-# sem cliente":
-#
-#   make image INITMOD=/dis/wm/wm.dis
+#   wmstart.dis /dis/wm/about-orig.dis
 #
 include "sys.m";
 	sys: Sys;
@@ -33,12 +24,17 @@ include "draw.m";
 include "wm.m";
 	wm: Wm;
 
+include "theme.m";
+	theme: Theme;
+
 Wmstart: module
 {
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
 defaultclient := "/dis/wm/toolbar.dis";
+ScaleFile: con "/data/scale";
+EpdCtl: con "/dev/epdctl";
 
 init(ctxt: ref Draw->Context, argv: list of string)
 {
@@ -47,6 +43,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		client = hd tl argv;
 
 	sys = load Sys Sys->PATH;
+	setscale();
+	settheme();
+
 	wm = load Wm "/dis/wm/wm.dis";
 	if(wm == nil) {
 		sys->fprint(sys->fildes(2), "wmstart: cannot load /dis/wm/wm.dis: %r\n");
@@ -54,4 +53,38 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	}
 	sys->print("wmstart: wm + %s\n", client);
 	wm->init(ctxt, "wm" :: client :: nil);
+}
+
+setscale()
+{
+	fd := sys->open(ScaleFile, Sys->OREAD);
+	if(fd == nil)
+		return;
+	buf := array[8] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return;
+	v := string buf[0:n];
+	while(v != nil && (v[len v-1] == '\n' || v[len v-1] == ' '))
+		v = v[0:len v-1];
+	if(v != "1" && v != "2")
+		return;
+	ctl := sys->open(EpdCtl, Sys->OWRITE);
+	if(ctl != nil && sys->fprint(ctl, "scale %s", v) < 0)
+		sys->print("wmstart: scale %s: %r\n", v);
+}
+
+settheme()
+{
+	theme = load Theme Theme->PATH;
+	if(theme == nil){
+		sys->print("wmstart: cannot load %s: %r\n", Theme->PATH);
+		return;
+	}
+	theme->init();
+	c := theme->current();
+	if((e := theme->apply(c)) != nil)
+		sys->print("wmstart: theme: %s\n", e);
+	else
+		sys->print("wmstart: theme %s\n", c.name);
 }

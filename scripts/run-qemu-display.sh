@@ -4,7 +4,7 @@
 #
 #   ./scripts/run-qemu-display.sh                     # window + shell on UART
 #   ./scripts/run-qemu-display.sh out/flash.bin 30    # stop after 30 s
-#   HEADLESS=1 SHOT=/tmp/vt.png ./scripts/run-qemu-display.sh
+#   HEADLESS=1 SHOT=/tmp/wm.png ./scripts/run-qemu-display.sh
 #                                                     # no window, save PNG
 #   CLICK=234,47 HEADLESS=1 SHOT=/tmp/ficha.png ./scripts/run-qemu-display.sh
 #                                     # synthetic tap, then the dump

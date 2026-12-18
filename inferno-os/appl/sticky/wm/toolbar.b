@@ -3,7 +3,7 @@ include "sys.m";
 	sys: Sys;
 include "draw.m";
 	draw: Draw;
-	Screen, Display, Image, Rect, Point, Wmcontext, Pointer: import draw;
+	Screen, Display, Image, Rect, Point, Wmcontext, Pointer, Font: import draw;
 include "tk.m";
 	tk: Tk;
 include "tkclient.m";
@@ -14,6 +14,8 @@ include "sh.m";
 include "string.m";
 	str: String;
 include "arg.m";
+include "daytime.m";
+	daytime: Daytime;
 
 myselfbuiltin: Shellbuiltin;
 
@@ -49,12 +51,17 @@ startsh:	int;	# -S: sobe /dis/wm/sh.dis junto com a barra
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
 # `menu' inserts at the top, so the items read shell, acme, charon,
-# memory, settings, about.  The About (wm/about-orig) used to open by
-# itself when the wm started; now it is only this menu item.
+# memory, virgil, log, about.  There is no Exit: the window system is
+# the Sticky's home, there is nothing under it to go back to.
 defaultscript :=
-	"{menu about {wm/about-orig &}; menu settings {wm/settings &}; menu memory {wm/memory &}; menu charon {charon &}; menu acme {acme &}; menu shell {wm/sh &}}";
+	"{menu about {wm/about-orig &}; menu log {wm-log}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu charon {charon &}; menu acme {acme &}; menu shell {wm/sh &}}";
 
-Exitcmd: con "wm-exit";
+# requests to the toolbar itself, not shell commands (see the exec case)
+Logcmd: con "wm-log";		# show the Log window
+Kbdcmd: con "wm-kbd";		# show or hide the on-screen keyboard
+Virgilcmd: con "{wm/virgil &}";	# the control panel, from the tray (a block, as the menu sends)
+logid: string;			# the Log window's client: no task button
+drawctxt: ref Draw->Context;
 
 tbtop: ref Tk->Toplevel;
 screenr: Rect;
@@ -78,6 +85,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	str = load String String->PATH;
 	if(str == nil)
 		badmodule(String->PATH);
+	daytime = load Daytime Daytime->PATH;
 
 	tkclient = load Tkclient Tkclient->PATH;
 	if(tkclient == nil)
@@ -129,10 +137,14 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	exec := chan of string;
 	task := chan of string;
+	drawctxt = ctxt;
 
 	tbtop = toolbar(ctxt, startmenu, exec, task);
 	tkclient->startinput(tbtop, "ptr" :: "control" :: nil);
 	layout(tbtop);
+	trayinit(tbtop);
+	trayc := chan of int;
+	spawn trayticker(trayc);
 
 	shctxt := Context.new(ctxt);
 	shctxt.addmodule("wm", myselfbuiltin);
@@ -182,17 +194,20 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	s := <-tbtop.ctxt.ctl or
 	s = <-tbtop.wreq =>
 		wmctl(tbtop, s);
+	n := <-trayc =>
+		traytick(tbtop, n);
 	s := <-exec =>
-		if(s == Exitcmd){
-			# a request to the wm itself, not a shell command
-			if(sys->fprint(tbtop.ctxt.connfd, "exit") < 0)
-				sys->print("toolbar: exit: %r\n");
-			# The toolbar has its own process group, which the wm's
-			# killgrp does not reach.  Left alive it kept /dev/pointer
-			# open (fd 0), and the vt could not read the touch screen
-			# again after the wm ended.
-			kill(sys->pctl(0, nil), "killgrp");
-			exit;
+		case trimcmd(s) {
+		Logcmd =>
+			# the Log has no button to destroy: ask it straight
+			if(logid != nil){
+				tkclient->wmctl(tbtop, sys->sprint("ctl %q untask", logid));
+				tkclient->wmctl(tbtop, sys->sprint("ctl %q kbdfocus 1", logid));
+			}
+			continue;
+		Kbdcmd =>
+			togglekbd(ctxt);
+			continue;
 		}
 		# guard against parallel access to the shctxt environment
 		if (donesetup){
@@ -277,10 +292,17 @@ handlerequest(clientid: string, args: list of string): string
 		# task name
 		if(n != 2)
 			return "no task label given";
+		# The Log hides without a button: it opens from the menu.
+		if(logid == nil && hd tl args == "Log")
+			logid = clientid;
+		if(clientid == logid)
+			break;
 		iconify(clientid, hd tl args);
 	"untask" or
 	"unhide" =>
-		deiconify(clientid);
+		# the Log's own untask comes back here: it has no button
+		if(clientid != logid)
+			deiconify(clientid);
 	* =>
 		return "unknown request";
 	}
@@ -343,6 +365,10 @@ toolbar(ctxt: ref Draw->Context, startmenu: int,
 		cmd(tbtop, "menubutton .toolbar.start -borderwidth 0 -bitmap vitasmall.bit");
 		cmd(tbtop, "pack .toolbar.start -side left");
 	}
+	# a hairline over the bar: on the paper themes the desktop and the
+	# bar are both white
+	cmd(tbtop, "frame .rule -height 1 -bg black");
+	cmd(tbtop, "pack .rule -fill x");
 	cmd(tbtop, "pack .toolbar -fill x");
 	cmd(tbtop, "menu .m");
 	return tbtop;
@@ -356,9 +382,6 @@ setup(shctxt: ref Context, finished: chan of int)
 	e := tk->cmd(tbtop, ".m type 0");
 	if (e == nil || (len e > 0 && e[0] == '!'))
 		ctxt.run(shell->stringlist2list(defaultscript::nil), 0);
-	# Sticky: Exit, always the last item, ends the window system and
-	# gives the glass back to the console (see wmexit in wm.b).
-	cmd(tbtop, ".m add command -label Exit -command {send exec " + Exitcmd + "}");
 	sys->print("toolbar: menu last index=%q\n", tk->cmd(tbtop, ".m index end"));
 	tk->cmd(tbtop, ".toolbar.start configure -menu .m");	# sem startmenu nao existe
 	cmd(tbtop, "update");
@@ -665,4 +688,564 @@ conout(top: ref Tk->Toplevel, data: array of byte, wc: Sys->Rwrite)
 	}
 
 	tk->cmd(top, ".cons.t see end; update");
+}
+
+# "{wm-log}" (a menu block) and "wm-log" name the same request
+trimcmd(s: string): string
+{
+	while(s != nil && (s[0] == '{' || s[0] == ' '))
+		s = s[1:];
+	while(s != nil && (s[len s-1] == '}' || s[len s-1] == ' ' || s[len s-1] == '\n'))
+		s = s[0:len s-1];
+	return s;
+}
+
+#
+# -- the on-screen keyboard -------------------------------------------------
+#
+# wm/keyboard serves /chan/keyboard while it runs (it shares this
+# namespace: the toolbar starts it).  "toggle" there hides it (the
+# program ends and the wm takes the dock back); when the file is not
+# there the keyboard is not running and the button starts it.
+#
+togglekbd(ctxt: ref Draw->Context)
+{
+	if((fd := sys->open("/chan/keyboard", Sys->OWRITE)) != nil &&
+	   sys->fprint(fd, "toggle") > 0)
+		return;
+	kbd := load Client "/dis/wm/keyboard.dis";
+	if(kbd == nil){
+		sys->print("toolbar: cannot load /dis/wm/keyboard.dis: %r\n");
+		return;
+	}
+	spawn kbdrun(kbd, ctxt);
+}
+
+kbdrun(kbd: Client, ctxt: ref Draw->Context)
+{
+	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	{
+		kbd->init(ctxt, "keyboard" :: nil);
+	} exception e {
+	"*" =>
+		sys->print("toolbar: keyboard: %s\n", e);
+	}
+}
+
+#
+# -- the tray: status icons and the clock -------------------------------------
+#
+# The right end of the bar, one Tk label whose image is drawn here: from
+# right to left the clock, the battery, then only what is worth knowing
+# about (non-invasive: an icon appears when the thing it stands for is
+# there or on, and is simply absent otherwise):
+#
+#   battery    /dev/battery (BQ27220): percent=N, status=charging
+#   Wi-Fi      /net/ether0/ifstats: shown when there is a card; the bars
+#              come from rssi, an empty fan when the link is down
+#   sound      /dev/buttonsinfo "sound 1": the tick is on
+#   microSD    /dev/sd0ctl with a type other than none
+#   cftunnel   /tmp/cftunnel (pid and edge connections; see vt history)
+#
+# Every reading is a file the kernel or a program already keeps; nothing
+# probes hardware.  The image is redrawn, and the e-ink updated, only
+# when what it shows changed: the clock once a minute, the rest when a
+# value crosses what its icon can show.  Ink is drawn through a 1-bit
+# mask, so the tray takes the bar's colour in every theme.  A tap on the
+# tray opens Virgil, the control panel.
+#
+# The keyboard button sits left of the tray.
+#
+Tray: adt {
+	clk:	string;
+	battpct:	int;	# -1 no gauge
+	charging:	int;
+	wifi:	int;	# -2 no card, -1 link down, 1..4 bars
+	sound:	int;
+	sd:	int;
+	cf:	int;	# 0 not running, 1 connecting, 2 connected
+	font:	ref Draw->Font;
+	u:	int;	# magnification: 2 on the 800x480 logical screen
+	key:	string;	# what the image shows now
+};
+tray: ref Tray;
+
+ClockMin: con 1577836800;	# below 2020-01-01 there is no wall time
+RssiHyst: con 3;
+
+trayinit(top: ref Tk->Toplevel)
+{
+	tray = ref Tray("", -1, 0, -2, 0, 0, 0, nil, 1, "");
+	if(top.screenr.dy() >= 480)
+		tray.u = 2;
+	fname := "/fonts/lucidasans/latin1.10.font";
+	if(tray.u > 1)
+		fname = "/fonts/lucidasans/latin1.13.font";
+	tray.font = Font.open(top.display, fname);
+	if(tray.font == nil)
+		tray.font = Font.open(top.display, "*default*");
+
+	cmd(top, "image create bitmap trayimg");
+	cmd(top, "image create bitmap kbdimg");
+	(i, m) := iconimage(top.display, IcKbd, tray.u);
+	tk->putimage(top, "kbdimg", i, m);
+	cmd(top, "button .toolbar.kbd -image kbdimg -borderwidth 0 -takefocus 0 -command {send exec " + Kbdcmd + "}");
+	cmd(top, "label .toolbar.tray -image trayimg -borderwidth 0");
+	cmd(top, "bind .toolbar.tray <ButtonRelease-1> {send exec " + Virgilcmd + "}");
+	cmd(top, "pack .toolbar.tray -side right -padx 4");
+	cmd(top, "pack .toolbar.kbd -side right -padx 6");
+	traypoll(3);
+	traydraw(top);
+}
+
+# n: bit 0 clock, bit 1 the fast status (Wi-Fi, sound, cftunnel), bit 2
+# the slow one (battery, microSD)
+trayticker(c: chan of int)
+{
+	for(i := 1;; i++){
+		sys->sleep(10*1000);
+		n := 2;
+		if(i % 2 == 0)
+			n |= 1;
+		if(i % 6 == 0)
+			n |= 4;
+		c <-= n;
+	}
+}
+
+traytick(top: ref Tk->Toplevel, n: int)
+{
+	traypoll(n);
+	traydraw(top);
+}
+
+traypoll(n: int)
+{
+	tray.clk = nowclock();
+	if(n & 2)
+		statpoll();
+	if(n & 4 || tray.key == ""){
+		battpoll();
+		sdpoll();
+	}
+}
+
+traykey(): string
+{
+	return sys->sprint("%s %d %d %d %d %d %d", tray.clk, tray.battpct, tray.charging,
+		tray.wifi, tray.sound, tray.sd, tray.cf);
+}
+
+traydraw(top: ref Tk->Toplevel)
+{
+	k := traykey();
+	if(k == tray.key)
+		return;
+	tray.key = k;
+
+	# the items, left to right
+	icons: list of array of string;
+	if(tray.cf == 2)
+		icons = IcCloud :: icons;
+	else if(tray.cf == 1)
+		icons = IcCloudOff :: icons;
+	if(tray.sd)
+		icons = IcSd :: icons;
+	if(tray.sound == 1)
+		icons = IcSpk :: icons;
+	case tray.wifi {
+	-1 =>	icons = IcWifiOff :: icons;
+	1 =>	icons = IcWifi1 :: icons;
+	2 =>	icons = IcWifi2 :: icons;
+	3 =>	icons = IcWifi3 :: icons;
+	4 =>	icons = IcWifi4 :: icons;
+	}
+	bpct := "";
+	if(tray.battpct >= 0){
+		bpct = string tray.battpct + "%";
+		if(tray.charging)
+			icons = IcPlug :: icons;
+		else
+			icons = batticon(tray.battpct) :: icons;
+	}
+	# icons is now right to left; reverse it
+	ltr: list of array of string;
+	for(; icons != nil; icons = tl icons)
+		ltr = hd icons :: ltr;
+
+	u := tray.u;
+	gap := 6;
+	h := 32 * u;
+	w := 0;
+	for(l := ltr; l != nil; l = tl l)
+		w += (iconw(hd l) + gap) * u;
+	tw := 0;
+	if(bpct != "")
+		tw += tray.font.width(bpct) + 4*u;
+	cw := tray.font.width(tray.clk);
+	w += tw + gap*u + cw;
+	if(w < 1)
+		w = 1;
+
+	d := top.display;
+	mask := d.newimage(Rect((0, 0), (w, h)), Draw->GREY1, 0, Draw->Black);
+	ink := d.newimage(Rect((0, 0), (w, h)), Draw->GREY1, 0, Draw->Black);
+	if(mask == nil || ink == nil)
+		return;
+	x := 0;
+	for(l = ltr; l != nil; l = tl l){
+		ic := hd l;
+		putimgicon(mask, ic, x, (h - len ic * u) / 2, u);
+		x += iconw(ic) * u + gap * u;
+	}
+	# the percent goes right after the gauge, the last icon
+	if(bpct != ""){
+		x -= gap * u - 3*u;
+		mask.text((x, (h - tray.font.height) / 2), d.white, (0, 0), tray.font, bpct);
+		x += tray.font.width(bpct) + gap*u;
+	}
+	mask.text((x, (h - tray.font.height) / 2), d.white, (0, 0), tray.font, tray.clk);
+	tk->putimage(top, "trayimg", ink, mask);
+	cmd(top, ".toolbar.tray configure -image trayimg; update");
+}
+
+iconw(ic: array of string): int
+{
+	w := 0;
+	for(r := 0; r < len ic; r++)
+		if(len ic[r] > w)
+			w = len ic[r];
+	return w;
+}
+
+# set the mask bits of icon ic at (x0, y0), each pixel u x u
+putimgicon(m: ref Draw->Image, ic: array of string, x0, y0, u: int)
+{
+	w := iconw(ic) * u;
+	h := len ic * u;
+	bpl := (w + 7) / 8;
+	buf := array[bpl * h] of { * => byte 0 };
+	for(r := 0; r < len ic; r++){
+		row := ic[r];
+		for(c := 0; c < len row; c++){
+			if(row[c] != '#')
+				continue;
+			for(dy := 0; dy < u; dy++)
+				for(dx := 0; dx < u; dx++){
+					px := c*u + dx;
+					o := (r*u + dy) * bpl + px/8;
+					buf[o] |= byte (16r80 >> (px & 7));
+				}
+		}
+	}
+	m.writepixels(Rect((x0, y0), (x0 + w, y0 + h)), buf);
+}
+
+# an icon alone as (ink, mask), for a Tk image
+iconimage(d: ref Draw->Display, ic: array of string, u: int): (ref Draw->Image, ref Draw->Image)
+{
+	r := Rect((0, 0), (iconw(ic) * u, len ic * u));
+	m := d.newimage(r, Draw->GREY1, 0, Draw->Black);
+	i := d.newimage(r, Draw->GREY1, 0, Draw->Black);
+	putimgicon(m, ic, 0, 0, u);
+	return (i, m);
+}
+
+nowclock(): string
+{
+	if(daytime == nil)
+		return "--:--";
+	t := daytime->now();
+	if(t < ClockMin)
+		return "--:--";
+	tm := daytime->local(t);
+	return sys->sprint("%.2d:%.2d", tm.hour, tm.min);
+}
+
+rssibars(rssi: int): int
+{
+	if(rssi == 0)	# no reading (a card without RSSI): call it full
+		return 4;
+	if(rssi >= -60)
+		return 4;
+	if(rssi >= -70)
+		return 3;
+	if(rssi >= -80)
+		return 2;
+	return 1;
+}
+
+readsmall(path: string): string
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[512] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	return string buf[0:n];
+}
+
+# value of "key=" in a key=value text, nil if absent
+kv(s, key: string): string
+{
+	k := key + "=";
+	for(i := 0; i + len k <= len s; i++){
+		if(s[i:i+len k] != k || (i > 0 && s[i-1] != ' ' && s[i-1] != '\n'))
+			continue;
+		j := i + len k;
+		e := j;
+		while(e < len s && s[e] != ' ' && s[e] != '\n' && s[e] != '%')
+			e++;
+		return s[j:e];
+	}
+	return nil;
+}
+
+battpoll()
+{
+	pct := -1;
+	chg := 0;
+	s := readsmall("/dev/battery");
+	if(s != nil){
+		v := kv(s, "percent");
+		if(v != nil && v != "" && v[0] >= '0' && v[0] <= '9'){
+			pct = int v;
+			if(pct > 100)
+				pct = 100;
+			chg = kv(s, "status") == "charging";
+		}
+	}
+	tray.battpct = pct;
+	tray.charging = chg;
+}
+
+statpoll()
+{
+	w := -2;
+	rssi := 0;
+	s := readsmall("/net/ether0/ifstats");
+	if(s != nil){
+		w = -1;
+		link := 0;
+		for(ln := fieldlines(s); ln != nil; ln = tl ln){
+			(nf, f) := sys->tokenize(hd ln, " \t");
+			if(nf < 2)
+				continue;
+			case hd f {
+			"link" =>	link = hd tl f == "1";
+			"rssi" =>	rssi = int hd tl f;
+			}
+		}
+		if(link){
+			w = rssibars(rssi);
+			# a bar only moves when the RSSI clears it by RssiHyst dB
+			if(tray.wifi > 0 && w != tray.wifi && rssi != 0){
+				lo := rssibars(rssi - RssiHyst);
+				hi := rssibars(rssi + RssiHyst);
+				if(tray.wifi >= lo && tray.wifi <= hi)
+					w = tray.wifi;
+			}
+		}
+	}
+	tray.wifi = w;
+
+	snd := 0;
+	s = readsmall("/dev/buttonsinfo");
+	if(s != nil){
+		for(ln := fieldlines(s); ln != nil; ln = tl ln){
+			(nil, f) := sys->tokenize(hd ln, " \t");
+			for(; f != nil && tl f != nil; f = tl f)
+				if(hd f == "sound"){
+					snd = hd tl f != "0";
+					break;
+				}
+		}
+	}
+	tray.sound = snd;
+
+	cf := 0;
+	s = readsmall("/tmp/cftunnel");
+	if(s != nil){
+		pid := -1;
+		nup := 0;
+		for(ln := fieldlines(s); ln != nil; ln = tl ln){
+			(nf, f) := sys->tokenize(hd ln, " \t");
+			if(nf < 2)
+				continue;
+			case hd f {
+			"pid" =>	pid = int hd tl f;
+			"up" =>	nup = int hd tl f;
+			}
+		}
+		if(pid > 0 && sys->stat("/prog/" + string pid).t0 >= 0){
+			cf = 1;
+			if(nup > 0)
+				cf = 2;
+		}
+	}
+	tray.cf = cf;
+}
+
+sdpoll()
+{
+	sd := 0;
+	s := readsmall("/dev/sd0ctl");
+	if(s != nil){
+		t := kv(s, "type");
+		sd = t != nil && t != "" && t != "none";
+	}
+	tray.sd = sd;
+}
+
+fieldlines(s: string): list of string
+{
+	(nil, l) := sys->tokenize(s, "\n");
+	return l;
+}
+
+# Icons: rows of '#' (ink) and '.' (paper), drawn on the 400x240 grid
+# and magnified on the 800x480 one.
+IcKbd := array[] of {
+	"###################",
+	"#.................#",
+	"#.##.##.##.##.##..#",
+	"#.................#",
+	"#..##.##.##.##.##.#",
+	"#.................#",
+	"#.##.#######.##...#",
+	"#.................#",
+	"###################",
+};
+IcWifiOff := array[] of {
+	"...#######...",
+	".##.......##.",
+	"#....#.#....#",
+	".#....#....#.",
+	"..#..#.#..#..",
+	"...#.....#...",
+	"....#...#....",
+	".....#.#.....",
+	"......#......",
+};
+IcWifi1 := array[] of {
+	"...#######...",
+	".##.......##.",
+	"#...........#",
+	".#.........#.",
+	"..#.......#..",
+	"...#.....#...",
+	"....#####....",
+	".....###.....",
+	"......#......",
+};
+IcWifi2 := array[] of {
+	"...#######...",
+	".##.......##.",
+	"#...........#",
+	".#.........#.",
+	"..#########..",
+	"...#######...",
+	"....#####....",
+	".....###.....",
+	"......#......",
+};
+IcWifi3 := array[] of {
+	"...#######...",
+	".##.......##.",
+	"#############",
+	".###########.",
+	"..#########..",
+	"...#######...",
+	"....#####....",
+	".....###.....",
+	"......#......",
+};
+IcWifi4 := array[] of {
+	"...#######...",
+	".###########.",
+	"#############",
+	".###########.",
+	"..#########..",
+	"...#######...",
+	"....#####....",
+	".....###.....",
+	"......#......",
+};
+IcPlug := array[] of {
+	"..#...#..",
+	"..#...#..",
+	"#########",
+	".#######.",
+	".#######.",
+	"..#####..",
+	"...###...",
+	"....#....",
+	"....#....",
+};
+IcSpk := array[] of {
+	"....#......",
+	"...##...#..",
+	"..#.#.#..#.",
+	"###.#..#.#.",
+	"#...#..#.#.",
+	"###.#..#.#.",
+	"..#.#.#..#.",
+	"...##...#..",
+	"....#......",
+};
+IcSd := array[] of {
+	"..######",
+	".#.#.#.#",
+	"#..#.#.#",
+	"#......#",
+	"#......#",
+	"#......#",
+	"#......#",
+	"#......#",
+	"########",
+};
+IcCloud := array[] of {
+	".....####.....",
+	"....######....",
+	"..##########..",
+	".############.",
+	"##############",
+	"##############",
+	".############.",
+};
+IcCloudOff := array[] of {
+	".....####.....",
+	"....#....#....",
+	"..###.....##..",
+	".#..........#.",
+	"#............#",
+	"#............#",
+	".############.",
+};
+
+# The battery gauge: 8 columns of fill, at least one while there is charge.
+batticon(pct: int): array of string
+{
+	n := 0;
+	if(pct > 0){
+		n = (pct*8 + 50) / 100;
+		if(n < 1)
+			n = 1;
+	}
+	fill := "";
+	for(i := 0; i < 8; i++)
+		if(i < n)
+			fill += "#";
+		else
+			fill += ".";
+	mid := "#." + fill + ".###";
+	return array[] of {
+		"############..",
+		"#..........#..",
+		mid, mid, mid, mid,
+		"#..........#..",
+		"############..",
+	};
 }

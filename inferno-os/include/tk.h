@@ -679,6 +679,10 @@ extern	void		tksetpanelimage(Tk *tk, Image*, Image*);
 
 /* General - colrs.c */
 extern	void		tksetenvcolours(TkEnv*);
+extern	int		tkmono;
+extern	ulong		tkmonorgba(ulong);
+extern	char*		tkthemectl(char*);
+extern	int		tkthemestr(char*, int);
 
 /* General - ebind.c */
 extern	void		tkcmdbind(Tk*, int, char*, void*);

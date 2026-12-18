@@ -7,10 +7,16 @@ include "draw.m";
 include "tk.m";
 	tk: Tk;
 include "titlebar.m";
+include "theme.m";
+	theme: Theme;
 
+# Colours of the title bar: the theme in /data/theme (module/theme.m),
+# read once per process.  IDLEBG/IDLEFG without the focus, FOCUSBG/
+# FOCUSFG with it; the stock Inferno ones (#aaaaaa, white, blue) are the
+# "inferno" theme.
 title_cfg := array[] of {
-	"frame .Wm_t -bg #aaaaaa -borderwidth 1",
-	"label .Wm_t.title -anchor w -bg #aaaaaa -fg white",
+	"frame .Wm_t -bg IDLEBG -borderwidth 1",
+	"label .Wm_t.title -anchor w -bg IDLEBG -fg IDLEFG",
 	# 30x22 de conteudo + 1 de borda = alvo de 32x24 (o maximo que cabe
 	# na titlebar de 24 px; a largura de 32 ajuda o toque, ux-design §3.4).
 	"button .Wm_t.e -bitmap exit.bit -width 30 -height 22"+
@@ -24,17 +30,49 @@ title_cfg := array[] of {
 	"bind .Wm_t.title <Double-Button-1> {send wm_title lower .}",
 	"bind .Wm_t.title <Motion-Button-1> {}",
 	"bind .Wm_t.title <Motion> {}",
-	"bind . <FocusIn> {.Wm_t configure -bg blue;"+
-		".Wm_t.title configure -bg blue;update}",
-	"bind . <FocusOut> {.Wm_t configure -bg #aaaaaa;"+
-		".Wm_t.title configure -bg #aaaaaa;update}",
+	"bind . <FocusIn> {.Wm_t configure -bg FOCUSBG;"+
+		".Wm_t.title configure -bg FOCUSBG -fg FOCUSFG;update}",
+	"bind . <FocusOut> {.Wm_t configure -bg IDLEBG;"+
+		".Wm_t.title configure -bg IDLEBG -fg IDLEFG;update}",
 };
+colours: ref Theme->Colors;
 
 init()
 {
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
 	tk = load Tk Tk->PATH;
+	if(colours == nil && (theme = load Theme Theme->PATH) != nil){
+		theme->init();
+		colours = theme->current();
+	}
+}
+
+# title_cfg line with the theme's colours
+themed(s: string): string
+{
+	(ib, ifg, fb, ffg) := ("#aaaaaa", "white", "blue", "white");
+	if(colours != nil)
+		(ib, ifg, fb, ffg) = (colours.idlebg, colours.idlefg, colours.titlebg, colours.titlefg);
+	s = subst(s, "IDLEBG", ib);
+	s = subst(s, "IDLEFG", ifg);
+	s = subst(s, "FOCUSBG", fb);
+	return subst(s, "FOCUSFG", ffg);
+}
+
+subst(s, old, new: string): string
+{
+	r := "";
+	for(i := 0; i <= len s - len old; ){
+		if(s[i:i+len old] == old){
+			r += new;
+			i += len old;
+		}else
+			r[len r] = s[i++];
+	}
+	if(i < len s)
+		r += s[i:];
+	return r;
 }
 
 new(top: ref Tk->Toplevel, buts: int): chan of string
@@ -46,7 +84,7 @@ new(top: ref Tk->Toplevel, buts: int): chan of string
 		return ctl;
 
 	for(i := 0; i < len title_cfg; i++)
-		cmd(top, title_cfg[i]);
+		cmd(top, themed(title_cfg[i]));
 
 	if(buts & OK)
 		cmd(top, "button .Wm_t.ok -bitmap ok.bit -width 30 -height 22"+
