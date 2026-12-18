@@ -57,12 +57,21 @@ esp32s3-devkitc)
 		# OTRUNC: a shorter file over a longer one must not keep the tail
 		printf 'echo trunc-long-old-tail > /tmp/t; echo trunc-new > /tmp/t; cat /tmp/t\n'
 		sleep 3
+		# files over the old 64 KB cap on /tmp, and writes over one log
+		# record (3 KB) on /data
+		printf 'cat /dis/sh.dis /dis/sh.dis > /tmp/big; ls -l /tmp/big\n'
+		sleep 3
+		printf 'cat /dis/sh.dis > /data/big; ls -l /data/big; rm /data/big\n'
+		sleep 4
 		sleep 7
-	) | "$ROOT/scripts/runqemu.sh" "$IMG" 45 2>&1 | tr -d '\r' >"$LOG" || true
+	) | "$ROOT/scripts/runqemu.sh" "$IMG" 55 2>&1 | tr -d '\r' >"$LOG" || true
 	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/sh.dis"'
 	expect "shell runs echo"             '^smoke-ok$'
 	expect "ls through a pipe"           '^ +[0-9]+$'
 	expect "OTRUNC shortens a file"      '^trunc-new$'
+	SH=$(wc -c < "$ROOT/rootimg/dis/sh.dis" | tr -d ' ')
+	expect "/tmp holds a file over 64 KB" " $((2*SH)) .*/tmp/big"
+	expect "/data takes a write over 3 KB" " $SH .*/data/big"
 	if grep -v 'echo trunc' "$LOG" | grep -q 'old-tail'; then
 		echo "smoke: FAIL OTRUNC kept the old tail" >&2
 		FAIL=1

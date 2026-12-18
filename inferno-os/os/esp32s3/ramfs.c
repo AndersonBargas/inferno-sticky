@@ -36,7 +36,9 @@
  * registro invalido e o append nunca poe um registro em cima de outro --
  * se nao cabe no setor corrente, pula para o proximo.
  *
- * Limites (v1): arquivo de 64 KB, 192 nos, 1 MB de dados, log de 1,94 MB.
+ * Limites: arquivo de 256 KB no /data e 1 MB no /tmp, 128 nos, 1 MB de
+ * dados por FS, log de 1,94 MB.  Uma escrita maior que um registro
+ * (3 KB) vira varios registros seguidos (rwrite).
  * Quando o log enche (nao acontece sozinho em uso normal de config),
  * `echo compact > /data/ctl` reescreve tudo: apaga a particao inteira e
  * reemite a arvore viva (~25 s no silicio).  O boot NAO compacta sozinho.
@@ -50,8 +52,9 @@
 
 enum {
 	Maxnodes	= 128,		/* nos (arquivos + diretorios) */
-	Maxfile		= 64*1024,	/* por arquivo */
+	Maxfile		= 256*1024,	/* per file on #P (/data) */
 	Maxtotal	= 1024*1024,	/* soma dos dados na RAM */
+	Maxtmpfile	= Maxtotal,	/* per file on #R (/tmp): only the RAM limits it */
 
 	Rechdr		= 64,		/* cabecalho do registro do log */
 	Recmagic	= 0x524c4f47,	/* 'RLOG' */
@@ -286,21 +289,26 @@ freenode(Rfs *fs, Rnode *n)
 	memset(n, 0, sizeof *n);
 }
 
-/* reserva espaco no buffer do arquivo (cresce em dobro, teto Maxfile) */
+static ulong
+maxfile(Rfs *fs)
+{
+	return fs->persist ? Maxfile : Maxtmpfile;
+}
+
+/* reserva espaco no buffer do arquivo (cresce em dobro, teto maxfile) */
 static void
 grow(Rfs *fs, Rnode *n, ulong want)
 {
 	uchar *p;
 	ulong cap;
 
-	USED(fs);
 	if(want <= n->cap)
 		return;
 	cap = n->cap ? n->cap : 256;
 	while(cap < want)
 		cap *= 2;
-	if(cap > Maxfile)
-		cap = Maxfile;
+	if(cap > maxfile(fs))
+		cap = maxfile(fs);
 	if(want > cap)
 		error("arquivo grande demais");
 	p = realloc(n->data, cap);
@@ -439,7 +447,7 @@ rtrunc(Rfs *fs, Rnode *n, ulong len)
 {
 	if(n->isdir)
 		error(Eisdir);
-	if(len > Maxfile)
+	if(len > maxfile(fs))
 		error("arquivo grande demais");
 	if(len == n->length)
 		return;
@@ -826,7 +834,7 @@ rwstat(Chan *c, uchar *db, int n)
 	   (d.mode != ~0UL && (d.mode & 0777) != (node->perm & 0777)))
 		error(Eperm);
 	if(d.length != ~0LL){
-		if(d.length < 0 || d.length > Maxfile)
+		if(d.length < 0 || d.length > maxfile(fs))
 			error("arquivo grande demais");
 		rtrunc(fs, node, d.length);
 	}
@@ -930,12 +938,28 @@ rread(Chan *c, void *va, long n, vlong off)
 	return n;
 }
 
+/* copy a piece into the RAM image (the buffer is already grown) */
+static void
+wapply(Rfs *fs, Rnode *node, ulong off, uchar *p, ulong n)
+{
+	if(off > node->length){
+		memset(node->data + node->length, 0, off - node->length);
+		fs->nbytes += off - node->length;
+		node->length = off;
+	}
+	memmove(node->data + off, p, n);
+	if(off + n > node->length){
+		fs->nbytes += off + n - node->length;
+		node->length = off + n;
+	}
+}
+
 static long
 rwrite(Chan *c, void *va, long n, vlong off)
 {
 	Rfs *fs;
 	Rnode *node;
-	ulong grown;
+	ulong grown, done, chunk;
 
 	fs = fsfor(c);
 	qlock(&fs->QLock);
@@ -948,7 +972,7 @@ rwrite(Chan *c, void *va, long n, vlong off)
 		error(Enonexist);
 	if(node->isdir)
 		error(Eisdir);
-	if(off < 0 || off > Maxfile || n < 0 || off + n > Maxfile)
+	if(off < 0 || off > maxfile(fs) || n < 0 || off + n > maxfile(fs))
 		error("arquivo grande demais");
 	if(fs->persist && ctlid != 0 && node->id == ctlid){
 		poperror();
@@ -964,17 +988,34 @@ rwrite(Chan *c, void *va, long n, vlong off)
 
 	/* RAM primeiro (pode falhar sem sujar o log), depois o log */
 	grow(fs, node, off + n);
-	if(fs->persist && logappend(fs, Logwrite, node->id, 0, 0, off, nil,
-	    va, n) != 0)
-		error(fs->readonly ? "somente leitura (imagem sem escrita)" :
-			"log da flash cheio ou com erro (ver /data/ctl)");
-
-	if(off > node->length)
-		memset(node->data + node->length, 0, off - node->length);
-	memmove(node->data + off, va, n);
-	if(off + n > node->length)
-		node->length = off + n;
-	fs->nbytes += grown;
+	if(fs->persist){
+		/*
+		 * A log record holds at most Recmaxpay bytes: a larger write
+		 * goes out as one record per piece, each applied to the RAM
+		 * copy as soon as it is in the log, so RAM and log agree at
+		 * every step.  A log that fills in the middle gives a short
+		 * write (what is in the log stays); the first record failing
+		 * is an error.  Before this, any write over 3 KB to /data
+		 * failed whole (`mic -w > /data/...' kept only the header).
+		 */
+		done = 0;
+		while(done < n){
+			chunk = n - done;
+			if(chunk > Recmaxpay)
+				chunk = Recmaxpay;
+			if(logappend(fs, Logwrite, node->id, 0, 0, off + done, nil,
+			    (uchar*)va + done, chunk) != 0){
+				if(done > 0)
+					break;
+				error(fs->readonly ? "somente leitura (imagem sem escrita)" :
+					"log da flash cheio ou com erro (ver /data/ctl)");
+			}
+			wapply(fs, node, off + done, (uchar*)va + done, chunk);
+			done += chunk;
+		}
+		n = done;
+	}else
+		wapply(fs, node, off, va, n);
 
 	poperror();
 	qunlock(&fs->QLock);
