@@ -1446,7 +1446,7 @@ setconfig(argl: list of string)
 	config.homeurl = config.starturl;
 	config.change_homeurl = 1;
 	config.helpurl = "file:/services/webget/help.html";
-	config.usessl = SSLV3;	# was NOSSL
+	config.usessl = SSLV3;	# https on (TLS 1.3, see http.b); NOSSL turns it off
 	config.devssl = 0;
 	config.custbkurl = "/services/config/bookmarks.html";
 	config.dualbkurl = "/services/config/dualdisplay.html";
@@ -1464,9 +1464,9 @@ setconfig(argl: list of string)
 	config.imagecachenum = 120;
 	config.imagecachemem = 100000000;	# 100Meg, will get lowered later
 	config.docookies = 1;
-	config.doscripts = 1;
+	config.doscripts = 0;	# no JavaScript by default: the engine is not in the Sticky's image
 	config.httpminor = 0;
-	config.agentname = "Mozilla/4.08 (Charon; Inferno)";
+	config.agentname = "Mozilla/5.0 (Inferno) Charon/2.0";
 	config.nthreads = 4;
 	config.offersave = 1;
 	config.charset = "windows-1252";

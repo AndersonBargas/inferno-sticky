@@ -5,45 +5,17 @@ include "transport.m";
 include "date.m";
 
 #D: Date;
-# sslhs: SSLHS;
-ssl3: SSL3;
-Context: import ssl3;
-# Inferno supported cipher suites:
-ssl_suites := array [] of {
-	byte 0, byte 16r03,	# RSA_EXPORT_WITH_RC4_40_MD5
-	byte 0, byte 16r04,	# RSA_WITH_RC4_128_MD5
-	byte 0, byte 16r05,	# RSA_WITH_RC4_128_SHA
-	byte 0, byte 16r06,	# RSA_EXPORT_WITH_RC2_CBC_40_MD5
-	byte 0, byte 16r07,	# RSA_WITH_IDEA_CBC_SHA
-	byte 0, byte 16r08,	# RSA_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r09,	# RSA_WITH_DES_CBC_SHA
-	byte 0, byte 16r0A,	# RSA_WITH_3DES_EDE_CBC_SHA
-	
-	byte 0, byte 16r0B,	# DH_DSS_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r0C,	# DH_DSS_WITH_DES_CBC_SHA
-	byte 0, byte 16r0D,	# DH_DSS_WITH_3DES_EDE_CBC_SHA
-	byte 0, byte 16r0E,	# DH_RSA_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r0F,	# DH_RSA_WITH_DES_CBC_SHA
-	byte 0, byte 16r10,	# DH_RSA_WITH_3DES_EDE_CBC_SHA
-	byte 0, byte 16r11,	# DHE_DSS_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r12,	# DHE_DSS_WITH_DES_CBC_SHA
-	byte 0, byte 16r13,	# DHE_DSS_WITH_3DES_EDE_CBC_SHA
-	byte 0, byte 16r14,	# DHE_RSA_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r15,	# DHE_RSA_WITH_DES_CBC_SHA
-	byte 0, byte 16r16,	# DHE_RSA_WITH_3DES_EDE_CBC_SHA
-	
-	byte 0, byte 16r17,	# DH_anon_EXPORT_WITH_RC4_40_MD5
-	byte 0, byte 16r18,	# DH_anon_WITH_RC4_128_MD5
-	byte 0, byte 16r19,	# DH_anon_EXPORT_WITH_DES40_CBC_SHA
-	byte 0, byte 16r1A,	# DH_anon_WITH_DES_CBC_SHA
-	byte 0, byte 16r1B,	# DH_anon_WITH_3DES_EDE_CBC_SHA
-	
-	byte 0, byte 16r1C,	# FORTEZZA_KEA_WITH_NULL_SHA
-	byte 0, byte 16r1D,	# FORTEZZA_KEA_WITH_FORTEZZA_CBC_SHA
-	byte 0, byte 16r1E,	# FORTEZZA_KEA_WITH_RC4_128_SHA
-};
 
-ssl_comprs := array [] of {byte 0};
+# HTTPS is TLS 1.3 (RFC 8446) through the client cftunnel brought
+# (appl/cmd/cftunnel/cftls.b): it hands back an fd that carries the
+# plaintext, so the rest of this file reads and writes as for http.
+include "cftls.m";
+	tls: Cftls;
+TLSCA: con "/lib/tls/ca.pem";	# the roots a server's chain must end at
+tlslock: chan of int;
+
+include "filter.m";
+	inflate: Filter;
 
 # local copies from CU
 sys: Sys;
@@ -224,15 +196,13 @@ HTTP_Header: adt {
 	protominor: int;
 	code: int;
 	reason: string;
-	iossl: int; # true for ssl 
 
 	vals: array of string;
 	cookies: list of string;
 
 	new: fn() : ref HTTP_Header;
- 	read: fn(h: self ref HTTP_Header, fd: ref sys->FD, sslx: ref SSL3->Context, buf: array of byte) : (string, int, int);
- 	write: fn(h: self ref HTTP_Header, fd: ref sys->FD, sslx: ref SSL3->Context) : int;
-	usessl: fn(h: self ref HTTP_Header);
+	read: fn(h: self ref HTTP_Header, fd: ref sys->FD, buf: array of byte) : (string, int, int);
+	write: fn(h: self ref HTTP_Header, fd: ref sys->FD) : int;
 	addval: fn(h: self ref HTTP_Header, key: int, val: string);
 	getval: fn(h: self ref HTTP_Header, key: int) : string;
 };
@@ -260,8 +230,10 @@ init(cu: CharonUtils)
 #		CU->raise(sys->sprint("EXInternal: can't load Date: %r"));
 #	D->init(cu);
 	ctype = C->ctype;
-	# sslhs = nil;	# load on demand
-	ssl3 = nil; # load on demand
+	tlslock = chan[1] of int;
+	inflate = load Filter Filter->INFLATEPATH;
+	if(inflate != nil)
+		inflate->init();
 	mediatable = CU->makestrinttab(CU->mnames);
 	agent = (CU->config).agentname;
 	dbg = int (CU->config).dbg['n'];
@@ -276,7 +248,7 @@ connect(nc: ref Netconn, bs: ref ByteSource)
 		nc.tstate |= THTTP_1_0;
 	dialhost := nc.host;
 	dialport := string nc.port;
-	if(nc.scheme != "https" && config.httpproxy != nil && need_proxy(nc.host)) {
+	if(config.httpproxy != nil && need_proxy(nc.host)) {
 		nc.tstate |= TProxy;
 		dialhost = config.httpproxy.host;
 		if(config.httpproxy.port != "")
@@ -300,44 +272,21 @@ connect(nc: ref Netconn, bs: ref ByteSource)
 		if(dbg)
 			sys->print("http %d: connected\n", nc.id);
 		if(nc.tstate&TSSL) {
-			#if(sslhs == nil) {
-			#	sslhs = load SSLHS SSLHS->PATH;
-			#	if(sslhs == nil)
-			#		err = sys->sprint("can't load SSLHS: %r");
-			#	else
-			#		sslhs->init(2);
-			#}
-			#if(err == "")
-			#	(err, nc.conn) = sslhs->client(nc.conn.dfd, addr);
-			if(nc.tstate&TProxy) # tunelling SSL through proxy
+			if(config.usessl == CU->NOSSL)
+				err = "https is configured off";
+			else if(nc.tstate&TProxy) # tunnelling TLS through the proxy
 				err = tunnel_ssl(nc);
-	 		vers := 0;
- 			if(err == "") {
-				if(ssl3 == nil) {
-	 				m := load SSL3 SSL3->PATH;
- 					if(m == nil)
- 						err = "can't load SSL3 module";
-					else if((err = m->init()) == nil)
-						ssl3 = m;
-				}
-				if(config.usessl == CU->NOSSL)
-					err = "ssl is configured off";
-				else if((config.usessl & CU->SSLV23) == CU->SSLV23)
-					vers = 23;
-	 			else if(config.usessl & CU->SSLV2)
-					vers = 2;
-	 			else if(config.usessl & CU->SSLV3)
-					vers = 3;
+			if(err == "")
+				err = loadtls();
+			if(err == "") {
+				(fd, e) := tls->client(nc.conn.dfd, nc.host, "http/1.1" :: nil);
+				if(fd == nil)
+					err = e;
+				else
+					nc.conn = ref Dial->Connection(fd, nc.conn.cfd, nc.conn.dir);
+				if(dbg)
+					sys->print("http %d: tls: %s\n", nc.id, e);
 			}
- 			if(err == "") {
- 				nc.sslx = ssl3->Context.new();
- 				if(config.devssl)
- 					nc.sslx.use_devssl();
- 				info := ref SSL3->Authinfo(ssl_suites, ssl_comprs, nil, 
- 						0, nil, nil, nil);
-vers = 3;
- 				(err, nc.vers) =  nc.sslx.client(nc.conn.dfd, addr, vers, info);
- 			}
 		}
 	}
 	if(err == "") {
@@ -348,9 +297,27 @@ vers = 3;
 		if(dbg)
 			sys->print("http %d: connection failed: %s\n", nc.id, err);
 		bs.err = err;
-#constate("connect", nc.conn);
 		closeconn(nc);
 	}
+}
+
+# Load the TLS client and its roots once (the first https page); the
+# Netconn threads can get here together.
+loadtls(): string
+{
+	tlslock <-= 1;
+	err := "";
+	if(tls == nil) {
+		m := load Cftls Cftls->PATH;
+		if(m == nil)
+			err = sys->sprint("can't load the TLS module %s: %r", Cftls->PATH);
+		else if((err = m->init(TLSCA)) == nil)
+			tls = m;
+	}
+	<-tlslock;
+	if(err == nil)
+		err = "";
+	return err;
 }
 
 constate(msg: string, conn: ref Dial->Connection)
@@ -376,7 +343,7 @@ constate(msg: string, conn: ref Dial->Connection)
 tunnel_ssl(nc: ref Netconn) : string
 {
 	httpvers: string;
-	if(nc.state&THTTP_1_0)
+	if(nc.tstate&THTTP_1_0)
 		httpvers = "1.0";
 	else
 		httpvers = "1.1";
@@ -435,8 +402,6 @@ writereq(nc: ref Netconn, bs: ref ByteSource)
 	else
 		httpvers = "1.1";
 	reqhdr := HTTP_Header.new();
- 	if(nc.tstate&TSSL)
- 		reqhdr.usessl();
 	reqhdr.startline = CU->hmeth[req.method] + " " +  requ + " HTTP/" + httpvers;
 	if(u.port != "")
 		reqhdr.addval(HHost, u.host+ ":" + u.port);
@@ -444,6 +409,8 @@ writereq(nc: ref Netconn, bs: ref ByteSource)
 		reqhdr.addval(HHost, u.host);
 	reqhdr.addval(HUserAgent, agent);
 	reqhdr.addval(HAccept, "*/*; *");
+	if(inflate != nil)
+		reqhdr.addval(HAcceptEncoding, "gzip, deflate");
 #	if(cr != nil && (cr.status == CRRevalidate || cr.status == CRMustRevalidate)) {
 #		if(cr.etag != "")
 #			reqhdr.addval(HIfNoneMatch, cr.etag);
@@ -467,16 +434,13 @@ writereq(nc: ref Netconn, bs: ref ByteSource)
 	err := "";
 	if(dbg > 1) {
 		sys->print("http %d: writing request:\n", nc.id);
-		reqhdr.write(sys->fildes(1), nil);
+		reqhdr.write(sys->fildes(1));
 	}
-	rv := reqhdr.write(nc.conn.dfd, nc.sslx);
+	rv := reqhdr.write(nc.conn.dfd);
 	if(rv >= 0 && req.method == CU->HPost) {
 		if(dbg > 1)
 			sys->print("http %d: writing body:\n%s\n", nc.id, string req.body);
- 		if((nc.tstate&TSSL) && nc.sslx != nil)
- 			rv = nc.sslx.write(req.body, len req.body);
- 		else
- 			rv = sys->write(nc.conn.dfd, req.body, len req.body);
+		rv = sys->write(nc.conn.dfd, req.body, len req.body);
 	}
 	if(rv < 0) {
 		err = sys->sprint("error writing to host: %r");
@@ -494,10 +458,8 @@ writereq(nc: ref Netconn, bs: ref ByteSource)
 gethdr(nc: ref Netconn, bs: ref ByteSource)
 {
 	resph := HTTP_Header.new();
- 	if(nc.tstate&TSSL)
- 		resph.usessl();
 	hbuf := array[8000] of byte;
- 	(err, i, j) := resph.read(nc.conn.dfd, nc.sslx, hbuf);
+	(err, i, j) := resph.read(nc.conn.dfd, hbuf);
 	if(err != "") {
 #constate("gethdr", nc.conn);
 		if(!(nc.tstate&THTTP_1_0)) {
@@ -510,7 +472,7 @@ gethdr(nc: ref Netconn, bs: ref ByteSource)
 	else {
 		if(dbg) {
 			sys->print("http %d: got response header:\n", nc.id);
-			resph.write(sys->fildes(1), nil);
+			resph.write(sys->fildes(1));
 			sys->print("http %d: %d bytes remaining from read\n", nc.id, j-i);
 		}
 		if(resph.protomajor == 1) {
@@ -530,6 +492,8 @@ gethdr(nc: ref Netconn, bs: ref ByteSource)
 		bs.hdr = hdrconv(resph, bs.req.url);
 		if(bs.hdr.length == 0 && (nc.tstate&THTTP_1_0))
 			closeconn(nc);
+		else
+			decodebody(nc, bs, resph);
 	}
 	if(err != "") {
 		if(dbg)
@@ -565,10 +529,7 @@ getdata(nc: ref Netconn, bs: ref ByteSource): int
 		nc.tbuf = nc.tbuf[n:];
 		return n;
 	}
-	if ((nc.tstate&TSSL) && nc.sslx != nil) 
-		n = nc.sslx.read(buf, n);
-	else
-		n = sys->read(nc.conn.dfd, buf, n);
+	n = sys->read(nc.conn.dfd, buf, n);
 	if(dbg > 1)
 		sys->print("http %d: read %d bytes\n", nc.id, n);
 	if (n <= 0) {
@@ -657,7 +618,7 @@ hdrconv(hh: ref HTTP_Header, u: ref Parsedurl) : ref Header
 	hdr.refresh = hh.getval(HRefresh);
 	hdr.chal = hh.getval(HWWWAuthenticate);
 	s = hh.getval(HContentEncoding);
-	if(s != "") {
+	if(s != "" && codingparam(s) == nil) {
 		if(warn)
 			sys->print("warning: unhandled content encoding: %s\n", s);
 		# force "save as" dialog
@@ -729,12 +690,7 @@ remquotes(s: string) : string
 
 HTTP_Header.new() : ref HTTP_Header
 {
-	return ref HTTP_Header("", 0, 0, 0, "", 0, array[NumHfields] of { * => "" }, nil);
-}
-
-HTTP_Header.usessl(h: self ref HTTP_Header)
-{
- 	h.iossl = 1;
+	return ref HTTP_Header("", 0, 0, 0, "", array[NumHfields] of { * => "" }, nil);
 }
 
 HTTP_Header.addval(h: self ref HTTP_Header, key: int, val: string)
@@ -774,18 +730,13 @@ HTTP_Header.getval(h: self ref HTTP_Header, key: int) : string
 # If bytes > 127 appear, assume Latin-1
 #
 # Header values added will always be trimmed (see trim() above).
-HTTP_Header.read(h: self ref HTTP_Header, fd: ref sys->FD, sslx: ref SSL3->Context, buf: array of byte) : (string, int, int)
+HTTP_Header.read(h: self ref HTTP_Header, fd: ref sys->FD, buf: array of byte) : (string, int, int)
 {
 	i := 0;
 	j := 0;
 	aline : array of byte = nil;
 	eof := 0;
- 	if(h.iossl && sslx != nil) {
- 		(aline, eof, i, j) = ssl_getline(sslx, buf, i, j);
- 	}
- 	else {
- 		(aline, eof, i, j) = CU->getline(fd, buf, i, j);
- 	}
+	(aline, eof, i, j) = CU->getline(fd, buf, i, j);
 	if(aline == nil) {
 		return ("header read got immediate eof", 0, 0);
 	}
@@ -826,12 +777,7 @@ HTTP_Header.read(h: self ref HTTP_Header, fd: ref sys->FD, sslx: ref SSL3->Conte
 	
 	prevkey := -1;
 	while(len aline > 0) {
- 		if(h.iossl && sslx != nil) {
- 			(aline, eof, i, j) = ssl_getline(sslx, buf, i, j);
- 		}
- 		else {
- 			(aline, eof, i, j) = CU->getline(fd, buf, i, j);
- 		}
+		(aline, eof, i, j) = CU->getline(fd, buf, i, j);
 		if(eof)
 			return ("header doesn't end with blank line", 0, 0);
 		if(len aline == 0)
@@ -871,7 +817,7 @@ HTTP_Header.read(h: self ref HTTP_Header, fd: ref sys->FD, sslx: ref SSL3->Conte
 
 # Write in big hunks.  Convert to Latin1.
 # Return last sys->write return value.
-HTTP_Header.write(h: self ref HTTP_Header, fd: ref sys->FD, sslx: ref SSL3->Context) : int
+HTTP_Header.write(h: self ref HTTP_Header, fd: ref sys->FD) : int
 {
 	# Expect almost all responses will fit in this sized buf
 	buf := array[sys->ATOMICIO] of byte;
@@ -904,12 +850,7 @@ HTTP_Header.write(h: self ref HTTP_Header, fd: ref sys->FD, sslx: ref SSL3->Cont
 	buf[i++] = byte '\n';
 	n := 0;
 	for(k := 0; k < i; ) {
- 		if(h.iossl && sslx != nil) {
- 			n = sslx.write(buf[k:], i-k);
- 		}
- 		else {
- 			n = sys->write(fd, buf[k:], i-k);
- 		}
+		n = sys->write(fd, buf[k:], i-k);
 		if(n <= 0)
 			break;
 		k += n;
@@ -982,58 +923,189 @@ closeconn(nc: ref Netconn)
 	nc.sslx = nil;
 }
 
-ssl_getline(sslx: ref SSL3->Context, buf: array of byte, bstart, bend: int)
-	:(array of byte, int, int, int)
+
+#
+# Response bodies that are not the bytes of the document: chunked
+# (Transfer-Encoding, HTTP/1.1) and gzip or deflate (Content-Encoding).
+# A process decodes them into a pipe, and the connection's dfd becomes
+# the pipe's other end, so getdata reads plain bytes as before.  The
+# length is then unknown (read to the end of the pipe), and the
+# connection is not kept: the decoder owns what is left of it.
+#
+
+# the Filter parameter for a Content-Encoding, nil if not supported
+codingparam(s: string): string
 {
- 	ans : array of byte = nil;
- 	last : array of byte = nil;
- 	eof := 0;
-mainloop:
- 	for(;;) {
- 		for(i := bstart; i < bend; i++) {
- 			if(buf[i] == byte '\n') {
- 				k := i;
- 				if(k > bstart && buf[k-1] == byte '\r')
- 					k--;
- 				last = buf[bstart:k];
- 				bstart = i+1;
- 				break mainloop;
- 			}
- 		}
- 		if(bend > bstart)
- 			ans = append(ans, buf[bstart:bend]);
- 		last = nil;
- 		bstart = 0;
- 		bend = sslx.read(buf, len buf);
- 		if(bend <= 0) {
- 			eof = 1;
- 			bend = 0;
- 			break mainloop;
- 		}
- 	}
- 	return (append(ans, last), eof, bstart, bend);
-}
- 
-# Append copy of second array to first, return (possibly new)
-# address of the concatenation.
-append(a: array of byte, b: array of byte) : array of byte
-{
- 	if(b == nil)
- 		return a;
- 	na := len a;
- 	nb := len b;
- 	ans := realloc(a, nb);
- 	ans[na:] = b;
- 	return ans;
-}
- 
-# Return copy of a, but incr bytes bigger
-realloc(a: array of byte, incr: int) : array of byte
-{
- 	n := len a;
- 	newa := array[n + incr] of byte;
- 	if(a != nil)
- 		newa[0:] = a;
- 	return newa;
+	if(inflate == nil)
+		return nil;
+	case S->tolower(trim(s)) {
+	"gzip" or "x-gzip" =>
+		return "h";
+	"deflate" =>
+		return "z";
+	}
+	return nil;
 }
 
+decodebody(nc: ref Netconn, bs: ref ByteSource, hh: ref HTTP_Header)
+{
+	if(hh.code == CU->HCNotModified || hh.code == 204 || hh.code/100 == 1)
+		return;
+	te := S->tolower(hh.getval(HTransferEncoding));
+	chunked := S->splitstrl(te, "chunked").t1 != nil;
+	ce := hh.getval(HContentEncoding);
+	param := "";
+	if(ce != "")
+		param = codingparam(ce);
+	if(!chunked && param == "")
+		return;
+	if(dbg)
+		sys->print("http %d: decoding body: chunked=%d content-encoding=%s\n", nc.id, chunked, ce);
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0) {
+		bs.err = sys->sprint("can't decode the body: pipe: %r");
+		return;
+	}
+	r := ref Rd(nc.conn.dfd, nc.tbuf, 0, len nc.tbuf, chunked, 0, 0);
+	if(r.buf == nil)
+		r.buf = array[0] of byte;
+	if(!chunked && bs.hdr.length >= 0)
+		r.left = bs.hdr.length;
+	else
+		r.left = -1;
+	spawn decoder(r, param, p[1], nc.id);
+	p[1] = nil;
+	nc.conn = ref Dial->Connection(p[0], nil, "");
+	nc.tbuf = nil;
+	nc.tstate |= THTTP_1_0;		# no other request on this connection
+	bs.hdr.length = -1;
+}
+
+# raw body reader: buffered, optionally dechunked
+Rd: adt {
+	fd:	ref Sys->FD;
+	buf:	array of byte;
+	i:	int;
+	n:	int;
+	chunked:	int;
+	inchunk:	int;	# bytes left in the current chunk
+	left:	int;	# !chunked: bytes left of Content-Length, -1 to EOF
+};
+
+rdfill(r: ref Rd): int
+{
+	if(r.i < r.n)
+		return 1;
+	if(len r.buf < BLOCKSIZE*4)
+		r.buf = array[BLOCKSIZE*4] of byte;
+	n := sys->read(r.fd, r.buf, len r.buf);
+	if(n <= 0)
+		return 0;
+	r.i = 0;
+	r.n = n;
+	return 1;
+}
+
+rdline(r: ref Rd): (string, int)
+{
+	s := "";
+	for(;;) {
+		if(!rdfill(r))
+			return (s, 0);
+		c := int r.buf[r.i++];
+		if(c == '\n')
+			break;
+		if(c != '\r')
+			s[len s] = c;
+		if(len s > 1024)
+			return (s, 0);
+	}
+	return (s, 1);
+}
+
+# up to len a decoded-transfer bytes into a; 0 at the end, -1 on error
+rdbody(r: ref Rd, a: array of byte): int
+{
+	if(r.chunked) {
+		if(r.inchunk == 0) {
+			(l, ok) := rdline(r);
+			if(!ok)
+				return -1;
+			if(l == "") {	# the CRLF after the previous chunk
+				(l, ok) = rdline(r);
+				if(!ok)
+					return -1;
+			}
+			(sz, nil) := S->toint(S->splitl(l, "; \t").t0, 16);
+			if(sz < 0)
+				return -1;
+			if(sz == 0) {
+				# trailers, up to the empty line
+				while(((l, ok) = rdline(r)).t1 && l != "")
+					;
+				return 0;
+			}
+			r.inchunk = sz;
+		}
+		if(!rdfill(r))
+			return -1;
+		n := r.n - r.i;
+		if(n > r.inchunk)
+			n = r.inchunk;
+		if(n > len a)
+			n = len a;
+		a[0:] = r.buf[r.i:r.i+n];
+		r.i += n;
+		r.inchunk -= n;
+		return n;
+	}
+	if(r.left == 0)
+		return 0;
+	if(!rdfill(r))
+		return 0;
+	n := r.n - r.i;
+	if(n > len a)
+		n = len a;
+	if(r.left > 0 && n > r.left)
+		n = r.left;
+	a[0:] = r.buf[r.i:r.i+n];
+	r.i += n;
+	if(r.left > 0)
+		r.left -= n;
+	return n;
+}
+
+decoder(r: ref Rd, param: string, out: ref Sys->FD, id: int)
+{
+	if(param == "") {
+		b := array[BLOCKSIZE*4] of byte;
+		while((n := rdbody(r, b)) > 0)
+			if(sys->write(out, b, n) != n)
+				break;
+		if(n < 0 && warn)
+			sys->print("http %d: bad chunked body\n", id);
+		return;
+	}
+	rq := inflate->start(param);
+	for(;;) {
+		pick m := <-rq {
+		Fill =>
+			n := rdbody(r, m.buf);
+			if(n < 0)
+				n = 0;
+			m.reply <-= n;
+		Result =>
+			if(sys->write(out, m.buf, len m.buf) != len m.buf) {
+				m.reply <-= -1;
+				return;
+			}
+			m.reply <-= 0;
+		Finished =>
+			return;
+		Error =>
+			if(warn)
+				sys->print("http %d: inflate: %s\n", id, m.e);
+			return;
+		}
+	}
+}
