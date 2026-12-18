@@ -168,6 +168,7 @@ static ulong	npresses;	/* downs aceitos */
  */
 static Lock	evlk;
 static Rendez	evr;
+static QLock	evrdlk;	/* one reader at a time sleeps on evr */
 static char	evbuf[NEV][EVLEN];
 static int	evrd, evwr, evn;
 
@@ -566,7 +567,17 @@ buttonsread(Chan *c, void *a, long n, vlong off)
 	 * O laco cobre dois leitores ao mesmo tempo: um pode drenar a fila
 	 * depois que o outro acordou; nesse caso volta a dormir em vez de
 	 * devolver 0 (que seria EOF) ou um erro falso.
+	 *
+	 * Um Rendez so' aceita um processo dormindo: um segundo leitor (o
+	 * `cat /dev/buttons &' no vt, que ja' le' o arquivo) dava "double
+	 * sleep" e panic.  O evrdlk enfileira os leitores: o segundo espera
+	 * o primeiro voltar, e cada evento vai para um deles.
 	 */
+	qlock(&evrdlk);
+	if(waserror()){
+		qunlock(&evrdlk);
+		nexterror();
+	}
 	for(;;){
 		sleep(&evr, evpending, nil);
 		tot = 0;
@@ -583,8 +594,11 @@ buttonsread(Chan *c, void *a, long n, vlong off)
 		}
 		unlock(&evlk);
 		if(tot > 0)
-			return tot;
+			break;
 	}
+	poperror();
+	qunlock(&evrdlk);
+	return tot;
 }
 
 static long
