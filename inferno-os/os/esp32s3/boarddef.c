@@ -62,3 +62,44 @@ touchwakeset(int ms)
 /* hooks of port/devpointer.c and port/devdraw.c, set by beat.c */
 WEAK void	(*pointerhook)(int);
 WEAK void	(*drawwritehook)(void);
+
+/*
+ * Light sleep (sleep.c).  A board without these hooks sleeps only on a
+ * timer (`sleep N'): no wake pins, nothing to quiet, and no gauge, so
+ * autosleep treats it as being on battery.
+ */
+WEAK ulong
+boardsleepmask(void)
+{
+	return 0;	/* GPIOs that wake on a low level */
+}
+
+WEAK void
+boardsleepprep(void)
+{
+}
+
+WEAK void
+boardsleepdone(ulong pins)
+{
+	USED(pins);
+}
+
+WEAK char*
+boardpinname(ulong pins)
+{
+	USED(pins);
+	return "gpio";
+}
+
+WEAK int
+boardonbattery(void)
+{
+	return -1;	/* 1 battery, 0 external power, -1 unknown */
+}
+
+WEAK ulong
+boardinputs(void)
+{
+	return 0;	/* a counter that moves with every user input */
+}

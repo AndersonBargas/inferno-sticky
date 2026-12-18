@@ -727,3 +727,29 @@ Dev buttonsdevtab = {
 	devremove,
 	devwstat,
 };
+
+/*
+ * Light sleep (sleep.c, through board.c): the press that woke the device
+ * is not an event.  Take the current levels as the stable state with
+ * nothing pressed, so neither its down, its long nor its up reach the
+ * wm.
+ */
+void
+buttonswoke(void)
+{
+	int i;
+
+	for(i = 0; i < Nbtn; i++){
+		stable[i] = i2cpinread(btns[i].gpio);
+		count[i] = 0;
+		pressed[i] = 0;
+		longdone[i] = 0;
+	}
+}
+
+/* button events since boot: user input for the autosleep (sleep.c) */
+ulong
+buttonsinputs(void)
+{
+	return nevents;
+}

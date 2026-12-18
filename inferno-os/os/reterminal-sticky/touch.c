@@ -145,6 +145,12 @@ int	touchwakeon = 1;
  */
 static int touchwakems = WAKEIDLEMS;
 
+/* light sleep (touchsuspend/touchresume) */
+static int touchparked;		/* the kproc leaves the chip alone */
+static int touchrearmdue;	/* the kproc rearms the chip (it did not wake) */
+static int touchslept;		/* the GT911 got the sleep command */
+static ulong touchsleptms;
+
 void
 touchwakeset(int ms)
 {
@@ -1110,6 +1116,16 @@ touchkproc(void *arg)
 	touchdiagphase(0);
 #endif
 	for(;;){
+		/* light sleep (touchsuspend): keep away from the chip */
+		if(touchparked){
+			tsleep(&up->sleep, return0, nil, 10);
+			continue;
+		}
+		if(touchrearmdue){
+			touchrearmdue = 0;
+			touchrearm("depois do sleep");
+			continue;
+		}
 		if(!touchok){
 			/* desligado: dorme ate' um revive, sem gastar CPU */
 			sleep(&touchrdv, touchnever, nil);
@@ -1563,4 +1579,92 @@ touchlowpwr(int n)
 	print("touch: lowpwr=%d gravado (chk=%2.2ux); proximo boot restaura o 3 (OTP)\n",
 		n, c[184]);
 	return 0;
+}
+
+/*
+ * Light sleep (sleep.c, through board.c).  The touch is NOT a wake
+ * source: in a pocket the glass is touched all the time.  The GT911 gets
+ * its sleep command (0x8040 = 5, with INT driven low first and kept low:
+ * a high INT is the chip's wake signal), so it does not scan; on the way
+ * back INT high for 3 ms wakes it, as in touchwake(), and whatever it
+ * saw before is thrown away (status cleared, no down pending).  If the
+ * chip does not answer, the touch kproc rearms it (touchrearm), the path
+ * the idle recovery already uses.
+ */
+enum {
+	REGCMD		= 0x8040,
+	CMDSLEEP	= 5,
+	SLEEPGAPMS	= 60,	/* datasheet: >58 ms between sleep and wake */
+};
+
+void
+touchsuspend(void)
+{
+	uchar c;
+
+	touchparked = 1;
+	touchslept = 0;
+	if(!touchok)
+		return;
+	if(touchb){
+		/* a finger on the glass right now: the wm must not keep it down */
+		touchb = 0;
+		mousetrack(0, touchx, touchy, 0);
+	}
+	i2cpinconf(PINT, 0, 0);
+	i2cpinset(PINT, 0);
+	delay(5);
+	c = CMDSLEEP;
+	if(regwrite(gt.addr, REGCMD, &c, 1) < 0){
+		print("touch: sleep do GT911 falhou no I2C; rearme na volta\n");
+		i2cpinconf(PINT, 1, 1);
+		return;
+	}
+	touchslept = 1;
+	touchsleptms = TK2MS(MACHP(0)->ticks);
+}
+
+void
+touchresume(void)
+{
+	uchar z;
+	ulong dt;
+
+	if(!touchok){
+		touchparked = 0;
+		return;
+	}
+	if(!touchslept){
+		touchrearmdue = 1;
+		touchparked = 0;
+		return;
+	}
+	dt = TK2MS(MACHP(0)->ticks) - touchsleptms;
+	if(dt < SLEEPGAPMS)
+		delay(SLEEPGAPMS - dt);
+	i2cpinconf(PINT, 0, 0);
+	i2cpinset(PINT, 1);
+	delay(3);
+	i2cpinconf(PINT, 1, 1);
+	delay(10);
+	/* what the chip saw before the sleep is not input */
+	z = 0;
+	if(regwrite(gt.addr, REGSTAT, &z, 1) < 0){
+		delay(20);
+		if(regwrite(gt.addr, REGSTAT, &z, 1) < 0)
+			touchrearmdue = 1;
+	}
+	touchb = 0;
+	touchwakecnt = 0;
+	touchlastus = touchnow();
+	touchlastwake = touchlastus;
+	touchslept = 0;
+	touchparked = 0;
+}
+
+/* touch events since boot: user input for the autosleep (sleep.c) */
+ulong
+touchinputs(void)
+{
+	return touchdowns + touchups;
 }

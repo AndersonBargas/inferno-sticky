@@ -25,8 +25,11 @@ done from the shell with `cat` and `echo`.
   it refreshes. Longer means fewer refreshes, so less energy and more delay.
 * **Console beat**: the period of the `beat:` diagnostic line.
 
-There is no light sleep: the idle loop already stops the core with `waiti`
-between interrupts (`IDLEWAIT=1`, the default), and the 100 Hz tick wakes it.
+The profiles only change how the device works while it is awake. The idle
+loop stops the core with `waiti` between interrupts (`IDLEWAIT=1`, the
+default); stopping the whole chip is the light sleep, in
+[`light-sleep.md`](light-sleep.md) (`sleep`, `autosleep` and `sleepmode` in
+`/dev/power`).
 
 The old names still work: `eco`/`econômico`, `equilibrado`/`bal`,
 `desempenho`/`perf`.
@@ -60,8 +63,9 @@ retries cover that.
 
 | File | Read | Write |
 |---|---|---|
-| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240` |
-| `/data/power` | the profile applied at boot | the same commands, one per line (`#` comments) |
+| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms autosleep=0 sleepmode=pll sleeps=0 slept=0s lastwake=none` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240`; `sleep [s]`, `autosleep <s>\|off`, `sleepmode pll\|full` ([light-sleep.md](light-sleep.md)) |
+| `/data/power` | the profile applied at boot | the same commands, one per line (`#` comments); a `sleep` line is ignored |
+| `/data/sleep` | `autosleep` and `sleepmode` applied at boot | the same lines |
 | `/dev/epdctl` | `scale N` | `reboot` restarts the device |
 | `/data/scale` | the scale the vt applies at boot | `1` or `2` |
 | `/dev/battery` | fuel gauge, `percent=… status=…` | |

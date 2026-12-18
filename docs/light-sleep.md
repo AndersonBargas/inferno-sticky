@@ -1,0 +1,155 @@
+# Light sleep
+
+The ESP32-S3's light sleep stops the CPU and gates the digital clocks but
+keeps the internal SRAM, the PSRAM and every register. When a wake source
+fires, the kernel goes on from where it stopped: the processes, the
+namespace, the window manager and the picture on the glass are all as they
+were. It sits between the idle loop (`waiti`, the core stops between
+interrupts but the 100 Hz tick, the PLL and every peripheral keep running)
+and `poweroff` (the rail goes away and the next start is a boot).
+
+The code is `inferno-os/os/esp32s3/sleep.c` (SoC) plus four hooks in
+`inferno-os/os/reterminal-sticky/board.c` (the Sticky).
+
+## What wakes it
+
+| Source | Wakes | Why |
+|---|---|---|
+| Power, Up, Down buttons (GPIO4/5/6) | yes, on a low level | the deliberate way back |
+| RTC timer | yes, when a time is given (`sleep 30`) | timed sleeps |
+| Touch screen (GT911) | **no** | in a pocket the glass is touched all the time |
+| UART / USB console | no | |
+
+The touch controller is not just left out of the wake sources: before the
+sleep the GT911 gets its own sleep command (`0x8040 = 5`, INT held low), so
+it stops scanning, and on the way back whatever it saw is discarded (status
+cleared, no touch pending). The press that wakes the device is swallowed
+too: the window manager does not see its `down`, `long` or `up`. If the
+GT911 does not answer after the wake, the touch kproc rearms it the same
+way the idle recovery does.
+
+## Using it
+
+```sh
+echo sleep > /dev/power            # sleep now, until a button
+echo 'sleep 60' > /dev/power       # until a button, or 60 s at most
+echo 'autosleep 300' > /dev/power  # sleep after 5 min without input
+echo 'autosleep off' > /dev/power
+echo 'sleepmode full' > /dev/power # see below; the default is pll
+cat /dev/power
+```
+
+The write returns when the device wakes up. `/dev/power` reports the state
+at the end of its line:
+
+```
+... uptime=812345ms autosleep=300 sleepmode=pll sleeps=4 slept=1830s lastwake=power
+```
+
+`lastwake` is `power`, `up`, `down`, `timer`, `rejected(0x…)` (a wake
+source was already active when the sleep started) or `nosleep` (the chip
+did not take the request; this is what QEMU shows).
+
+The console prints one line on each side:
+
+```
+sleep: autosleep, mode pll, wake on buttons
+sleep: woke by power after 312.418 s (rtc 136250 Hz)
+```
+
+### Autosleep
+
+`autosleep N` puts the device to sleep after N seconds (at least 10)
+without user input: touch events, button events or console keystrokes. A
+screen that keeps redrawing (a clock, a log) does not count as input.
+Autosleep does nothing:
+
+- on external power (the gauge says charging, full or idle): the battery is
+  what sleep saves, and the USB console would go quiet;
+- in the first minute after boot;
+- while a sleep is already in progress.
+
+Anything that has to keep running (a 9P export, a Cloudflare tunnel, a long
+copy) stops while the device sleeps and resumes after it: the network
+connections may have timed out by then. Autosleep is off by default.
+
+### At boot
+
+`/data/sleep` holds `autosleep` and `sleepmode` lines, applied once at boot
+after `/data/power`. It is a separate file because the settings programs
+rewrite `/data/power`. A `sleep` line there is ignored: the boot never puts
+the device to sleep.
+
+```sh
+rm /data/sleep; echo 'autosleep 300' > /data/sleep
+```
+
+## The two modes
+
+| | `pll` (default) | `full` |
+|---|---|---|
+| CPU clock during the sleep | PLL, 80 MHz, stalled | XTAL, stalled |
+| BBPLL and XTAL | forced on | off |
+| digital LDO in sleep | 1.10 V | sleep level (`RTC_CNTL_DBIAS_SLP`) |
+| wake path | nothing to restart | BBPLL power-up, calibration on the analog I2C bus, back to PLL |
+| SYSTIMER during the sleep | may keep counting | stops |
+| expected current | higher | the datasheet's light sleep |
+
+`full` is what ESP-IDF's `esp_light_sleep_start` does on the S3. `pll`
+keeps every clock the kernel runs on as it was, so the only thing that
+stops is the CPU and the digital clock tree; it is the safer one to bring
+up and the default until `full` has been checked on silicon. The wake line
+in `full` mode says `pll ok` when the BBPLL calibration finished (or
+`PLL CAL TIMEOUT` when it did not).
+
+## How it works
+
+`lightsleep()` in `sleep.c`:
+
+1. waits up to 3 s for the buttons to be released (the press that asked
+   for the sleep would wake it at once);
+2. lets the board quiet its devices (`boardsleepprep`): the GT911 is put to
+   sleep, the e-ink driver finishes any refresh in progress, powers the
+   panel's high voltage down and keeps the SPI bus until the wake;
+3. calibrates the RTC slow clock (RC, ~136 kHz, ±5 %) against the 16 MHz
+   SYSTIMER over 20 ms;
+4. goes down to 80 MHz if a profile had it at 160 or 240 (`cpuset`);
+5. at `splhi`: arms the wake pins (digital GPIO and RTC IO, low level, as
+   IDF's `gpio_wakeup_enable`), programs the RTC power state machine the
+   way `rtc_sleep_init` + `rtc_sleep_low_init` do (digital domain, RTC
+   peripherals and VDD_SDIO kept on, so the PSRAM keeps the heap; RC 8 MHz
+   off) and the RTC timer;
+6. switches to a DRAM stack and runs `sleepcore()` from IRAM: suspends the
+   I and D caches (nothing may touch flash or PSRAM from there), in `full`
+   moves the CPU to XTAL and powers the BBPLL down, sets `SLEEP_EN` and
+   waits for the wake or reject interrupt (the CPU stalls inside that
+   loop), in `full` brings the BBPLL back and returns to PLL, resumes the
+   caches;
+7. restores the pins and the clock registers, adds the time slept (from
+   the RTC timer) to `m->ticks`, so `Sys->millisec`, `/dev/time` and every
+   `tsleep` that expired during the sleep are right, then `splx`;
+8. restores the CPU frequency and lets the board wake its devices
+   (`boardsleepdone`).
+
+The GPIOs keep their levels in light sleep, so the power latch (GPIO45/46),
+the panel and touch rails and the charger enable stay as they were.
+
+## Status and what to measure
+
+Built and run in QEMU (which does not model the sleep: the request comes
+back as `nosleep` and the rest of the path runs). On silicon, to check:
+
+- `echo sleep > /dev/power` on battery, wake with each button; the screen
+  and the shell must be where they were, and the waking press must not
+  open the menu;
+- a few hundred touches on the glass while asleep must not wake it, and
+  must not show up after the wake;
+- `echo 'sleep 10' > /dev/power`: wakes by `timer` after ~10 s, and
+  `date` / the wm clock did not lose those 10 s;
+- current on the battery (`cat /dev/battery` before and during, or a meter
+  in series) in `pll` and in `full`;
+- `autosleep 60` on battery: sleeps after a minute without input; on USB it
+  does not.
+
+Not done yet: a settings entry for autosleep, a button gesture that puts the
+device to sleep, and waking on a schedule for background work.

@@ -14,6 +14,7 @@
 #include "mem.h"
 #include "dat.h"
 #include "fns.h"
+#include "board.h"
 #include "../port/error.h"
 
 void
@@ -210,3 +211,66 @@ lateinitkproc(void *arg)
 		tsleep(&up->sleep, return0, nil, 60000);
 }
 #endif	/* LATEINIT */
+
+/*
+ * Light sleep (../esp32s3/sleep.c).  What wakes the Sticky: its three
+ * buttons, nothing else (and the RTC timer when a time is given).  The
+ * touch screen is deliberately left out -- in a pocket the glass is
+ * touched all the time -- so before the sleep the GT911 is put to sleep
+ * too and what it saw is thrown away on the way back.  The panel finishes
+ * any refresh and powers its high voltage down; the glass keeps the
+ * image.  The power latch (GPIO45/46) and the panel and touch rails keep
+ * their levels: light sleep keeps every GPIO as it is.
+ */
+ulong
+boardsleepmask(void)
+{
+	if(!buttonsok)
+		return 0;	/* QEMU: no buttons, sleep only on a timer */
+	return (1UL<<BOARD_BTN_POWER) | (1UL<<BOARD_BTN_UP) | (1UL<<BOARD_BTN_DOWN);
+}
+
+void
+boardsleepprep(void)
+{
+	touchsuspend();
+	epdsleeplock();
+}
+
+void
+boardsleepdone(ulong pins)
+{
+	USED(pins);
+	buttonswoke();		/* the waking press is not an event */
+	epdsleepunlock();
+	touchresume();
+}
+
+char*
+boardpinname(ulong pins)
+{
+	if(pins & (1UL<<BOARD_BTN_POWER))
+		return "power";
+	if(pins & (1UL<<BOARD_BTN_UP))
+		return "up";
+	if(pins & (1UL<<BOARD_BTN_DOWN))
+		return "down";
+	return "button";
+}
+
+/* 1 on battery, 0 on USB power (charging, full or idle), -1 no gauge */
+int
+boardonbattery(void)
+{
+	Bq27220 b;
+
+	if(!bqok || bq27220read(&b) < 0)
+		return -1;
+	return strcmp(b.charge, "discharging") == 0;
+}
+
+ulong
+boardinputs(void)
+{
+	return buttonsinputs() + touchinputs();
+}

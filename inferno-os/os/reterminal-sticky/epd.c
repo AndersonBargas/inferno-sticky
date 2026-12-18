@@ -1858,6 +1858,34 @@ spibusunlock(void)
 	qunlock(&spibus);
 }
 
+/*
+ * Light sleep (sleep.c, through board.c): no refresh may be cut in the
+ * middle.  Take the bus (a refresh in progress finishes first), power the
+ * panel's high voltage down, and keep the bus until the wake.  The glass
+ * keeps its image without power; a drawing that arrives meanwhile is
+ * refreshed after the wake.
+ */
+static int	epdsleepheld;
+
+void
+epdsleeplock(void)
+{
+	if(!epdok)
+		return;
+	qlock(&spibus);
+	epdsleepheld = 1;
+	lastoffus = hvoff();
+}
+
+void
+epdsleepunlock(void)
+{
+	if(!epdsleepheld)
+		return;
+	epdsleepheld = 0;
+	qunlock(&spibus);
+}
+
 static void
 refresh(void)
 {

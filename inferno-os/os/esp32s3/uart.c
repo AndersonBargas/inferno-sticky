@@ -73,6 +73,7 @@ int	uartraw;
 Queue	*uartiq;
 ulong	uartbaud = 115200;	/* what the IDF bootloader leaves set */
 ulong	uartrxbytes, uartrxdrop, uartrxovf, uartintrs;
+ulong	consrxchars;	/* console keystrokes, UART or USB (sleep.c: input) */
 int	uartintrok;
 
 static uchar	rxring[Ringsize];
@@ -449,6 +450,7 @@ uartpoll(void)
 			fbdump();
 			continue;
 		}
+		consrxchars++;
 		qwrite(kbdq, &ch, 1);
 		consoleecho(c);		/* local echo (respects raw mode) */
 	}
