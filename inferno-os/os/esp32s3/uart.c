@@ -237,8 +237,8 @@ uartstatstr(void)
 
 	mhz = clockmhz > 0 ? clockmhz : 160;
 	snprint(buf, sizeof buf,
-		"uart: stamp=%d tx=%lud wait=%lludms usb=%lludms prints=%lud cost=%lludms max=%ludus drop=%lud/%lud\n",
-		uartstamp, uarttxbytes, uartwaitcyc/mhz/1000, usbwaitcyc/mhz/1000,
+		"uart: log=%s stamp=%d tx=%lud wait=%lludms usb=%lludms prints=%lud cost=%lludms max=%ludus drop=%lud/%lud\n",
+		uartquiet ? "off" : "on", uartstamp, uarttxbytes, uartwaitcyc/mhz/1000, usbwaitcyc/mhz/1000,
 		kprintn, kprintcyc/mhz/1000, kprintmaxcyc/mhz, uarttxdrop, usbtxdrop);
 	return buf;
 }
@@ -290,6 +290,16 @@ uartgetc(void)
  * /dev/log and the Log window keep the plain lines.
  */
 int	uartstamp = 1;
+
+/*
+ * Quiet mode: the kernel's print stops going to the UART (it still goes to
+ * the /dev/log ring, so `cat /dev/log' shows what was missed).  The shell
+ * and the echo on /dev/cons keep working.  "uart off|on" in /dev/logctl,
+ * saved in /data/uartlog (board.c applies it at boot).  A panic or an
+ * exception turns the log back on (setpanic, trap.c), and the fatal path
+ * (consslow) always prints.
+ */
+int	uartquiet;
 static int	uartbol = 1;
 static int	uartkcol;
 
@@ -344,6 +354,8 @@ kprintputs0(char *s, int n)
 	int lk;
 
 	if(dumpquiet || kprintmute || uartraw || n <= 0)
+		return;
+	if(uartquiet && !consslow)
 		return;
 	if(!uartstamp){
 		uartputs(s, n);

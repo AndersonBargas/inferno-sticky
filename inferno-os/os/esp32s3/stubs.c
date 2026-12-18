@@ -101,6 +101,7 @@ __ashldi3(uvlong a, int n)
 void
 setpanic(void)
 {
+	uartquiet = 0;		/* a panic always reaches the UART */
 }
 
 /*
