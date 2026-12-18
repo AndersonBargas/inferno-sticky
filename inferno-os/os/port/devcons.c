@@ -141,8 +141,12 @@ putstrn0(char *str, int n, int usewrite)
 		}
 		runlock(&kprintq);
 	}
-	if(m && screenputs != nil)
-		screenputs(str, n);
+	if(m && screenputs != nil){
+		if(!usewrite && kprintputs != nil)
+			kprintputs(str, n);
+		else
+			screenputs(str, n);
+	}
 	if(!usewrite && consolelogputs != nil)
 		consolelogputs(str, n);
 
@@ -376,6 +380,13 @@ void (*consoleechoputs)(char*, int);
  * (cat) se realimentaria para sempre.
  */
 void (*consolelogputs)(char*, int);
+/*
+ * Optional hook: when set, the kernel's own print/iprint text goes here
+ * instead of screenputs (the programs' /dev/cons writes still go to
+ * screenputs).  The esp32s3 port uses it to put a time stamp on the
+ * kernel lines of the UART without stamping the shell's output.
+ */
+void (*kprintputs)(char*, int);
 
 void
 consoleecho(int c)

@@ -110,6 +110,7 @@ exchandler(Ureg *ur)
 
 	/* the console may be deferred (perf.c/klog.c): flush what is missing
 		 * before printing the failure, otherwise the boot diagnostics are lost */
+	uartquiet = 0;		/* the failure must reach the UART */
 	klogconsole(1);
 	print("\n*** excecao Xtensa: cause=%d epc=%p vaddr=%p ra=%p ps=%p\n",
 		cause, epc, vaddr, ur->a0, ur->ps);
