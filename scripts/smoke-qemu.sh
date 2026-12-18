@@ -95,7 +95,7 @@ reterminal-sticky)
 	expect "sound on"                    'buttons: som ligado'
 	expect "sound off"                   'buttons: som desligado.?$'
 	expect "wm starts the toolbar"       'command: calling /dis/wm/toolbar.dis'
-	expect "menu has about and Exit"     'toolbar: menu last index=5'
+	expect "menu has about and Exit"     'toolbar: menu last index=6'
 	expect "menu opens About"            'wm: join client id=2'
 	test -s "$SMOKE/$BOARD.png" && echo "smoke: ok   screendump $SMOKE/$BOARD.png" || {
 		echo "smoke: FAIL no screendump" >&2
