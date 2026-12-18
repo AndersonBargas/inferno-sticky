@@ -10,12 +10,12 @@ mode with the hardware PDM-to-PCM filter, so what comes out is plain PCM:
 | file | what it does |
 |---|---|
 | `/dev/mic` | read: PCM samples. Opening it powers the microphone, closing it turns it off. One reader at a time (`device or object already in use`). |
-| `/dev/micctl` | read: `rate 16000 bits 16 chans 1 gain 1 slot left on 0 bytes ... drops ... overruns ... stalls ... polls ... raw MIN MAX`; write: `gain N` (1..64, a software multiplier) or `slot left\|right\|both` (the PDM slot, from the next open; `both` gives interleaved stereo). |
+| `/dev/micctl` | read: `rate 16000 bits 16 chans 1 gain 16 slot left on 0 bytes ... drops ... overruns ... stalls ... polls ... raw MIN MAX`; write: `gain N` (1..64, a software multiplier; 16 by default) or `slot left\|right\|both` (the PDM slot, from the next open; `both` gives interleaved stereo). |
 
 `raw MIN MAX` is the PCM range of the last buffer before the DC blocker:
 a range that does not move with sound means the slot or the pins are
 wrong. Opening and closing print a line on the console (`mic: on, slot
-left, gain 1` / `mic: off, N bytes, drops ... stalls ..., last raw
+left, gain 16` / `mic: off, N bytes, drops ... stalls ..., last raw
 MIN..MAX`).
 
 A read waits at most 1 s for data. Without a microphone (or in QEMU,
@@ -43,6 +43,12 @@ On a host, the raw file plays with `play -t raw -r 16000 -e signed -b 16 -c 1 a.
   through GDMA RX channel 0: a circular list of 8 descriptors of 512 bytes
   (16 ms each, 128 ms in total) in internal DRAM, because GDMA cannot reach
   the PSRAM pool without cache maintenance. The DMA buffers cost 4 KB of `.bss`.
+- The first 128 ms after a start are dropped: the PDM2PCM filter settles
+  with peaks of ~13000. Measured on the Sticky (mic-r2, gain 1): the raw
+  PCM sits around +1400, the level after the DC blocker is rms ~27 in a
+  quiet room and ~60 with speech from a laptop speaker nearby, hence the
+  default gain of 16. The RIGHT slot reads a constant -30935 (nothing is
+  wired there).
 - No interrupt line: a kproc polls the channel every tick (10 ms),
   takes every buffer the DMA closed since its last look (`IN_SUC_EOF_DES_ADDR`),
   removes the DC offset (the S3's PDM filter has no high-pass), applies the

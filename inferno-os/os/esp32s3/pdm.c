@@ -37,6 +37,7 @@
 
 enum {
 	Rate		= 16000,	/* samples/s, mono, 16 bits */
+	Warmup		= 8,		/* buffers dropped after the start: 128 ms */
 	NDESC		= 8,
 	BUFSZ		= 512,		/* bytes per descriptor: 16 ms */
 	QLIMIT		= 32*1024,	/* reader queue: ~1 s */
@@ -146,7 +147,9 @@ static struct {
 	int	ok;		/* the DMA delivered anything since open */
 	int	slot;		/* PDM slot mask: 1 right, 2 left, 3 both */
 	int	rawmin, rawmax;	/* PCM range of the last buffer, before the DC blocker */
-} mic = { .gain = 1, .slot = 2 };
+	int	warm;		/* buffers still to drop after the start */
+	int	seeded;		/* DC blocker primed with a real sample */
+} mic = { .gain = 16, .slot = 2 };
 
 static char *slotname[] = { "?", "right", "left", "both" };
 
@@ -274,6 +277,7 @@ restart(void)
 	R(RxConf) |= RxFifoReset;
 	R(RxConf) &= ~RxFifoReset;
 	mic.tail = 0;
+	mic.warm = Warmup;
 	dmasetup();
 	i2supdate();
 	R(RxConf) |= RxStart;
@@ -303,8 +307,19 @@ takebuf(int i, short *out)
 
 	in = (short*)ring[i];
 	n = BUFSZ/2;
+	if(mic.warm > 0){
+		/* the PDM2PCM filter settles for ~100 ms after the start
+		 * (peaks of 13000 on the Sticky's first second): drop it */
+		mic.warm--;
+		return;
+	}
 	mic.rawmin = 32767;
 	mic.rawmax = -32768;
+	if(!mic.seeded){
+		mic.dcx = in[0];
+		mic.dcy = 0;
+		mic.seeded = 1;
+	}
 	for(k = 0; k < n; k++){
 		x = in[k];
 		if(x < mic.rawmin)
@@ -421,6 +436,8 @@ pdmopen(void)
 	mic.bytes = mic.drops = mic.overruns = mic.polls = mic.stalls = 0;
 	mic.ok = mic.idle = 0;
 	mic.rawmin = mic.rawmax = 0;
+	mic.warm = Warmup;
+	mic.seeded = 0;
 
 	i2cpinconf(BOARD_MIC_EN, 0, 0);
 	i2cpinset(BOARD_MIC_EN, 1);
