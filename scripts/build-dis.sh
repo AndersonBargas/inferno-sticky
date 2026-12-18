@@ -188,6 +188,7 @@ charon/charon.b                           rootimg/dis/charon.dis
 charon/build.b                            rootimg/dis/charon/build.dis
 charon/chutils.b                          rootimg/dis/charon/chutils.dis
 charon/cookiesrv.b                        rootimg/dis/charon/cookiesrv.dis
+charon/css.b                              rootimg/dis/charon/css.dis
 charon/ctype.b                            rootimg/dis/charon/ctype.dis
 charon/date.b                             rootimg/dis/charon/date.dis
 charon/event.b                            rootimg/dis/charon/event.dis
