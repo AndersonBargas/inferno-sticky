@@ -57,3 +57,8 @@
 
 /* passive buzzer (buzzer.c) */
 #define	BOARD_BUZZER		48
+
+/* PDM microphone (../esp32s3/pdm.c): clock out, data in, power (active high) */
+#define	BOARD_MIC_CLK		19
+#define	BOARD_MIC_DATA		20
+#define	BOARD_MIC_EN		38

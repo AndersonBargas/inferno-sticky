@@ -27,10 +27,20 @@
  *                                           or "cpu 80|160|240" changes
  *                                           it (CPU, beat, touch wake,
  *                                           epd quiet) -- see profile.c
+ *   /dev/charge   "on\n" or "off\n": the charger (EN_BAT_CHGn, GPIO39);
+ *                 writing "on" or "off" switches it now.  The boot turns
+ *                 it on, then applies /data/charge (board.c, boardload)
  *   /dev/buzzer   escrever "440 200" apita 440 Hz por 200 ms (GPIO48, LEDC,
  *                 sem segurar a CPU); "0" silencia; "sw 440 200" usa o
  *                 tom por software; "mode ledc|sw" escolhe o padrao;
  *                 so' ms = 200 por omissao
+ *   /dev/mic      the PDM microphone (GPIO19 clock, GPIO20 data, GPIO38
+ *                 power; ../esp32s3/pdm.c): raw PCM, 16 kHz, 16-bit
+ *                 little-endian, mono.  Opening it powers the microphone;
+ *                 one reader at a time.  /dev/micctl reads the state
+ *                 ("rate 16000 bits 16 chans 1 gain 16 slot left on 1
+ *                 bytes ...") and takes "gain N" (1..64) or
+ *                 "slot left|right|both".
  *   /dev/scan     texto da varredura do barramento I2C dos sensores
  *   /dev/i2cctl   controle do barramento (0666; ler = contadores):
  *                   "stats"            imprime os contadores dos 2 barramentos
@@ -64,6 +74,9 @@
 #include "fns.h"
 #include "../port/error.h"
 
+void	chargeenable(int);	/* power.c */
+int	chargeenabled(void);
+
 enum {
 	Qdir,
 	Qrtc,
@@ -78,6 +91,9 @@ enum {
 	Qi2cctl,
 	Qepdctl,
 	Qmemstat,
+	Qcharge,
+	Qmic,
+	Qmicctl,
 };
 
 static Dirtab sensorstab[] = {
@@ -94,6 +110,9 @@ static Dirtab sensorstab[] = {
 	"i2cctl",	{Qi2cctl, 0},		0,	0666,
 	"epdctl",	{Qepdctl, 0},		0,	0666,
 	"memstat",	{Qmemstat, 0},		0,	0444,
+	"charge",	{Qcharge, 0},		0,	0666,
+	"mic",		{Qmic, 0},		0,	0444,
+	"micctl",	{Qmicctl, 0},		0,	0666,
 };
 
 /*
@@ -155,13 +174,20 @@ sensorsopen(Chan *c, int omode)
 	 */
 	if((ulong)c->qid.path == Qlog)
 		c->offset = klogstart();
+	if((ulong)c->qid.path == Qmic){
+		/* aux marks the one chan that owns the microphone: a failed
+		 * pdmopen must not let its close stop another reader's */
+		pdmopen();
+		c->aux = (void*)1;
+	}
 	return c;
 }
 
 static void
 sensorsclose(Chan *c)
 {
-	USED(c);
+	if((ulong)c->qid.path == Qmic && c->aux != nil)
+		pdmclose();
 }
 
 /*
@@ -232,6 +258,11 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		break;
 	case Qscan:
 		return readstr(off, a, n, i2cscanstr());
+	case Qmic:
+		return pdmread(a, n);
+	case Qmicctl:
+		pdmstat(st, st+sizeof st);
+		return readstr(off, a, n, st);
 	case Qlog:
 		return klogread(c, a, n, off);
 	case Qlogctl:
@@ -244,6 +275,9 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		break;
 	case Qmemstat:
 		memstatstr(buf, sizeof buf);
+		break;
+	case Qcharge:
+		snprint(buf, sizeof buf, "%s\n", chargeenabled() ? "on" : "off");
 		break;
 	default:
 		return 0;
@@ -370,7 +404,6 @@ i2cctl(char *cmd)
 		return;
 	}
 	if(strncmp(cmd, "charge", 6) == 0){
-		extern void chargeenable(int);
 		s = cmd + 6;
 		while(*s == ' ' || *s == '\t')
 			s++;
@@ -485,6 +518,15 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		if((sw ? beepsoft(v[0], ms) : beep(v[0], ms)) < 0)
 			error("buzzer ocupado");
 		break;
+	case Qmicctl:
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		if((p = strchr(buf, '\n')) != nil)
+			*p = 0;
+		pdmctl(buf);
+		break;
 	case Qpower:
 		if(n >= (long)sizeof buf)
 			n = sizeof buf - 1;
@@ -549,6 +591,22 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		memmove(buf, va, n);
 		buf[n] = 0;
 		i2cctl(buf);
+		break;
+	case Qcharge:
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		p = buf;
+		while(*p == ' ' || *p == '\t')
+			p++;
+		if(strncmp(p, "on", 2) == 0)
+			chargeenable(1);
+		else if(strncmp(p, "off", 3) == 0)
+			chargeenable(0);
+		else
+			error("charge: use on or off");
+		print("charge: %s\n", chargeenabled() ? "on" : "off");
 		break;
 	case Qlog:
 		/* injeta no anel (teste/eco de programas) */
