@@ -1,5 +1,5 @@
 /* gerado por hostbuild/mkroot.py -- nao editar */
-/* rootimg: 260 qids, 225 arquivos, 1219737 bytes; secao .iromdata */
+/* rootimg: 260 qids, 225 arquivos, 1219738 bytes; secao .iromdata */
 #include "u.h"
 #include "../port/lib.h"
 #include "mem.h"
@@ -147,7 +147,7 @@ __attribute__((section(".iromdata"))) Dirtab fullroottab[260] = {
 	"unmount.dis",	{135, 0, QTFILE},	365,	0444,
 	"uudecode.dis",	{136, 0, QTFILE},	2392,	0444,
 	"uuencode.dis",	{137, 0, QTFILE},	1514,	0444,
-	"vt.dis",	{138, 0, QTFILE},	39057,	0444,
+	"vt.dis",	{138, 0, QTFILE},	39058,	0444,
 	"wc.dis",	{139, 0, QTFILE},	2866,	0444,
 	"webgrab.dis",	{140, 0, QTFILE},	8056,	0444,
 	"whois.dis",	{141, 0, QTFILE},	1704,	0444,
@@ -1320,4 +1320,4 @@ __attribute__((section(".iromdata"))) int fulldotdot[260] = {
 };
 
 /* magic, nqid, nbytes, soma (area de dados); rootsel.c confere */
-__attribute__((section(".iromdata"))) ulong fullhdr[4] = {0x52465331, 260, 1219737, 0xd36b71ba};
+__attribute__((section(".iromdata"))) ulong fullhdr[4] = {0x52465331, 260, 1219738, 0x12a16bc2};
