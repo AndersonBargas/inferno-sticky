@@ -100,6 +100,25 @@ setpower(profile: string, persist: int): string
 	return nil;
 }
 
+# the profile /data/power applies at boot (the last "profile" line or
+# bare profile name), nil if there is none
+powersaved(): string
+{
+	s := readfile("/data/power");
+	if(s == nil)
+		return nil;
+	p: string;
+	(nil, l) := sys->tokenize(s, "\n");
+	for(; l != nil; l = tl l){
+		(n, w) := sys->tokenize(hd l, " \t");
+		if(n == 2 && hd w == "profile")
+			p = hd tl w;
+		else if(n == 1 && hd w != "" && (hd w)[0] != '#')
+			p = hd w;
+	}
+	return p;
+}
+
 profiledesc(profile: string): string
 {
 	case profile {
@@ -176,6 +195,93 @@ battery(): string
 	if(st != nil)
 		return pct+" "+st;
 	return pct;
+}
+
+# the first word of a file, nil if there is none
+firstword(name: string): string
+{
+	s := readfile(name);
+	if(s == nil)
+		return nil;
+	(n, l) := sys->tokenize(s, " \t\r\n");
+	if(n < 1)
+		return nil;
+	return hd l;
+}
+
+# a one-word setting in /data: the default removes the file (or blanks
+# it, if the remove fails), anything else is written padded
+saveword(name, w, dflt: string): string
+{
+	if(w == dflt){
+		if(readfile(name) == nil || sys->remove(name) >= 0)
+			return nil;
+		return writefile(name, "", 1);
+	}
+	return writefile(name, w+"\n", 1);
+}
+
+onoff(on: int): string
+{
+	if(on)
+		return "on";
+	return "off";
+}
+
+charge(): int
+{
+	case firstword("/dev/charge") {
+	"on" =>	return 1;
+	"off" =>	return 0;
+	}
+	return -1;
+}
+
+chargesaved(): int
+{
+	return firstword("/data/charge") != "off";
+}
+
+setcharge(on, persist: int): string
+{
+	e := writefile("/dev/charge", onoff(on), 0);
+	if(e != nil)
+		return e;
+	if(persist)
+		return saveword("/data/charge", onoff(on), "on");
+	return nil;
+}
+
+sound(): int
+{
+	s := readfile("/dev/buttonsinfo");
+	if(s == nil)
+		return -1;
+	(nil, l) := sys->tokenize(s, " \t\n");
+	for(; l != nil && tl l != nil; l = tl l)
+		if(hd l == "sound")
+			return hd tl l == "1";
+	return -1;
+}
+
+soundsaved(): int
+{
+	return firstword("/data/sound") == "on";
+}
+
+setsound(on, persist: int): string
+{
+	e := writefile("/dev/buttonsctl", "sound "+onoff(on), 0);
+	if(e != nil)
+		return e;
+	if(persist)
+		return saveword("/data/sound", onoff(on), "off");
+	return nil;
+}
+
+beep(hz, ms: int): string
+{
+	return writefile("/dev/buzzer", sys->sprint("%d %d", hz, ms), 0);
 }
 
 uptime(secs: int): string

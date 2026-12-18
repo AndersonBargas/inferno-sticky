@@ -6,6 +6,9 @@ The Sticky's settings programs (see docs/power-profiles.md).
 	settings.b	`settings' for the shell / vt: menu or arguments
 	wmsettings.b	wm/settings, the touch panel
 
+The one-setting commands power, charge, scale and sound
+(../cmd/*.b) use the same module.
+
 Build (from inferno-os/, with the host limbo; see docs/limbo-host.md):
 
 	../hostbuild/limbo -I module -o ../rootimg/dis/lib/sysset.dis appl/sticky/settings/sysset.b

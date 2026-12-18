@@ -7,6 +7,14 @@
 #	/dev/epdctl	"scale N" on read; "reboot" restarts the device
 #	/data/scale	screen scale applied by the vt at boot
 #	/dev/battery	fuel gauge, key=value
+#	/dev/charge	the charger, on|off (kernel, volatile)
+#	/data/charge	"off" keeps it off from boot (board.c boardload)
+#	/dev/buttonsinfo, /dev/buttonsctl	the buttons' release tick ("sound")
+#	/data/sound	"on" turns it on at boot (board.c boardload)
+#	/dev/buzzer	"freq ms" beeps
+#
+# Used by the shell commands power, charge, scale and sound too
+# (appl/sticky/cmd).
 #
 Sysset: module
 {
@@ -27,6 +35,7 @@ Sysset: module
 
 	power:	fn(): ref Power;
 	setpower:	fn(profile: string, persist: int): string;	# nil or error
+	powersaved:	fn(): string;	# profile in /data/power, nil none
 	profiledesc:	fn(profile: string): string;
 
 	scale:	fn(): int;		# current (2 without runtime scale)
@@ -35,6 +44,15 @@ Sysset: module
 	setscale:	fn(n: int): string;	# save and restart; returns only on error
 
 	battery:	fn(): string;		# "78% discharging" or nil
+
+	charge:	fn(): int;		# 1 on, 0 off, -1 no charger (/dev/charge)
+	chargesaved:	fn(): int;	# 0 if /data/charge says off, else 1
+	setcharge:	fn(on, persist: int): string;
+
+	sound:	fn(): int;		# 1 on, 0 off, -1 no buttons device
+	soundsaved:	fn(): int;	# 1 if /data/sound says on, else 0
+	setsound:	fn(on, persist: int): string;
+	beep:	fn(hz, ms: int): string;
 	uptime:	fn(secs: int): string;
 
 	keyval:	fn(s, key: string): string;
