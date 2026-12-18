@@ -134,14 +134,6 @@ static Btn btns[Nbtn] = {
 int	buttonsok;		/* init ok: o main.c cria o kproc */
 
 /*
- * BUTTONSTEST=4 (so' QEMU): sem kproc de amostragem -- o roteiro do
- * main.c injeta down/up em tempo real pelo btninject(), exercitando o
- * detector do gesto 5+6 da Mesa pelo mesmo emit()/fila do driver.  Fora
- * do teste fica 0 e o kproc roda normal.
- */
-int	buttonstest;
-
-/*
  * Global do som (pedido do usuario, round 75): 0 = desligado, o padrao.
  * O release so' apita com sound==1; o `tick` continua sendo o "permite
  * tick" separado para quem quiser silenciar so' o release sem mexer no
@@ -176,6 +168,7 @@ static ulong	npresses;	/* downs aceitos */
  */
 static Lock	evlk;
 static Rendez	evr;
+static QLock	evrdlk;	/* one reader at a time sleeps on evr */
 static char	evbuf[NEV][EVLEN];
 static int	evrd, evwr, evn;
 
@@ -391,19 +384,15 @@ buttonsinit(void)
 
 	print("buttons: gpio 4(power) 5(up) 6(down), pull-up interno, nivel inicial %d %d %d\n",
 		v[0], v[1], v[2]);
-	/* o global nasce em 0: a botoeira nao apita sozinha no boot */
-	print("buttons: som desligado (padrao)\n");
+	/* o global nasce em 0: a botoeira nao apita sozinha no boot, a nao
+	 * ser que /data/sound diga on (board.c, boardload, roda antes) */
+	print("buttons: som %s\n", sound ? "ligado (/data/sound)" : "desligado (padrao)");
 #if BUTTONSTEST
 	buttonsok = 1;
 	debug = 1;
 	for(i = 0; i < Nbtn; i++)
 		stable[i] = 1;		/* o roteiro comeca solto */
-#if BUTTONSTEST == 4
-	buttonstest = 1;
-	print("buttons: BUTTONSTEST=4 -- injecao por btninject() em tempo real, sem kproc\n");
-#else
 	print("buttons: BUTTONSTEST -- kproc sintetico (repique, glitch, long, repeat)\n");
-#endif
 	USED(all0);
 	return 0;
 #else
@@ -417,48 +406,6 @@ buttonsinit(void)
 	print("buttons: debounce %d ms (%d amostras de %d ms), long %d ms, repeat %d ms, tick %d Hz/%d ms\n",
 		debms, nstable(), SAMPLE_MS, longms, rptms, TICKFREQ, TICKMS);
 	return 0;
-#endif
-}
-
-/*
- * Injecao sintetica de down/up (SO' QEMU, BUTTONSTEST=4; ver main.c
- * MESATEST=4).  Passa pelo emit()/fila do driver, como o kproc faria:
- * e' o caminho que a Mesa le' em /dev/buttons, sem tocar no silicio.
- * Em tempo real (o roteiro usa tsleep), para o detector de 4 s da Mesa
- * ver a mesma duracao que veria no dedo.
- */
-void
-btninject(int gpio, int down)
-{
-#if BUTTONSTEST == 4
-	int i;
-
-	for(i = 0; i < Nbtn; i++)
-		if(btns[i].gpio == gpio)
-			break;
-	if(i == Nbtn)
-		return;
-	if(down){
-		if(pressed[i])
-			return;
-		stable[i] = 0;
-		pressed[i] = 1;
-		longdone[i] = 0;
-		presstime[i] = nowms;
-		nextrep[i] = nowms + rptms;
-		npresses++;
-		emit(i, "down");
-	}else{
-		if(!pressed[i])
-			return;
-		stable[i] = 1;
-		pressed[i] = 0;
-		emit(i, "up");
-	}
-	print("buttons: inject %d %s\n", gpio, down? "down": "up");
-#else
-	USED(gpio);
-	USED(down);
 #endif
 }
 
@@ -620,7 +567,17 @@ buttonsread(Chan *c, void *a, long n, vlong off)
 	 * O laco cobre dois leitores ao mesmo tempo: um pode drenar a fila
 	 * depois que o outro acordou; nesse caso volta a dormir em vez de
 	 * devolver 0 (que seria EOF) ou um erro falso.
+	 *
+	 * Um Rendez so' aceita um processo dormindo: um segundo leitor (o
+	 * `cat /dev/buttons &' no vt, que ja' le' o arquivo) dava "double
+	 * sleep" e panic.  O evrdlk enfileira os leitores: o segundo espera
+	 * o primeiro voltar, e cada evento vai para um deles.
 	 */
+	qlock(&evrdlk);
+	if(waserror()){
+		qunlock(&evrdlk);
+		nexterror();
+	}
 	for(;;){
 		sleep(&evr, evpending, nil);
 		tot = 0;
@@ -637,8 +594,11 @@ buttonsread(Chan *c, void *a, long n, vlong off)
 		}
 		unlock(&evlk);
 		if(tot > 0)
-			return tot;
+			break;
 	}
+	poperror();
+	qunlock(&evrdlk);
+	return tot;
 }
 
 static long

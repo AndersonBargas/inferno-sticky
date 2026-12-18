@@ -109,9 +109,17 @@ perfnowus(void)
 {
 	static ulong last;
 	ulong v;
+	uvlong t;
+	int s;
 
 	if(perfdead)
 		return perfwrap + last;
+	/*
+	 * splhi: the kernel print stamps its UART lines with this clock and
+	 * print also runs from interrupts; an interrupt landing between the
+	 * read and `last = v' would see a "wrap" and push the clock 268 s.
+	 */
+	s = splhi();
 	if(!perfok){
 		/*
 		 * Turn the clock on at the first call (idempotent and side-effect free:
@@ -127,7 +135,9 @@ perfnowus(void)
 			perfwrap += 1UL << 28;
 		last = v;
 	}
-	return perfwrap + last;
+	t = perfwrap + last;
+	splx(s);
+	return t;
 }
 
 void

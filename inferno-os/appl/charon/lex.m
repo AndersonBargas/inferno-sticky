@@ -2,21 +2,22 @@ Lex: module
 {
 	PATH: con "/dis/charon/lex.dis";
 
-	# HTML 4.0 tags (blink, nobr)
+	# HTML 4.0 tags (blink, nobr) and the HTML5 ones Charon knows
 	# sorted in lexical order; used as array indices
 	Notfound, Comment,
-	Ta, Tabbr, Tacronym, Taddress, Tapplet, Tarea, Tb,
-		Tbase, Tbasefont, Tbdo, Tbig, Tblink, Tblockquote, Tbody,
-		Tbq, Tbr, Tbutton, Tcaption, Tcenter, Tcite, Tcode, Tcol, Tcolgroup,
-		Tdd, Tdel, Tdfn, Tdir, Tdiv, Tdl, Tdt, Tem,
-		Tfieldset, Tfont, Tform, Tframe, Tframeset,
-		Th1, Th2, Th3, Th4, Th5, Th6, Thead, Thr, Thtml, Ti, Tiframe, Timage,
-		Timg, Tinput, Tins, Tisindex, Tkbd, Tlabel, Tlegend, Tli, Tlink, Tmap,
-		Tmenu, Tmeta, Tnobr, Tnoframes, Tnoscript,
-		Tobject, Tol, Toptgroup, Toption, Tp, Tparam, Tpre,
-		Tq, Ts, Tsamp, Tscript, Tselect, Tsmall, Tspan, Tstrike, Tstrong,
-		Tstyle, Tsub, Tsup, Ttable, Ttbody, Ttd, Ttextarea, Ttfoot, Tth,
-		Tthead, Ttitle, Ttr, Ttt, Tu, Tul, Tvar, Txmp,
+		Ta, Tabbr, Tacronym, Taddress, Tapplet, Tarea, Tarticle, Taside,
+		Taudio, Tb, Tbase, Tbasefont, Tbdo, Tbig, Tblink, Tblockquote, Tbody,
+		Tbq, Tbr, Tbutton, Tcanvas, Tcaption, Tcenter, Tcite, Tcode, Tcol,
+		Tcolgroup, Tdd, Tdel, Tdetails, Tdfn, Tdir, Tdiv, Tdl, Tdt, Tem,
+		Tfieldset, Tfigcaption, Tfigure, Tfont, Tfooter, Tform, Tframe,
+		Tframeset, Th1, Th2, Th3, Th4, Th5, Th6, Thead, Theader, Thr, Thtml,
+		Ti, Tiframe, Timage, Timg, Tinput, Tins, Tisindex, Tkbd, Tlabel,
+		Tlegend, Tli, Tlink, Tmain, Tmap, Tmark, Tmenu, Tmeta, Tnav, Tnobr,
+		Tnoframes, Tnoscript, Tobject, Tol, Toptgroup, Toption, Tp, Tparam,
+		Tpicture, Tpre, Tq, Ts, Tsamp, Tscript, Tsection, Tselect, Tsmall,
+		Tsource, Tspan, Tstrike, Tstrong, Tstyle, Tsub, Tsummary, Tsup, Tsvg,
+		Ttable, Ttbody, Ttd, Ttemplate, Ttextarea, Ttfoot, Tth, Tthead,
+		Ttime, Ttitle, Ttr, Ttt, Tu, Tul, Tvar, Tvideo, Txmp,
 		Numtags
 			: con iota;
 	RBRA : con Numtags;
@@ -26,29 +27,24 @@ Lex: module
 
 	# HTML 4.0 tag attributes
 	# Keep sorted in lexical order
-	Aabbr, Aaccept, Aaccept_charset, Aaccesskey, Aaction,
-		Aalign, Aalink, Aalt, Aarchive, Aaxis,
-		Abackground, Abgcolor, Aborder,
-		Acellpadding, Acellspacing, Achar, Acharoff,
-		Acharset, Achecked, Acite, Aclass, Aclassid, Aclear,
-		Acode, Acodebase, Acodetype,
-		Acolor, Acols, Acolspan, Acompact, Acontent, Acoords,
-		Adata, Adatafld, Adataformatas, Adatapagesize, Adatasrc,
-		Adatetime, Adeclare, Adefer, Adir, Adisabled,
-		Aenctype, Aevent,
-		Aface, Afor, Aframe, Aframeborder,
-		Aheaders, Aheight, Ahref, Ahreflang, Ahspace, Ahttp_equiv,
+	Aabbr, Aaccept, Aaccept_charset, Aaccesskey, Aaction, Aalign, Aalink,
+		Aalt, Aarchive, Aaxis, Abackground, Abgcolor, Aborder, Acellpadding,
+		Acellspacing, Achar, Acharoff, Acharset, Achecked, Acite, Aclass,
+		Aclassid, Aclear, Acode, Acodebase, Acodetype, Acolor, Acols,
+		Acolspan, Acompact, Acontent, Acoords, Adata, Adatafld,
+		Adataformatas, Adatapagesize, Adatasrc, Adatetime, Adeclare, Adefer,
+		Adir, Adisabled, Aenctype, Aevent, Aface, Afor, Aframe, Aframeborder,
+		Aheaders, Aheight, Ahidden, Ahref, Ahreflang, Ahspace, Ahttp_equiv,
 		Aid, Aismap, Alabel, Alang, Alanguage, Alink, Alongdesc, Alowsrc,
 		Amarginheight, Amarginwidth, Amaxlength, Amedia, Amethod, Amultiple,
-		Aname, Anohref, Anoresize, Anoshade, Anowrap, Aobject,
-		Aonabort, Aonblur, Aonchange, Aonclick, Aondblclick,
-		Aonerror, Aonfocus, Aonkeydown, Aonkeypress, Aonkeyup, Aonload,
-		Aonmousedown, Aonmousemove, Aonmouseout, Aonmouseover,
-		Aonmouseup, Aonreset, Aonresize, Aonselect, Aonsubmit, Aonunload,
-		Aprofile, Aprompt, Areadonly, Arel, Arev, Arows, Arowspan, Arules,
-		Ascheme, Ascope, Ascrolling, Aselected, Ashape, Asize,
-		Aspan, Asrc, Astandby, Astart, Astyle, Asummary,
-		Atabindex, Atarget, Atext, Atitle, Atype, Ausemap,
+		Aname, Anohref, Anoresize, Anoshade, Anowrap, Aobject, Aonabort,
+		Aonblur, Aonchange, Aonclick, Aondblclick, Aonerror, Aonfocus,
+		Aonkeydown, Aonkeypress, Aonkeyup, Aonload, Aonmousedown,
+		Aonmousemove, Aonmouseout, Aonmouseover, Aonmouseup, Aonreset,
+		Aonresize, Aonselect, Aonsubmit, Aonunload, Aprofile, Aprompt,
+		Areadonly, Arel, Arev, Arows, Arowspan, Arules, Ascheme, Ascope,
+		Ascrolling, Aselected, Ashape, Asize, Aspan, Asrc, Astandby, Astart,
+		Astyle, Asummary, Atabindex, Atarget, Atext, Atitle, Atype, Ausemap,
 		Avalign, Avalue, Avaluetype, Aversion, Avlink, Avspace, Awidth,
 		Numattrs
 			: con iota;

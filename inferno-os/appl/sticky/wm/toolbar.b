@@ -48,11 +48,11 @@ startsh:	int;	# -S: sobe /dis/wm/sh.dis junto com a barra
 # but the Sticky's root has no /dis/sh/std.dis: `load std' failed, the
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
-# `menu' inserts at the top, so the items read shell, acme, memory,
-# settings, about.  The About (wm/about-orig) used to open by itself when
-# the wm started; now it is only this menu item.
+# `menu' inserts at the top, so the items read shell, acme, charon,
+# memory, settings, about.  The About (wm/about-orig) used to open by
+# itself when the wm started; now it is only this menu item.
 defaultscript :=
-	"{menu about {wm/about-orig &}; menu settings {wm/settings &}; menu memory {wm/memory &}; menu acme {acme &}; menu shell {wm/sh &}}";
+	"{menu about {wm/about-orig &}; menu settings {wm/settings &}; menu memory {wm/memory &}; menu charon {charon &}; menu acme {acme &}; menu shell {wm/sh &}}";
 
 Exitcmd: con "wm-exit";
 

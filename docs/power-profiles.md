@@ -68,7 +68,12 @@ retries cover that.
 | `/data/sleep` | `autosleep` and `sleepmode` applied at boot | the same lines |
 | `/dev/epdctl` | `scale N` | `reboot` restarts the device |
 | `/data/scale` | the scale the vt applies at boot | `1` or `2` |
-| `/dev/battery` | fuel gauge, `percent=… status=…` | |
+| `/dev/battery` | fuel gauge, `percent=… status=…`; the kernel also reads it once a minute and logs `bat: 63% 3871mV -182mA 472/750mAh discharging` on the console at every percent step (at least every 10 min), with a `bat: ALERTA` at 15%, 5%, 2% and under 3400 mV while discharging. The same lines, prefixed with the uptime in minutes (`t=123`) and a `boot` line per start, go to `/data/batlog` (32 KB, then it starts over), so a run on battery can be read after the cell dies: `cat /data/batlog` | |
+| `/dev/charge` | `on` or `off`: the charger (EN_BAT_CHGn, GPIO39) | `on`, `off` |
+| `/data/charge` | `off` keeps the charger off from boot | one word |
+| `/dev/buttonsinfo` | `… sound 0 …`: the buttons' release tick | |
+| `/dev/buttonsctl` | | `sound on`, `sound off` |
+| `/data/sound` | `on` turns the tick on at boot | one word |
 
 `/dev/power` changes are immediate and volatile. The kernel applies
 `/data/power` once at boot, right after `/data` is mounted. `saved=` in
@@ -94,6 +99,43 @@ echo 'cpu 240' > /dev/power               # only the CPU
 
 The screen scale itself (`/dev/epdctl`, `/data/scale`, the restart) comes
 from the runtime scale work; the settings programs only use it.
+
+## One command per setting
+
+Like `wifi`, each setting has its own short command. With no arguments it
+prints the state on one line; a change applies at once and is saved in
+`/data`, so the next boot keeps it. `-t` changes it only until the next
+restart. When the next boot would differ from now, the line says so
+(`boot: …`).
+
+```
+; power                    # balanced	160 MHz
+; power list               # the three profiles, * on the current one
+; power saver              # now and at every boot
+; power -t performance     # only until the next restart
+; charge                   # on	78% charging
+; charge off               # the battery stops charging (Sticky on USB)
+; charge on
+; scale                    # 2
+; scale 1                  # saves /data/scale and restarts at 800x480
+; scale -n 2               # saves it for the next boot, no restart
+; sound                    # off: the tick when a button is released
+; sound on
+; sound beep 440 200       # one beep, 440 Hz for 200 ms
+```
+
+`charge off` is for a Sticky that lives on USB: the battery stays at the
+charge it has instead of sitting at 100 %, and the board runs from USB.
+The boot turns the charger on (power.c, `powerhold`); the kernel then
+applies `/data/charge` and `/data/sound` once, right after `/data` is
+mounted (`boardload` in `os/reterminal-sticky/board.c`). Unplugged with
+the charger off, the battery drains as usual and nothing turns the charger
+back on until `charge on`.
+
+There is no brightness command: the e-ink panel has no front light.
+
+The sources are in `inferno-os/appl/sticky/cmd/`. They use the same
+`sysset` module as the settings programs below.
 
 ## The settings programs
 

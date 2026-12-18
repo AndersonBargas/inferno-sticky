@@ -81,17 +81,62 @@ static ulong	rxr, rxw;		/* ring indices, free-running */
 
 int	consslow;	/* fatalfault: wait longer for the USB endpoint */
 
+/*
+ * Console output accounting, read in /dev/logctl (klog.c's klogstat): how
+ * many bytes went out, how many CPU cycles uartputc spent waiting for the
+ * UART TX FIFO and for the USB endpoint, and what each kernel print
+ * (kprintputs below) cost from start to end.  Cycles come from CCOUNT, so
+ * they are CPU time at the current clock, whatever the clock is.
+ */
+ulong	uarttxbytes, uarttxdrop, usbtxdrop;
+uvlong	uartwaitcyc, usbwaitcyc;
+ulong	kprintn, kprintmaxcyc;
+uvlong	kprintcyc;
+
+static ulong
+cyc(void)
+{
+	ulong c;
+
+	__asm__ __volatile__("rsr.ccount %0" : "=a"(c));
+	return c;
+}
+
+/*
+ * When no host reads the USB-Serial/JTAG endpoint (the Sticky: its USB-C
+ * goes to the CH343P on UART0, the native USB pins are not wired) the
+ * 64-byte endpoint fills once and stays full, and every byte used to spin
+ * the whole 400-poll cap before giving up.  After one such timeout the
+ * mirror is `idle': each byte looks at the endpoint ONCE and goes on.  The
+ * first time the endpoint has room again (a host attached and drained it)
+ * the mirror is back to normal.  The fatal path (consslow) still waits.
+ */
+static int	usbidle;
+
 static void
 usbputc(int c)
 {
 	int i, n;
+	ulong t0;
 
+	if(usbidle && !consslow){
+		if((USBJ_CONF & USBJ_FREE) == 0){
+			usbtxdrop++;
+			return;
+		}
+		usbidle = 0;
+	}
 	n = consslow ? 2000000 : 400;
+	t0 = cyc();
 	for(i = 0; i < n; i++)
 		if(USBJ_CONF & USBJ_FREE)
 			break;
-	if(i == n)
+	usbwaitcyc += cyc() - t0;
+	if(i == n){
+		usbidle = 1;
+		usbtxdrop++;
 		return;
+	}
 	USBJ_EP1 = c & 0xff;
 	USBJ_CONF = USBJ_WRDONE;
 }
@@ -117,6 +162,7 @@ void
 uartputc(int c)
 {
 	int i;
+	ulong t0;
 
 	usbputc(c);
 	if(uartraw)
@@ -129,12 +175,19 @@ uartputc(int c)
 	 * iterations (~10-50 ms) is short for a stuck console and enough for the
 	 * FIFO to drain a few bytes at 115200 (87 us each).  See §77.7.
 	 */
-	for(i = 0; i < 1000000; i++)
-		if(((STATUS>>16) & 0x3ff) < 0x7e)
-			break;
-	if(i == 1000000)
-		return;			/* UART stuck: drop the byte, do not hang */
+	if(((STATUS>>16) & 0x3ff) >= 0x7e){
+		t0 = cyc();
+		for(i = 0; i < 1000000; i++)
+			if(((STATUS>>16) & 0x3ff) < 0x7e)
+				break;
+		uartwaitcyc += cyc() - t0;
+		if(i == 1000000){
+			uarttxdrop++;
+			return;		/* UART stuck: drop the byte, do not hang */
+		}
+	}
 	FIFO = c & 0xff;
+	uarttxbytes++;
 }
 
 /*
@@ -147,19 +200,48 @@ uartputc(int c)
  */
 static Lock	uartoutlock;
 
+static void
+uartputs0(char *s, int n)
+{
+	while(n-- > 0){
+		if(*s == '\n')
+			uartputc('\r');
+		uartputc(*s++);
+	}
+}
+
 void
 uartputs(char *s, int n)
 {
 	int lk;
 
 	lk = canlock(&uartoutlock);
-	while(n-- > 0){
-		if(*s == '\n')
-			uartputc('\r');
-		uartputc(*s++);
-	}
+	uartputs0(s, n);
 	if(lk)
 		unlock(&uartoutlock);
+}
+
+/*
+ * Second line of /dev/logctl: what the console output has cost so far.
+ *   tx      bytes written to the UART TX FIFO (\r included)
+ *   wait    CPU time uartputc spun with the TX FIFO full (115200 baud:
+ *           87 us per byte once the 128-byte FIFO is full)
+ *   usb     CPU time spent on the USB-Serial/JTAG mirror
+ *   prints  kernel prints, their total and largest cost (us)
+ *   drop    bytes lost: UART stuck / USB endpoint full or not read
+ */
+char*
+uartstatstr(void)
+{
+	static char buf[200];
+	ulong mhz;
+
+	mhz = clockmhz > 0 ? clockmhz : 160;
+	snprint(buf, sizeof buf,
+		"uart: log=%s stamp=%d tx=%lud wait=%lludms usb=%lludms prints=%lud cost=%lludms max=%ludus drop=%lud/%lud\n",
+		uartquiet ? "off" : "on", uartstamp, uarttxbytes, uartwaitcyc/mhz/1000, usbwaitcyc/mhz/1000,
+		kprintn, kprintcyc/mhz/1000, kprintmaxcyc/mhz, uarttxdrop, usbtxdrop);
+	return buf;
 }
 
 int
@@ -193,6 +275,128 @@ uartgetc(void)
 }
 
 /*
+ * Time stamps on the kernel's lines, like Linux's printk: every line the
+ * kernel prints (print/iprint through putstrn0 -> kprintputs) starts with
+ * the time since reset, "[   12.345678] ", from the same SYSTIMER clock as
+ * the `perf: boot(us desde o RST)' marks, so the two can be compared.
+ * The shell's output and the echo of what is typed (/dev/cons) are NOT
+ * stamped: a UART shell and the scripts that read it see the same text as
+ * before.  When a kernel line starts in the middle of a program's line
+ * (a prompt, say), it first ends that line, so the stamp stays at column 0.
+ *
+ * `uartbol' is shared by everything that writes the console text to the
+ * UART; `uartkcol' says the current line was started by the kernel (its
+ * print may come in pieces: "fs: /tmp=10 " then "/data=11 ").
+ * "stamp off" in /dev/logctl turns it off.  Only the UART gets stamps:
+ * /dev/log and the Log window keep the plain lines.
+ */
+int	uartstamp = 1;
+
+/*
+ * Quiet mode: the kernel's print stops going to the UART (it still goes to
+ * the /dev/log ring, so `cat /dev/log' shows what was missed).  The shell
+ * and the echo on /dev/cons keep working.  "uart off|on" in /dev/logctl,
+ * saved in /data/uartlog (board.c applies it at boot).  A panic or an
+ * exception turns the log back on (setpanic, trap.c), and the fatal path
+ * (consslow) always prints.
+ */
+int	uartquiet;
+static int	uartbol = 1;
+static int	uartkcol;
+
+static void
+uarttrack(char *s, int n)
+{
+	if(n > 0)
+		uartbol = s[n-1] == '\n';
+}
+
+static void
+stampputs(void)
+{
+	char b[24], *p;
+	uvlong us;
+	ulong sec, frac;
+	int i;
+
+	us = perfnowus();
+	sec = us / 1000000;
+	frac = us % 1000000;
+	p = b + sizeof b;
+	*--p = 0;
+	*--p = ' ';
+	*--p = ']';
+	for(i = 0; i < 6; i++){
+		*--p = '0' + frac % 10;
+		frac /= 10;
+	}
+	*--p = '.';
+	i = 0;
+	do{
+		*--p = '0' + sec % 10;
+		sec /= 10;
+		i++;
+	}while(sec != 0);
+	while(i++ < 5)
+		*--p = ' ';
+	*--p = '[';
+	uartputs0(p, b + sizeof b - 1 - p);
+}
+
+/*
+ * The kernel's print (port/devcons.c putstrn0 -> kprintputs).  Same
+ * silencing rules as consputs; then a stamp before each new line.
+ */
+static void
+kprintputs0(char *s, int n)
+{
+	char *e, *nl;
+	ulong t0, dt;
+	int lk;
+
+	if(dumpquiet || kprintmute || uartraw || n <= 0)
+		return;
+	if(uartquiet && !consslow)
+		return;
+	if(!uartstamp){
+		uartputs(s, n);
+		uarttrack(s, n);
+		uartkcol = !uartbol;
+		return;
+	}
+	t0 = cyc();
+	lk = canlock(&uartoutlock);	/* the whole print, stamps included, in one piece */
+	e = s + n;
+	while(s < e){
+		if(!uartbol && !uartkcol){
+			uartputs0("\n", 1);	/* a program's line was open */
+			uartbol = 1;
+		}
+		if(uartbol){
+			stampputs();
+			uartbol = 0;
+			uartkcol = 1;
+		}
+		nl = memchr(s, '\n', e - s);
+		if(nl == nil){
+			uartputs0(s, e - s);
+			break;
+		}
+		uartputs0(s, nl + 1 - s);
+		uartbol = 1;
+		uartkcol = 0;
+		s = nl + 1;
+	}
+	if(lk)
+		unlock(&uartoutlock);
+	dt = cyc() - t0;
+	kprintn++;
+	kprintcyc += dt;
+	if(dt > kprintmaxcyc)
+		kprintmaxcyc = dt;
+}
+
+/*
  * Local echo of the typed character (devcons.c: consoleecho -> echo).  It
  * goes ONLY to the UART: the /dev/log ring does not see what the user
  * types, only what the system prints.  Without it the console is "blind"
@@ -206,6 +410,8 @@ uartputsecho(char *s, int n)
 
 	if(uartraw)
 		return;
+	uarttrack(s, n);
+	uartkcol = 0;
 	lk = canlock(&uartoutlock);
 	while(n-- > 0){
 		if(*s == '\n')
@@ -232,12 +438,17 @@ consputs(char *s, int n)
 	if(dumpquiet || kprintmute || uartraw)
 		return;
 	uartputs(s, n);
+	if(n > 0){
+		uarttrack(s, n);
+		uartkcol = 0;
+	}
 }
 
 void
 uartinstall(void)
 {
 	screenputs = consputs;
+	kprintputs = kprintputs0;
 	consoleechoputs = uartputsecho;
 	/* the /dev/log ring is fed by putstrn0 (only the kernel print, not
 	 * programs writing to /dev/cons) */

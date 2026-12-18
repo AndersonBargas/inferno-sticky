@@ -92,15 +92,17 @@ It is not finished — the list below is deliberately blunt.
 | Touch | GT911 probe, config, polling and wake; portrait→landscape mapping; verified with a real finger on glass |
 | Sensors | `/dev/rtc`, `/dev/th`, `/dev/imu`, `/dev/battery`, `/dev/buzzer`, `/dev/scan`, `/dev/i2cctl` (text interface) |
 | SD / buzzer | `/dev/sd0data` (microSD, with `disk/kfs` and `dossrv`), buzzer on the LEDC; see [`docs/sd-buzzer.md`](docs/sd-buzzer.md) |
+| Microphone | `/dev/mic` (PDM on I2S0 + GDMA, 16 kHz 16-bit mono PCM) and the `mic` command (record or show the level); see [`docs/microphone.md`](docs/microphone.md) |
 | 9P | `mount`/`export` over the USB-C serial (`/dev/eia0`, RX by interrupt); see [`docs/9p-serial.md`](docs/9p-serial.md) |
 | IP stack | Inferno's `/net` (IPv4/IPv6, TCP, UDP, ICMP, ARP, DHCP, `dial`/`listen`); tested in QEMU on its `open_eth` card, including 9P over TCP both ways, and `mount -R`/`styxlisten -R`, which survive the network dropping and coming back ([`docs/9p-resilient.md`](docs/9p-resilient.md)); the radio is not wired to it yet; see [`docs/network.md`](docs/network.md) |
 | Discovery | `ndb/mdns`: mDNS/DNS-SD responder and querier; `<sysname>.local` names resolve through `ndb/cs`, `_styx._tcp` services are published and browsed through `/net/mdns`, and found services can feed `ndb/registry`; works with Bonjour and Avahi; tested in QEMU on a tap bridge; see [`docs/mdns.md`](docs/mdns.md) |
 | Security | `Keyring`, SSL (`#D`), `/dev/random`, `auth/*`, `factotum` and `ndb`; authenticated, encrypted `mount -k -C rc4_256` and `export -k` between Inferno nodes; see [`docs/auth.md`](docs/auth.md) |
 | Remote screen | `cpu` service (`auxi/rstyxd`, `sh /lib/cpusrv`): the Sticky's `wm` runs on the Sticky and draws on another Inferno's screen (an `emu` on a Mac in full screen), with classic certificate authentication; tested in QEMU at 1920x1080; see [`docs/cpu.md`](docs/cpu.md) |
 | Cloudflare Tunnel | `cftunnel`, a native `cloudflared`: TLS 1.3, HTTP/2 and QUIC in Limbo; serves HTTP, WebSocket (`cloudflared access tcp/ssh`) and TCP origins through the edge; tested in QEMU against a mock edge; see [`docs/cftunnel.md`](docs/cftunnel.md) |
-| Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md). Light sleep (`echo sleep > /dev/power`, `autosleep N`): the buttons and the RTC timer wake it, the touch screen does not; built and run in QEMU, not yet measured on silicon; see [`docs/light-sleep.md`](docs/light-sleep.md) |
+| Web browser | `charon` in the wm menu: HTTPS with TLS 1.3 and Mozilla's roots, gzip/deflate and chunked bodies, HTTPS through a `CONNECT` proxy; HTML5 elements and a small CSS engine (selectors, cascade, `@media`, `display: none`, fonts, colors), no JavaScript; tested in QEMU; see [`docs/charon.md`](docs/charon.md) |
+| Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md). Light sleep (`echo sleep > /dev/power`, `autosleep N`): the buttons and the RTC timer wake it, the touch screen does not; timer and Power wake checked on silicon, current not yet measured; see [`docs/light-sleep.md`](docs/light-sleep.md) |
 | Floating point | Dis `real` (double) through libgcc's Xtensa soft-float built for call0, the `Math` module (fdlibm, dtoa, `%g` in print); awk, seq, calc, units and fc in the rootfs; `floattest` checks it; see [`docs/float.md`](docs/float.md) |
-| Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery |
+| Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery. One short command per setting, saved in `/data`: `power`, `charge` (charger on/off, for a Sticky that lives on USB), `scale`, `sound` ([docs/power-profiles.md](docs/power-profiles.md)) |
 | Updates | over the air with A/B slots (kernel + root FS as a pair) and rollback by the IDF bootloader: `/dev/ota`, `/dev/otactl`, `/dev/otakernel`, `/dev/otarootfs`; a trial boot that is not confirmed goes back to the old slot; see [`docs/ota.md`](docs/ota.md) |
 | Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
 | Console | `/dis/vt.dis`: the boot lands on a 66x17 text console drawn straight on the glass (embedded 6x13 glyphs, no font file), running the interactive shell over pipes, with a pt-BR on-screen keyboard, scrollback and `wm` handoff |
@@ -297,7 +299,7 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 | `inferno-os/appl/vt/` | the VT console, in Limbo (`vt.b`): the boot UI on the glass |
 | `inferno-os/libdraw/`, `libinterp/` | Inferno libraries patched for this target (font packs, Dis VM) |
 | `rootimg/`, `rootimg-console/` | root FS contents: full image and small console fallback |
-| `hostbuild/` | host tools: Limbo compiler, `mkroot.py`, `mkfontpack.py`, image helpers |
+| `hostbuild/` | host tools: Limbo compiler, `mkroot.py`, image helpers |
 | `qemu/` | SSD1677/GT911 device patches and the QEMU build script |
 | `scripts/` | environment, flash, QEMU launcher, image checker |
 | `docs/` | engineering log, design documents, QEMU notes (see below) |
@@ -312,8 +314,7 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 |---|---|
 | [`docs/port-plan.md`](docs/port-plan.md) | the complete engineering log: every bring-up round, measurements, dead ends and fixes |
 | [`docs/qemu-display.md`](docs/qemu-display.md) | SSD1677 and GT911 emulation, how to run, measured results, limits |
-| [`docs/design-language.md`](docs/design-language.md) | the visual language of the former Mesa UI (removed; kept as reference): four tones, cards, typography, navigation |
-| [`docs/ux-design.md`](docs/ux-design.md) | (former Mesa UI) UX decisions, e-ink latency budget, layout, interaction model |
+| [`docs/ux-design.md`](docs/ux-design.md) | UX decisions for the `wm`: e-ink latency budget, layout, touch targets, buttons |
 | [`docs/wifi-recon.md`](docs/wifi-recon.md) | feasibility study of running the Espressif WiFi/BLE blobs inside the kernel |
 | [`docs/dis-performance.md`](docs/dis-performance.md) | Dis interpreter cost model, `bench.dis` and the `DISPROF` measurements |
 | [`docs/dis-jit.md`](docs/dis-jit.md) | the Dis-to-Xtensa JIT: executable PSRAM, code layout, what is inlined, measurements |
@@ -349,6 +350,9 @@ Wishlist:
   not come with the build (programs over 9P, updated modules). Needs a
   relocated literal pool in RAM next to the code; see
   [`docs/dis-jit.md`](docs/dis-jit.md) §5.
+- **VT100 emulator in the vt and wm** — enough of the VT100/ANSI escapes for
+  TUI programs (cursor addressing, erase, reverse video), plus a small curses
+  in Limbo for writing them.
 
 Longer-term ideas live in [`docs/roadmap.md`](docs/roadmap.md).
 

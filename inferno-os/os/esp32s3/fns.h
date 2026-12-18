@@ -85,6 +85,8 @@ int	epdinit(void);
 void	epdkproc(void*);
 int	epdbusy(void);		/* dirty/refresh in progress */
 void	epdsetquiet(int);	/* base silence window (energy profile) */
+void	epdsetdither(int);	/* grey dithered in the fast partial, or true grey */
+extern	int	epddither;
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);
 extern	volatile int epdphase, epdabort;
@@ -126,8 +128,6 @@ void	powerkproc(void*);
 int	buttonsinit(void);
 void	buttonskproc(void*);
 extern	int	buttonsok;
-extern	int	buttonstest;		/* BUTTONSTEST=4: injection without a kproc */
-void	btninject(int, int);		/* TEST only (BUTTONSTEST=4) */
 void	powerstatus(void);
 int	powerarm(int);			/* arming strategy (0..4, see power.c) */
 void	powerdump(void);		/* raw registers of pads 45/46 */
@@ -181,10 +181,14 @@ extern ulong	flashwrbase, flashwrlen, flashwrid;
 void	uartputs(char*, int);
 void	uartputsecho(char*, int);
 void	uartputc(int);
+char*	uartstatstr(void);
+extern int	uartstamp;	/* uart.c: time stamp on the kernel's UART lines */
+extern int	uartquiet;	/* uart.c: kernel print kept off the UART */
 int	uartgetc(void);
 /* ramfs.c: writable FS (#R in RAM, #P in the log of the `data' partition) */
 void	ramfsinit(void);
 void	datafsinit(void);
+int	datalog(char*, char*, int, ulong);
 
 /* beat.c: "is the kernel alive?" instrumentation (`beat:' line on the console) */
 void	beatstart(void);
@@ -192,6 +196,7 @@ void	boardearly(void);	/* os/<board>/board.c: first thing in main() */
 void	boardinit(void);	/* os/<board>/board.c: the board's devices */
 extern int	beatquiet;
 void	beatcheck(void);
+extern void	(*beathook)(void);	/* board work on every beat line (bq27220.c) */
 void	beattouch(int);
 void	beatset(int);		/* period of the beat line (energy profile) */
 void	beatrefresh(void);
@@ -289,6 +294,16 @@ int	i2cdead(int, int);		/* 1 = endereco desativado */
 void	i2crevive(int);			/* re-arms the disabled table */
 char*	i2cstatstr(char*, int);		/* summary for /dev/i2cctl and the beat */
 
+/*
+ * pdm.c: PDM microphone on I2S0 + GDMA, 16 kHz 16-bit mono PCM (boards
+ * that define BOARD_MIC_CLK/DATA/EN link it)
+ */
+void	pdmopen(void);
+void	pdmclose(void);
+long	pdmread(void*, long);
+char*	pdmstat(char*, char*);
+void	pdmctl(char*);
+
 /* rtc.c (PCF8563, 0x51), th.c (SHT40, 0x44), imu.c (LSM6DS3TR-C, 0x6a) */
 int	rtcinit(void);
 int	rtcread(int*, int*, int*, int*, int*, int*, int*);
@@ -334,6 +349,7 @@ int	bq27220init(void);
 int	bq27220read(Bq27220*);
 char*	bqchargestr(Bq27220*);
 char*	bq27220str(char*, int);
+void	bqbeat(void);
 char*	bq27220fullstr(char*, int);
 extern int	bqok;
 extern int	bqpct;		/* last state of charge (%, -1 = unknown) */
@@ -360,9 +376,6 @@ int	profidx(char*);			/* index of the name, -1 if it does not exist */
 char*	profstr(char*, int);		/* profile=... cpu=... beat=... ... */
 extern int	powprofile;
 
-/* Mesa font packs (libdraw/fontpack.c; see docs/port-plan.md §78) */
-int	fontpackpreload(char*);
-uchar*	fontpackdata(char*, long*);
 
 void	kprocreturn(void*);	/* kproctramp: a kproc returned (bug; parks it) */
 
