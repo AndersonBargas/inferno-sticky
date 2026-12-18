@@ -1860,6 +1860,27 @@ extern void	*g_phyFuns;			/* libphy/phy_init.o */
 int		osi_read_mac(uchar*, uint);
 
 static uchar	phycaldata[CALDATASZ] __attribute__((aligned(16)));
+
+/*
+ * Modem sleep turns the PHY off and on between beacons (osi_phy_disable
+ * / osi_phy_enable).  Only the first enable may calibrate: after that,
+ * IDF's esp_phy_enable runs phy_wakeup_init() and restores the digital
+ * registers it saved on the way down (phy_digital_regs_store/load,
+ * SOC_PHY_DIG_REGS_MEM_SIZE = 21 words on the S3), and esp_phy_disable
+ * saves them, closes the RF and parks the temperature sensor.  Running
+ * the whole first-time path again (MODEM_RESET, a fresh FULL
+ * calibration) on every wake left the radio deaf: a beacon timeout
+ * ~6 s after set_ps(MIN_MODEM), then no scan results until reboot
+ * (round wifips-r1).
+ */
+extern void	phy_wakeup_init(void);		/* libphy/phy_api.o */
+extern void	phy_close_rf(void);
+extern void	phy_xpd_tsens(void);
+extern void	phy_dig_reg_backup(int, ulong*);	/* libphy/phy_feature.o */
+static int	phycal;			/* the first enable (calibration) ran */
+static int	phyregsaved;
+ulong	phywakes;		/* PHY wakes from modem sleep (ifstats) */
+static ulong	phydigregs[21];
 static int	phyup;
 
 /*
@@ -1942,6 +1963,27 @@ osi_phy_enable(void)
 		phyup = 1;
 		return;
 	}
+	if(phycal){
+		/* a wake from modem sleep: no reset, no calibration */
+		SYSCON(WIFI_CLK_EN) |= CLK_PHY;
+		memset(a, 0, sizeof a);
+		wifi_callw((void*)phy_wakeup_init, a);
+		if(phyregsaved){
+			memset(a, 0, sizeof a);
+			a[0] = 0;
+			a[1] = (ulong)phydigregs;
+			wifi_callw((void*)phy_dig_reg_backup, a);
+		}
+		memset(a, 0, sizeof a);
+		a[0] = 1;
+		wifi_callw((void*)phy_bbpll_en_usb, a);
+		memset(a, 0, sizeof a);
+		a[0] = 1;
+		wifi_callw((void*)phy_wifi_enable_set, a);
+		phywakes++;
+		phyup = 1;
+		return;
+	}
 	/* 1) dominio de energia do WiFi (esp_wifi_bt_power_domain_on) */
 	RTCCNTL(RTC_DIG_PWC) &= ~WIFI_FORCE_PD;
 	microdelay(10);
@@ -1989,6 +2031,7 @@ osi_phy_enable(void)
 	a[0] = 1;
 	wifi_callw((void*)phy_wifi_enable_set, a);
 	wifi_osi_log("phy: phy_wifi_enable_set(1)");
+	phycal = 1;
 	{
 		extern int wifi_mac_handshake(char*);
 		wifi_mac_handshake("after-phy");
@@ -2010,7 +2053,18 @@ osi_phy_disable(void)
 		memset(a, 0, sizeof a);
 		a[0] = 0;
 		wifi_callw((void*)phy_wifi_enable_set, a);
-		wifi_osi_log("phy: phy_wifi_enable_set(0)");
+		/* IDF esp_phy_disable: save the digital registers, RF off */
+		memset(a, 0, sizeof a);
+		a[0] = 1;
+		a[1] = (ulong)phydigregs;
+		wifi_callw((void*)phy_dig_reg_backup, a);
+		phyregsaved = 1;
+		memset(a, 0, sizeof a);
+		wifi_callw((void*)phy_close_rf, a);
+		memset(a, 0, sizeof a);
+		wifi_callw((void*)phy_xpd_tsens, a);
+		if(phywakes == 0)
+			wifi_osi_log("phy: phy_wifi_enable_set(0), regs saved, rf closed");
 	}
 #endif
 	SYSCON(WIFI_CLK_EN) &= ~CLK_PHY;
