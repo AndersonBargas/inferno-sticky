@@ -17,12 +17,15 @@ EOB : con -1;
 tagnames = array[] of {
 	" ",
 	"!",
-	"a", 
+	"a",
 	"abbr",
 	"acronym",
 	"address",
-	"applet", 
+	"applet",
 	"area",
+	"article",
+	"aside",
+	"audio",
 	"b",
 	"base",
 	"basefont",
@@ -34,6 +37,7 @@ tagnames = array[] of {
 	"bq",
 	"br",
 	"button",
+	"canvas",
 	"caption",
 	"center",
 	"cite",
@@ -42,6 +46,7 @@ tagnames = array[] of {
 	"colgroup",
 	"dd",
 	"del",
+	"details",
 	"dfn",
 	"dir",
 	"div",
@@ -49,7 +54,10 @@ tagnames = array[] of {
 	"dt",
 	"em",
 	"fieldset",
+	"figcaption",
+	"figure",
 	"font",
+	"footer",
 	"form",
 	"frame",
 	"frameset",
@@ -60,6 +68,7 @@ tagnames = array[] of {
 	"h5",
 	"h6",
 	"head",
+	"header",
 	"hr",
 	"html",
 	"i",
@@ -74,9 +83,12 @@ tagnames = array[] of {
 	"legend",
 	"li",
 	"link",
+	"main",
 	"map",
+	"mark",
 	"menu",
 	"meta",
+	"nav",
 	"nobr",
 	"noframes",
 	"noscript",
@@ -86,32 +98,40 @@ tagnames = array[] of {
 	"option",
 	"p",
 	"param",
+	"picture",
 	"pre",
 	"q",
 	"s",
 	"samp",
 	"script",
+	"section",
 	"select",
 	"small",
+	"source",
 	"span",
 	"strike",
 	"strong",
 	"style",
 	"sub",
+	"summary",
 	"sup",
+	"svg",
 	"table",
 	"tbody",
 	"td",
+	"template",
 	"textarea",
 	"tfoot",
 	"th",
 	"thead",
+	"time",
 	"title",
 	"tr",
 	"tt",
 	"u",
 	"ul",
 	"var",
+	"video",
 	"xmp"
 };
 
@@ -168,6 +188,7 @@ attrnames = array[] of {
 	"frameborder",
 	"headers",
 	"height",
+	"hidden",
 	"href",
 	"hreflang",
 	"hspace",
@@ -617,6 +638,16 @@ gather:
 							pcdstate = nil;
 							a[ai++] = tok;
 						}
+					Tstyle or Tsvg or Ttemplate =>
+						# raw text up to the end tag: the style
+						# sheet for build, the rest skipped there
+						pcdstate = state;
+						pcdai = ai-1;
+						tok = gettagdata(ts, tok.tag, 0);
+						if(tok != nil) {
+							pcdstate = nil;
+							a[ai++] = tok;
+						}
 					Tscript =>
 						pcdstate = state;
 						pcdai = ai-1;
@@ -900,8 +931,10 @@ gettag(ts: ref TokenSource): ref Token
 		(fnd, tag) := T->lookup(tagtable, name);
 		if(fnd)
 			ans.tag = tag+rbra;
-		else
-			ans.text = name;	# for warning print, in build
+		else {
+			ans.tag = Notfound+rbra;	# custom elements: </x-y> must end <x-y>
+			ans.text = name;	# for warning print and CSS, in build
+		}
 attrloop:
 		for(;;) {
 			# look for "ws name" or "ws name ws = ws val"  (ws=whitespace)

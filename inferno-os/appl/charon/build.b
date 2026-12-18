@@ -80,6 +80,11 @@ blockbrk := array[LX->Numtags] of {
 	LX->Thr => BL, LX->Tisindex => BLBA, LX->Tli => BL, LX->Tmenu => BLBA,
 	LX->Tol => BLBA, LX->Tp => BLBA, LX->Tpre => BLBA,
 	LX->Tul => BLBA, LX->Txmp => BLBA,
+	# HTML5
+	LX->Tarticle => BL, LX->Taside => BL, LX->Tdetails => BL,
+	LX->Tfigcaption => BL, LX->Tfigure => BLBA, LX->Tfooter => BL,
+	LX->Theader => BL, LX->Tmain => BL, LX->Tnav => BL,
+	LX->Tsection => BL, LX->Tsummary => BL,
 	* => byte 0
 };
 
@@ -115,6 +120,10 @@ NBSP: con ' ';			# non-breaking space character
 dbg := 0;
 warn := 0;
 doscripts := 0;
+docss := 0;
+dbgcss := 0;
+css: CSS;
+	Sheet: import css;
 
 utf8 : Btos;
 latin1 : Btos;
@@ -142,6 +151,17 @@ init(cu: CharonUtils)
 	dbg = int (CU->config).dbg['h'];
 	warn = (int (CU->config).dbg['w']) || dbg;
 	doscripts = (CU->config).doscripts && J != nil;
+	docss = (CU->config).docss;
+	dbgcss = int (CU->config).dbg['c'];
+	if(docss) {
+		css = load CSS CSS->PATH;
+		if(css == nil) {
+			if(warn)
+				sys->print("can't load %s: %r\n", CSS->PATH);
+			docss = 0;
+		} else
+			css->init();
+	}
 }
 
 # Assume f has been reset, and then had any values from HTTP headers
@@ -161,7 +181,17 @@ ItemSource.new(bs: ref ByteSource, f: ref Layout->Frame, mtype: int) : ref ItemS
 		ps.literal = 1;
 		pushfontstyle(ps, FntT);
 	}
-	return ref ItemSource(ts, mtype, di, f, psstk, 0, 0, 0, 0, nil, nil, nil, nil, nil, nil, nil);
+	sheet: ref CSS->Sheet;
+	if(docss && mtype == CU->TextHtml) {
+		# @media sees the browser's width: the frame is not laid
+		# out yet when the parse starts
+		vw := f.cr.dx();
+		if(vw < 200)
+			vw = (CU->config).defaultwidth;
+		sheet = Sheet.new(vw);
+	}
+	return ref ItemSource(ts, mtype, di, f, psstk, 0, 0, 0, 0, nil, nil, nil, nil, nil, nil, nil,
+		sheet, nil, nil, nil, nil, 0);
 }
 
 ItemSource.getitems(is: self ref ItemSource) : ref Item
@@ -176,6 +206,22 @@ ItemSource.getitems(is: self ref ItemSource) : ref Item
 	tokslen := len toks;
 	toki := 0;
 	di := is.doc;
+	if(is.cssurl != nil && is.reqddata != nil) {
+		# a sheet fetchcss asked for
+		d := is.reqddata;
+		u := is.cssurl;
+		is.reqddata = nil;
+		is.reqdurl = nil;
+		is.cssurl = nil;
+		if(len d > 0) {
+			is.sheet.parse(string d);
+			queueimports(is, u);
+		}
+		if(fetchcss(is, docss)) {
+			is.toks = toks;
+			return nil;
+		}
+	}
 TokLoop:
 	for(;; toki++) {
 		if(toki >= tokslen) {
@@ -194,6 +240,14 @@ TokLoop:
 		if(dbg > 1)
 			sys->print("build: curstate %ux, token %s\n", ps.curstate, tok.tostring());
 		tag := tok.tag;
+		if(is.sheet != nil && !ps.skipping) {
+			if(is.pend != nil) {
+				applycss(is, ps, is.pend);
+				is.pend = nil;
+			}
+			if(tag != LX->Data && tag != LX->Comment)
+				openclose(is, ps, tok);
+		}
 		brk := byte 0;
 		brksp := 0;
 		if(tag < LX->Numtags) {
@@ -910,9 +964,61 @@ TokLoop:
 			map.areas = areas;
 			is.curmap = nil;
 
+		LX->Tlink =>
+			if(is.sheet == nil || docss < 2)
+				break;
+			rel := S->tolower(aval(tok, LX->Arel));
+			(nil, rl) := sys->tokenize(rel, " \t");
+			stylesheet := 0;
+			for(; rl != nil; rl = tl rl)
+				case hd rl {
+				"stylesheet" =>
+					stylesheet = 1;
+				"alternate" =>
+					stylesheet = 0;
+					break;
+				}
+			if(stylesheet && css->mediaok(aval(tok, LX->Amedia), is.sheet.vw)) {
+				u := aurlval(tok, LX->Ahref, nil, di.base);
+				if(u != nil)
+					is.cssq = appendurl(is.cssq, u);
+			}
+			if(fetchcss(is, docss)) {
+				toki++;		# go on after this <link> once the sheet is in
+				break TokLoop;
+			}
+
+		# HTML5: elements shown as their content (or a block, see blockbrk)
+		LX->Tarticle or LX->Tarticle+RBRA or LX->Taside or LX->Taside+RBRA
+		or LX->Tdetails or LX->Tdetails+RBRA or LX->Tfigcaption or LX->Tfigcaption+RBRA
+		or LX->Tfigure or LX->Tfigure+RBRA or LX->Tfooter or LX->Tfooter+RBRA
+		or LX->Theader or LX->Theader+RBRA or LX->Tmain or LX->Tmain+RBRA
+		or LX->Tnav or LX->Tnav+RBRA or LX->Tsection or LX->Tsection+RBRA
+		or LX->Tsummary or LX->Tsummary+RBRA or LX->Ttime or LX->Ttime+RBRA
+		or LX->Tpicture or LX->Tpicture+RBRA or LX->Tsource or LX->Tsource+RBRA
+		or LX->Tmark or LX->Tmark+RBRA
+		or LX->Notfound+RBRA =>
+			;
+
+		# HTML5: no content Charon can show; the text inside is fallback
+		# (audio, video, canvas) or not for display (svg, template)
+		LX->Tsvg or LX->Ttemplate =>
+			(nil, toki) = getpcdata(toks, toki);
+		LX->Tsvg+RBRA or LX->Ttemplate+RBRA
+		or LX->Taudio or LX->Taudio+RBRA or LX->Tvideo or LX->Tvideo+RBRA
+		or LX->Tcanvas or LX->Tcanvas+RBRA =>
+			;
+
 		LX->Tmeta =>
 			if(ps.skipping)
 				continue;
+			# HTML5: <meta charset=...>
+			(csfnd, cs) := tok.aval(LX->Acharset);
+			if(csfnd && cs != "") {
+				btos := CU->getconv(S->tolower(cs));
+				if(btos != nil)
+					is.ts.setchset(btos);
+			}
 			(fnd, equiv) := tok.aval(LX->Ahttp_equiv);
 			if(fnd) {
 				v := aval(tok, LX->Acontent);
@@ -1178,9 +1284,16 @@ TokLoop:
 
 		# <!ELEMENT STYLE - - CDATA>
 		LX->Tstyle =>
-			if(warn)
-				sys->print("warning: unimplemented <STYLE>\n");
-			ps.skipping = 1;
+			sheettext := "";
+			(sheettext, toki) = getpcdata(toks, toki);
+			if(is.sheet != nil && css->mediaok(aval(tok, LX->Amedia), is.sheet.vw)) {
+				is.sheet.parse(sheettext);
+				queueimports(is, di.base);
+			}
+			if(fetchcss(is, docss)) {
+				toki++;
+				break TokLoop;
+			}
 
 		LX->Tstyle+RBRA =>
 			ps.skipping = 0;
@@ -1497,7 +1610,7 @@ TokLoop:
 		or LX->Tinput+RBRA
 		or LX->Tisindex+RBRA
 		or LX->Tli+RBRA
-		or LX->Tlink or LX->Tlink+RBRA
+		or LX->Tlink+RBRA
 		or LX->Tmeta+RBRA
 		or LX->Toption+RBRA
 		or LX->Tparam+RBRA
@@ -1696,7 +1809,8 @@ Pstate.new() : ref Pstate
 			nil, nil, nil,		# items, lastit, prelastit
 			nil, nil, nil, nil,	# fntstylestk, fntsizestk, fgstk, ulstk
 			nil, nil, nil, nil,	# voffstk, listtypestk, listcntstk, juststk
-			nil);			# hangstk
+			nil,			# hangstk
+			0);			# hidden
 	ps.items = Item.newspacer(ISPnull, 0);
 	ps.lastit = ps.items;
 	ps.prelastit = nil;
@@ -1715,6 +1829,7 @@ cell_pstate(oldps: ref Pstate, ishead: int) : ref Pstate
 	ps.curbg = oldps.curbg;
 	ps.fgstk = oldps.fgstk;
 	ps.adjsize = oldps.adjsize;
+	ps.hidden = oldps.hidden;
 	if(ishead) {
 		# make bold
 		sty := ps.curfont%NumSize;
@@ -1735,7 +1850,7 @@ trim_white(data: string): string
 # the genattr field of the item accordingly.
 additem(ps: ref Pstate, it: ref Item, tok: ref LX->Token)
 {
-	if(ps.skipping) {
+	if(ps.skipping || ps.hidden) {
 		if(warn) {
 			sys->print("warning: skipping item:\n");
 			it.print();
@@ -2861,4 +2976,305 @@ Kidinfo.new(isframeset: int) : ref Kidinfo
 		ki.framebd = 1;
 	}
 	return ki;
+}
+
+#
+# CSS (css.b): the open elements, and their styles applied to Pstate
+#
+
+# elements with no end tag: never on the stack
+isvoid(tag: int): int
+{
+	case tag {
+	LX->Tarea or LX->Tbase or LX->Tbasefont or LX->Tbr or LX->Tcol
+	or LX->Tframe or LX->Thr or LX->Timage or LX->Timg or LX->Tinput
+	or LX->Tisindex or LX->Tlink or LX->Tmeta or LX->Tparam or LX->Tsource =>
+		return 1;
+	}
+	return 0;
+}
+
+tagname(tok: ref Token): string
+{
+	t := tok.tag;
+	if(t >= RBRA)
+		t -= RBRA;
+	if(t == LX->Notfound)
+		return tok.text;
+	return LX->tagnames[t];
+}
+
+# Before the html work of a tag: an end tag (or a start tag that ends
+# the open one, like <p> or <li>) closes elements and undoes their
+# styles; a start tag is pushed, its style applied at the next token
+# (after build has done what the tag itself does).
+openclose(is: ref ItemSource, ps: ref Pstate, tok: ref Token)
+{
+	tag := tok.tag;
+	if(tag >= RBRA) {
+		if(dbgcss)
+			sys->print("css: </%s> depth %d\n", tagname(tok), len is.estk);
+		closeto(is, ps, tagname(tok));
+		return;
+	}
+	name := tagname(tok);
+	case tag {
+	LX->Tp or LX->Tli or LX->Tdt or LX->Tdd or LX->Toption or LX->Ttr or LX->Ttd or LX->Tth =>
+		if(is.estk != nil) {
+			top := (hd is.estk).e.tag;
+			if(top == name || (tag == LX->Ttd || tag == LX->Tth) && (top == "td" || top == "th")
+			   || (tag == LX->Tdt || tag == LX->Tdd) && (top == "dt" || top == "dd"))
+				closeto(is, ps, top);
+			else if(tag == LX->Ttr && (top == "td" || top == "th")) {
+				closeto(is, ps, top);
+				if(is.estk != nil && (hd is.estk).e.tag == "tr")
+					closeto(is, ps, "tr");
+			}
+		}
+	}
+	# a block start ends an open <p>
+	if(is.estk != nil && (hd is.estk).e.tag == "p" && int blockbrk[tag] != 0)
+		closeto(is, ps, "p");
+	if(isvoid(tag) || tag == LX->Tscript || tag == LX->Tstyle || tag == LX->Tsvg || tag == LX->Ttemplate)
+		return;
+	(nil, id) := tok.aval(LX->Aid);
+	(nil, class) := tok.aval(LX->Aclass);
+	(nil, cl) := sys->tokenize(class, " \t\n");
+	es := ref Estate(ref CSS->Elem(name, id, cl), tok, nil, nil, nil, nil, nil, nil, 0, ULnone, 0, 0, 0);
+	is.estk = es :: is.estk;
+	is.pend = es;
+	if(dbgcss)
+		sys->print("css: <%s> depth %d\n", name, len is.estk);
+	if(len is.estk > 256) {
+		# runaway nesting (unclosed elements): forget the bottom
+		l: list of ref Estate;
+		n := 0;
+		for(el := is.estk; el != nil && n < 128; el = tl el) {
+			l = hd el :: l;
+			n++;
+		}
+		is.estk = nil;
+		for(; l != nil; l = tl l)
+			is.estk = hd l :: is.estk;
+	}
+}
+
+closeto(is: ref ItemSource, ps: ref Pstate, name: string)
+{
+	for(l := is.estk; l != nil; l = tl l)
+		if((hd l).e.tag == name)
+			break;
+	if(l == nil)
+		return;	# not open: ignore the end tag
+	for(;;) {
+		es := hd is.estk;
+		is.estk = tl is.estk;
+		if(is.pend == es)
+			is.pend = nil;
+		undocss(ps, es);
+		if(es == hd l)
+			break;
+	}
+}
+
+undocss(ps: ref Pstate, es: ref Estate)
+{
+	if(es.ps == nil || es.ps != ps)
+		return;
+	ps.fntstylestk = es.fntstylestk;
+	ps.fntsizestk = es.fntsizestk;
+	ps.fgstk = es.fgstk;
+	ps.ulstk = es.ulstk;
+	ps.juststk = es.juststk;
+	ps.curfg = es.curfg;
+	ps.curul = es.curul;
+	ps.literal = es.literal;
+	if(es.wrap)
+		ps.curstate |= IFwrap;
+	else
+		ps.curstate &= ~IFwrap;
+	ps.hidden = es.hidden;
+	setcurfont(ps);
+	setcurjust(ps);
+}
+
+applycss(is: ref ItemSource, ps: ref Pstate, es: ref Estate)
+{
+	path: list of ref CSS->Elem;
+	for(l := is.estk; l != nil; l = tl l)
+		path = (hd l).e :: path;
+	# path is the element first, then its ancestors
+	r: list of ref CSS->Elem;
+	for(; path != nil; path = tl path)
+		r = hd path :: r;
+	path = r;
+	(nil, inline) := es.tok.aval(LX->Astyle);
+	(hidattr, nil) := es.tok.aval(LX->Ahidden);
+	v := is.sheet.match(path, inline);
+	if(dbgcss && v != nil) {
+		sys->print("css: %s:", es.e.tag);
+		for(i := 0; i < len v; i++)
+			if(v[i] != nil)
+				sys->print(" %d=%s", i, v[i]);
+		sys->print("\n");
+	}
+	if(v == nil && !hidattr)
+		return;
+	es.ps = ps;
+	es.fntstylestk = ps.fntstylestk;
+	es.fntsizestk = ps.fntsizestk;
+	es.fgstk = ps.fgstk;
+	es.ulstk = ps.ulstk;
+	es.juststk = ps.juststk;
+	es.curfg = ps.curfg;
+	es.curul = ps.curul;
+	es.literal = ps.literal;
+	es.wrap = (ps.curstate&IFwrap) != 0;
+	es.hidden = ps.hidden;
+	if(hidattr)
+		ps.hidden = 1;
+	if(v == nil)
+		return;
+	di := is.doc;
+	if((s := v[CSS->Pdisplay]) != nil && s == "none")
+		ps.hidden = 1;
+	if((s = v[CSS->Pvisibility]) != nil && (s == "hidden" || s == "collapse"))
+		ps.hidden = 1;
+	# Element backgrounds are not drawn (only the body's), so a color
+	# meant for a dark box would vanish on the page: keep only colors
+	# that read on the document's background.
+	if((s = v[CSS->Pcolor]) != nil && (c := css->color(s)) >= 0 && contrast(c, di.background.color) >= 300) {
+		ps.curfg = c;
+		ps.fgstk = c :: ps.fgstk;
+		if(es.e.tag == "body" || es.e.tag == "html")
+			di.text = c;
+	}
+	if((s = v[CSS->Pbgcolor]) != nil && (es.e.tag == "body" || es.e.tag == "html")
+	   && (c = css->color(s)) >= 0) {
+		di.background.color = c;
+		ps.curbg.color = c;
+	}
+	sty := stackhd(ps.fntstylestk, FntR);
+	nsty := sty;
+	if((s = v[CSS->Pfontweight]) != nil) {
+		case s {
+		"bold" or "bolder" or "600" or "700" or "800" or "900" =>
+			nsty = FntB;
+		"normal" or "lighter" or "100" or "200" or "300" or "400" or "500" =>
+			if(nsty == FntB)
+				nsty = FntR;
+		}
+	}
+	if((s = v[CSS->Pfontstyle]) != nil) {
+		case s {
+		"italic" or "oblique" =>
+			nsty = FntI;
+		"normal" =>
+			if(nsty == FntI)
+				nsty = FntR;
+		}
+	}
+	if((s = v[CSS->Pfontfamily]) != nil) {
+		if(S->splitstrl(s, "mono").t1 != nil || S->splitstrl(s, "courier").t1 != nil
+		   || S->splitstrl(s, "consolas").t1 != nil || S->splitstrl(s, "menlo").t1 != nil)
+			nsty = FntT;
+		else if(nsty == FntT)
+			nsty = FntR;
+	}
+	if(nsty != sty)
+		pushfontstyle(ps, nsty);
+	if((s = v[CSS->Pfontsize]) != nil) {
+		cur := stackhd(ps.fntsizestk, Normal);
+		if((sz := css->fontsize(s, cur)) >= 0 && sz != cur)
+			pushfontsize(ps, sz);
+	}
+	if((s = v[CSS->Ptextalign]) != nil) {
+		case s {
+		"center" =>
+			pushjust(ps, Acenter);
+		"right" or "end" =>
+			pushjust(ps, Aright);
+		"left" or "start" or "justify" =>
+			pushjust(ps, Aleft);
+		}
+	}
+	if((s = v[CSS->Ptextdecoration]) != nil) {
+		ul := ps.curul;
+		if(S->splitstrl(s, "underline").t1 != nil)
+			ul = ULunder;
+		else if(S->splitstrl(s, "line-through").t1 != nil)
+			ul = ULmid;
+		else if(S->prefix("none", s))
+			ul = ULnone;
+		if(ul != ps.curul) {
+			ps.curul = ul;
+			ps.ulstk = ul :: ps.ulstk;
+		}
+	}
+	if((s = v[CSS->Pwhitespace]) != nil) {
+		case s {
+		"pre" or "pre-wrap" or "break-spaces" =>
+			ps.literal = 1;
+		"nowrap" =>
+			ps.curstate &= ~IFwrap;
+		"normal" or "pre-line" =>
+			ps.literal = 0;
+			ps.curstate |= IFwrap;
+		}
+	}
+}
+
+appendurl(l: list of ref Parsedurl, u: ref Parsedurl): list of ref Parsedurl
+{
+	if(l == nil)
+		return u :: nil;
+	return hd l :: appendurl(tl l, u);
+}
+
+queueimports(is: ref ItemSource, base: ref Parsedurl)
+{
+	for(il := is.sheet.imports; il != nil; il = tl il) {
+		u := U->parse(hd il);
+		if(base != nil)
+			u = U->mkabs(u, base);
+		is.cssq = u :: is.cssq;
+	}
+	is.sheet.imports = nil;
+}
+
+# start fetching the next queued sheet (the layout fetches is.reqdurl
+# and calls getitems again with is.reqddata); 1 if the caller should
+# stop for it
+MAXSHEETS: con 8;
+fetchcss(is: ref ItemSource, docss: int): int
+{
+	if(docss < 2 || is.reqdurl != nil || is.cssq == nil)
+		return 0;
+	if(is.nsheets >= MAXSHEETS) {
+		is.cssq = nil;
+		return 0;
+	}
+	is.reqdurl = is.cssurl = hd is.cssq;
+	is.cssq = tl is.cssq;
+	is.nsheets++;
+	return 1;
+}
+
+# WCAG contrast ratio of two 16rRRGGBB colors, times 100 (gamma 2 instead of sRGB's curve)
+contrast(a, b: int): int
+{
+	la := luminance(a);
+	lb := luminance(b);
+	if(la < lb)
+		(la, lb) = (lb, la);
+	return (la+50)*100/(lb+50);
+}
+
+# relative luminance, 0..1000
+luminance(c: int): int
+{
+	r := (c>>16)&255;
+	g := (c>>8)&255;
+	b := c&255;
+	return (2126*(r*r*1000/65025) + 7152*(g*g*1000/65025) + 722*(b*b*1000/65025))/10000;
 }
