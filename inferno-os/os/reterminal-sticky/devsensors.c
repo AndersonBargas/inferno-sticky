@@ -240,7 +240,7 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
 	case Qepdctl:
-		snprint(buf, sizeof buf, "scale %d\n", scrscale);
+		snprint(buf, sizeof buf, "scale %d\ndither %s\n", scrscale, epddither ? "on" : "off");
 		break;
 	case Qmemstat:
 		memstatstr(buf, sizeof buf);
@@ -502,6 +502,9 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		 *               attaches the screen: the vt applies /data/scale
 		 *               at start; afterwards change it with "reboot".
 		 *   reboot      software reset
+		 *   dither on|off  grey drawn as a dither pattern in the fast
+		 *               partial refresh (~0.5 s), or true grey, which
+		 *               costs the 1.4 s flashing grey refresh
 		 */
 		if(n >= (long)sizeof buf)
 			n = sizeof buf - 1;
@@ -526,7 +529,19 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			}
 			break;
 		}
-		error("epdctl: use scale 1|2 or reboot");
+		if(strncmp(p, "dither", 6) == 0){
+			p += 6;
+			while(*p == ' ' || *p == '\t')
+				p++;
+			if(strncmp(p, "on", 2) == 0)
+				epdsetdither(1);
+			else if(strncmp(p, "off", 3) == 0)
+				epdsetdither(0);
+			else
+				error("dither: use on or off");
+			break;
+		}
+		error("epdctl: use scale 1|2, dither on|off or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)
