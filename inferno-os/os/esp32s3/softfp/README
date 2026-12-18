@@ -1,0 +1,14 @@
+libgcc's Xtensa soft-float, assembled for the call0 ABI (docs/float.md).
+
+lib1funcs.S, ieee754-df.S and ieee754-sf.S are copied unchanged from
+libgcc/config/xtensa in Espressif's GCC, tag esp-14.2.0_20260121 (the
+toolchain the build uses; identical to GCC 14.2.0).  They are GPL v3
+with the GCC Runtime Library Exception, which allows linking them into
+the kernel under any licence.
+
+The toolchain's own libgcc.a is built for the windowed ABI only and
+cannot be linked with -mabi=call0.  These sources support both ABIs
+(__XTENSA_CALL0_ABI__); esp32s3.mk assembles each routine (-DL_<name>)
+into libsoftfp.a.  xtensa-config-builtin.h is ours: the HAL names the
+sources expect, from the compiler's __XCHAL_* builtins, with the FPU
+turned off (the kernel never enables the coprocessor).

@@ -44,6 +44,7 @@ bench/jitcheck.b                          rootimg/dis/jitcheck.dis
 bench/jitload.b                           rootimg/dis/jitload.dis
 test/chtest.b                             rootimg/dis/chtest.dis
 test/hello.b                              rootimg/dis/hello.dis
+test/floattest.b                          rootimg/dis/floattest.dis
 test/loadtest.b                           rootimg/dis/loadtest.dis
 test/spawntest.b                          rootimg/dis/spawntest.dis
 test/termtest.b                           rootimg/dis/termtest.dis
@@ -282,6 +283,13 @@ cmd/pipefile.b                            rootimg/dis/pipefile.dis
 cmd/localcron.b                           rootimg/dis/localcron.dis
 cmd/newuser.b                             rootimg/dis/newuser.dis
 cmd/history.b                             rootimg/dis/history.dis
+# ponto flutuante: soft-float e Math no kernel (docs/float.md)
+cmd/calc.b                                rootimg/dis/calc.dis
+cmd/units.b                               rootimg/dis/units.dis
+cmd/fc.b                                  rootimg/dis/fc.dis
+cmd/iostats.b                             rootimg/dis/iostats.dis
+cmd/awk.b                                 rootimg/dis/awk.dis
+cmd/seq.b                                 rootimg/dis/seq.dis
 '
 
 echo "$LIST" | while read src dst; do
