@@ -12,8 +12,8 @@
 # esp32s3-devkitc: the shell is the init and reads the UART.  Types two
 #   commands and expects their output.
 # reterminal-sticky: types `wm' on the UART and expects the window manager
-#   to start the toolbar and the About window; saves a screendump next to
-#   the log.
+#   to start the toolbar, then taps the start menu and its "about" item and
+#   expects the About window; saves a screendump next to the log.
 #
 # Fails on a kernel panic, a Dis exception, a link typecheck, or when the
 # expected lines do not show up.  The log goes to out/smoke/<board>.log.
@@ -68,12 +68,14 @@ esp32s3-devkitc)
 	;;
 reterminal-sticky)
 	python3 "$ROOT/scripts/vt-session.py" --img "$IMG" \
-		--at 18 --send 'wm' --shotat 55 --shot "$SMOKE/$BOARD.png" \
+		--at 18 --send 'wm' --clicks '40:15,224;44:25,184' \
+		--shotat 60 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true
 	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/vt.dis"'
 	expect "panel refreshed"             '^epd: r#1 '
 	expect "wm starts the toolbar"       'command: calling /dis/wm/toolbar.dis'
-	expect "toolbar starts About"        'wm: join client id=2'
+	expect "menu has about and Exit"     'toolbar: menu last index=5'
+	expect "menu opens About"            'wm: join client id=2'
 	test -s "$SMOKE/$BOARD.png" && echo "smoke: ok   screendump $SMOKE/$BOARD.png" || {
 		echo "smoke: FAIL no screendump" >&2
 		FAIL=1

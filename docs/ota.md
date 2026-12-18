@@ -10,7 +10,7 @@ In keeping with Inferno, everything is a file:
 
 | File | What it is |
 |---|---|
-| `/dev/ota` | status: both slots, the two `otadata` entries, the trial boot and what has been written |
+| `/dev/ota` | status: the running kernel's version (`kernel: inferno <commit>`), both slots, the two `otadata` entries, the trial boot and what has been written |
 | `/dev/otakernel` | the kernel of the slot that is **not** running; write `kernel.bin` here |
 | `/dev/otarootfs` | the root FS of that slot; write `rootfs.img` here |
 | `/dev/otactl` | commands: `commit [s]`, `confirm`, `rollback`, `cancel`, `check`, `reboot` |

@@ -133,6 +133,7 @@ Na pasta do `inferno64sdl`, crie uma vez o script (ele aparece como
 cat > sticky.sh <<'EOF'
 bind -a '#i' /dev
 cpu tcp!sticky.local!6668 wm/wmstart
+echo halt > /dev/sysctl
 EOF
 ```
 
@@ -143,7 +144,7 @@ INFERNO_FULLSCREEN=1 MacOSX/arm64/bin/emu -pimage=256m -r "$PWD" sh /sticky.sh
 ```
 
 (O script evita as aspas e o `!` na linha do Terminal, que o zsh
-interpretaria.) `wm/wmstart` sobe o wm do Sticky com a barra e o About. O `bind -a '#i'
+interpretaria.) `wm/wmstart` sobe o wm do Sticky com a barra (o About fica no menu). O `bind -a '#i'
 /dev` é necessário: o emu só põe o `/dev/draw` no `/dev` quando um
 programa local abre a tela, e sem ele o `wm` do Sticky não acha o
 `/dev/draw` do Mac e desenha no e-ink. Se `sticky.local` não resolver,

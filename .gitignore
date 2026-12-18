@@ -53,6 +53,7 @@ qemu/build-src/
 
 # per-build configuration stamp (os/*/Makefile)
 inferno-os/os/*/.imgconf
+inferno-os/os/*/.kernrev
 
 # generated from iramhot.in by the Makefile (IRAMHOT)
 inferno-os/os/*/iramhot.ld
@@ -65,3 +66,7 @@ hostbuild/obj/
 
 # cftunnel tests: the mock edge root, made by scripts/cftunnel/test.sh
 rootimg/lib/cftunnel/test-ca.pem
+
+# wifi: the blob objects and the stamp of wifi/extract.py are generated
+inferno-os/os/esp32s3/wifi/.extracted
+inferno-os/os/esp32s3/wifi/obj/

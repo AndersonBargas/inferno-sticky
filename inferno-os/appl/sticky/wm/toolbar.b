@@ -49,9 +49,10 @@ startsh:	int;	# -S: sobe /dis/wm/sh.dis junto com a barra
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
 # `menu' inserts at the top, so the items read shell, acme, memory,
-# settings.
+# settings, about.  The About (wm/about-orig) used to open by itself when
+# the wm started; now it is only this menu item.
 defaultscript :=
-	"{menu settings {wm/settings &}; menu memory {wm/memory &}; menu acme {acme &}; menu shell {wm/sh &}}";
+	"{menu about {wm/about-orig &}; menu settings {wm/settings &}; menu memory {wm/memory &}; menu acme {acme &}; menu shell {wm/sh &}}";
 
 Exitcmd: con "wm-exit";
 
@@ -148,26 +149,14 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	if ((err := <-sync) != nil)
 		fatal(err);
 	# O console ja' esta' iconificado e fora do vidro (o consoleproc so'
-	# responde depois de drenar o unmap).  O About entra AGORA: antes ele
-	# era criado junto com a janela do Log (400x204 em 0,0), que cobria o
-	# About por um instante -- um toque no X do About nesse instante era
-	# acertado contra a janela do Log (o wm decide pelo framebuffer, e o
-	# painel de tinta ainda mostrava o About), entao o X "nao fechava".
+	# responde depois de drenar o unmap).  Antes o About classico subia
+	# aqui, sozinho; agora ele e' o item "about" do menu (defaultscript),
+	# mas a segunda espera continua: qualquer cliente que entre depois
+	# (o shell do -S, um item do menu) nao pode nascer coberto pela
+	# janela do Log (400x204 em 0,0) -- o wm decide o toque pelo
+	# framebuffer e o primeiro toque iria para o Log.
 	if ((err2 := <-sync) != nil)
 		fatal(err2);
-
-	# O About classico do Inferno (wm/about-orig) sobe junto com a barra.
-	# Tem de ser **daqui**, depois do consoleproc: o wm entrega o
-	# "control" ao primeiro cliente que entra e a toolbar precisa dele
-	# para iconificar a janela do console (`task Log`) -- com o About na
-	# frente, o `task` cai em "unknown control request" e o console fica
-	# mapeado por cima de tudo.  Daqui o About entra como um cliente a
-	# mais (o wmlib faz um join novo para cada toplevel, como na janela
-	# de console).
-	if((about := load Client "/dis/wm/about-orig.dis") != nil)
-		spawn about->init(ctxt, "/dis/wm/about-orig.dis" :: nil);
-	else
-		sys->print("toolbar: cannot load /dis/wm/about-orig.dis: %r\n");
 
 	# -S: o shell na janela (appl/wm/sh.b) sobe junto com a barra.  E' o
 	# modo "shell no boot" (`make image INITMOD=/dis/wm/wmsh.dis`); no
@@ -623,7 +612,7 @@ consoleproc(ctxt: ref Draw->Context, sync: chan of string)
 	if(!showlog){
 		tkclient->wmctl(top, "task");
 		# Sticky: handle the `delete .' the iconify queued now, so the
-		# About (spawned after the second sync) is never covered by this
+		# next client (spawned after the second sync) is never covered by this
 		# window for a moment.
 		drain(top);
 	}

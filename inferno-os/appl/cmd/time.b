@@ -64,9 +64,16 @@ init(ctxt: ref Context, argv: list of string)
 
 	t2 := sys->millisec();
 
-	f1 := real (t1 - t0) /1000.;
-	f2 := real (t2 - t1) /1000.;
-	sys->fprint(stderr, "%.4gl %.4gr %.4gt\n", f1, f2, f1+f2);
+	# Sticky: integer math; the kernel has no floating point (a real
+	# here panics it).
+	f1 := t1 - t0;
+	f2 := t2 - t1;
+	sys->fprint(stderr, "%s %s %s\n", secs(f1)+"l", secs(f2)+"r", secs(f1+f2)+"t");
+}
+
+secs(ms: int): string
+{
+	return sys->sprint("%d.%.3d", ms/1000, ms%1000);
 }
 
 cmd(ctxt: ref Context, c: Command, pidc: chan of int, argv: list of string)

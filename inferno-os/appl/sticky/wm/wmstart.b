@@ -9,14 +9,13 @@ implement Wmstart;
 #
 # O cliente padrao e' a toolbar classica (wm/toolbar) -- ela e' o primeiro
 # cliente, entao fica com o "control" do wm e poe a janela do console como
-# botao "Log".  A propria toolbar sobe o About classico (wm/about-orig) num
-# segundo cliente (ver o consoleproc em toolbar.b): o painel mostra a
-# janela do About com o banner e a versao do /dev/sysctl, e a barra embaixo.
+# botao "Log".  O About classico (wm/about-orig, o banner e a versao do
+# /dev/sysctl) nao abre mais sozinho: e' o item "about" do menu da barra.
 #
 # Dando um argumento da' para escolher outro cliente sem recompilar a
 # imagem:
 #
-#   make image INITMOD=/dis/wm/wmstart.dis            # toolbar + About
+#   make image INITMOD=/dis/wm/wmstart.dis            # toolbar (About no menu)
 #   wmstart.dis /dis/wm/about-orig.dis               # so' o About classico
 #   wmstart.dis /dis/wm/about.dis                    # o nosso about minimo
 #
