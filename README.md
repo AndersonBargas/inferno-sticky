@@ -100,7 +100,7 @@ It is not finished — the list below is deliberately blunt.
 | Cloudflare Tunnel | `cftunnel`, a native `cloudflared`: TLS 1.3, HTTP/2 and QUIC in Limbo; serves HTTP, WebSocket (`cloudflared access tcp/ssh`) and TCP origins through the edge; tested in QEMU against a mock edge; see [`docs/cftunnel.md`](docs/cftunnel.md) |
 | Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md) |
 | Floating point | Dis `real` (double) through libgcc's Xtensa soft-float built for call0, the `Math` module (fdlibm, dtoa, `%g` in print); awk, seq, calc, units and fc in the rootfs; `floattest` checks it; see [`docs/float.md`](docs/float.md) |
-| Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery |
+| Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery. One short command per setting, saved in `/data`: `power`, `charge` (charger on/off, for a Sticky that lives on USB), `scale`, `sound` ([docs/power-profiles.md](docs/power-profiles.md)) |
 | Updates | over the air with A/B slots (kernel + root FS as a pair) and rollback by the IDF bootloader: `/dev/ota`, `/dev/otactl`, `/dev/otakernel`, `/dev/otarootfs`; a trial boot that is not confirmed goes back to the old slot; see [`docs/ota.md`](docs/ota.md) |
 | Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
 | Console | `/dis/vt.dis`: the boot lands on a 66x17 text console drawn straight on the glass (embedded 6x13 glyphs, no font file), running the interactive shell over pipes, with a pt-BR on-screen keyboard, scrollback and `wm` handoff |
@@ -348,6 +348,9 @@ Wishlist:
   not come with the build (programs over 9P, updated modules). Needs a
   relocated literal pool in RAM next to the code; see
   [`docs/dis-jit.md`](docs/dis-jit.md) §5.
+- **VT100 emulator in the vt and wm** — enough of the VT100/ANSI escapes for
+  TUI programs (cursor addressing, erase, reverse video), plus a small curses
+  in Limbo for writing them.
 
 Longer-term ideas live in [`docs/roadmap.md`](docs/roadmap.md).
 
