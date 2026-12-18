@@ -822,7 +822,7 @@ wifi_status(char *p, char *e, int up)
 	p = seprint(p, e, "ssid %s\n", up ? curssid : "");
 	p = seprint(p, e, "rssi %d\n", rssi);
 	p = seprint(p, e, "reason %d\n", wifi_ev_reason);
-	p = seprint(p, e, "ps %s phywakes %lud\n", wifi_ps ? "modem" : "none", phywakes);
+	p = seprint(p, e, "ps %s phywakes %lud beaconlost %d\n", wifi_ps ? "modem" : "none", phywakes, wifi_ev_beaconlost);
 	for(i = 0; i < napr; i++){
 		rec = aprec + i*APRECSZ;
 		p = seprint(p, e, "ap %d %d %d %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux %.32s\n",

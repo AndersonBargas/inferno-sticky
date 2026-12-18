@@ -1974,9 +1974,8 @@ osi_phy_enable(void)
 			a[1] = (ulong)phydigregs;
 			wifi_callw((void*)phy_dig_reg_backup, a);
 		}
-		memset(a, 0, sizeof a);
-		a[0] = 1;
-		wifi_callw((void*)phy_bbpll_en_usb, a);
+		/* no phy_bbpll_en_usb here: IDF calls it only on the first
+		 * (calibrating) enable, and it touches the BBPLL */
 		memset(a, 0, sizeof a);
 		a[0] = 1;
 		wifi_callw((void*)phy_wifi_enable_set, a);

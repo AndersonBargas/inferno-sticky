@@ -146,10 +146,13 @@ profapply(int n)
  * one, sets wifipshook and also reads profwifips() after each join.
  */
 void	(*wifipshook)(int);
+static int	wifipsforce = -1;	/* `wifips on|off' (tests); -1 = follow the profile */
 
 int
 profwifips(void)
 {
+	if(wifipsforce >= 0)
+		return wifipsforce;
 	return powprofile != ProfPerf;
 }
 
@@ -174,6 +177,20 @@ profctl(char *line)
 	if(nf == 2 && strcmp(f[0], "profile") == 0){
 		if(profset(f[1]) < 0)
 			return "power: unknown profile (saver|balanced|performance)";
+		return nil;
+	}
+	if(nf == 2 && strcmp(f[0], "wifips") == 0){
+		/* override for tests: on, off, or auto (follow the profile) */
+		if(strcmp(f[1], "on") == 0)
+			wifipsforce = 1;
+		else if(strcmp(f[1], "off") == 0)
+			wifipsforce = 0;
+		else if(strcmp(f[1], "auto") == 0)
+			wifipsforce = -1;
+		else
+			return "power: wifips on|off|auto";
+		if(wifipshook != nil)
+			wifipshook(profwifips());
 		return nil;
 	}
 	if(nf == 2 && strcmp(f[0], "cpu") == 0){
