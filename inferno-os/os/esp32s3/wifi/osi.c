@@ -1449,6 +1449,7 @@ static ulong	osi_evseen;
  * (wifi_event_t, IDF 5.5) and remember the last ones.
  */
 int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
+int	wifi_ev_beaconlost;	/* STA_BEACON_TIMEOUT count (wifi.c: power save guard) */
 
 extern void	etherwifi_link(int);	/* etherwifi.c */
 
@@ -1480,6 +1481,7 @@ osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
 		}
 		break;
 	case 21:	/* STA_BEACON_TIMEOUT */
+		wifi_ev_beaconlost++;
 		wifi_osi_log("event: STA_BEACON_TIMEOUT");
 		break;
 	default:

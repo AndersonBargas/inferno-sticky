@@ -145,7 +145,7 @@ traffic was tested there. Still to do:
   carries it);
 * the SSID and key through the card's `ctl`, instead of only at boot;
 * WPA3 (SAE), PMF and 64-hex PSKs;
-* modem power save. It loses the AP's beacons today, so it stays off.
+* modem power save: it follows the energy profile (off in `performance`, modem sleep in `balanced` and `saver`, after the association). It lost the AP's beacons in round 25, so a beacon timeout with it on turns it off until reboot (`ps none` in `/net/ether0/ifstats`, a `wifi: beacon lost` line on the console).
 
 ## The `wifi` command
 

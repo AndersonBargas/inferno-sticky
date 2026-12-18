@@ -13,6 +13,12 @@ done from the shell with `cat` and `echo`.
 | `balanced` (boot default) | 160 MHz | 5 s | 150 ms | 5 s |
 | `performance` | 240 MHz | 1 s | 100 ms | 2 s |
 
+WiFi power save follows the profile too: off in `performance` (the radio stays
+awake, ping about 12 ms) and modem sleep in `balanced` and `saver` (the radio
+sleeps between the AP's DTIM beacons; ping 100-200 ms, much less drain). It
+changes at once when the profile changes, and `/dev/power` shows it as
+`wifips=on|off`. See docs/network.md for the beacon-loss guard.
+
 * **CPU**: the Limbo interpreter, the drawing path and the e-ink wait loops
   all scale with it. APB stays at 80 MHz at every frequency, so the UART, the
   panel's SPI, the buzzer's LEDC and the SYSTIMER (the kernel clock) keep their
@@ -60,7 +66,7 @@ retries cover that.
 
 | File | Read | Write |
 |---|---|---|
-| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240` |
+| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 wifips=on maxcpu=240 saved=ok uptime=123456ms` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240` |
 | `/data/power` | the profile applied at boot | the same commands, one per line (`#` comments) |
 | `/dev/epdctl` | `scale N` | `reboot` restarts the device |
 | `/data/scale` | the scale the vt applies at boot | `1` or `2` |
