@@ -74,6 +74,10 @@ sticky/wm/toolbar.b                       rootimg/dis/wm/toolbar.dis
 sticky/settings/sysset.b                  rootimg/dis/lib/sysset.dis
 sticky/settings/settings.b                rootimg/dis/settings.dis
 sticky/settings/wmsettings.b              rootimg/dis/wm/settings.dis
+sticky/cmd/power.b                        rootimg/dis/power.dis
+sticky/cmd/charge.b                       rootimg/dis/charge.dis
+sticky/cmd/scale.b                        rootimg/dis/scale.dis
+sticky/cmd/sound.b                        rootimg/dis/sound.dis
 sticky/wm/wm.b                            rootimg/dis/wm/wm.dis
 sticky/wm/wmlog.b                         rootimg/dis/wm/wmlog.dis
 sticky/wm/wmsh.b                          rootimg/dis/wm/wmsh.dis

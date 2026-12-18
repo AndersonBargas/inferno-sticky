@@ -27,6 +27,9 @@
  *                                           or "cpu 80|160|240" changes
  *                                           it (CPU, beat, touch wake,
  *                                           epd quiet) -- see profile.c
+ *   /dev/charge   "on\n" or "off\n": the charger (EN_BAT_CHGn, GPIO39);
+ *                 writing "on" or "off" switches it now.  The boot turns
+ *                 it on, then applies /data/charge (board.c, boardload)
  *   /dev/buzzer   escrever "440 200" apita 440 Hz por 200 ms (GPIO48, LEDC,
  *                 sem segurar a CPU); "0" silencia; "sw 440 200" usa o
  *                 tom por software; "mode ledc|sw" escolhe o padrao;
@@ -71,6 +74,9 @@
 #include "fns.h"
 #include "../port/error.h"
 
+void	chargeenable(int);	/* power.c */
+int	chargeenabled(void);
+
 enum {
 	Qdir,
 	Qrtc,
@@ -85,6 +91,7 @@ enum {
 	Qi2cctl,
 	Qepdctl,
 	Qmemstat,
+	Qcharge,
 	Qmic,
 	Qmicctl,
 };
@@ -103,6 +110,7 @@ static Dirtab sensorstab[] = {
 	"i2cctl",	{Qi2cctl, 0},		0,	0666,
 	"epdctl",	{Qepdctl, 0},		0,	0666,
 	"memstat",	{Qmemstat, 0},		0,	0444,
+	"charge",	{Qcharge, 0},		0,	0666,
 	"mic",		{Qmic, 0},		0,	0444,
 	"micctl",	{Qmicctl, 0},		0,	0666,
 };
@@ -268,6 +276,9 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qmemstat:
 		memstatstr(buf, sizeof buf);
 		break;
+	case Qcharge:
+		snprint(buf, sizeof buf, "%s\n", chargeenabled() ? "on" : "off");
+		break;
 	default:
 		return 0;
 	}
@@ -393,7 +404,6 @@ i2cctl(char *cmd)
 		return;
 	}
 	if(strncmp(cmd, "charge", 6) == 0){
-		extern void chargeenable(int);
 		s = cmd + 6;
 		while(*s == ' ' || *s == '\t')
 			s++;
@@ -566,6 +576,22 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		memmove(buf, va, n);
 		buf[n] = 0;
 		i2cctl(buf);
+		break;
+	case Qcharge:
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		p = buf;
+		while(*p == ' ' || *p == '\t')
+			p++;
+		if(strncmp(p, "on", 2) == 0)
+			chargeenable(1);
+		else if(strncmp(p, "off", 3) == 0)
+			chargeenable(0);
+		else
+			error("charge: use on or off");
+		print("charge: %s\n", chargeenabled() ? "on" : "off");
 		break;
 	case Qlog:
 		/* injeta no anel (teste/eco de programas) */
