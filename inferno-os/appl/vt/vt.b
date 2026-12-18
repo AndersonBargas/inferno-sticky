@@ -284,11 +284,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	st.kbddone = chan[1] of int;
 	st.gotprompt = 0;
 
-	# Welcome rows: the shell prompt (printed by sh to stderr) appends
-	# right after them.
-	addtext(st, "Inferno 4e · console");
-	addtext(st, "tap the text: keyboard · ↑↓: history");
-	addtext(st, "wm: window manager");
+	# No welcome rows: the shell prompt (printed by sh to stderr) is the
+	# first line on the glass.
 
 	# First frame before the slow I/O: the user sees the console while
 	# sh loads, and the panel's first refresh is this screen.
