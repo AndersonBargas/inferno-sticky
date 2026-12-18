@@ -1022,6 +1022,59 @@ rwrite(Chan *c, void *va, long n, vlong off)
 	return n;
 }
 
+/* ------------------------------------------------------------------ */
+/*
+ * Kernel-side append to a file at the root of /data, for logs that must
+ * survive a power loss (the battery log: with the battery dead and the
+ * USB unplugged there is no console to read).  Creates the file on the
+ * first call.  When the file would pass max bytes it is cut back to
+ * zero and starts over, so the log never grows without bound.  Returns
+ * 0, or -1 when /data is missing, read-only or full (the caller only
+ * loses this line).  Each call costs one log record (Rechdr + n bytes
+ * of flash), so keep it to a few lines an hour.
+ */
+int
+datalog(char *name, char *s, int n, ulong max)
+{
+	Rfs *fs;
+	Rnode *root, *node;
+	ulong id;
+
+	fs = &datafs;
+	if(n <= 0 || n > Recmaxpay || max > Maxfile || !fs->node[0].used)
+		return -1;
+	qlock(&fs->QLock);
+	if(waserror()){
+		qunlock(&fs->QLock);
+		return -1;
+	}
+	if(fs->readonly)
+		error("readonly");
+	root = &fs->node[0];
+	node = findchild(fs, root, name);
+	if(node == nil){
+		if(countnodes(fs) >= Maxnodes)
+			error("nodes");
+		id = fs->nextid + 1;
+		if(logappend(fs, Logcreate, id, root->id, 0666, 0, name, nil, 0) != 0)
+			error("log");
+		node = newnode(fs, root, name, 0, 0666, id);
+	}
+	if(node->isdir)
+		error(Eisdir);
+	if(node->length + n > max)
+		rtrunc(fs, node, 0);
+	if(fs->nbytes + n > Maxtotal)
+		error("ram");
+	grow(fs, node, node->length + n);
+	if(logappend(fs, Logwrite, node->id, 0, 0, node->length, nil, (uchar*)s, n) != 0)
+		error("log");
+	wapply(fs, node, node->length, (uchar*)s, n);
+	poperror();
+	qunlock(&fs->QLock);
+	return 0;
+}
+
 static void
 rcreate(Chan *c, char *name, int omode, ulong perm)
 {
