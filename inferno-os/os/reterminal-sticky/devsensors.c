@@ -35,8 +35,9 @@
  *                 power; ../esp32s3/pdm.c): raw PCM, 16 kHz, 16-bit
  *                 little-endian, mono.  Opening it powers the microphone;
  *                 one reader at a time.  /dev/micctl reads the state
- *                 ("rate 16000 bits 16 chans 1 gain 4 on 1 bytes ...")
- *                 and takes "gain N" (1..64).
+ *                 ("rate 16000 bits 16 chans 1 gain 1 slot left on 1
+ *                 bytes ...") and takes "gain N" (1..64) or
+ *                 "slot left|right|both".
  *   /dev/scan     texto da varredura do barramento I2C dos sensores
  *   /dev/i2cctl   controle do barramento (0666; ler = contadores):
  *                   "stats"            imprime os contadores dos 2 barramentos

@@ -10,7 +10,13 @@ mode with the hardware PDM-to-PCM filter, so what comes out is plain PCM:
 | file | what it does |
 |---|---|
 | `/dev/mic` | read: PCM samples. Opening it powers the microphone, closing it turns it off. One reader at a time (`device or object already in use`). |
-| `/dev/micctl` | read: `rate 16000 bits 16 chans 1 gain 1 on 0 bytes ... drops ... overruns ... polls ...`; write: `gain N` (1..64, a software multiplier). |
+| `/dev/micctl` | read: `rate 16000 bits 16 chans 1 gain 1 slot left on 0 bytes ... drops ... overruns ... stalls ... polls ... raw MIN MAX`; write: `gain N` (1..64, a software multiplier) or `slot left\|right\|both` (the PDM slot, from the next open; `both` gives interleaved stereo). |
+
+`raw MIN MAX` is the PCM range of the last buffer before the DC blocker:
+a range that does not move with sound means the slot or the pins are
+wrong. Opening and closing print a line on the console (`mic: on, slot
+left, gain 1` / `mic: off, N bytes, drops ... stalls ..., last raw
+MIN..MAX`).
 
 A read waits at most 1 s for data. Without a microphone (or in QEMU,
 which does not model I2S or GDMA) it fails with `mic: no data from the
@@ -42,7 +48,13 @@ On a host, the raw file plays with `play -t raw -r 16000 -e signed -b 16 -c 1 a.
   removes the DC offset (the S3's PDM filter has no high-pass), applies the
   gain and queues the samples (up to 32 KB, ~1 s) for the reader. A full
   queue drops new blocks and counts them in `drops`; a kproc that finds the
-  whole ring closed counts an `overrun`.
+  whole ring closed counts an `overrun`. 250 ms without a closed buffer
+  counts a `stall`, prints the GDMA state on the console (the first five
+  times) and restarts the receiver and the DMA.
+- The slot mask has bit 0 = RIGHT (SELECT pulled up) and bit 1 = LEFT
+  (SELECT pulled down), as `I2S_PDM_SLOT_RIGHT/LEFT` in IDF's
+  `hal/i2s_types.h`. The Sticky's microphone is on the LEFT slot (IDF's
+  mono default); the first version enabled bit 0 and read silence.
 - GPIO19/20 are also the USB D-/D+ pads of the S3; opening the microphone
   takes them from the USB PHY. The Sticky's USB-C port is UART0 behind a
   CH343P bridge, so the console is not affected.

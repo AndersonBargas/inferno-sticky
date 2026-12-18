@@ -85,7 +85,9 @@ enum {
 	InIntRaw	= GDMA + 0x08,
 	InIntClr	= GDMA + 0x14,
 	InLink		= GDMA + 0x20,
+	InState		= GDMA + 0x24,
 	InSucEofDes	= GDMA + 0x28,
+	InDscr		= GDMA + 0x30,
 	InPri		= GDMA + 0x44,
 	InPeriSel	= GDMA + 0x48,
 	MiscConf	= GDMA + 0x3C8,
@@ -139,8 +141,14 @@ static struct {
 	ulong	drops;		/* blocks the full queue refused */
 	ulong	overruns;	/* polls that found the whole ring closed */
 	ulong	polls;
+	ulong	stalls;		/* restarts after 250 ms without a buffer */
+	int	idle;		/* polls since the last buffer */
 	int	ok;		/* the DMA delivered anything since open */
-} mic = { .gain = 1 };
+	int	slot;		/* PDM slot mask: 1 right, 2 left, 3 both */
+	int	rawmin, rawmax;	/* PCM range of the last buffer, before the DC blocker */
+} mic = { .gain = 1, .slot = 2 };
+
+static char *slotname[] = { "?", "right", "left", "both" };
 
 static void
 i2sclock(void)
@@ -234,7 +242,14 @@ hwstart(void)
 	v &= ~(RxSlave | RxMono | RxMonoFstVld | RxTdmEn | RxDsr16 | RxStart);
 	v |= RxPdmEn | RxPdm2Pcm;
 	R(RxConf) = v;
-	R(RxTdmCtrl) = (R(RxTdmCtrl) & 0xFFFF0000UL) | 1;
+	/*
+	 * Slot mask (i2s_ll_rx_set_active_chan_mask): bit 0 is the
+	 * RIGHT slot (SELECT pulled up), bit 1 the LEFT one (SELECT pulled
+	 * down) -- I2S_PDM_SLOT_RIGHT/LEFT in hal/i2s_types.h.  IDF's mono
+	 * default and the Sticky's microphone are LEFT; the first version
+	 * enabled bit 0 and read a silent slot.
+	 */
+	R(RxTdmCtrl) = (R(RxTdmCtrl) & 0xFFFF0000UL) | mic.slot;
 	R(RxEofNum) = BUFSZ;
 
 	/* start: I2S reset, DMA list, then the receiver (i2s_channel_enable) */
@@ -247,6 +262,21 @@ hwstart(void)
 		return -1;
 	R(RxConf) |= RxStart;
 	return 0;
+}
+
+static void
+restart(void)
+{
+	R(RxConf) &= ~RxStart;
+	R(InLink) |= InLinkStop;
+	R(RxConf) |= RxReset;
+	R(RxConf) &= ~RxReset;
+	R(RxConf) |= RxFifoReset;
+	R(RxConf) &= ~RxFifoReset;
+	mic.tail = 0;
+	dmasetup();
+	i2supdate();
+	R(RxConf) |= RxStart;
 }
 
 static void
@@ -273,8 +303,14 @@ takebuf(int i, short *out)
 
 	in = (short*)ring[i];
 	n = BUFSZ/2;
+	mic.rawmin = 32767;
+	mic.rawmax = -32768;
 	for(k = 0; k < n; k++){
 		x = in[k];
+		if(x < mic.rawmin)
+			mic.rawmin = x;
+		if(x > mic.rawmax)
+			mic.rawmax = x;
 		y = x - mic.dcx + (mic.dcy*255)/256;
 		mic.dcx = x;
 		mic.dcy = y;
@@ -314,8 +350,24 @@ mickproc(void*)
 	while(mic.run){
 		tsleep(&up->sleep, return0, nil, 10);
 		mic.polls++;
-		if((R(InIntRaw) & InSucEof) == 0)
+		if((R(InIntRaw) & InSucEof) == 0){
+			/*
+			 * 250 ms without a closed buffer: the DMA or the
+			 * receiver stopped.  Say what GDMA shows on the UART
+			 * (the first few times) and start both again.
+			 */
+			if(++mic.idle >= 25){
+				mic.idle = 0;
+				mic.stalls++;
+				if(mic.stalls <= 5)
+					print("mic: stall %lud raw %#lux state %#lux dscr %#lux eof %#lux rxconf %#lux\n",
+						mic.stalls, R(InIntRaw), R(InState), R(InDscr),
+						R(InSucEofDes), R(RxConf));
+				restart();
+			}
 			continue;
+		}
+		mic.idle = 0;
 		R(InIntClr) = InSucEof;
 		a = R(InSucEofDes);
 		if(a < (ulong)&desc[0] || a >= (ulong)&desc[NDESC])
@@ -366,8 +418,9 @@ pdmopen(void)
 	qflush(mic.q);
 	mic.tail = 0;
 	mic.dcx = mic.dcy = 0;
-	mic.bytes = mic.drops = mic.overruns = mic.polls = 0;
-	mic.ok = 0;
+	mic.bytes = mic.drops = mic.overruns = mic.polls = mic.stalls = 0;
+	mic.ok = mic.idle = 0;
+	mic.rawmin = mic.rawmax = 0;
 
 	i2cpinconf(BOARD_MIC_EN, 0, 0);
 	i2cpinset(BOARD_MIC_EN, 1);
@@ -380,6 +433,7 @@ pdmopen(void)
 	mic.run = 1;
 	mic.alive = 1;
 	kproc("mic", mickproc, nil, 0);
+	print("mic: on, slot %s, gain %d\n", slotname[mic.slot], mic.gain);
 }
 
 void
@@ -390,6 +444,8 @@ pdmclose(void)
 		tsleep(&mic.kr, stopped, nil, 100);
 	hwstop();
 	qhangup(mic.q, nil);
+	print("mic: off, %lud bytes, drops %lud overruns %lud stalls %lud, last raw %d..%d\n",
+		mic.bytes, mic.drops, mic.overruns, mic.stalls, mic.rawmin, mic.rawmax);
 	mic.busy = 0;
 }
 
@@ -414,8 +470,9 @@ pdmread(void *a, long n)
 char*
 pdmstat(char *p, char *e)
 {
-	return seprint(p, e, "rate %d bits 16 chans 1 gain %d on %d bytes %lud drops %lud overruns %lud polls %lud\n",
-		Rate, mic.gain, mic.busy, mic.bytes, mic.drops, mic.overruns, mic.polls);
+	return seprint(p, e, "rate %d bits 16 chans 1 gain %d slot %s on %d bytes %lud drops %lud overruns %lud stalls %lud polls %lud raw %d %d\n",
+		Rate, mic.gain, slotname[mic.slot], mic.busy, mic.bytes, mic.drops,
+		mic.overruns, mic.stalls, mic.polls, mic.rawmin, mic.rawmax);
 }
 
 void
@@ -430,5 +487,13 @@ pdmctl(char *s)
 		mic.gain = g;
 		return;
 	}
-	error("mic: use \"gain N\" (1..64)");
+	if(strncmp(s, "slot ", 5) == 0){
+		for(g = 1; g < nelem(slotname); g++)
+			if(strcmp(s+5, slotname[g]) == 0){
+				mic.slot = g;	/* takes effect at the next open */
+				return;
+			}
+		error("mic: slot is left, right or both");
+	}
+	error("mic: use \"gain N\" (1..64) or \"slot left|right|both\"");
 }
