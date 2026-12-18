@@ -50,7 +50,8 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   - `esp32s3-devkitc`: o boot chega à VM Dis, e o shell da UART responde a
     `echo` e a um `ls | wc`.
   - `reterminal-sticky`: o `vt` sobe e atualiza o painel, `wm` digitado na
-    UART abre a toolbar e o About, e sai um screendump em `out/smoke/`.
+    UART abre a toolbar, um toque no menu abre o About, e sai um screendump
+    em `out/smoke/`.
   - Os dois falham com `panic`, `link typecheck`, `Broken:`, `exception`
     ou `fatal` no log da UART.
 
