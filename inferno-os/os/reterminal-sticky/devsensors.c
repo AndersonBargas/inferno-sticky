@@ -235,8 +235,8 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qlog:
 		return klogread(c, a, n, off);
 	case Qlogctl:
-		klogstat(buf, sizeof buf);
-		return readstr(off, a, n, buf);
+		klogstat(st, sizeof st);
+		return readstr(off, a, n, st);
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
 	case Qepdctl:
@@ -551,7 +551,20 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			/* nada: o anel ja' e' sincrono; aceito por simetria */
 			break;
 		}
-		error("logctl: use clear");
+		if(strncmp(buf, "stamp", 5) == 0){
+			/* "stamp on" / "stamp off": time stamps on the UART lines */
+			p = buf+5;
+			while(*p == ' ' || *p == '\t')
+				p++;
+			if(strncmp(p, "off", 3) == 0)
+				uartstamp = 0;
+			else if(strncmp(p, "on", 2) == 0)
+				uartstamp = 1;
+			else
+				error("logctl: stamp on|off");
+			break;
+		}
+		error("logctl: use clear, stamp on|off");
 		break;
 	default:
 		error(Ebadusefd);

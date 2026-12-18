@@ -71,5 +71,5 @@ cd "$ROOT"
 
 PSRAM=8 ./scripts/runqemu.sh "$ROOT/out/flash-bench.bin" "$SECS" > "$LOG" 2>&1 || true
 echo "bench: log at $LOG"
-grep -E "^(bench|dispro|beat:|schedmod|disinit: root)" "$LOG" || {
+grep -E "^(\[ *[0-9.]+\] )?(bench|dispro|beat:|schedmod|disinit: root)" "$LOG" || {
 	echo "bench: nothing in the log -- see $LOG" >&2; exit 1; }

@@ -152,6 +152,8 @@ extern ulong	flashwrbase, flashwrlen, flashwrid;
 void	uartputs(char*, int);
 void	uartputsecho(char*, int);
 void	uartputc(int);
+char*	uartstatstr(void);
+extern int	uartstamp;	/* uart.c: time stamp on the kernel's UART lines */
 int	uartgetc(void);
 /* ramfs.c: writable FS (#R in RAM, #P in the log of the `data' partition) */
 void	ramfsinit(void);

@@ -210,6 +210,7 @@ void		putstrn(char*, int);
 void		consoleecho(int);
 extern void	(*consoleechoputs)(char*, int);
 extern void	(*consolelogputs)(char*, int);
+extern void	(*kprintputs)(char*, int);
 void		qaddlist(Queue*, Block*);
 Block*		qbread(Queue*, int);
 long		qbwrite(Queue*, Block*);
