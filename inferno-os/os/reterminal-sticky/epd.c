@@ -123,6 +123,25 @@
 #define	EPDINITSOFT	0
 #endif
 
+/*
+ * EPDDITHER=1 (with EPDPARTIAL): a change that sends pixels to grey no
+ * longer forces the 1.2 s grey waveform.  The mono partial draws the two
+ * greys as a fixed 2x2 pattern of panel pixels (dark grey: checkerboard;
+ * light grey: one black pixel in four), the way e-readers do their fast
+ * mode.  At 235 ppi the pattern reads as grey.  Opening, closing and
+ * moving a window over the wm's grey background, a titlebar losing focus
+ * and Tk's grey bevels all used to cost a flashing grey full; they are
+ * now ~0.5 s partials.  The periodic clean (a grey full when the screen
+ * goes quiet) still paints true greys again.  EPDDITHER=0 is the old rule.
+ */
+#ifndef EPDDITHER
+#define EPDDITHER	1
+#endif
+/* a partial that changes more than this % of the pixels is a full */
+#ifndef EPDAREAPCT
+#define EPDAREAPCT	75
+#endif
+
 #ifndef EPDPARTMAX
 #define EPDPARTMAX	10	/* parciais seguidos antes de um grey full de
 				 * limpeza (o parcial mono deixa residuo) */
@@ -364,9 +383,20 @@ epdsetquiet(int ms)
 }
 static int epdsplit;		/* o refresh anterior teve continuacao */
 
+
 /* Partial mono (0x22=0xFC): tabelas e sombra do que esta' no vidro */
 static uchar mnew[256], mold[256];
 static uchar *prevfb;		/* GREY8 do ultimo frame mostrado */
+/*
+ * EPDDITHER: one byte per framebuffer pixel, 1 when the glass shows the
+ * pixel's grey as the dither pattern (painted by a mono partial) instead
+ * of the true grey of a grey full.  It tells the row builder which panel
+ * pixels are black and which white under that pixel.
+ */
+static uchar *dithfb;
+int	epddither = EPDDITHER;	/* /dev/epdctl "dither on|off" */
+/* scale 2: (row parity, level, previous level, dithered) -> 2 bits */
+static uchar dnew[2][4][4][2], dold[2][4][4][2];
 static uchar *snapfb;		/* copia estavel do frame do refresh corrente */
 static int prevok;
 /*
@@ -410,8 +440,8 @@ static int lastnchg;		/* pixels que mudaram no ultimo partial */
  * high voltage vs ~0.3 s for the mono partial.  On a weak battery that
  * current spike is exactly when the rail collapses (the owner saw
  * rst:0x1 POWERON with a low pack).  The guard reads the *cached* state of
- * charge (bqpct, updated by whoever reads /dev/battery -- the Mesa
- * contentproc -- so there is no I2C here) and, below BATLOW, keeps the
+ * charge (bqpct, refreshed once a minute by bqbeat() in bq27220.c and
+ * by every /dev/battery read -- so there is no I2C here) and, below BATLOW, keeps the
  * partial instead of forcing the periodic grey cleaning.  A change that
  * really needs grey (a pixel going to a mid tone) still gets its full
  * refresh: painting it partially would leave the wrong tone on the glass.
@@ -1200,6 +1230,156 @@ buildmonorow(uchar *src, uchar *prev, int plane, uchar *row)
 }
 
 /*
+ * "dither on": grey goes out dithered in the fast partial (the default
+ * with EPDDITHER=1).  "dither off": a change to grey pays the grey full
+ * again, true greys every time.  Turning it off asks for the grey clean
+ * at the next quiet moment, so the dithered greys on the glass become
+ * true greys.
+ */
+void
+epdsetdither(int on)
+{
+#if EPDPARTIAL
+	if(epddither && !on)
+		cleandue = 1;
+#endif
+	epddither = on != 0;
+}
+
+/*
+ * EPDDITHER: the panel pixel (x, y) of level `l' as a mono partial draws
+ * it: 1 = white.  Dark grey is a checkerboard, light grey one black pixel
+ * in each 2x2 cell.
+ */
+static int
+ditbit(int l, int x, int y)
+{
+	switch(l){
+	case 0:
+		return 0;
+	case 1:
+		return (x + y) & 1;
+	case 2:
+		return ((x | y) & 1) != 0;
+	}
+	return 1;
+}
+
+/*
+ * The (new, old) bits of one panel pixel in a dithered mono partial.  The
+ * controller drives a pixel by the transition old -> new, so the old bit
+ * has to be what the glass really shows:
+ *   unchanged, true grey on the glass: 0/0, as the plain mono partial;
+ *   unchanged otherwise: the pixel's own bit in both planes;
+ *   changed: new is the target bit; old is the glass bit when it is known
+ *   (black, white or dithered), and the opposite of new over a true grey,
+ *   so that pixel is always driven (the plain mono coding left a grey
+ *   going to black untouched).
+ */
+static void
+ditpix(int l, int pl, int d, int x, int y, int *nb, int *ob)
+{
+	int t;
+
+	t = ditbit(l, x, y);
+	if(l == pl){
+		if(!d && pl != 0 && pl != 3)
+			t = 0;
+		*nb = *ob = t;
+		return;
+	}
+	*nb = t;
+	if(pl == 0 || pl == 3)
+		*ob = pl == 3;
+	else if(d)
+		*ob = ditbit(pl, x, y);
+	else
+		*ob = !t;
+}
+
+static void
+builddithtabs(void)
+{
+	int yp, l, pl, d, k, nb, ob, n, o;
+
+	for(yp = 0; yp < 2; yp++)
+	for(l = 0; l < 4; l++)
+	for(pl = 0; pl < 4; pl++)
+	for(d = 0; d < 2; d++){
+		n = o = 0;
+		for(k = 0; k < 2; k++){	/* left panel pixel = high bit */
+			ditpix(l, pl, d, k, yp, &nb, &ob);
+			n = n<<1 | nb;
+			o = o<<1 | ob;
+		}
+		dnew[yp][l][pl][d] = n;
+		dold[yp][l][pl][d] = o;
+	}
+}
+
+/* scale 2: one framebuffer row -> 100 plane bytes, 4 pixels per byte */
+static void
+builddithrow(uchar *src, uchar *prev, uchar *dith, int y, int plane, uchar *row)
+{
+	uchar (*tab)[4][4][2];
+	int j, k, b, yp;
+
+	yp = y & 1;
+	tab = plane ? dold : dnew;
+	for(j = 0; j < ROWBYTES; j++){
+		b = 0;
+		for(k = 0; k < 4; k++)
+			b = b<<2 | tab[yp][src[k]>>6][prev[k]>>6][dith[k]];
+		row[j] = b;
+		src += 4;
+		prev += 4;
+		dith += 4;
+	}
+}
+
+/* scale 1: one framebuffer pixel per panel pixel */
+static void
+builddithrow1(uchar *src, uchar *prev, uchar *dith, int y, int plane, uchar *row)
+{
+	int j, k, b, x, nb, ob;
+
+	x = 0;
+	for(j = 0; j < ROWBYTES; j++){
+		b = 0;
+		for(k = 0; k < 8; k++, x++){
+			ditpix(src[x]>>6, prev[x]>>6, dith[x], x, y, &nb, &ob);
+			b = b<<1 | (plane ? ob : nb);
+		}
+		row[j] = b;
+	}
+}
+
+/*
+ * After a dithered partial: a pixel that changed now shows its target as
+ * drawn by the partial (dithered if grey, exact if black or white).  Only
+ * the rows that differ are scanned.
+ */
+static void
+dithupdate(uchar *fb, uchar *prev, uchar *dith, int w, int h)
+{
+	int y, x, l;
+	uchar *s, *p, *d;
+
+	for(y = 0; y < h; y++){
+		s = fb + y*w;
+		p = prev + y*w;
+		if(memcmp(s, p, w) == 0)
+			continue;
+		d = dith + y*w;
+		for(x = 0; x < w; x++){
+			l = s[x] >> 6;
+			if(l != (p[x] >> 6))
+				d[x] = l == 1 || l == 2;
+		}
+	}
+}
+
+/*
  * Decide whether the change fits a mono partial: every changed pixel must
  * go to black (level 0) or white (level 3).  Grey at the *destination* of a
  * changed pixel disqualifies it (mono cannot write grey); grey that does
@@ -1438,6 +1618,12 @@ dorefresh(void)
 		for(fy1 = h; fy1 > fy0 && memcmp(fb + (fy1-1)*w, prevfb + (fy1-1)*w, w) == 0; fy1--)
 			;
 		part = monoable(fb + fy0*w, prevfb + fy0*w, (fy1-fy0)*w, &nchg, &ngrey);
+#if EPDDITHER
+		if(dithfb == nil && (dithfb = malloc(w*h)) != nil)
+			memset(dithfb, 0, w*h);
+		if(epddither && dithfb != nil)
+			part = 1;	/* grey goes out dithered */
+#endif
 		/*
 		 * nchg == 0: the 2-bit content is the same as the last frame
 		 * sent.  This used to turn into `part = 0' and pay the 1.2 s
@@ -1463,10 +1649,10 @@ dorefresh(void)
 #endif
 		}else{
 			if(part)
-				why = "mono";
+				why = ngrey ? "dith" : "mono";
 			else
 				why = "grey";
-			if(part && nchg > (w*h*2)/5){
+			if(part && nchg > (w*h/100)*EPDAREAPCT){
 				part = 0;	/* mudanca grande */
 				why = "area";
 			}
@@ -1657,7 +1843,11 @@ nolowclean:
 				break;
 			src = ref + (y*h/PANELH)*w;
 			t1 = nowus();
-			if(part && w == PANELW)
+			if(part && epddither && dithfb != nil && w == PANELW)
+				builddithrow1(src, prevfb + (y*h/PANELH)*w, dithfb + (y*h/PANELH)*w, y, pass, row);
+			else if(part && epddither && dithfb != nil)
+				builddithrow(src, prevfb + (y*h/PANELH)*w, dithfb + (y*h/PANELH)*w, y, pass, row);
+			else if(part && w == PANELW)
 				buildmonorow1(src, prevfb + (y*h/PANELH)*w, pass, row);
 			else if(part)
 				buildmonorow(src, prevfb + (y*h/PANELH)*w, pass, row);
@@ -1767,7 +1957,12 @@ nolowclean:
 		DC_HI();
 		for(y = py0; y < py1; y++){
 			src = ref + (y*h/PANELH)*w;
-			buildmonorow(src, prevfb + (y*h/PANELH)*w, 0, row);
+			if(epddither && dithfb != nil && w == PANELW)
+				builddithrow1(src, prevfb + (y*h/PANELH)*w, dithfb + (y*h/PANELH)*w, y, 0, row);
+			else if(epddither && dithfb != nil)
+				builddithrow(src, prevfb + (y*h/PANELH)*w, dithfb + (y*h/PANELH)*w, y, 0, row);
+			else
+				buildmonorow(src, prevfb + (y*h/PANELH)*w, 0, row);
 			spiwrite(row, ROWBYTES);
 		}
 		CS_HI();
@@ -1814,6 +2009,12 @@ nolowclean:
 	hadfb = 1;
 #if EPDPARTIAL
 	if(prevfb != nil && snapfb != nil){
+		if(dithfb != nil){
+			if(part && epddither)
+				dithupdate(snapfb, prevfb, dithfb, w, h);
+			else
+				memset(dithfb, 0, w*h);	/* a grey full paints true greys */
+		}
 		memmove(prevfb, snapfb, w*h);
 		prevok = 1;
 	}
@@ -2264,6 +2465,7 @@ epdinit(void)
 	t0 = nowus();
 	buildtabs();
 	buildmonotabs();
+	builddithtabs();
 	tc = nowus();
 
 	/* trilhos: painel ligado, cartao SD alimentado e desselecionado */

@@ -10,9 +10,10 @@ BOARD := esp32s3-devkitc
 
 # no display: the shell on the console is the init (UART0 / USB)
 INITMOD ?= /dis/sh.dis
-# no display either for the wm, acme and the fonts: they stay out of the
-# root FS, which has 1.5 MB here (docs/utilitarios.md)
-ROOTEXCLUDE = dis/acme dis/acme.dis dis/wm fonts icons
+# no display either for the wm, acme, charon and the fonts: they stay out
+# of the root FS, which has 1.5 MB here (docs/utilitarios.md)
+ROOTEXCLUDE = dis/acme dis/acme.dis dis/wm fonts icons \
+	dis/charon dis/charon.dis services
 # 8 MB module (N8, N8R2, N8R8); see partitions.csv
 FLASHSIZE = 8MB
 
