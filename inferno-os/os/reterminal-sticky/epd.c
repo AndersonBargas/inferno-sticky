@@ -440,8 +440,8 @@ static int lastnchg;		/* pixels que mudaram no ultimo partial */
  * high voltage vs ~0.3 s for the mono partial.  On a weak battery that
  * current spike is exactly when the rail collapses (the owner saw
  * rst:0x1 POWERON with a low pack).  The guard reads the *cached* state of
- * charge (bqpct, updated by whoever reads /dev/battery -- the Mesa
- * contentproc -- so there is no I2C here) and, below BATLOW, keeps the
+ * charge (bqpct, refreshed once a minute by bqbeat() in bq27220.c and
+ * by every /dev/battery read -- so there is no I2C here) and, below BATLOW, keeps the
  * partial instead of forcing the periodic grey cleaning.  A change that
  * really needs grey (a pixel going to a mid tone) still gets its full
  * refresh: painting it partially would leave the wrong tone on the glass.

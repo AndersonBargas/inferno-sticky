@@ -6,7 +6,8 @@ implement Vt;
 # Boot reaches this module with INITMOD=/dis/vt.dis and lands on a
 # terminal: a 66x17 grid of 6x13 cells in the 400x240 logical screen (the
 # panel doubles every pixel), a thin ruler with the wall clock and the
-# battery, a pt-BR virtual keyboard and a scrollback ring.
+# battery, a row of status icons (Wi-Fi, Bluetooth, sound, microSD,
+# cftunnel), a pt-BR virtual keyboard and a scrollback ring.
 #
 # Roots, no font files.  The character set is a 6x13 monospaced bitmap
 # EMBEDDED in this module (latin-1 subset, 124 glyphs).  There is no
@@ -70,7 +71,7 @@ App: module
 # 6x13 glyphs at scale 2, a font rasterised at start at scale 1.
 BW:		con 400;	# chrome base
 BH:		con 240;
-RulerH:		con 16;		# the ruler band: clock, battery, kbd icon
+RulerH:		con 16;		# the ruler band: clock, battery, status icons, kbd icon
 BCW:		con 6;		# embedded bitmap cell (chrome, and text at U=1)
 BCH:		con 13;
 TextX:		con 2;		# text margin
@@ -120,7 +121,8 @@ TickMs:		con 250;	# loop granularity
 WinOut:		con 400;	# min gap between output commits
 WinEcho:	con 200;	# min gap between echo commits while keys keep coming
 ClockTicks:	con 80;		# 80 * 250 ms = 20 s: clock poll
-BattTicks:	con 240;	# 240 * 250 ms = 60 s: battery poll
+BattTicks:	con 240;	# 240 * 250 ms = 60 s: battery and microSD poll
+StatTicks:	con 40;		# 40 * 250 ms = 10 s: Wi-Fi, sound and cftunnel poll
 TapPx:		con 12;		# finger slop of a tap
 SwipePx:	con 24;		# vertical swipe threshold (design §5.3)
 TapMs:		con 700;	# longer than this is a long press (no action)
@@ -172,7 +174,15 @@ State: adt {
 
 	# ruler
 	clk:		string;
-	batt:		string;
+	batt:		string;		# "78%", "" without the gauge
+	battpct:	int;		# -1 = no gauge
+	charging:	int;
+	wifi:		int;		# -1 no card or not joined, 1..4 signal bars
+	rssi:		int;
+	bt:		int;		# 0 disconnected, 1 connected
+	sound:		int;		# -1 unknown, 0 muted, 1 on
+	sd:		int;		# 0 no card known, 1 card up
+	cf:		int;		# 0 cftunnel not running, 1 connecting, 2 connected
 	tickn:		int;
 
 	# I/O
@@ -271,7 +281,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	st.downi = 0;
 	st.moved = 0;
 	st.clk = nowclock();
-	st.batt = battstr();
+	st.wifi = -1;
+	battpoll(st);
+	statpoll(st);
+	sdpoll(st);
 
 	st.outch = chan[64] of string;
 	st.inch = chan[32] of string;
@@ -996,6 +1009,10 @@ reclaim(st: ref State)
 	# (which papers over everything below the ruler, keyboard included)
 	# cover the whole screen.
 	st.kbdstate = -1;
+	# the state may have changed while wm had the glass
+	battpoll(st);
+	statpoll(st);
+	sdpoll(st);
 	drawruler(st);
 	drawbody(st);
 	spawn glasswatch(st);
@@ -1142,14 +1159,51 @@ drawruler(st: ref State)
 	x := puttext(b, BW, RulerH, 24, 1, st.glyphpx, "vt", Ink);
 	if(st.scroll > 0)
 		x = puttext(b, BW, RulerH, x+8, 1, st.glyphpx, "↑" + string st.scroll, Ink);
+	# Right to left: clock, battery (percent and gauge, or the plug while
+	# charging), Wi-Fi, Bluetooth, sound, microSD, cftunnel.
+	rx := BW - 6;
 	if(st.clk != nil && st.clk != ""){
-		cx := BW - 6 - txtw(st.clk);
-		if(st.batt != nil && st.batt != "")
-			puttext(b, BW, RulerH, cx - 8 - txtw(st.batt), 1, st.glyphpx, st.batt, Ink);
-		puttext(b, BW, RulerH, cx, 1, st.glyphpx, st.clk, Ink);
-	}else if(st.batt != nil && st.batt != ""){
-		puttext(b, BW, RulerH, BW - 6 - txtw(st.batt), 1, st.glyphpx, st.batt, Ink);
+		rx -= txtw(st.clk);
+		puttext(b, BW, RulerH, rx, 1, st.glyphpx, st.clk, Ink);
+		rx -= 8;
 	}
+	if(st.battpct >= 0){
+		rx -= txtw(st.batt);
+		puttext(b, BW, RulerH, rx, 1, st.glyphpx, st.batt, Ink);
+		rx -= 3;
+		if(st.charging)
+			rx = puticonl(b, rx, IcPlug);
+		else
+			rx = puticonl(b, rx, batticon(st.battpct));
+		rx -= 6;
+	}
+	case st.wifi {
+	1 =>	rx = puticonl(b, rx, IcWifi1);
+	2 =>	rx = puticonl(b, rx, IcWifi2);
+	3 =>	rx = puticonl(b, rx, IcWifi3);
+	4 =>	rx = puticonl(b, rx, IcWifi4);
+	* =>	rx = puticonl(b, rx, IcWifiOff);
+	}
+	rx -= 5;
+	if(st.bt)
+		rx = puticonl(b, rx, IcBt);
+	else
+		rx = puticonl(b, rx, IcBtOff);
+	rx -= 5;
+	if(st.sound == 1)
+		rx = puticonl(b, rx, IcSpk);
+	else if(st.sound == 0)
+		rx = puticonl(b, rx, IcSpkOff);
+	if(st.sound >= 0)
+		rx -= 5;
+	if(st.sd){
+		rx = puticonl(b, rx, IcSd);
+		rx -= 5;
+	}
+	if(st.cf == 2)
+		rx = puticonl(b, rx, IcCloud);
+	else if(st.cf == 1)
+		rx = puticonl(b, rx, IcCloudOff);
 	# 1 px rule under the ruler (the design's hairline)
 	putrect(b, BW, RulerH, 0, RulerH-1, BW, RulerH, Ink);
 	blitbase(st, Rect((0, 0), (BW, RulerH)), b, st.rulerbig);
@@ -1503,12 +1557,13 @@ keyrect(r, c, span: int): Rect
 }
 
 #
-# -- clock and battery ----------------------------------------------------
+# -- clock, battery and status --------------------------------------------
 #
 # The minute is polled every 20 s (a /dev/time read is cheap); a change
 # repaints only the 16 px ruler band, which the epd sends as a small mono
-# partial.  The battery is read every 60 s; without the gauge the slot
-# stays empty (honest, same rule as the Mesa ruler).
+# partial.  The battery and the microSD are read every 60 s, Wi-Fi, sound
+# and cftunnel every 10 s (see the status icons below); without the gauge
+# the battery slot stays empty (honest, same rule as the Mesa ruler).
 #
 tickhandle(st: ref State)
 {
@@ -1525,13 +1580,19 @@ tickhandle(st: ref State)
 			st.lastdraw = nowms();
 		}
 	}
+	# The icons only repaint the ruler when what they show changed: an
+	# RSSI that moves inside one bar, or a battery that loses 1% without
+	# moving the gauge, costs a file read, not an e-ink refresh.
+	changed := 0;
+	if((st.tickn % StatTicks) == 0)
+		changed |= statpoll(st);
 	if((st.tickn % BattTicks) == 0){
-		s := battstr();
-		if(s != st.batt){
-			st.batt = s;
-			drawruler(st);
-			st.lastdraw = nowms();
-		}
+		changed |= battpoll(st);
+		changed |= sdpoll(st);
+	}
+	if(changed){
+		drawruler(st);
+		st.lastdraw = nowms();
 	}
 }
 
@@ -1561,28 +1622,392 @@ nowclock(): string
 	return sys->sprint("%.2d:%.2d", (sec/3600)%24, (sec/60)%60);
 }
 
-battstr(): string
+#
+# -- status icons -----------------------------------------------------------
+#
+# Each icon is read from the file the kernel (or the program) already
+# keeps, never by probing hardware: a missing file only hides or greys
+# the icon.  All of them are L0 on L3, so the ruler stays a mono partial.
+#
+#   battery    /dev/battery (BQ27220): percent=N, status=charging
+#   Wi-Fi      /net/ether0/ifstats: link 1 and rssi N (wifi/etherwifi.c)
+#   Bluetooth  no driver yet: always disconnected
+#   sound      /dev/buttonsinfo: sound 0|1 (the buzzer's tick, buttons.c)
+#   microSD    /dev/sd0ctl: a type other than none (the card is probed on
+#              the first open of sd0data; there is no card-detect pin)
+#   cftunnel   /tmp/cftunnel, written by cftunnel: its pid and how many
+#              edge connections are registered; a pid gone from /prog
+#              means it is not running
+#
+# The poll functions return 1 when what the ruler shows changed.
+
+# Signal bars from the RSSI.  A bar only changes when the RSSI crosses
+# the threshold by RssiHyst dB, so a link that hovers on -70 dBm does not
+# repaint the ruler every 10 s.
+RssiHyst:	con 3;
+
+rssibars(rssi: int): int
 {
-	fd := sys->open("/dev/battery", Sys->OREAD);
+	if(rssi == 0)	# no reading (a card without RSSI): call it full
+		return 4;
+	if(rssi >= -60)
+		return 4;
+	if(rssi >= -70)
+		return 3;
+	if(rssi >= -80)
+		return 2;
+	return 1;
+}
+
+readsmall(path: string): string
+{
+	fd := sys->open(path, Sys->OREAD);
 	if(fd == nil)
-		return "";
+		return nil;
 	buf := array[512] of byte;
 	n := sys->read(fd, buf, len buf);
 	if(n <= 0)
-		return "";
-	s := string buf[0:n];
-	i := indexof(s, 'p');
-	if(i < 0)
-		return "";
-	j := i + len "percent=";
-	if(j > len s || s[i:j] != "percent=")
-		return "";
-	k := j;
-	while(k < len s && s[k] >= '0' && s[k] <= '9')
-		k++;
-	if(k == j)
-		return "";
-	return s[j:k] + "%";
+		return nil;
+	return string buf[0:n];
+}
+
+# value of "key=" in a key=value line, nil if absent
+kv(s, key: string): string
+{
+	k := key + "=";
+	for(i := 0; i + len k <= len s; i++){
+		if(s[i:i+len k] != k || (i > 0 && s[i-1] != ' ' && s[i-1] != '\n'))
+			continue;
+		j := i + len k;
+		e := j;
+		while(e < len s && s[e] != ' ' && s[e] != '\n' && s[e] != '%')
+			e++;
+		return s[j:e];
+	}
+	return nil;
+}
+
+battpoll(st: ref State): int
+{
+	pct := -1;
+	chg := 0;
+	s := readsmall("/dev/battery");
+	if(s != nil){
+		v := kv(s, "percent");
+		if(v != nil && v != "" && v[0] >= '0' && v[0] <= '9'){
+			pct = atoi(v);
+			if(pct > 100)
+				pct = 100;
+			chg = kv(s, "status") == "charging";
+		}
+	}
+	txt := "";
+	if(pct >= 0)
+		txt = string pct + "%";
+	if(pct == st.battpct && chg == st.charging && txt == st.batt)
+		return 0;
+	st.battpct = pct;
+	st.charging = chg;
+	st.batt = txt;
+	return 1;
+}
+
+# Wi-Fi, Bluetooth, sound and cftunnel (the cheap, faster-moving ones).
+statpoll(st: ref State): int
+{
+	changed := 0;
+
+	w := -1;
+	rssi := 0;
+	s := readsmall("/net/ether0/ifstats");
+	if(s != nil){
+		link := 0;
+		for(ln := fieldlines(s); ln != nil; ln = tl ln){
+			f := hd ln;
+			if(len f < 2)
+				continue;
+			case f[0] {
+			"link" =>	link = f[1] == "1";
+			"rssi" =>	rssi = atoi(f[1]);
+			}
+		}
+		if(link){
+			w = rssibars(rssi);
+			if(st.wifi > 0 && w != st.wifi && rssi != 0){
+				lo := rssibars(rssi - RssiHyst);
+				hi := rssibars(rssi + RssiHyst);
+				if(st.wifi >= lo && st.wifi <= hi)
+					w = st.wifi;
+			}
+		}
+	}
+	if(w != st.wifi){
+		st.wifi = w;
+		changed = 1;
+	}
+	st.rssi = rssi;
+
+	# No Bluetooth stack in the kernel yet (docs/nuttx-wifi-ble.md):
+	# the icon says so.
+	st.bt = 0;
+
+	snd := -1;
+	s = readsmall("/dev/buttonsinfo");
+	if(s != nil){
+		for(ln := fieldlines(s); ln != nil; ln = tl ln){
+			f := hd ln;
+			for(i := 0; i + 1 < len f; i++)
+				if(f[i] == "sound"){
+					snd = f[i+1] != "0";
+					break;
+				}
+		}
+	}
+	if(snd != st.sound){
+		st.sound = snd;
+		changed = 1;
+	}
+
+	cf := 0;
+	s = readsmall("/tmp/cftunnel");
+	if(s != nil){
+		pid := -1;
+		nup := 0;
+		for(ln := fieldlines(s); ln != nil; ln = tl ln){
+			f := hd ln;
+			if(len f < 2)
+				continue;
+			case f[0] {
+			"pid" =>	pid = atoi(f[1]);
+			"up" =>	nup = atoi(f[1]);
+			}
+		}
+		if(pid > 0 && sys->stat("/prog/" + string pid).t0 >= 0){
+			cf = 1;
+			if(nup > 0)
+				cf = 2;
+		}
+	}
+	if(cf != st.cf){
+		st.cf = cf;
+		changed = 1;
+	}
+	return changed;
+}
+
+sdpoll(st: ref State): int
+{
+	sd := 0;
+	s := readsmall("/dev/sd0ctl");
+	if(s != nil){
+		t := kv(s, "type");
+		sd = t != nil && t != "" && t != "none";
+	}
+	if(sd == st.sd)
+		return 0;
+	st.sd = sd;
+	return 1;
+}
+
+# The lines of s, each split in fields.
+fieldlines(s: string): list of array of string
+{
+	l: list of array of string;
+	i := 0;
+	while(i < len s){
+		j := i;
+		while(j < len s && s[j] != '\n')
+			j++;
+		l = fields(s[i:j]) :: l;
+		i = j + 1;
+	}
+	return l;
+}
+
+# Icons: rows of '#' (ink) and '.' (paper), at most 13 rows; drawn
+# centred on the text line of the ruler.
+IcWifiOff := array[] of {
+	"...#######...",
+	".##.......##.",
+	"#....#.#....#",
+	".#....#....#.",
+	"..#..#.#..#..",
+	"...#.....#...",
+	"....#...#....",
+	".....#.#.....",
+	"......#......",
+};
+IcWifi1 := array[] of {
+	"...#######...",
+	".##.......##.",
+	"#...........#",
+	".#.........#.",
+	"..#.......#..",
+	"...#.....#...",
+	"....#####....",
+	".....###.....",
+	"......#......",
+};
+IcWifi2 := array[] of {
+	"...#######...",
+	".##.......##.",
+	"#...........#",
+	".#.........#.",
+	"..#########..",
+	"...#######...",
+	"....#####....",
+	".....###.....",
+	"......#......",
+};
+IcWifi3 := array[] of {
+	"...#######...",
+	".##.......##.",
+	"#############",
+	".###########.",
+	"..#########..",
+	"...#######...",
+	"....#####....",
+	".....###.....",
+	"......#......",
+};
+IcWifi4 := array[] of {
+	"...#######...",
+	".###########.",
+	"#############",
+	".###########.",
+	"..#########..",
+	"...#######...",
+	"....#####....",
+	".....###.....",
+	"......#......",
+};
+IcBt := array[] of {
+	"...#..",
+	"...##.",
+	".#.#.#",
+	"..###.",
+	"...#..",
+	"..###.",
+	".#.#.#",
+	"...##.",
+	"...#..",
+};
+IcBtOff := array[] of {
+	"...#......",
+	"...##.....",
+	".#.#.#....",
+	"..###.....",
+	"...#......",
+	"..###.....",
+	".#.#.#.#.#",
+	"...##...#.",
+	"...#...#.#",
+};
+IcPlug := array[] of {
+	"..#...#..",
+	"..#...#..",
+	"#########",
+	".#######.",
+	".#######.",
+	"..#####..",
+	"...###...",
+	"....#....",
+	"....#....",
+};
+IcSpk := array[] of {
+	"....#......",
+	"...##...#..",
+	"..#.#.#..#.",
+	"###.#..#.#.",
+	"#...#..#.#.",
+	"###.#..#.#.",
+	"..#.#.#..#.",
+	"...##...#..",
+	"....#......",
+};
+IcSpkOff := array[] of {
+	"....#......",
+	"...##......",
+	"..#.#......",
+	"###.#.#.#..",
+	"#...#..#...",
+	"###.#.#.#..",
+	"..#.#......",
+	"...##......",
+	"....#......",
+};
+IcSd := array[] of {
+	"..######",
+	".#.#.#.#",
+	"#..#.#.#",
+	"#......#",
+	"#......#",
+	"#......#",
+	"#......#",
+	"#......#",
+	"########",
+};
+IcCloud := array[] of {
+	".....####.....",
+	"....######....",
+	"..##########..",
+	".############.",
+	"##############",
+	"##############",
+	".############.",
+};
+IcCloudOff := array[] of {
+	".....####.....",
+	"....#....#....",
+	"..###.....##..",
+	".#..........#.",
+	"#............#",
+	"#............#",
+	".############.",
+};
+
+# The battery gauge: 8 columns of fill, at least one while there is charge.
+batticon(pct: int): array of string
+{
+	n := 0;
+	if(pct > 0){
+		n = (pct*8 + 50) / 100;
+		if(n < 1)
+			n = 1;
+	}
+	fill := "";
+	for(i := 0; i < 8; i++)
+		if(i < n)
+			fill += "#";
+		else
+			fill += ".";
+	mid := "#." + fill + ".###";
+	return array[] of {
+		"############..",
+		"#..........#..",
+		mid, mid, mid, mid,
+		"#..........#..",
+		"############..",
+	};
+}
+
+# Draw icon ic with its right edge at x (exclusive) on the ruler buffer;
+# returns its left edge.
+puticonl(b: array of byte, x: int, ic: array of string): int
+{
+	w := 0;
+	for(r := 0; r < len ic; r++)
+		if(len ic[r] > w)
+			w = len ic[r];
+	x0 := x - w;
+	y0 := 1 + (BCH - len ic) / 2;
+	for(r = 0; r < len ic; r++){
+		row := ic[r];
+		for(c := 0; c < len row; c++)
+			if(row[c] == '#')
+				putpix(b, BW, RulerH, x0 + c, y0 + r, Ink);
+	}
+	return x0;
 }
 
 #

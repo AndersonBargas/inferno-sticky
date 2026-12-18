@@ -161,6 +161,7 @@ int	uartgetc(void);
 /* ramfs.c: writable FS (#R in RAM, #P in the log of the `data' partition) */
 void	ramfsinit(void);
 void	datafsinit(void);
+int	datalog(char*, char*, int, ulong);
 
 /* beat.c: "is the kernel alive?" instrumentation (`beat:' line on the console) */
 void	beatstart(void);
@@ -168,6 +169,7 @@ void	boardearly(void);	/* os/<board>/board.c: first thing in main() */
 void	boardinit(void);	/* os/<board>/board.c: the board's devices */
 extern int	beatquiet;
 void	beatcheck(void);
+extern void	(*beathook)(void);	/* board work on every beat line (bq27220.c) */
 void	beattouch(int);
 void	beatset(int);		/* period of the beat line (energy profile) */
 void	beatrefresh(void);
@@ -320,6 +322,7 @@ int	bq27220init(void);
 int	bq27220read(Bq27220*);
 char*	bqchargestr(Bq27220*);
 char*	bq27220str(char*, int);
+void	bqbeat(void);
 char*	bq27220fullstr(char*, int);
 extern int	bqok;
 extern int	bqpct;		/* last state of charge (%, -1 = unknown) */

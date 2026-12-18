@@ -267,6 +267,13 @@ beatpools(ulong *kb, ulong *live)
 	}
 }
 
+/*
+ * Board work that rides on the beat (no kproc of its own, so no extra
+ * kernel stack in DRAM): the Sticky's battery log (bq27220.c).  Called
+ * from the console kproc right after each `beat:' line.
+ */
+void	(*beathook)(void);
+
 static void
 beatprint(uvlong now, int stallms)
 {
@@ -295,6 +302,8 @@ beatprint(uvlong now, int stallms)
 		nprocs(), conf.nproc, vmidle,
 		(ulong)gcidle, gcsweeps, gcepochs, beatidlems(now)/1000);
 	beatrefline = beatrefs;
+	if(beathook != nil)
+		beathook();
 }
 
 /*
