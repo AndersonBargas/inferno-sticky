@@ -28,6 +28,7 @@
  * from /data/scale; changing it later is a reboot).
  */
 int	scrscale = BOARD_PANEL_W/BOARD_SCREEN_W;
+extern int	tknoblink;	/* libtk/utils.c */
 static int	scrattached;
 
 #define	W	(BOARD_PANEL_W/scrscale)
@@ -89,6 +90,12 @@ screeninit(void)
 	 * show" bug (§61.8.1).
 	 */
 	memlscreenflush = flushmemscreen;
+	/*
+	 * A blinking Tk caret is a panel refresh every 500 ms for as long as
+	 * a text widget has the focus (wm/sh, an entry): ~0.5 s of busy
+	 * panel the next tap waits behind, and battery.  Keep it shown.
+	 */
+	tknoblink = 1;
 }
 
 uchar*

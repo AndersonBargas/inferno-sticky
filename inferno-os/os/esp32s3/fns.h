@@ -65,6 +65,8 @@ int	epdinit(void);
 void	epdkproc(void*);
 int	epdbusy(void);		/* dirty/refresh in progress */
 void	epdsetquiet(int);	/* base silence window (energy profile) */
+void	epdsetdither(int);	/* grey dithered in the fast partial, or true grey */
+extern	int	epddither;
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);
 extern	volatile int epdphase, epdabort;
