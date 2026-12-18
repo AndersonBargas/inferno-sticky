@@ -104,5 +104,6 @@ set(n, norestart: int)
 		return;
 	}
 	sys->print("restarting at scale %d\n", n);
+	sys->sleep(2500);	# let the panel show it
 	fail(ss->setscale(n));
 }

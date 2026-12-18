@@ -391,8 +391,9 @@ buttonsinit(void)
 
 	print("buttons: gpio 4(power) 5(up) 6(down), pull-up interno, nivel inicial %d %d %d\n",
 		v[0], v[1], v[2]);
-	/* o global nasce em 0: a botoeira nao apita sozinha no boot */
-	print("buttons: som desligado (padrao)\n");
+	/* o global nasce em 0: a botoeira nao apita sozinha no boot, a nao
+	 * ser que /data/sound diga on (board.c, boardload, roda antes) */
+	print("buttons: som %s\n", sound ? "ligado (/data/sound)" : "desligado (padrao)");
 #if BUTTONSTEST
 	buttonsok = 1;
 	debug = 1;
