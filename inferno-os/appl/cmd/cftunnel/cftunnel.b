@@ -75,6 +75,15 @@ remoterules: list of ref Rule;
 connindex := 0;
 nconn := 0;	# 0: the default (1 for a quick tunnel, 2 with a token)
 
+# /tmp/cftunnel: what the console's ruler shows (appl/vt/vt.b).  Three
+# lines, "pid N", "up K" (edge connections registered now) and
+# "conns M"; the pid lets a reader tell a stale file from a running
+# tunnel.  Rewritten on every registration and drop, removed by fatal.
+STATUSFILE: con "/tmp/cftunnel";
+statuslock: chan of int;
+connup: array of int;
+mainpid := 0;
+
 usage()
 {
 	sys->fprint(stderr, "usage: cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile] [-r host=service]... [-t token|-f tokenfile] [service]\n");
@@ -131,6 +140,10 @@ init(nil: ref Draw->Context, argv: list of string)
 		rules = ref Rule(nil, nil, hd argv) :: rules;
 	rules = rev(rules);
 	clientid = randbytes(16);
+	mainpid = sys->pctl(0, nil);
+	statuslock = chan[1] of int;
+	connup = array[4] of {* => 0};
+	writestatus();	# running, nothing registered yet (the quick tunnel can take minutes)
 
 	if(proto != "auto" && proto != "http2" && proto != "quic")
 		usage();
@@ -187,6 +200,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	}
 	if(nconn < 1 || connindex < 0 || connindex + nconn > 4)
 		fatal("connections: -i and -c must stay within 0 to 3");
+	writestatus();
 
 	# HA: nconn connections from index connindex up, each in a loop of
 	# its own, alternating between the two regions
@@ -215,6 +229,7 @@ connloop(idx: int, proto: string, auto: int, edge: string, notls: int, cafile: s
 			addr = "udp" + addr[3:];
 		log(sys->sprint("connection %d: connecting to %s (%s)", idx, addr, proto));
 		(ok, why) := serve(proto, addr, notls, idx, attempt, cafile);
+		connstate(idx, 0);
 		if(ok){
 			backoff = 1;
 			quicfails = 0;
@@ -253,7 +268,37 @@ revh(l: list of Hdr): list of Hdr
 fatal(s: string)
 {
 	sys->fprint(stderr, "cftunnel: %s\n", s);
+	if(mainpid != 0)
+		sys->remove(STATUSFILE);
 	raise "fail:error";
+}
+
+connstate(idx, on: int)
+{
+	if(idx < 0 || idx >= len connup || connup[idx] == on)
+		return;
+	statuslock <-= 1;
+	connup[idx] = on;
+	writestatus1();
+	<-statuslock;
+}
+
+writestatus()
+{
+	statuslock <-= 1;
+	writestatus1();
+	<-statuslock;
+}
+
+# best effort: no /tmp only means the ruler shows no cloud
+writestatus1()
+{
+	n := 0;
+	for(i := 0; i < len connup; i++)
+		n += connup[i];
+	fd := sys->create(STATUSFILE, Sys->OWRITE, 8r644);
+	if(fd != nil)
+		sys->fprint(fd, "pid %d\nup %d\nconns %d\n", mainpid, n, nconn);
 }
 
 log(s: string)
@@ -523,6 +568,7 @@ serve(proto, addr: string, notls, idx, attempt: int, cafile: string): (int, stri
 		tr->stop();
 		return (0, r);
 	}
+	connstate(idx, 1);
 	for(;;) alt {
 	t := <-incoming =>
 		if(t == nil){
