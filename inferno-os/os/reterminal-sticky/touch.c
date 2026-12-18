@@ -1585,16 +1585,14 @@ touchlowpwr(int n)
  * Light sleep (sleep.c, through board.c).  The touch is NOT a wake
  * source: in a pocket the glass is touched all the time.  The GT911 gets
  * its sleep command (0x8040 = 5, with INT driven low first and kept low:
- * a high INT is the chip's wake signal), so it does not scan; on the way
- * back INT high for 3 ms wakes it, as in touchwake(), and whatever it
- * saw before is thrown away (status cleared, no down pending).  If the
- * chip does not answer, the touch kproc rearms it (touchrearm), the path
- * the idle recovery already uses.
+ * a high INT is the chip's wake signal), so it does not scan.  On the
+ * way back the touch kproc rearms it (touchrearm: reset and init, the
+ * path the idle recovery already uses), so whatever it saw before is
+ * gone and no down is pending.
  */
 enum {
 	REGCMD		= 0x8040,
 	CMDSLEEP	= 5,
-	SLEEPGAPMS	= 60,	/* datasheet: >58 ms between sleep and wake */
 };
 
 void
@@ -1627,9 +1625,6 @@ touchsuspend(void)
 void
 touchresume(void)
 {
-	uchar z;
-	ulong dt;
-
 	if(!touchok){
 		touchparked = 0;
 		return;
@@ -1639,21 +1634,14 @@ touchresume(void)
 		touchparked = 0;
 		return;
 	}
-	dt = TK2MS(MACHP(0)->ticks) - touchsleptms;
-	if(dt < SLEEPGAPMS)
-		delay(SLEEPGAPMS - dt);
-	i2cpinconf(PINT, 0, 0);
-	i2cpinset(PINT, 1);
-	delay(3);
+	/*
+	 * Waking the GT911 with the INT pulse of the datasheet left the
+	 * touch dead on silicon (sleep-r3).  The kproc does the full
+	 * rearm instead (reset with the INT address strap, as at boot):
+	 * slower (~100 ms) but it does not depend on the chip's wake.
+	 */
 	i2cpinconf(PINT, 1, 1);
-	delay(10);
-	/* what the chip saw before the sleep is not input */
-	z = 0;
-	if(regwrite(gt.addr, REGSTAT, &z, 1) < 0){
-		delay(20);
-		if(regwrite(gt.addr, REGSTAT, &z, 1) < 0)
-			touchrearmdue = 1;
-	}
+	touchrearmdue = 1;
 	touchb = 0;
 	touchwakecnt = 0;
 	touchlastus = touchnow();
