@@ -670,9 +670,6 @@ rootfs:
 		$(WS)/rootimg/keydb $(WS)/rootimg/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
-	# fontpacks (round 79): `mkfontpack.py --dir <dir>' junta cada .font
-	# e as subfontes que ele referencia num .pack (uma abertura por familia
-	# no openfont).  Nenhuma familia do rootimg usa pack hoje.
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg \
 		--prefix full --image rootfs.img --c rootfs-full.c \
 		--max $(ROOTFSMAX) $(foreach e,$(ROOTEXCLUDE),--exclude $(e))

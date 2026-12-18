@@ -73,6 +73,7 @@
 #include "dat.h"
 #include "fns.h"
 #include "../port/error.h"
+#include "kernel.h"
 
 void	chargeenable(int);	/* power.c */
 int	chargeenabled(void);
@@ -266,8 +267,8 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qlog:
 		return klogread(c, a, n, off);
 	case Qlogctl:
-		klogstat(buf, sizeof buf);
-		return readstr(off, a, n, buf);
+		klogstat(st, sizeof st);
+		return readstr(off, a, n, st);
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
 	case Qepdctl:
@@ -465,6 +466,26 @@ i2cctl(char *cmd)
 	error("i2cctl: use stats, probe [bus] 0xNN, rescan, stretch us, touch, touchwake [on|off], touchrearm, touchstats, lowpwr N, power, poweroff, pads, padtest, holdtest, beepbeat on|off, arm N ou irq on|off|stats");
 }
 
+/*
+ * Save the "uart on|off" choice in /data/uartlog (board.c reads it at
+ * boot).  /data does not truncate, so both words are 4 bytes.  A missing
+ * /data only loses the saving, not the switch.
+ */
+static void
+uartlogsave(char *w)
+{
+	int fd;
+
+	if(waserror())
+		return;
+	fd = kcreate("/data/uartlog", OWRITE, 0664);
+	if(fd >= 0){
+		kwrite(fd, w, strlen(w));
+		kclose(fd);
+	}
+	poperror();
+}
+
 static long
 sensorswrite(Chan *c, void *va, long n, vlong off)
 {
@@ -624,7 +645,35 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			/* nada: o anel ja' e' sincrono; aceito por simetria */
 			break;
 		}
-		error("logctl: use clear");
+		if(strncmp(buf, "stamp", 5) == 0){
+			/* "stamp on" / "stamp off": time stamps on the UART lines */
+			p = buf+5;
+			while(*p == ' ' || *p == '\t')
+				p++;
+			if(strncmp(p, "off", 3) == 0)
+				uartstamp = 0;
+			else if(strncmp(p, "on", 2) == 0)
+				uartstamp = 1;
+			else
+				error("logctl: stamp on|off");
+			break;
+		}
+		if(strncmp(buf, "uart", 4) == 0){
+			/* "uart off" / "uart on": the kernel log on the UART, saved */
+			p = buf+4;
+			while(*p == ' ' || *p == '\t')
+				p++;
+			if(strncmp(p, "off", 3) == 0)
+				uartquiet = 1;
+			else if(strncmp(p, "on", 2) == 0)
+				uartquiet = 0;
+			else
+				error("logctl: uart on|off");
+			uartlogsave(uartquiet ? "off\n" : "on \n");
+			print("uart: log %s\n", uartquiet ? "off" : "on");
+			break;
+		}
+		error("logctl: use clear, stamp on|off, uart on|off");
 		break;
 	default:
 		error(Ebadusefd);
