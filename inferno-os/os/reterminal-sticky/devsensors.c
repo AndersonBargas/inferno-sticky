@@ -27,10 +27,20 @@
  *                                           or "cpu 80|160|240" changes
  *                                           it (CPU, beat, touch wake,
  *                                           epd quiet) -- see profile.c
+ *   /dev/charge   "on\n" or "off\n": the charger (EN_BAT_CHGn, GPIO39);
+ *                 writing "on" or "off" switches it now.  The boot turns
+ *                 it on, then applies /data/charge (board.c, boardload)
  *   /dev/buzzer   escrever "440 200" apita 440 Hz por 200 ms (GPIO48, LEDC,
  *                 sem segurar a CPU); "0" silencia; "sw 440 200" usa o
  *                 tom por software; "mode ledc|sw" escolhe o padrao;
  *                 so' ms = 200 por omissao
+ *   /dev/mic      the PDM microphone (GPIO19 clock, GPIO20 data, GPIO38
+ *                 power; ../esp32s3/pdm.c): raw PCM, 16 kHz, 16-bit
+ *                 little-endian, mono.  Opening it powers the microphone;
+ *                 one reader at a time.  /dev/micctl reads the state
+ *                 ("rate 16000 bits 16 chans 1 gain 16 slot left on 1
+ *                 bytes ...") and takes "gain N" (1..64) or
+ *                 "slot left|right|both".
  *   /dev/scan     texto da varredura do barramento I2C dos sensores
  *   /dev/i2cctl   controle do barramento (0666; ler = contadores):
  *                   "stats"            imprime os contadores dos 2 barramentos
@@ -63,6 +73,10 @@
 #include "dat.h"
 #include "fns.h"
 #include "../port/error.h"
+#include "kernel.h"
+
+void	chargeenable(int);	/* power.c */
+int	chargeenabled(void);
 
 enum {
 	Qdir,
@@ -78,6 +92,9 @@ enum {
 	Qi2cctl,
 	Qepdctl,
 	Qmemstat,
+	Qcharge,
+	Qmic,
+	Qmicctl,
 };
 
 static Dirtab sensorstab[] = {
@@ -94,6 +111,9 @@ static Dirtab sensorstab[] = {
 	"i2cctl",	{Qi2cctl, 0},		0,	0666,
 	"epdctl",	{Qepdctl, 0},		0,	0666,
 	"memstat",	{Qmemstat, 0},		0,	0444,
+	"charge",	{Qcharge, 0},		0,	0666,
+	"mic",		{Qmic, 0},		0,	0444,
+	"micctl",	{Qmicctl, 0},		0,	0666,
 };
 
 /*
@@ -155,13 +175,20 @@ sensorsopen(Chan *c, int omode)
 	 */
 	if((ulong)c->qid.path == Qlog)
 		c->offset = klogstart();
+	if((ulong)c->qid.path == Qmic){
+		/* aux marks the one chan that owns the microphone: a failed
+		 * pdmopen must not let its close stop another reader's */
+		pdmopen();
+		c->aux = (void*)1;
+	}
 	return c;
 }
 
 static void
 sensorsclose(Chan *c)
 {
-	USED(c);
+	if((ulong)c->qid.path == Qmic && c->aux != nil)
+		pdmclose();
 }
 
 /*
@@ -232,11 +259,16 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		break;
 	case Qscan:
 		return readstr(off, a, n, i2cscanstr());
+	case Qmic:
+		return pdmread(a, n);
+	case Qmicctl:
+		pdmstat(st, st+sizeof st);
+		return readstr(off, a, n, st);
 	case Qlog:
 		return klogread(c, a, n, off);
 	case Qlogctl:
-		klogstat(buf, sizeof buf);
-		return readstr(off, a, n, buf);
+		klogstat(st, sizeof st);
+		return readstr(off, a, n, st);
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
 	case Qepdctl:
@@ -244,6 +276,9 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		break;
 	case Qmemstat:
 		memstatstr(buf, sizeof buf);
+		break;
+	case Qcharge:
+		snprint(buf, sizeof buf, "%s\n", chargeenabled() ? "on" : "off");
 		break;
 	default:
 		return 0;
@@ -370,7 +405,6 @@ i2cctl(char *cmd)
 		return;
 	}
 	if(strncmp(cmd, "charge", 6) == 0){
-		extern void chargeenable(int);
 		s = cmd + 6;
 		while(*s == ' ' || *s == '\t')
 			s++;
@@ -432,6 +466,26 @@ i2cctl(char *cmd)
 	error("i2cctl: use stats, probe [bus] 0xNN, rescan, stretch us, touch, touchwake [on|off], touchrearm, touchstats, lowpwr N, power, poweroff, pads, padtest, holdtest, beepbeat on|off, arm N ou irq on|off|stats");
 }
 
+/*
+ * Save the "uart on|off" choice in /data/uartlog (board.c reads it at
+ * boot).  /data does not truncate, so both words are 4 bytes.  A missing
+ * /data only loses the saving, not the switch.
+ */
+static void
+uartlogsave(char *w)
+{
+	int fd;
+
+	if(waserror())
+		return;
+	fd = kcreate("/data/uartlog", OWRITE, 0664);
+	if(fd >= 0){
+		kwrite(fd, w, strlen(w));
+		kclose(fd);
+	}
+	poperror();
+}
+
 static long
 sensorswrite(Chan *c, void *va, long n, vlong off)
 {
@@ -485,6 +539,15 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		if((sw ? beepsoft(v[0], ms) : beep(v[0], ms)) < 0)
 			error("buzzer ocupado");
 		break;
+	case Qmicctl:
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		if((p = strchr(buf, '\n')) != nil)
+			*p = 0;
+		pdmctl(buf);
+		break;
 	case Qpower:
 		if(n >= (long)sizeof buf)
 			n = sizeof buf - 1;
@@ -535,6 +598,22 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		buf[n] = 0;
 		i2cctl(buf);
 		break;
+	case Qcharge:
+		if(n >= (long)sizeof buf)
+			n = sizeof buf - 1;
+		memmove(buf, va, n);
+		buf[n] = 0;
+		p = buf;
+		while(*p == ' ' || *p == '\t')
+			p++;
+		if(strncmp(p, "on", 2) == 0)
+			chargeenable(1);
+		else if(strncmp(p, "off", 3) == 0)
+			chargeenable(0);
+		else
+			error("charge: use on or off");
+		print("charge: %s\n", chargeenabled() ? "on" : "off");
+		break;
 	case Qlog:
 		/* injeta no anel (teste/eco de programas) */
 		return klogwrite(va, n);
@@ -551,7 +630,35 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			/* nada: o anel ja' e' sincrono; aceito por simetria */
 			break;
 		}
-		error("logctl: use clear");
+		if(strncmp(buf, "stamp", 5) == 0){
+			/* "stamp on" / "stamp off": time stamps on the UART lines */
+			p = buf+5;
+			while(*p == ' ' || *p == '\t')
+				p++;
+			if(strncmp(p, "off", 3) == 0)
+				uartstamp = 0;
+			else if(strncmp(p, "on", 2) == 0)
+				uartstamp = 1;
+			else
+				error("logctl: stamp on|off");
+			break;
+		}
+		if(strncmp(buf, "uart", 4) == 0){
+			/* "uart off" / "uart on": the kernel log on the UART, saved */
+			p = buf+4;
+			while(*p == ' ' || *p == '\t')
+				p++;
+			if(strncmp(p, "off", 3) == 0)
+				uartquiet = 1;
+			else if(strncmp(p, "on", 2) == 0)
+				uartquiet = 0;
+			else
+				error("logctl: uart on|off");
+			uartlogsave(uartquiet ? "off\n" : "on \n");
+			print("uart: log %s\n", uartquiet ? "off" : "on");
+			break;
+		}
+		error("logctl: use clear, stamp on|off, uart on|off");
 		break;
 	default:
 		error(Ebadusefd);

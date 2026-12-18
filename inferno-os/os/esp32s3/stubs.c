@@ -101,6 +101,7 @@ __ashldi3(uvlong a, int n)
 void
 setpanic(void)
 {
+	uartquiet = 0;		/* a panic always reaches the UART */
 }
 
 /*
@@ -144,10 +145,59 @@ __divdi3(vlong a, vlong b)
 	return neg ? -(vlong)ua : (vlong)ua;
 }
 
+/*
+ * strtoll de verdade, em 64 bits.  O stub antigo chamava strtol, que
+ * satura em 2^31-1: `big string' do Limbo (cvtcl) le /dev/time em
+ * microssegundos (~1.8e15), virava 2147483647, e o daytime->now() do
+ * date dava sempre 2147 s (Thu Jan 01 00:35:47 1970).  A escrita em
+ * /dev/time (devcons) tambem passa por aqui.
+ */
 vlong
 strtoll(char *s, char **end, int base)
 {
-	return strtol(s, end, base);
+	char *p;
+	uvlong n;
+	int c, v, neg, ndig;
+
+	p = s;
+	while(*p == ' ' || *p == '\t' || *p == '\n' || *p == '\f' || *p == '\r' || *p == '\v')
+		p++;
+	neg = 0;
+	if(*p == '-' || *p == '+')
+		if(*p++ == '-')
+			neg = 1;
+	if(base == 0){
+		if(*p != '0')
+			base = 10;
+		else if(p[1] == 'x' || p[1] == 'X'){
+			p += 2;
+			base = 16;
+		}else
+			base = 8;
+	}else if(base == 16 && *p == '0' && (p[1] == 'x' || p[1] == 'X'))
+		p += 2;
+	n = 0;
+	ndig = 0;
+	if(base >= 2 && base <= 36)
+		for(;; p++, ndig++){
+			c = *p;
+			if(c >= '0' && c <= '9')
+				v = c - '0';
+			else if(c >= 'a' && c <= 'z')
+				v = c - 'a' + 10;
+			else if(c >= 'A' && c <= 'Z')
+				v = c - 'A' + 10;
+			else
+				break;
+			if(v >= base)
+				break;
+			n = n*base + v;
+		}
+	if(ndig == 0)
+		p = s;
+	if(end != nil)
+		*end = p;
+	return neg ? -(vlong)n : (vlong)n;
 }
 
 #ifndef KEYRING
