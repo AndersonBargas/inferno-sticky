@@ -1514,7 +1514,14 @@ touchsetwake(int on)
 void
 touchforcedrearm(void)
 {
-	touchrearm("a pedido (touchrearm)");
+	/*
+	 * Not touchrearm() here: it runs touchinit (touchok=0 meanwhile)
+	 * outside the kproc, which then went to sleep on touchrdv and
+	 * nobody woke it -- the touch stopped for good (sleep-r3).  The
+	 * kproc does the rearm itself, as after a light sleep.
+	 */
+	touchrearmdue = 1;
+	wakeup(&touchrdv);
 }
 
 /*

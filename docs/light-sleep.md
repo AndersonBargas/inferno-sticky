@@ -165,6 +165,16 @@ the panel and touch rails and the charger enable stay as they were.
 
 ## Status and what to measure
 
+Silicon so far (sleep-r3, on USB, `saver` profile): `xtal` and `full` sleep
+and wake by the timer (9.98 to 10.00 s for `sleep 10`, `pll ok` in
+`full`), Power wakes it (64 s asleep), no reject, no hang. `pll` slept and
+never woke (sleep-r2). The touch was dead after a wake with the INT pulse;
+the full rearm on resume brought it back. Still open: touch after a Power
+wake, the waking Power press not toggling the keyboard, taps on the glass
+during the sleep, current on battery, autosleep, and the step down from
+240 MHz.
+
+
 Built and run in QEMU (which does not model the sleep: the request comes
 back as `nosleep` and the rest of the path runs). On silicon, to check:
 
