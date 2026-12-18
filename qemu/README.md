@@ -94,8 +94,8 @@ qemu/build/bin/qemu-system-xtensa -machine esp32s3 -display none -S \
 
 ```sh
 ./scripts/run-qemu-display.sh
-# synthetic tap at (234,47) of Mesa + screenshot (headless)
-CLICK=234,47 HEADLESS=1 SHOT=/tmp/ficha.png ./scripts/run-qemu-display.sh
+# synthetic tap at (234,47) + screenshot (headless)
+CLICK=234,47 HEADLESS=1 SHOT=/tmp/tela.png ./scripts/run-qemu-display.sh
 ```
 
 Usage details, results and limits: `docs/qemu-display.md`.
