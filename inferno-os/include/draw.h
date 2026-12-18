@@ -480,10 +480,6 @@ extern void	borderop(Image*, Rectangle, int, Image*, Point, Drawop);
  * Font management
  */
 extern Font*	openfont(Display*, char*);
-extern int	isfontpack(uchar*, long);
-extern Font*	openfontpack(Display*, uchar*, long, char*);
-extern int	fontpackpreload(char*);
-extern uchar*	fontpackdata(char*, long*);
 extern Font*	buildfont(Display*, char*, char*);
 extern void	freefont(Font*);
 extern Font*	mkfont(Subfont*, Rune);

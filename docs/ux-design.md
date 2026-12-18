@@ -1,9 +1,8 @@
 # UX/UI — Inferno OS no hardware portátil
 
 > **English summary — the body of this document is in Portuguese.** It is the
-> UX specification as written before Mesa existed; this summary is the
-> reference, and [`design-language.md`](design-language.md) supersedes its visual
-> numbers where the two differ.
+> UX specification for the Sticky's `wm`, written before Mesa existed; this
+> summary is the reference.
 >
 > **What it is.** The interaction specification for Inferno on the Sticky: how a
 > person uses the device without fighting e-ink. It starts from measured costs
