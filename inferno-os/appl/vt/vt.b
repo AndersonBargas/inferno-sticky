@@ -1003,12 +1003,13 @@ reclaim(st: ref State)
 
 # The wm's screen is freed by the GC some time after its procs are gone,
 # and freeing it paints its area with the background: the console drawn
-# by reclaim can be wiped a moment later.  For a few seconds, check the
+# by reclaim can be wiped a moment later.  For a minute, check the
 # ruler band against what the VT drew and redraw everything if it
-# changed.
+# changed.  60 s: in QEMU the ruler was wiped ~20 s after the wm's Exit,
+# after the old 10 s watch had ended, and stayed blank.
 glasswatch(st: ref State)
 {
-	for(i := 0; i < 20; i++){
+	for(i := 0; i < 120; i++){
 		sys->sleep(500);
 		st.checkch <-= 1;
 	}
