@@ -36,7 +36,9 @@
  * registro invalido e o append nunca poe um registro em cima de outro --
  * se nao cabe no setor corrente, pula para o proximo.
  *
- * Limites (v1): arquivo de 64 KB, 192 nos, 1 MB de dados, log de 1,94 MB.
+ * Limites: arquivo de 256 KB no /data e 1 MB no /tmp, 128 nos, 1 MB de
+ * dados por FS, log de 1,94 MB.  Uma escrita maior que um registro
+ * (3 KB) vira varios registros seguidos (rwrite).
  * Quando o log enche (nao acontece sozinho em uso normal de config),
  * `echo compact > /data/ctl` reescreve tudo: apaga a particao inteira e
  * reemite a arvore viva (~25 s no silicio).  O boot NAO compacta sozinho.
@@ -50,16 +52,15 @@
 
 enum {
 	Maxnodes	= 128,		/* nos (arquivos + diretorios) */
-	Maxfile		= 64*1024,	/* por arquivo */
+	Maxfile		= 256*1024,	/* per file on #P (/data) */
 	Maxtotal	= 1024*1024,	/* soma dos dados na RAM */
+	Maxtmpfile	= Maxtotal,	/* per file on #R (/tmp): only the RAM limits it */
 
 	Rechdr		= 64,		/* cabecalho do registro do log */
 	Recmagic	= 0x524c4f47,	/* 'RLOG' */
 	Recver		= 1,
 	Recmaxpay	= 3072,		/* cabe um registro por setor de 4 KB */
 	Sectorsize	= 4096,
-
-	Maxcfg		= 2048,		/* teto do /data/lib/ndb/local */
 
 	Logcreate	= 'c',
 	Logwrite	= 'w',
@@ -288,21 +289,26 @@ freenode(Rfs *fs, Rnode *n)
 	memset(n, 0, sizeof *n);
 }
 
-/* reserva espaco no buffer do arquivo (cresce em dobro, teto Maxfile) */
+static ulong
+maxfile(Rfs *fs)
+{
+	return fs->persist ? Maxfile : Maxtmpfile;
+}
+
+/* reserva espaco no buffer do arquivo (cresce em dobro, teto maxfile) */
 static void
 grow(Rfs *fs, Rnode *n, ulong want)
 {
 	uchar *p;
 	ulong cap;
 
-	USED(fs);
 	if(want <= n->cap)
 		return;
 	cap = n->cap ? n->cap : 256;
 	while(cap < want)
 		cap *= 2;
-	if(cap > Maxfile)
-		cap = Maxfile;
+	if(cap > maxfile(fs))
+		cap = maxfile(fs);
 	if(want > cap)
 		error("arquivo grande demais");
 	p = realloc(n->data, cap);
@@ -441,7 +447,7 @@ rtrunc(Rfs *fs, Rnode *n, ulong len)
 {
 	if(n->isdir)
 		error(Eisdir);
-	if(len > Maxfile)
+	if(len > maxfile(fs))
 		error("arquivo grande demais");
 	if(len == n->length)
 		return;
@@ -828,7 +834,7 @@ rwstat(Chan *c, uchar *db, int n)
 	   (d.mode != ~0UL && (d.mode & 0777) != (node->perm & 0777)))
 		error(Eperm);
 	if(d.length != ~0LL){
-		if(d.length < 0 || d.length > Maxfile)
+		if(d.length < 0 || d.length > maxfile(fs))
 			error("arquivo grande demais");
 		rtrunc(fs, node, d.length);
 	}
@@ -865,259 +871,10 @@ ctlread(Rfs *fs, void *va, long n, vlong off)
 	return n;
 }
 
-/*
- * Configuracoes em /data/lib/ndb/local (round 84).
- *
- * O attrdb e' um arquivo como outro qualquer do #P, mas a escrita do log
- * e' append-only: o replay so' AUMENTA o `length' de um arquivo (ver
- * Logwrite em logreplay), entao reescrever o arquivo com um texto mais
- * curto deixaria o rabo antigo valido e o leitor veria os dois valores.
- * A escrita da configuracao passa entao por aqui: um unico registro de
- * write no offset 0 e o resto completado com linhas `#' (o attrdb trata
- * '#' como comentario ate' o fim da linha -- appl/lib/attrdb.b), o que
- * mantem o `length' exato e nao deixa valor velho para tras.
- *
- * Chaves e valores canonicos (ASCII, sem acento: quem le' compara strings):
- *   som=ligado|desligado
- *   orientacao=retrato|paisagem
- *   escala=<numero 0.4..3.1>
- *   carimbo=ligado|desligado
- *   perfil=economico|equilibrado|desempenho
- *
- * Quem grava: `echo 'config som=ligado' > /data/ctl' (shell/terminal).
- * Quem le': qualquer programa, pelo attrdb (a Mesa, que lia no boot,
- * saiu do tree).
- */
-static char	cfgbuf[Maxcfg];		/* .bss; a escrita do log copia p/ DRAM */
-
-static char *cfgkeys[] = {
-	"som",
-	"orientacao",
-	"escala",
-	"carimbo",
-	"perfil",
-};
-
-static int
-cfgiskey(char *k)
-{
-	int i;
-
-	for(i = 0; i < nelem(cfgkeys); i++)
-		if(strcmp(cfgkeys[i], k) == 0)
-			return 1;
-	return 0;
-}
-
-/* valor canonico da chave, ou nil se o valor nao serve */
-static char*
-cfgnorm(char *k, char *v)
-{
-	if(strcmp(k, "som") == 0 || strcmp(k, "carimbo") == 0){
-		if(strcmp(v, "ligado") == 0 || strcmp(v, "on") == 0 ||
-		   strcmp(v, "1") == 0)
-			return "ligado";
-		if(strcmp(v, "desligado") == 0 || strcmp(v, "off") == 0 ||
-		   strcmp(v, "0") == 0)
-			return "desligado";
-		return nil;
-	}
-	if(strcmp(k, "orientacao") == 0){
-		if(strcmp(v, "retrato") == 0)
-			return "retrato";
-		if(strcmp(v, "paisagem") == 0)
-			return "paisagem";
-		return nil;
-	}
-	if(strcmp(k, "perfil") == 0){
-		if(strcmp(v, "eco") == 0 || strcmp(v, "economico") == 0)
-			return "economico";
-		if(strcmp(v, "bal") == 0 || strcmp(v, "equilibrado") == 0)
-			return "equilibrado";
-		if(strcmp(v, "perf") == 0 || strcmp(v, "desempenho") == 0)
-			return "desempenho";
-		return nil;
-	}
-	if(strcmp(k, "escala") == 0){
-		/*
-		 * Nada de strtod: o charstod do libkern usa `double' e a FPU
-		 * do S3 nao esta' ligada neste port -- a instrucao de float
-		 * levanta "coprocessor disabled" e, sem handler, vira double
-		 * exception (aconteceu no QEMU com o primeiro `config
-		 * escala=1.5').  Aqui e' so' x.yy em centesimos, faixa
-		 * 0.40..3.10 (escala de fonte/tela).
-		 */
-		long ip, fp, val;
-		int i, nf, dot;
-
-		ip = 0;
-		fp = 0;
-		nf = 0;
-		dot = 0;
-		if(v[0] == 0)
-			return nil;
-		for(i = 0; v[i] != 0; i++){
-			if(v[i] == '.'){
-				if(dot)
-					return nil;
-				dot = 1;
-				continue;
-			}
-			if(v[i] < '0' || v[i] > '9' || ip > 9)
-				return nil;
-			if(dot){
-				if(nf < 2){
-					fp = fp*10 + (v[i] - '0');
-					nf++;
-				}
-			}else
-				ip = ip*10 + (v[i] - '0');
-		}
-		while(nf++ < 2)
-			fp *= 10;
-		val = ip*100 + fp;
-		if(val < 40 || val > 310)
-			return nil;
-		return v;		/* guarda como veio (1.0, 1.5, ...) */
-	}
-	return nil;
-}
-
-static Rnode*
-cfgnode(Rfs *fs)
-{
-	Rnode *lib, *ndb, *n;
-
-	lib = findchild(fs, &fs->node[0], "lib");
-	if(lib == nil || !lib->isdir)
-		return nil;
-	ndb = findchild(fs, lib, "ndb");
-	if(ndb == nil || !ndb->isdir)
-		return nil;
-	n = findchild(fs, ndb, "local");
-	if(n == nil || n->isdir)
-		return nil;
-	return n;
-}
-
-/*
- * Texto novo do attrdb: troca a tupla `k=v' (ou acrescenta no fim).
- * Devolve o tamanho em `out' ou -1.
- */
-static int
-cfgtext(Rfs *fs, Rnode *n, char *k, char *v, char *out)
-{
-	int len, i, j, p, kl, vl, ol, found;
-	uchar *d;
-
-	USED(fs);
-	len = n->length;
-	if(len > Maxcfg-64)
-		return -1;
-	d = n->data;
-	kl = strlen(k);
-	vl = strlen(v);
-	ol = 0;
-	found = 0;
-	for(i = 0; i < len; ){
-		for(j = i; j < len && d[j] != '\n'; j++)
-			;
-		p = i;
-		while(p < j && (d[p] == ' ' || d[p] == '\t'))
-			p++;
-		if(p + kl < j && d[p+kl] == '=' &&
-		   memcmp(d+p, k, kl) == 0){
-			if(!found){
-				/* prefixo (indentacao + chave + '=') + valor novo */
-				memmove(out+ol, d+i, p+kl+1-i);
-				ol += p+kl+1-i;
-				memmove(out+ol, v, vl);
-				ol += vl;
-				found = 1;
-			}
-			/*
-			 * Repeticao da mesma chave e' descartada: um write
-			 * direto por cima do arquivo (o do round 83, antes
-			 * do merge) pode deixar uma linha velha depois da
-			 * nova, e o leitor pegaria o valor errado.
-			 */
-		}else{
-			memmove(out+ol, d+i, j-i);
-			ol += j-i;
-		}
-		if(j < len)
-			out[ol++] = '\n';
-		i = j+1;
-		if(ol > Maxcfg-64)
-			return -1;
-	}
-	if(!found){
-		out[ol++] = '\t';
-		memmove(out+ol, k, kl);
-		ol += kl;
-		out[ol++] = '=';
-		memmove(out+ol, v, vl);
-		ol += vl;
-		out[ol++] = '\n';
-	}
-	/* o replay nao encurta: completa com um comentario ate' o tamanho velho */
-	if(ol < len){
-		if(out[ol-1] != '\n')
-			out[ol++] = '\n';
-		while(ol < len-1)
-			out[ol++] = '#';
-		out[ol++] = '\n';
-	}
-	return ol;
-}
-
-/* Grava o texto novo: log primeiro (pode falhar), depois a RAM. */
-static int
-cfgset(char *k, char *v)
-{
-	Rfs *fs;
-	Rnode *n;
-	ulong grown;
-	int len;
-
-	fs = &datafs;
-	if(!fs->persist || fs->readonly)
-		return -1;
-	qlock(&fs->QLock);
-	if(waserror()){
-		qunlock(&fs->QLock);
-		nexterror();
-	}
-	n = cfgnode(fs);
-	if(n == nil){
-		/* usuario apagou o arquivo: recria a arvore padrao agora */
-		mkdefaults(fs);
-		n = cfgnode(fs);
-	}
-	if(n == nil)
-		error("sem /data/lib/ndb/local");
-	len = cfgtext(fs, n, k, v, cfgbuf);
-	if(len < 0)
-		error("configuracao grande demais");
-	grown = len > n->length ? len - n->length : 0;
-	if(fs->nbytes + grown > Maxtotal)
-		error("sem espaco (RAM)");
-	grow(fs, n, len);
-	if(logappend(fs, Logwrite, n->id, 0, 0, 0, nil, cfgbuf, len) != 0)
-		error("log da flash cheio ou com erro (ver /data/ctl)");
-	memmove(n->data, cfgbuf, len);
-	n->length = len;
-	fs->nbytes += grown;
-	poperror();
-	qunlock(&fs->QLock);
-	return 0;
-}
-
 static long
 ctlwrite(Rfs *fs, void *va, long n)
 {
 	char buf[64];
-	char *p, *k, *v, *e, *cv;
 
 	if(n >= (long)sizeof buf)
 		n = sizeof buf - 1;
@@ -1136,33 +893,7 @@ ctlwrite(Rfs *fs, void *va, long n)
 	}
 	if(strncmp(buf, "sync", 4) == 0)
 		return n;
-	if(strncmp(buf, "config", 6) == 0 || strncmp(buf, "set", 3) == 0){
-		p = buf + (buf[0] == 'c' ? 6 : 3);
-		while(*p == ' ' || *p == '\t')
-			p++;
-		k = p;
-		while(*p != 0 && *p != '=' && *p != ' ' && *p != '\t')
-			p++;
-		if(*p == 0)
-			error("datafs ctl: use config chave=valor");
-		*p++ = 0;
-		while(*p == ' ' || *p == '\t')
-			p++;
-		v = p;
-		e = v + strlen(v);
-		while(e > v && (e[-1] == '\n' || e[-1] == ' ' || e[-1] == '\t'))
-			*--e = 0;
-		if(*v == 0 || !cfgiskey(k))
-			error("datafs ctl: chaves: som orientacao escala carimbo perfil");
-		cv = cfgnorm(k, v);
-		if(cv == nil)
-			error("datafs ctl: valor invalido para a chave");
-		if(cfgset(k, cv) != 0)
-			error("datafs ctl: /data somente leitura (log cheio: echo compact > /data/ctl)");
-		print("datafs: config %s=%s\n", k, cv);
-		return n;
-	}
-	error("datafs ctl: use compact, status, sync ou config chave=valor");
+	error("datafs ctl: use compact, status ou sync");
 	return 0;
 }
 
@@ -1207,12 +938,28 @@ rread(Chan *c, void *va, long n, vlong off)
 	return n;
 }
 
+/* copy a piece into the RAM image (the buffer is already grown) */
+static void
+wapply(Rfs *fs, Rnode *node, ulong off, uchar *p, ulong n)
+{
+	if(off > node->length){
+		memset(node->data + node->length, 0, off - node->length);
+		fs->nbytes += off - node->length;
+		node->length = off;
+	}
+	memmove(node->data + off, p, n);
+	if(off + n > node->length){
+		fs->nbytes += off + n - node->length;
+		node->length = off + n;
+	}
+}
+
 static long
 rwrite(Chan *c, void *va, long n, vlong off)
 {
 	Rfs *fs;
 	Rnode *node;
-	ulong grown;
+	ulong grown, done, chunk;
 
 	fs = fsfor(c);
 	qlock(&fs->QLock);
@@ -1225,7 +972,7 @@ rwrite(Chan *c, void *va, long n, vlong off)
 		error(Enonexist);
 	if(node->isdir)
 		error(Eisdir);
-	if(off < 0 || off > Maxfile || n < 0 || off + n > Maxfile)
+	if(off < 0 || off > maxfile(fs) || n < 0 || off + n > maxfile(fs))
 		error("arquivo grande demais");
 	if(fs->persist && ctlid != 0 && node->id == ctlid){
 		poperror();
@@ -1241,17 +988,34 @@ rwrite(Chan *c, void *va, long n, vlong off)
 
 	/* RAM primeiro (pode falhar sem sujar o log), depois o log */
 	grow(fs, node, off + n);
-	if(fs->persist && logappend(fs, Logwrite, node->id, 0, 0, off, nil,
-	    va, n) != 0)
-		error(fs->readonly ? "somente leitura (imagem sem escrita)" :
-			"log da flash cheio ou com erro (ver /data/ctl)");
-
-	if(off > node->length)
-		memset(node->data + node->length, 0, off - node->length);
-	memmove(node->data + off, va, n);
-	if(off + n > node->length)
-		node->length = off + n;
-	fs->nbytes += grown;
+	if(fs->persist){
+		/*
+		 * A log record holds at most Recmaxpay bytes: a larger write
+		 * goes out as one record per piece, each applied to the RAM
+		 * copy as soon as it is in the log, so RAM and log agree at
+		 * every step.  A log that fills in the middle gives a short
+		 * write (what is in the log stays); the first record failing
+		 * is an error.  Before this, any write over 3 KB to /data
+		 * failed whole (`mic -w > /data/...' kept only the header).
+		 */
+		done = 0;
+		while(done < n){
+			chunk = n - done;
+			if(chunk > Recmaxpay)
+				chunk = Recmaxpay;
+			if(logappend(fs, Logwrite, node->id, 0, 0, off + done, nil,
+			    (uchar*)va + done, chunk) != 0){
+				if(done > 0)
+					break;
+				error(fs->readonly ? "somente leitura (imagem sem escrita)" :
+					"log da flash cheio ou com erro (ver /data/ctl)");
+			}
+			wapply(fs, node, off + done, (uchar*)va + done, chunk);
+			done += chunk;
+		}
+		n = done;
+	}else
+		wapply(fs, node, off, va, n);
 
 	poperror();
 	qunlock(&fs->QLock);
@@ -1431,19 +1195,8 @@ mkdefaults(Rfs *fs)
 {
 	Rnode *root, *lib, *ndb, *n;
 	char *cfg =
-		"# /data/lib/ndb/local -- configuracoes (attrdb; '#' comenta)\n"
-		"# gravar: echo 'config som=ligado' > /data/ctl\n"
-		"sistema=inferno-esp32s3\n"
-		"\tversao=round84\n"
-		"\tdata=/data\n"
-		"\ttmp=/tmp\n"
-		"\tsom=desligado\n"
-		"\torientacao=retrato\n"
-		"\tescala=1.0\n"
-		"\tcarimbo=desligado\n"
-		"\tperfil=equilibrado\n"
-		"\twifi-ssid=\n"
-		"\twifi-senha=\n";
+		"# /data/lib/ndb/local -- configuracoes deste aparelho (ndb(6), attrdb)\n"
+		"# O /lib/ndb/local le' este arquivo primeiro: o que estiver aqui vence.\n";
 	ulong len;
 
 	root = &fs->node[0];

@@ -872,45 +872,8 @@ echoerase(st: ref State)
 # Enter: the display line is completed and the shell gets the cooked line.
 # `wm` is a VT builtin: it hands the glass to another UI (the way out of
 # the console on a device with no UART keyboard).
-# "scale" shows the screen scale; "scale 1" / "scale 2" saves it in
-# /data/scale and reboots: the screen size is fixed once /dev/draw has
-# attached it, and the vt applies the file at the next start.
-scalecmd(st: ref State, arg: string)
-{
-	cur := 2;
-	if(SW > BW)
-		cur = 1;
-	if(arg == ""){
-		addtext(st, sys->sprint("scale %d (%dx%d); scale 1|2 changes it (reboots)", cur, SW, SH));
-		drawbody(st);
-		return;
-	}
-	if(arg != "1" && arg != "2"){
-		addtext(st, "scale: use 1 (800x480) or 2 (400x240)");
-		drawbody(st);
-		return;
-	}
-	fd := sys->create(ScaleFile, Sys->OWRITE, 8r666);
-	if(fd == nil || sys->fprint(fd, "%s\n", arg) < 0){
-		addtext(st, "scale: cannot write " + ScaleFile + ": " + errstr());
-		drawbody(st);
-		return;
-	}
-	fd = nil;
-	if(int arg == cur){
-		addtext(st, "scale " + arg + " saved");
-		drawbody(st);
-		return;
-	}
-	addtext(st, "scale " + arg + ": rebooting");
-	drawbody(st);
-	sys->sleep(2500);	# let the panel show it
-	ctl := sys->open(EpdCtl, Sys->OWRITE);
-	if(ctl == nil || sys->fprint(ctl, "reboot") < 0){
-		addtext(st, "scale: reboot failed: " + errstr() + "; saved for the next boot");
-		drawbody(st);
-	}
-}
+# The screen scale is the `scale' command (/dis/scale.dis), run by the
+# shell like any other.
 
 submit(st: ref State)
 {
@@ -926,10 +889,6 @@ submit(st: ref State)
 	cmd := trim(line);
 	if(cmd == "wm"){
 		launch(st, cmd);
-		return;
-	}
-	if(cmd == "scale" || (len cmd > 6 && cmd[0:6] == "scale ")){
-		scalecmd(st, trim(cmd[5:]));
 		return;
 	}
 	if(st.shellok)

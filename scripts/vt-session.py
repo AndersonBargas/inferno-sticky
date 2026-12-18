@@ -17,7 +17,8 @@ device at chosen times and take a screendump.
         --clicks "13:200,120;15:56,128;17:248,192;19:296,224;47:271,13" \
         --shotat 60 --shot out/vt2-wm-closed.png
 
---send types one line at --at; --tap is one tap at --at; --clicks is a list
+--send types one line at --at; --sendat T LINE types LINE at T absolute
+seconds, and can be repeated; --tap is one tap at --at; --clicks is a list
 of t:x,y taps at absolute seconds (400x240 logical coordinates, the panel is
 2x).  The UART log goes to --log, the monitor transcript to stdout.
 """
@@ -55,6 +56,8 @@ def main():
     ap.add_argument("--monlog", default="/tmp/vt-harness-mon.log")
     ap.add_argument("--at", type=float, default=18.0, help="seconds until the action")
     ap.add_argument("--send", default="", help="line typed on the UART")
+    ap.add_argument("--sendat", nargs=2, action="append", default=[],
+                    metavar=("T", "LINE"), help="LINE typed on the UART at T absolute seconds (repeatable)")
     ap.add_argument("--tap", default="", help="x,y tap at --at (400x240)")
     ap.add_argument("--clicks", default="", help="t:x,y;t:x,y taps at absolute seconds")
     ap.add_argument("--taphold", type=float, default=0.2)
@@ -123,6 +126,11 @@ def main():
     if a.send:
         uart.sendall((a.send + "\n").encode())
         print("harness: typed %r" % a.send, file=sys.stderr)
+
+    for t, line in sorted(a.sendat, key=lambda x: float(x[0])):
+        time.sleep(max(0.0, float(t) - (time.time() - t0)))
+        uart.sendall((line + "\n").encode())
+        print("harness: typed %r at %ss" % (line, t), file=sys.stderr)
 
     if a.clicks:
         taps = []
