@@ -107,6 +107,9 @@ static void	lateinitkproc(void*);
  *                  for a Sticky that lives on USB.  /dev/charge reads it.
  *   /data/sound    on: the release tick of the buttons (buttons.c `sound',
  *                  off at boot).  /dev/buttonsctl "sound on|off".
+ *   /data/uartlog  off: the kernel's print stays off the UART (uart.c
+ *                  `uartquiet'; still in /dev/log).  /dev/logctl
+ *                  "uart on|off" sets it and saves this file.
  *
  * A missing file, or any other word, keeps the boot default.
  */
@@ -149,6 +152,10 @@ boardload(void)
 	if(dataword("/data/sound", w, sizeof w) > 0 && strcmp(w, "on") == 0){
 		sound = 1;
 		print("sound: on (/data/sound)\n");
+	}
+	if(dataword("/data/uartlog", w, sizeof w) > 0 && strcmp(w, "off") == 0){
+		print("uart: log off (/data/uartlog); echo uart on > /dev/logctl\n");
+		uartquiet = 1;
 	}
 }
 
