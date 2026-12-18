@@ -375,11 +375,19 @@ bq27220init(void)
  * plus one warning when the charge crosses 15%, 5% and 2% going down
  * (or the voltage drops under 3400 mV while discharging, whatever the
  * percent says -- that is the gauge disagreeing with the cell).
+ *
+ * The same lines, with the uptime in minutes in front, are appended to
+ * /data/batlog, because the console is the USB port: on battery, with
+ * the cable out, nothing reads it, and the interesting part is right
+ * before the cell dies.  A "boot" line marks each start, so after a
+ * power loss `cat /data/batlog' shows where the last run stopped.
+ * About 100 lines a discharge, 32 KB cap (then it starts over).
  */
 enum {
 	BEATMS		= 60*1000,	/* one gauge read a minute */
 	LOGMS		= 10*60*1000,	/* a line at least every 10 min */
 	LOWMV		= 3400,
+	BATLOGMAX	= 32*1024,
 };
 
 static ulong	bqbeatms;
@@ -387,6 +395,27 @@ static ulong	bqlogms;
 static int	bqlogpct = -1;
 static int	bqwarned = 101;		/* lowest threshold already announced */
 static int	bqlowmv;
+static int	bqbooted;
+
+/* console line, and the same line with the uptime into /data/batlog */
+static void
+batlog(ulong now, char *fmt, ...)
+{
+	char buf[128], *msg;
+	va_list arg;
+	int n;
+
+	msg = buf + snprint(buf, sizeof buf, "t=%lud ", now/60000);
+	va_start(arg, fmt);
+	n = vseprint(msg, buf + sizeof buf, fmt, arg) - buf;
+	va_end(arg);
+	print("%s", msg);
+	if(!bqbooted){
+		bqbooted = 1;
+		datalog("batlog", "boot\n", 5, BATLOGMAX);
+	}
+	datalog("batlog", buf, n, BATLOGMAX);
+}
 
 void
 bqbeat(void)
@@ -407,7 +436,7 @@ bqbeat(void)
 	if(bq27220read(&b) < 0)
 		return;
 	if(b.pct != bqlogpct || now - bqlogms >= LOGMS){
-		print("bat: %d%% %dmV %dmA %d/%dmAh %s\n",
+		batlog(now, "bat: %d%% %dmV %dmA %d/%dmAh %s\n",
 			b.pct, b.mv, b.ma, b.remmah, b.fullmah, b.charge);
 		bqlogpct = b.pct;
 		bqlogms = now;
@@ -420,11 +449,11 @@ bqbeat(void)
 	}
 	for(i = 0; i < nelem(thresh); i++)
 		if(b.pct <= thresh[i] && thresh[i] < bqwarned){
-			print("bat: ALERTA carga em %d%% (%dmV)\n", b.pct, b.mv);
+			batlog(now, "bat: ALERTA carga em %d%% (%dmV)\n", b.pct, b.mv);
 			bqwarned = thresh[i];
 		}
 	if(b.ma < -CHGMA && b.mv < LOWMV && !bqlowmv){
-		print("bat: ALERTA %dmV com o gauge dizendo %d%%\n", b.mv, b.pct);
+		batlog(now, "bat: ALERTA %dmV com o gauge dizendo %d%%\n", b.mv, b.pct);
 		bqlowmv = 1;
 	}
 }

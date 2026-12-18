@@ -156,6 +156,7 @@ int	uartgetc(void);
 /* ramfs.c: writable FS (#R in RAM, #P in the log of the `data' partition) */
 void	ramfsinit(void);
 void	datafsinit(void);
+int	datalog(char*, char*, int, ulong);
 
 /* beat.c: "is the kernel alive?" instrumentation (`beat:' line on the console) */
 void	beatstart(void);
