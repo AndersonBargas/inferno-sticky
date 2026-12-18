@@ -39,6 +39,7 @@ cmd/sleeptest.b                           rootimg/dis/sleeptest.dis
 cmd/unmount.b                             rootimg/dis/unmount.dis
 cmd/wc.b                                  rootimg/dis/wc.dis
 cmd/wifi.b                                rootimg/dis/wifi.dis
+cmd/mic.b                                 rootimg/dis/mic.dis
 bench/bench.b                             rootimg/dis/bench.dis
 bench/jitcheck.b                          rootimg/dis/jitcheck.dis
 bench/jitload.b                           rootimg/dis/jitload.dis
