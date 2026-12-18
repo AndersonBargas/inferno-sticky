@@ -36,5 +36,7 @@ class Guest:
         self.wait(mark + r"\s", tmo)   # echoed line
         start = self.pos
         self.wait(r"\n" + mark, tmo)
-        return "\n".join(l for l in self.buf[start:self.pos].splitlines() if not l.startswith("beat:") and not l.startswith("perf:"))
+        # kernel lines start with a time stamp, "[    1.234567] beat: ..."
+        noise = re.compile(r"^(\[ *[0-9.]+\] )?(beat|perf):")
+        return "\n".join(l for l in self.buf[start:self.pos].splitlines() if not noise.match(l))
     def kill(self): self.p.kill()

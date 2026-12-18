@@ -44,6 +44,9 @@ QEMU=${QEMU:-$ROOT/qemu/build/bin/qemu-system-xtensa}
 export QEMU
 test -x "$QEMU" || { echo "smoke: $QEMU missing (./qemu/build.sh)" >&2; exit 1; }
 
+# the kernel's UART lines start with a time stamp, "[    1.234567] "
+STAMP='\[ *[0-9]+\.[0-9]{6}\] '
+
 FAIL=0
 case "$BOARD" in
 esp32s3-devkitc)
@@ -84,11 +87,11 @@ reterminal-sticky)
 		--shotat 74 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true
 	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/vt.dis"'
-	expect "panel refreshed"             '^epd: r#1 '
+	expect "panel refreshed"             "^($STAMP)?epd: r#1 "
 	# the setting commands (appl/sticky/cmd): the kernel logs each write
 	expect "power writes /dev/power"     'power: profile=balanced '
-	expect "charge off"                  '^charge: off'
-	expect "charge on"                   '^charge: on'
+	expect "charge off"                  "^($STAMP)?charge: off"
+	expect "charge on"                   "^($STAMP)?charge: on"
 	expect "sound on"                    'buttons: som ligado'
 	expect "sound off"                   'buttons: som desligado.?$'
 	expect "wm starts the toolbar"       'command: calling /dis/wm/toolbar.dis'

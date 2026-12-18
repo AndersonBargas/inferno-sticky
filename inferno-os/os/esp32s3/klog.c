@@ -268,8 +268,8 @@ klogstat(char *buf, int n)
 	total = klogtotal;
 	valid = klogvalid;
 	unlock(&kloglock);
-	return snprint(buf, n, "total=%lud oldest=%lud bytes=%lud ring=%d\n",
-		total, total-valid, valid, Logsize);
+	return snprint(buf, n, "total=%lud oldest=%lud bytes=%lud ring=%d\n%s",
+		total, total-valid, valid, Logsize, uartstatstr());
 }
 
 /*
