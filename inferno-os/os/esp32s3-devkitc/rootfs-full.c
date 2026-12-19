@@ -1820,4 +1820,4 @@ __attribute__((section(".iromdata"))) int fulldotdot[360] = {
 };
 
 /* magic, nqid, nbytes, soma (area de dados); rootsel.c confere */
-__attribute__((section(".iromdata"))) ulong fullhdr[4] = {0x52465331, 360, 1455502, 0x19e22041};
+__attribute__((section(".iromdata"))) ulong fullhdr[4] = {0x52465331, 360, 1455502, 0x7743f8de};
