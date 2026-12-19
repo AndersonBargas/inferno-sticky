@@ -533,6 +533,101 @@ poolactivity(Pool *p)
 	return (uvlong)p->nalloc + p->nfree;
 }
 
+/*
+ * /dev/memtags: where the pools' memory is.  For each pool, its arenas
+ * (what it took from xalloc and never gives back), what is allocated in
+ * them and what is free (and the largest free block); then, for
+ * mainmem, the blocks grouped by the pc of the malloc that made them
+ * (the tag every malloc already records, Npadlong above), largest
+ * first.  addr2line -e kernel.elf turns the pcs into functions.  The
+ * walk runs with the pool locked and allocates nothing.
+ */
+enum {
+	Ntag	= 512,
+	Ntagout	= 48,
+};
+static struct {
+	ulong	pc;
+	ulong	bytes;
+	ulong	n;
+} tags[Ntag];
+static Lock taglock;
+
+int
+poolmemtags(char *va, int count)
+{
+	Pool *p;
+	Bhdr *bc, *ec, *b;
+	ulong arena, used, nused, fr, big, pc, h, x;
+	int i, j, k, n, ntag, best, lost;
+
+	n = 0;
+	lock(&taglock);
+	memset(tags, 0, sizeof tags);
+	ntag = 0;
+	lost = 0;
+	for(i = 0; i < table.n; i++){
+		p = &table.pool[i];
+		arena = used = nused = fr = big = 0;
+		ilock(&p->l);
+		for(bc = p->chain; bc != nil; bc = bc->clink){
+			ec = B2LIMIT(bc);
+			arena += bc->csize;
+			for(b = bc; b < ec; b = B2NB(b)){
+				if(b->size <= 0)
+					break;
+				switch(b->magic){
+				case MAGIC_F:
+					fr += b->size;
+					if(b->size > big)
+						big = b->size;
+					break;
+				case MAGIC_A:
+				case MAGIC_I:
+					used += b->size;
+					nused++;
+					if(p != mainmem || Npadlong <= MallocOffset)
+						break;
+					pc = ((ulong*)B2D(b))[MallocOffset];
+					h = (pc>>2) % Ntag;
+					for(k = 0; k < Ntag; k++){
+						x = (h+k) % Ntag;
+						if(tags[x].pc == pc || tags[x].n == 0)
+							break;
+					}
+					if(k == Ntag){
+						lost++;
+						break;
+					}
+					if(tags[x].n == 0){
+						tags[x].pc = pc;
+						ntag++;
+					}
+					tags[x].bytes += b->size;
+					tags[x].n++;
+					break;
+				}
+			}
+		}
+		iunlock(&p->l);
+		n += snprint(va+n, count-n, "%s: arenas %ludK used %ludK in %lud blocks free %ludK largest %ludK\n",
+			p->name, arena/1024, used/1024, nused, fr/1024, big/1024);
+	}
+	n += snprint(va+n, count-n, "main by malloc caller (%d callers%s):\n", ntag, lost ? ", some not counted" : "");
+	for(j = 0; j < Ntagout && j < ntag; j++){
+		best = -1;
+		for(k = 0; k < Ntag; k++)
+			if(tags[k].n != 0 && (best < 0 || tags[k].bytes > tags[best].bytes))
+				best = k;
+		if(best < 0)
+			break;
+		n += snprint(va+n, count-n, "%#.8lux %8lud %6lud\n", tags[best].pc, tags[best].bytes, tags[best].n);
+		tags[best].n = 0;
+	}
+	unlock(&taglock);
+	return n;
+}
+
 int
 poolread(char *va, int count, ulong offset)
 {

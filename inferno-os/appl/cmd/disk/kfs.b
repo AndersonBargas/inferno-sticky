@@ -357,6 +357,7 @@ writeallow := 0;
 writegroup := 0;
 
 ream := 0;
+progfd: ref Sys->FD;	# -p: the ream's percentage, a line at each step
 readonly := 0;
 noatime := 0;
 localfs: con 1;
@@ -384,13 +385,14 @@ init(nil: ref Draw->Context, args: list of string)
 	if(arg == nil)
 		error(sys->sprint("can't load %s: %r", Arg->PATH));
 	arg->init(args);
-	arg->setusage("disk/kfs [-r [-b bufsize]] [-cADPRW] [-n name] kfsfile");
+	arg->setusage("disk/kfs [-r [-b bufsize] [-p fd]] [-cADPRW] [-n name] kfsfile");
 	bufsize := 1024;
 	nocheck := 0;
 	while((o := arg->opt()) != 0)
 		case o {
 		'c' => nocheck = 1;
 		'r' =>	ream = 1;
+		'p' => progfd = sys->fildes(int arg->earg());
 		'b' => bufsize = int arg->earg();
 		'D' => debug = !debug;
 		'P' => writeallow = 1;
@@ -2985,9 +2987,29 @@ superream(dev: ref Device, addr: int)
 	sb.fsok = 0;
 	sb.fbuf = p.iobuf[Super1size:];
 	put4(sb.fbuf, 0, 1);	# nfree = 1
-	for(i := fsize-1; i>=addr+2; i--)
+	# the free list is most of a ream's writes: a block each FEPERBUF
+	# blocks, evenly from the top of the device down; next is the block
+	# where the percentage goes up (in big: a big card overflows *100)
+	total := big (fsize-1-(addr+2)+1);
+	pct := 0;
+	next := fsize;
+	if(progfd != nil){
+		sys->fprint(progfd, "0\n");
+		next = fsize-1 - int (big 1*total/big 100);
+	}
+	for(i := fsize-1; i>=addr+2; i--){
+		if(i == next){
+			while(pct < 99 && i <= next){
+				pct++;
+				next = fsize-1 - int (big (pct+1)*total/big 100);
+			}
+			sys->fprint(progfd, "%d\n", pct);
+		}
 		addfree(dev, i, sb);
+	}
 	sb.put();
+	if(progfd != nil)
+		sys->fprint(progfd, "100\n");
 }
 
 eprint(s: string)

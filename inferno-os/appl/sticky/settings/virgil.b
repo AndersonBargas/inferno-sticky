@@ -31,6 +31,8 @@ implement Virgil;
 #   Time zone  by region, then place         timezone= (a zone file path;
 #              sysinit binds /tmp/timezone over /locale/timezone, so the
 #              clock follows at once)
+#   Clock      the time from the network (NTP): now, and how often
+#              /chan/timesync and ntpsync= (the timesync service)
 #   Wallpaper  none, or a picture (PNG, JPEG, GIF, .bit)  wallpaper=;
 #              the wm shows it at once (module/wallpaper.m)
 #   (the settings are attrdb pairs in /data/config, through lib/sysset)
@@ -153,8 +155,15 @@ pendtheme := "";	# theme picked but not applied yet
 laststate := "";	# what render() last drew
 msg := "";		# the last error, shown once in the header
 drawn := 0;		# .p exists
+# What render() last built: the page's shape (everything but the items'
+# second lines) and those second lines.  A redraw of the same shape, the
+# Board page once a second, only changes the labels that changed instead
+# of building the page again (see render).
+lastshape := "";
+lastsubs: array of string;
 pressx, pressy: int;	# where the finger went down
 pressing := 0;
+onscreen := 1;		# the window is on the screen, not hidden in the task list
 
 # The Board page shows the sensors live: it reads them once a second
 # while it is open (sens), and the microphone's level comes from a
@@ -291,11 +300,18 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tk->pointer(t, *s);
 	s := <-t.ctxt.ctl or
 	s = <-t.wreq =>
+		# hidden in the task list: the Board's sensors and microphone
+		# stop until it comes back (see onscreen)
+		if(s == "task" || (len s > 5 && s[0:5] == "task "))
+			onscreen = 0;
+		else if(s == "untask")
+			onscreen = 1;
 		tkclient->wmctl(t, s);
 	(nil, data, nil, wc) := <-vw =>
 		if(wc == nil)
 			break;
 		wc <-= (len data, nil);
+		onscreen = 1;
 		tkclient->wmctl(t, "untask");
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
@@ -309,7 +325,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		# the Board page: the sensors, live
 		# (never under a finger: a redraw in the middle of a swipe
 		# would destroy the row that holds the press)
-		if(page == "about" && !pressing){
+		if(page == "about" && onscreen && !pressing){
 			sens = readsens();
 			if(statekey() != laststate)
 				render();
@@ -334,7 +350,7 @@ colour(s, def: string): string
 boardticker(c: chan of int)
 {
 	for(;;){
-		if(page == "about"){
+		if(page == "about" && onscreen){
 			sys->sleep(1000);
 			c <-= 1;
 		}else
@@ -387,6 +403,8 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		return ("Time zone", "home", regionitems(), 0);
 	"zr" =>
 		return (arg, "zone", zoneitems(arg), 0);
+	"clock" =>
+		return ("Clock", "home", clockitems(), 0);
 	"about" =>
 		return ("Board", "home", aboutitems(), 0);
 	"update" =>
@@ -470,6 +488,7 @@ homeitems(): array of ref Item
 	l = ref Item("Charger", onoff(ss->charge()), "go charge", None, 0) :: l;
 	l = ref Item("Sound", onoff(ss->sound()), "go sound", None, 0) :: l;
 	l = ref Item("Time zone", zonelabel(curzone()), "go zone", None, 0) :: l;
+	l = ref Item("Clock", clockvalue(), "go clock", None, 0) :: l;
 
 	av := "";
 	b := ss->battery();
@@ -1076,6 +1095,111 @@ zoneitems(region: string): array of ref Item
 	return rev(l);
 }
 
+#
+# Clock: the time from the network.  The timesync service does the
+# work (appl/sticky/cmd/timesync.b); here are its /chan/timesync and
+# the ntpsync= it reads at boot.
+#
+
+Timesync: con "/chan/timesync";
+everyvals := array[] of {"1h", "6h", "12h", "1d", "boot", "off"};
+everylabels := array[] of {"Every hour", "Every 6 hours", "Every 12 hours", "Once a day", "Only at start", "Off"};
+everydescs := array[] of {"", "", "", "", "Once, when the Sticky starts", "Only with Sync now"};
+
+# the service's state as (name, value) pairs; nil when it is not running
+clockstate(): list of (string, string)
+{
+	s := readfile(Timesync);
+	if(s == nil)
+		return nil;
+	l: list of (string, string);
+	(nil, lines) := sys->tokenize(s, "\n");
+	for(; lines != nil; lines = tl lines)
+		l = split(hd lines) :: l;
+	return l;
+}
+
+clockget(st: list of (string, string), name: string): string
+{
+	for(; st != nil; st = tl st)
+		if((hd st).t0 == name)
+			return (hd st).t1;
+	return nil;
+}
+
+# how often: the service's, or what it will read at the next boot
+clockevery(st: list of (string, string)): string
+{
+	if((v := clockget(st, "every")) != nil)
+		return v;
+	if((v = ss->get("ntpsync")) != nil)
+		return v;
+	return "6h";
+}
+
+# "16:20", or "18 Dec" when it was not in the last day
+clockwhen(t: int): string
+{
+	if(daytime == nil)
+		return "done";
+	tm := daytime->local(t);
+	now := daytime->now();
+	if(now - t < 86400 && now - t > -86400)
+		return sys->sprint("%.2d:%.2d", tm.hour, tm.min);
+	months := array[] of {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+	return sys->sprint("%d %s", tm.mday, months[tm.mon % 12]);
+}
+
+clockvalue(): string
+{
+	st := clockstate();
+	if(st == nil)
+		return "No network clock";
+	at := int clockget(st, "synced");
+	if(at != 0)
+		return "Synced "+clockwhen(at);
+	if(clockevery(st) == "off")
+		return "Sync off";
+	return "Not synced yet";
+}
+
+clockitems(): array of ref Item
+{
+	st := clockstate();
+	l: list of ref Item;
+	if(st == nil)
+		l = ref Item("No network clock", "The time service starts with the network", nil, None, 0) :: l;
+	else{
+		sub := "Never synced";
+		at := int clockget(st, "synced");
+		if(at != 0)
+			sub = "Last: "+clockwhen(at)+" from "+clockget(st, "server");
+		if((e := clockget(st, "error")) != nil)
+			sub = "Failed: "+e;
+		l = ref Item("Sync now", sub, "csync", None, 0) :: l;
+	}
+	cur := clockevery(st);
+	found := 0;
+	for(i := 0; i < len everyvals; i++){
+		found |= everyvals[i] == cur;
+		l = ref Item(everylabels[i], everydescs[i], "cevery "+everyvals[i], mark(everyvals[i] == cur), 0) :: l;
+	}
+	if(!found)	# set by hand in /data/config
+		l = ref Item("Every "+cur, "From /data/config", "cevery "+cur, Chosen, 0) :: l;
+	return rev(l);
+}
+
+# save how often, and tell the service
+setclockevery(v: string): string
+{
+	if((e := ss->set("ntpsync", v)) != nil)
+		return e;
+	fd := sys->open(Timesync, Sys->OWRITE);
+	if(fd != nil && sys->fprint(fd, "every %s", v) < 0)
+		return sys->sprint("%r");
+	return nil;
+}
+
 wallitems(): array of ref Item
 {
 	pics = wp->pictures();
@@ -1228,7 +1352,7 @@ micproc()
 	if(math == nil)
 		math = load Math Math->PATH;
 	buf := array[3200] of byte;
-	while(page == "about"){
+	while(page == "about" && onscreen){
 		fd := sys->open("/dev/mic", Sys->OREAD);
 		if(fd == nil || math == nil){
 			micdb = "No microphone";
@@ -1519,6 +1643,11 @@ docmd(c: string)
 		e = ss->setcharge(arg == "on", 1);
 	"tz" =>
 		e = setzone(arg);
+	"csync" =>
+		startwork("csync", "Asking the time...");
+		return;
+	"cevery" =>
+		e = setclockevery(arg);
 	"wall" =>
 		path := "";
 		if(arg != "none"){
@@ -1727,6 +1856,42 @@ render()
 		first = 0;
 	npages := (len items + per - 1) / per;
 
+	# The same page with only some second lines changed (the Board's
+	# sensors, once a second): change those labels in place.  Building
+	# the ~100 widgets of a page again every second cost CPU, a whole
+	# page of e-ink, and memory that did not come back (~14 KB/s on the
+	# Board, until the wm itself had none left).
+	if(page != "wpass"){
+		shown := 0;
+		if(first < len items)
+			shown = len items - first;
+		if(shown > rows*(grid+1))
+			shown = rows*(grid+1);
+		shape := sys->sprint("%s %d %d %d %d %q %q %d", page, first, rows, grid, npages, title, msg, shown);
+		subs := array[shown] of string;
+		for(i := 0; i < shown; i++){
+			it := items[first+i];
+			shape += sys->sprint(" %q %q %d %d %d", it.title, it.cmd, it.mark, it.inv, it.sub == nil);
+			subs[i] = it.sub;
+		}
+		if(drawn && shape == lastshape && len lastsubs == shown){
+			changed := 0;
+			for(i = 0; i < shown; i++){
+				if(subs[i] == lastsubs[i])
+					continue;
+				w := sys->sprint(".p.r%d.c%d.x.s", i/(grid+1), i%(grid+1));
+				tkcmd(w+" configure -text "+tk->quote(subs[i]));
+				changed = 1;
+			}
+			lastsubs = subs;
+			if(changed)
+				tkcmd("update");
+			return;
+		}
+		lastshape = shape;
+		lastsubs = subs;
+	}else
+		lastshape = "";
 	if(drawn)
 		tkcmd("destroy .p");
 	drawn = 1;
@@ -1947,6 +2112,7 @@ vline(w: string)
 
 header(s: string)
 {
+	lastshape = "";		# the header no longer says what render() put there
 	tkcmd(".p.h.t configure -text "+tk->quote(s));
 	tkcmd("update");
 }
@@ -1981,6 +2147,10 @@ statekey(): string
 		k += " "+micdb;
 	}else if(len page > 3 && page[0:3] == "zr " && daytime != nil)
 		k += " "+string (daytime->now()/60);
+	if(page == "clock" || page == "home"){
+		st := clockstate();
+		k += " "+clockget(st, "synced")+" "+clockget(st, "every")+" "+clockget(st, "error");
+	}
 	return k;
 }
 
@@ -2237,9 +2407,28 @@ worker(what: string, gen: int, pidc: chan of int)
 		if(i >= 0 && i < len cat)
 			e = upd->addapp(cat[i], progc);
 	"sdformat" =>
-		e = sd->format();
+		pc := chan of int;
+		spawn fmtprogress(pc);
+		e = sd->format(pc);
+		pc <-= -1;
+	"csync" =>
+		# the write returns when the service has the answer, or gave up
+		fd := sys->open(Timesync, Sys->OWRITE);
+		if(fd == nil || sys->fprint(fd, "sync") < 0)
+			e = sys->sprint("%r");
 	}
 	donec <-= (string gen+" "+what, e);
+}
+
+# the card's percentage, from kfs's ream, in the header
+fmtprogress(pc: chan of int)
+{
+	last := -1;
+	while((p := <-pc) >= 0)
+		if(p != last){
+			last = p;
+			progc <-= sys->sprint("Formatting the card... %d%%", p);
+		}
 }
 
 workdone(what, e: string)
