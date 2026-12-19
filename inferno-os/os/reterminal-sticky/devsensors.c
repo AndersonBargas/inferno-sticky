@@ -337,7 +337,8 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
 	case Qepdctl:
-		snprint(buf, sizeof buf, "scale %d\ndither %s\n", scrscale, epddither ? "on" : "off");
+		snprint(buf, sizeof buf, "scale %d\ndither %s\nreinforce %d\n", scrscale,
+			epddither ? "on" : "off", epdreinf);
 		break;
 	case Qmemstat:
 		memstatstr(buf, sizeof buf);
@@ -620,6 +621,9 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		 *               costs the 1.4 s flashing grey refresh
 		 *   clean       the next refresh is the flashing grey full,
 		 *               whatever it changes (the sleep screen)
+		 *   reinforce N every N real partials, one partial re-drives
+		 *               every black and white pixel (contrast back
+		 *               without the grey flash); 0 = off
 		 */
 		if(n >= (long)sizeof buf)
 			n = sizeof buf - 1;
@@ -660,7 +664,12 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 				error("dither: use on or off");
 			break;
 		}
-		error("epdctl: use scale 1|2, dither on|off, clean or reboot");
+		if(strncmp(p, "reinforce", 9) == 0){
+			/* reinforce N: every N real partials re-drive all B/W pixels; 0 = off */
+			epdreinf = strtoul(p+9, nil, 10);
+			break;
+		}
+		error("epdctl: use scale 1|2, dither on|off, reinforce N, clean or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)
