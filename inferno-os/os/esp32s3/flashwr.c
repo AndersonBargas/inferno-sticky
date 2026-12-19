@@ -34,7 +34,7 @@
  * docs/port-plan.md §77.)
  *
  * Limite: TODA operacao de escrita/erase e' conferida contra a particao
- * `data'.  O rootfs e o factory nao tem caminho de escrita aqui -- o
+ * `data'.  Os root FS e os kernels nao tem caminho de escrita aqui -- o
  * unico endereco que chega ao comando de flash e' flashwrbase + off, com
  * off dentro de flashwrlen.
  *
@@ -49,15 +49,6 @@
 #include "dat.h"
 #include "fns.h"
 #include "../port/error.h"
-
-/*
- * Caminho seguro (round 81): 1 = flashwr_safe (caches suspensos + pilha
- * de DRAM); 0 = psram_romcall antigo, so' para comparar no QEMU.  O
- * default e' o seguro; a imagem de entrega usa 1.
- */
-#ifndef FLASHSAFE
-#define FLASHSAFE 1
-#endif
 
 enum {
 	/* ROM: esp_rom_opiflash_exec_cmd (o mesmo endereco do psram.c) */
@@ -178,15 +169,11 @@ flashcmd(int mode, ulong cmd, int cmdlen, ulong addr, int addrlen,
 		uartputc(mk);
 	t0 = wr ? perfnowus() : 0;
 	ps = splhi();
-#if FLASHSAFE
 	if(wr)
 		flashwr_safe((void*)ROM_OPIFLASH_EXEC_CMD, romargs, romsave,
 			(void*)(((ulong)safestack + sizeof safestack) & ~15UL));
 	else
 		psram_romcall((void*)ROM_OPIFLASH_EXEC_CMD, romargs, romsave);
-#else
-	psram_romcall((void*)ROM_OPIFLASH_EXEC_CMD, romargs, romsave);
-#endif
 	splx(ps);
 	/*
 	 * A `5' from the WIP poll means the write/erase did not report idle

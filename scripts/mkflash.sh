@@ -96,20 +96,17 @@ trap 'rm -rf "$TMP"' EXIT
 "$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --bin "$TMP/partitions.bin" >/dev/null
 # A/B table (OTA, docs/ota.md): the image goes to slot 0 (`ota_0' +
 # `rootfs0'); slot 1 and `otadata' stay erased, so the bootloader boots
-# ota_0 and writes its first otadata entry by itself.  An old one-slot
-# table (`factory' + `rootfs') still works.
+# ota_0 and writes its first otadata entry by itself.
 part() {
 	"$PY" "$ROOT/hostbuild/genparts.py" "$CSV" --get "$1" --field "$2" 2>/dev/null
 }
 APPNAME=ota_0
-part ota_0 offset >/dev/null || APPNAME=factory
 FSNAME=rootfs0
-part rootfs0 offset >/dev/null || FSNAME=rootfs
 APP_OFF=$(part $APPNAME offset)
 FS_OFF=$(part $FSNAME offset)
 FS_SIZE=$(part $FSNAME size)
 test -n "$APP_OFF" && test -n "$FS_OFF" || {
-	echo "mkflash: $CSV sem ota_0/rootfs0 (ou factory/rootfs)" >&2
+	echo "mkflash: $CSV sem ota_0/rootfs0" >&2
 	exit 1
 }
 

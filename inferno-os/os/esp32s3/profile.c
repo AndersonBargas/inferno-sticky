@@ -30,9 +30,6 @@
  *   balanced    160 MHz, beat  5 s, touch wake  5 s, quiet 150 ms (boot)
  *   performance 240 MHz, beat  2 s, touch wake  1 s, quiet 100 ms
  *
- * The old Portuguese names (eco, econômico, equilibrado, desempenho) and
- * the short ones (bal, perf) are still accepted.
- *
  * Everything is a file: /dev/power (devsensors.c) reads profstr() and
  * passes writes to profctl():
  *
@@ -85,20 +82,6 @@ static struct {
  * validated on the glass.
  */
 
-static struct {
-	char	*name;
-	int	n;
-} profalias[] = {
-	"eco",		ProfEco,
-	"economico",	ProfEco,
-	"econômico",	ProfEco,
-	"powersave",	ProfEco,
-	"bal",		ProfBal,
-	"equilibrado",	ProfBal,
-	"perf",		ProfPerf,
-	"desempenho",	ProfPerf,
-};
-
 static char	*loadmsg = "none";	/* what profload() did (shown in /dev/power) */
 
 char*
@@ -117,9 +100,6 @@ profidx(char *s)
 	for(i = 0; i < Nprof; i++)
 		if(strcmp(s, profnames[i]) == 0)
 			return i;
-	for(i = 0; i < nelem(profalias); i++)
-		if(strcmp(s, profalias[i].name) == 0)
-			return profalias[i].n;
 	return -1;
 }
 

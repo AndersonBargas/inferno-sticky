@@ -373,7 +373,7 @@ enum {
 };
 int	profinit(void);			/* apply the default profile (ProfBal) */
 void	profload(void);			/* apply /data/power (init kproc, after the binds) */
-int	profset(char*);			/* "saver" | "balanced" | "performance" (and the old names) */
+int	profset(char*);			/* "saver" | "balanced" | "performance" */
 char*	profctl(char*);			/* one /dev/power command; nil or the error */
 char*	profnth(int);			/* name of profile n */
 int	profidx(char*);			/* index of the name, -1 if it does not exist */

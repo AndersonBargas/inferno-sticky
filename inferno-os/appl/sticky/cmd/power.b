@@ -55,8 +55,6 @@ init(nil: ref Draw->Context, argv: list of string)
 	"list" =>
 		profiles();
 	* =>
-		if(cmd == "eco" || cmd == "bal" || cmd == "perf")
-			cmd = canon(cmd);
 		if(ss->profiledesc(cmd) == "")
 			arg->usage();
 		if((e := ss->setpower(cmd, !temp)) != nil)
@@ -69,15 +67,6 @@ fail(s: string)
 {
 	sys->fprint(sys->fildes(2), "power: %s\n", s);
 	raise "fail:error";
-}
-
-canon(s: string): string
-{
-	case s {
-	"eco" =>	return "saver";
-	"bal" =>	return "balanced";
-	}
-	return "performance";
 }
 
 now(): ref Sysset->Power

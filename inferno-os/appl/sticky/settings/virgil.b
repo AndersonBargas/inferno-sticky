@@ -1685,7 +1685,7 @@ updateitems(): array of ref Item
 		sub = "build "+o.commit;
 	l = ref Item("This system: "+sysversion(o), sub, nil, None, 0) :: l;
 	if(!o.ok){
-		l = ref Item("No updates over the air", "Old flash layout: update once by cable (web flasher)", nil, None, 0) :: l;
+		l = ref Item("No updates over the air", "Update by cable (web flasher)", nil, None, 0) :: l;
 		return rev(l);
 	}
 	if(o.trial){

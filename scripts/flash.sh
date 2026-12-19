@@ -20,8 +20,8 @@
 #
 # KEEPDATA=1 writes everything EXCEPT the `data' partition (/data): the
 # image is cut at the partition's offset (0xE10000).  It is the cable path
-# that keeps the user's files: the migration to the A/B table (docs/ota.md)
-# and the recovery of a unit whose two slots are bad.  It rewrites both
+# that keeps the user's files, and the recovery of a unit whose two slots
+# are bad.  It rewrites both
 # slots and otadata, so the unit boots slot 0.
 #   KEEPDATA=1 ./scripts/flash.sh out/flash-inferno-rootfs.bin /dev/cu.usbmodemXXXX
 set -e

@@ -31,9 +31,6 @@ default); stopping the whole chip is the light sleep, in
 [`light-sleep.md`](light-sleep.md) (`sleep`, `autosleep` and `sleepmode` in
 `/dev/power`).
 
-The old names still work: `eco`/`econômico`, `equilibrado`/`bal`,
-`desempenho`/`perf`.
-
 ### 240 MHz and the core voltage
 
 IDF raises the digital and RTC LDO outputs ("dbias") before it lets the CPU
