@@ -184,11 +184,11 @@ rtcstr(char *buf, int n)
 }
 
 /*
- * Segundos desde 1970-01-01 (epoch) para a data do PCF8563.  A hora do
- * chip e' a hora LOCAL (o RTC nao guarda fuso): o relogio de parede do
- * kernel fica, na pratica, no fuso da placa -- e' o que a regua da Mesa
- * mostra.  O /dev/time continua em microssegundos desde a epoch, entao o
- * `date' do shell e a regua concordam.
+ * Seconds since 1970-01-01 for the PCF8563's date.  The chip holds UTC:
+ * timesync (appl/sticky/cmd/timesync.b) writes it from the network, and
+ * /dev/time is UTC, as everywhere in Inferno.  The time zone is applied
+ * where the time is shown (Daytime, /locale/timezone).  A chip set by
+ * hand must be given UTC too.
  */
 static vlong
 epochof(int y, int mo, int d, int h, int mi, int s)
