@@ -50,14 +50,16 @@ startsh:	int;	# -S: sobe /dis/wm/sh.dis junto com a barra
 # but the Sticky's root has no /dis/sh/std.dis: `load std' failed, the
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
-# `menu' inserts at the top, so the items read shell, tasks, acme, (apps,
-# put in by appsmenu), memory, virgil, about, kill.  The Log is not
+# `menu' inserts at the top, so the items read (apps, put in first by
+# appsmenu), kill, shell, tasks, acme, memory, virgil, about.  kill is at
+# the far end of the menu from the start button, where a finger does not
+# land on it by accident.  The Log is not
 # there: as in the stock toolbar it has its task button on the bar.
 # "kill" (rio's Delete) is a request to the wm: the next tap on a window
 # ends its program (see Killcmd).  There is no Exit: the window system is the
 # Sticky's home, there is nothing under it to go back to.
 defaultscript :=
-	"{menu kill {wm-kill}; menu about {wm/about-orig &}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu acme {acme &}; menu tasks {wm/todo &}; menu shell {wm/sh &}}";
+	"{menu about {wm/about-orig &}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu acme {acme &}; menu tasks {wm/todo &}; menu shell {wm/sh &}; menu kill {wm-kill}}";
 
 # requests to the toolbar itself, not shell commands (see the exec case)
 Kbdcmd: con "wm-kbd";		# show or hide the on-screen keyboard
@@ -313,13 +315,17 @@ handlerequest(clientid: string, args: list of string): string
 }
 
 # While "kill" waits for its tap, the bar says so where the task buttons
-# are; a tap on the bar (or the desktop) gives up.
+# are, with a Cancel button.  The wm takes that tap itself: a tap
+# anywhere on the bar (or on the desktop) gives up, so the button needs
+# no command; it is there to say so.
 killhint(top: ref Tk->Toplevel, on: int)
 {
-	tk->cmd(top, "destroy .toolbar.killhint");
+	tk->cmd(top, "destroy .toolbar.killhint .toolbar.killcancel");
 	if(on){
-		cmd(top, "label .toolbar.killhint -text {Tap a window to kill it} -borderwidth 0");
+		cmd(top, "label .toolbar.killhint -text {Tap to kill} -borderwidth 0");
+		cmd(top, "button .toolbar.killcancel -text Cancel -takefocus 0");
 		cmd(top, "pack .toolbar.killhint -side left -fill y -padx 6");
+		cmd(top, "pack .toolbar.killcancel -side left -fill y");
 	}
 	cmd(top, "update");
 }
@@ -596,13 +602,8 @@ appsmenu()
 
 	if(tk->cmd(tbtop, Appsmenu+" cget -width")[0] == '!'){
 		cmd(tbtop, "menu "+Appsmenu);
-		at := "0";
-		for(i := int tk->cmd(tbtop, ".m index end"); i >= 0; i--)
-			if(tk->cmd(tbtop, ".m entrycget "+string i+" -label") == "acme"){
-				at = string (i+1);
-				break;
-			}
-		cmd(tbtop, ".m insert "+at+" cascade -label apps -height "+string MenuItemH+" -menu "+Appsmenu);
+		# the first row of the start menu
+		cmd(tbtop, ".m insert 0 cascade -label apps -height "+string MenuItemH+" -menu "+Appsmenu);
 	}else
 		cmd(tbtop, Appsmenu+" delete 0 end");
 	for(; apps != nil; apps = tl apps){
