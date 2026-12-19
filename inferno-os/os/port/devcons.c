@@ -684,6 +684,7 @@ enum{
 	Qkprint,
 	Qscancode,
 	Qmemory,
+	Qmemtags,
 	Qmsec,
 	Qnull,
 	Qrandom,
@@ -708,6 +709,7 @@ static Dirtab consdir[]=
 	"kprint",		{Qkprint},	0,		0444,
 	"scancode",	{Qscancode},	0,		0444,
 	"memory",	{Qmemory},	0,		0444,
+	"memtags",	{Qmemtags},	0,		0444,
 	"msec",		{Qmsec},	NUMSIZE,	0444,
 	"null",		{Qnull},	0,		0666,
 	"random",	{Qrandom},	0,		0444,
@@ -1064,6 +1066,20 @@ consread(Chan *c, void *buf, long n, vlong offset)
 
 	case Qmemory:
 		return poolread(buf, n, offset);
+
+	case Qmemtags:
+		p = malloc(8192);
+		if(p == nil)
+			error(Enomem);
+		if(waserror()){
+			free(p);
+			nexterror();
+		}
+		poolmemtags(p, 8192);
+		n = readstr(offset, buf, n, p);
+		poperror();
+		free(p);
+		return n;
 
 	case Qdrivers:
 		p = malloc(READSTR);
