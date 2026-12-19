@@ -33,7 +33,8 @@ Command: module
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
-MAXAPP: con 1024*1024;		# biggest package taken (bytes): it is held in memory while checked
+MAXAPP: con 1024*1024;		# biggest package taken into /data (bytes): it is held in memory while checked
+MAXSDAPP: con 2*1024*1024;	# and onto the microSD card
 MAXDATAFILE: con 256*1024;	# biggest file /data takes (os/esp32s3/ramfs.c: Maxfile)
 MAXMANIFEST: con 64*1024;
 
@@ -371,30 +372,54 @@ goodname(s: string): int
 	return 1;
 }
 
+# the card when it is mounted (sdcard.m: a kfs on /n/sd)
+appdir(): string
+{
+	(ok, d) := sys->stat("/n/sd");
+	if(ok >= 0 && d.dtype == 'M')
+		return SDAPPDIR;
+	return APPDIR;
+}
+
+# the card's apps first: an app there hides a copy left in /data
 installed(): array of ref App
 {
-	(d, n) := readdir->init(APPDIR, Readdir->NAME);
 	l: list of ref App;
-	for(i := 0; i < n; i++)
-		if(d[i].mode & Sys->DMDIR && (a := readmeta(d[i].name)) != nil)
-			l = a :: l;
+	for(dirs := SDAPPDIR :: APPDIR :: nil; dirs != nil; dirs = tl dirs){
+		(d, n) := readdir->init(hd dirs, Readdir->NAME);
+		for(i := 0; i < n; i++)
+			if(d[i].mode & Sys->DMDIR && !inlist(d[i].name, l) &&
+			   (a := readmeta(hd dirs, d[i].name)) != nil)
+				l = a :: l;
+	}
 	return sortapps(l);
+}
+
+inlist(name: string, l: list of ref App): int
+{
+	for(; l != nil; l = tl l)
+		if((hd l).name == name)
+			return 1;
+	return 0;
 }
 
 lookup(name: string): ref App
 {
 	if(!goodname(name))
 		return nil;
-	return readmeta(name);
+	if((a := readmeta(SDAPPDIR, name)) != nil)
+		return a;
+	return readmeta(APPDIR, name);
 }
 
-readmeta(name: string): ref App
+readmeta(top, name: string): ref App
 {
-	s := readfile(APPDIR+"/"+name+"/app");
+	s := readfile(top+"/"+name+"/app");
 	if(s == nil)
 		return nil;
 	a := ref App;
 	a.name = name;
+	a.dir = top+"/"+name;
 	(nil, lines) := sys->tokenize(s, "\n");
 	for(; lines != nil; lines = tl lines){
 		(k, v) := split(hd lines);
@@ -418,20 +443,24 @@ addapp(a: ref App, progress: chan of string): string
 {
 	if(!goodname(a.name))
 		return "bad app name";
-	if(a.size > MAXAPP)
-		return sys->sprint("%s is too big (%d KB)", a.title, a.size/1024);
+	top := appdir();
+	max := MAXAPP;
+	if(top == SDAPPDIR)
+		max = MAXSDAPP;
+	if(a.size > max)
+		return toobig(a, a.size, top);
 	progress <-= "Connecting...";
 	(fd, n, e) := https->get(a.url);
 	if(e != nil)
 		return e;
-	if(n > MAXAPP)
-		return sys->sprint("%s is too big (%d KB)", a.title, n/1024);
+	if(n > max)
+		return toobig(a, n, top);
 	# the whole package in memory, checked before anything is written
 	size := a.size;
 	if(size <= 0)
 		size = n;
 	if(size <= 0)
-		size = MAXAPP;
+		size = max;
 	buf := array[size] of byte;
 	got := 0;
 	last := -1;
@@ -452,15 +481,18 @@ addapp(a: ref App, progress: chan of string): string
 		return "the package does not match its SHA-256 in the catalog";
 
 	progress <-= "Installing...";
-	mkdir(APPDIR);
+	mkdir(top);
 	# the package is checked: unpack it in place of the old version
 	# (the /data file system has no rename); a failure halfway leaves
 	# nothing behind
-	dir := APPDIR+"/"+a.name;
+	dir := top+"/"+a.name;
 	rmtree(dir);
 	if(!mkdir(dir))
 		return sys->sprint("cannot make %s: %r", dir);
-	if((e = untar(buf, dir)) != nil){
+	maxfile := MAXDATAFILE;
+	if(top == SDAPPDIR)
+		maxfile = max;
+	if((e = untar(buf, dir, maxfile)) != nil){
 		rmtree(dir);
 		return e;
 	}
@@ -470,21 +502,31 @@ addapp(a: ref App, progress: chan of string): string
 		rmtree(dir);
 		return e;
 	}
+	# installed on the card: a copy in /data is only taking room
+	if(top != APPDIR)
+		rmtree(APPDIR+"/"+a.name);
 	return nil;
+}
+
+toobig(a: ref App, n: int, top: string): string
+{
+	if(top == APPDIR)
+		return sys->sprint("%s takes %d KB: it needs a microSD card (Virgil, Apps)", a.title, (n+1023)/1024);
+	return sys->sprint("%s is too big (%d KB)", a.title, (n+1023)/1024);
 }
 
 removeapp(name: string): string
 {
-	if(!goodname(name) || readmeta(name) == nil)
+	if((a := lookup(name)) == nil)
 		return "no app "+name;
-	if(!rmtree(APPDIR+"/"+name))
+	if(!rmtree(a.dir))
 		return sys->sprint("cannot remove %s: %r", name);
 	return nil;
 }
 
 # ustar: 512-byte headers, the data padded to 512; only regular files
 # and directories, and only names that stay under dir
-untar(b: array of byte, dir: string): string
+untar(b: array of byte, dir: string, maxfile: int): string
 {
 	nfiles := 0;
 	for(o := 0; o+512 <= len b; ){
@@ -510,8 +552,8 @@ untar(b: array of byte, dir: string): string
 		}
 		if(!safepath(name))
 			return "bad file name in the package: "+name;
-		if(size > MAXDATAFILE)
-			return sys->sprint("%s is %d KB; /data takes files up to %d KB", name, size/1024, MAXDATAFILE/1024);
+		if(size > maxfile)
+			return sys->sprint("%s is %d KB; /data takes files up to %d KB: it needs a microSD card", name, size/1024, maxfile/1024);
 		case typ {
 		'5' =>
 			mkdirs(dir+"/"+name);
@@ -626,14 +668,18 @@ run(ctxt: ref Draw->Context, a: ref App): string
 	if(path[0] != '/')
 		path = "/dis/"+path;
 	r := chan of string;
-	spawn runproc(ctxt, APPDIR+"/"+a.name+"/dis", path, argv, r);
+	dir := a.dir;
+	if(dir == nil)
+		dir = APPDIR+"/"+a.name;
+	spawn runproc(ctxt, dir, path, argv, r);
 	return <-r;
 }
 
-runproc(ctxt: ref Draw->Context, dis, path: string, argv: list of string, r: chan of string)
+runproc(ctxt: ref Draw->Context, dir, path: string, argv: list of string, r: chan of string)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKNS|Sys->FORKFD, nil);
-	bindtree(dis, "/dis");
+	bindtree(dir+"/dis", "/dis");
+	sys->chdir(dir);
 	c := load Command path;
 	if(c == nil){
 		r <-= sys->sprint("cannot load %s: %r", path);

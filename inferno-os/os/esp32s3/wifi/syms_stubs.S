@@ -3,6 +3,9 @@
  * Um trampolim windowed->call0 por simbolo externo do blob.
  * Ver o cabecalho de osi_stubs.S para o porque do `entry` e da
  * copia dos argumentos de pilha (16 bytes).
+ *
+ * Weak: with BLE=1 the BLE baseband blob (libbtbb) defines some of
+ * these names for real (coex_pti_print), and its definition wins.
  */
 
 	.section .text.wifisyms, "ax"
@@ -35,7 +38,7 @@
 	.word	wifi_stub0	/* ieee80211_vnd_mesh_roots_set */
 
 	.align 4
-	.globl	net80211_printf
+	.weak	net80211_printf
 net80211_printf:
 	entry	a1, 16
 	mov	a12, a0
@@ -53,7 +56,7 @@ net80211_printf:
 	retw.n
 
 	.align 4
-	.globl	pp_printf
+	.weak	pp_printf
 pp_printf:
 	entry	a1, 16
 	mov	a12, a0
@@ -71,7 +74,7 @@ pp_printf:
 	retw.n
 
 	.align 4
-	.globl	phy_printf
+	.weak	phy_printf
 phy_printf:
 	entry	a1, 16
 	mov	a12, a0
@@ -89,7 +92,7 @@ phy_printf:
 	retw.n
 
 	.align 4
-	.globl	puts
+	.weak	puts
 puts:
 	entry	a1, 16
 	mov	a12, a0
@@ -99,7 +102,7 @@ puts:
 	retw.n
 
 	.align 4
-	.globl	sprintf
+	.weak	sprintf
 sprintf:
 	entry	a1, 16
 	mov	a12, a0
@@ -117,7 +120,7 @@ sprintf:
 	retw.n
 
 	.align 4
-	.globl	hexstr2bin
+	.weak	hexstr2bin
 hexstr2bin:
 	entry	a1, 16
 	mov	a12, a0
@@ -127,7 +130,7 @@ hexstr2bin:
 	retw.n
 
 	.align 4
-	.globl	phy_enter_critical
+	.weak	phy_enter_critical
 phy_enter_critical:
 	entry	a1, 16
 	mov	a12, a0
@@ -137,7 +140,7 @@ phy_enter_critical:
 	retw.n
 
 	.align 4
-	.globl	phy_exit_critical
+	.weak	phy_exit_critical
 phy_exit_critical:
 	entry	a1, 16
 	mov	a12, a0
@@ -147,7 +150,7 @@ phy_exit_critical:
 	retw.n
 
 	.align 4
-	.globl	coex_pti_print
+	.weak	coex_pti_print
 coex_pti_print:
 	entry	a1, 16
 	mov	a12, a0
@@ -157,7 +160,7 @@ coex_pti_print:
 	retw.n
 
 	.align 4
-	.globl	mesh_clear_parent_candidate
+	.weak	mesh_clear_parent_candidate
 mesh_clear_parent_candidate:
 	entry	a1, 16
 	mov	a12, a0
@@ -167,7 +170,7 @@ mesh_clear_parent_candidate:
 	retw.n
 
 	.align 4
-	.globl	mesh_get_parent_candidate
+	.weak	mesh_get_parent_candidate
 mesh_get_parent_candidate:
 	entry	a1, 16
 	mov	a12, a0
@@ -177,7 +180,7 @@ mesh_get_parent_candidate:
 	retw.n
 
 	.align 4
-	.globl	mesh_get_parent_monitor_config
+	.weak	mesh_get_parent_monitor_config
 mesh_get_parent_monitor_config:
 	entry	a1, 16
 	mov	a12, a0
@@ -187,7 +190,7 @@ mesh_get_parent_monitor_config:
 	retw.n
 
 	.align 4
-	.globl	mesh_get_rssi_threshold
+	.weak	mesh_get_rssi_threshold
 mesh_get_rssi_threshold:
 	entry	a1, 16
 	mov	a12, a0
@@ -197,7 +200,7 @@ mesh_get_rssi_threshold:
 	retw.n
 
 	.align 4
-	.globl	mesh_set_ie_crypto_config
+	.weak	mesh_set_ie_crypto_config
 mesh_set_ie_crypto_config:
 	entry	a1, 16
 	mov	a12, a0
@@ -207,7 +210,7 @@ mesh_set_ie_crypto_config:
 	retw.n
 
 	.align 4
-	.globl	mesh_set_parent_candidate
+	.weak	mesh_set_parent_candidate
 mesh_set_parent_candidate:
 	entry	a1, 16
 	mov	a12, a0
@@ -217,7 +220,7 @@ mesh_set_parent_candidate:
 	retw.n
 
 	.align 4
-	.globl	mesh_set_parent_monitor_config
+	.weak	mesh_set_parent_monitor_config
 mesh_set_parent_monitor_config:
 	entry	a1, 16
 	mov	a12, a0
@@ -227,7 +230,7 @@ mesh_set_parent_monitor_config:
 	retw.n
 
 	.align 4
-	.globl	mesh_set_rssi_threshold
+	.weak	mesh_set_rssi_threshold
 mesh_set_rssi_threshold:
 	entry	a1, 16
 	mov	a12, a0
@@ -237,7 +240,7 @@ mesh_set_rssi_threshold:
 	retw.n
 
 	.align 4
-	.globl	mt_get_peer_info
+	.weak	mt_get_peer_info
 mt_get_peer_info:
 	entry	a1, 16
 	mov	a12, a0
@@ -247,7 +250,7 @@ mt_get_peer_info:
 	retw.n
 
 	.align 4
-	.globl	ieee80211_init_mesh_assoc_ie
+	.weak	ieee80211_init_mesh_assoc_ie
 ieee80211_init_mesh_assoc_ie:
 	entry	a1, 16
 	mov	a12, a0
@@ -257,7 +260,7 @@ ieee80211_init_mesh_assoc_ie:
 	retw.n
 
 	.align 4
-	.globl	ieee80211_vnd_mesh_quick_get
+	.weak	ieee80211_vnd_mesh_quick_get
 ieee80211_vnd_mesh_quick_get:
 	entry	a1, 16
 	mov	a12, a0
@@ -267,7 +270,7 @@ ieee80211_vnd_mesh_quick_get:
 	retw.n
 
 	.align 4
-	.globl	ieee80211_vnd_mesh_quick_set
+	.weak	ieee80211_vnd_mesh_quick_set
 ieee80211_vnd_mesh_quick_set:
 	entry	a1, 16
 	mov	a12, a0
@@ -277,7 +280,7 @@ ieee80211_vnd_mesh_quick_set:
 	retw.n
 
 	.align 4
-	.globl	ieee80211_vnd_mesh_roots_get
+	.weak	ieee80211_vnd_mesh_roots_get
 ieee80211_vnd_mesh_roots_get:
 	entry	a1, 16
 	mov	a12, a0
@@ -287,7 +290,7 @@ ieee80211_vnd_mesh_roots_get:
 	retw.n
 
 	.align 4
-	.globl	ieee80211_vnd_mesh_roots_set
+	.weak	ieee80211_vnd_mesh_roots_set
 ieee80211_vnd_mesh_roots_set:
 	entry	a1, 16
 	mov	a12, a0

@@ -11,13 +11,17 @@
 # Apps: a catalog (CATALOG, which .github/workflows/apps.yml builds
 # from apps/ and publishes in the release tagged "apps", plus any other
 # catalogs listed in /data/apps/sources) names packages: a tar of .dis
-# files.  Apps are not in the system image (apps/README.md).  An installed app lives in /data/apps/<name>/:
+# files.  Apps are not in the system image (apps/README.md).  An installed
+# app lives in /n/sd/apps/<name>/ when a kfs microSD card is mounted
+# (module/sdcard.m), otherwise in /data/apps/<name>/:
 #
 #	app	name, version, title, run, desc, source (one "key value" a line)
 #	dis/	its .dis files, laid out as under /dis
 #
-# run() starts it in a namespace of its own with dis/ bound after the
-# system's /dis (so an app can add modules but never replace one).
+# and its data files.  run() starts it in a namespace of its own with
+# dis/ bound after the system's /dis (so an app can add modules but never
+# replace one) and its folder as the current directory, where it finds
+# its files.
 #
 # Catalog lines (apps.txt), tab separated, '#' starts a comment:
 #
@@ -35,6 +39,7 @@ Sysupdate: module
 	LATEST:	con "https://github.com/"+REPO+"/releases/latest/download/";
 	CATALOG:	con "https://github.com/"+REPO+"/releases/download/apps/apps.txt";
 	APPDIR:	con "/data/apps";
+	SDAPPDIR:	con "/n/sd/apps";
 	SOURCES:	con "/data/apps/sources";
 	RELEASE:	con "/data/release";	# "version commit" of the last release written
 	UPDATESRC:	con "/data/lib/updates";	# another URL for manifest.json and the parts (a mirror, a fork), optional
@@ -76,6 +81,7 @@ Sysupdate: module
 		title:	string;
 		desc:	string;
 		source:	string;	# the catalog it came from
+		dir:	string;	# installed: its folder
 	};
 
 	init:	fn(): string;
@@ -91,6 +97,7 @@ Sysupdate: module
 
 	sources:	fn(): list of string;
 	catalog:	fn(): (array of ref App, string);
+	appdir:	fn(): string;	# where addapp installs
 	installed:	fn(): array of ref App;
 	lookup:	fn(name: string): ref App;
 	addapp:	fn(a: ref App, progress: chan of string): string;

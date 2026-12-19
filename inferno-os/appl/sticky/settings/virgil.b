@@ -84,6 +84,9 @@ include "sysupdate.m";
 include "math.m";
 	math: Math;
 
+include "sdcard.m";
+	sd: Sdcard;
+
 include "wallpaper.m";
 	wp: Wallpaper;
 	Pic: import wp;
@@ -208,6 +211,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	wp = load Wallpaper Wallpaper->PATH;
 	if(wp != nil)
 		wp->init();
+	sd = load Sdcard Sdcard->PATH;
+	if(sd != nil)
+		sd->init();
 	drawctxt = ctxt;
 	if(tk == nil || tkclient == nil || ss == nil || theme == nil){
 		sys->fprint(sys->fildes(2), "virgil: cannot load modules: %r\n");
@@ -379,6 +385,12 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		return appitems(arg);
 	"appcat" =>
 		return ("Get apps", "apps", catitems(), 0);
+	"sd" =>
+		return ("microSD card", "apps", sditems(), 0);
+	"sdfmt" =>
+		return ("Format the card", "sd", array[] of {
+			ref Item("Everything on the card is erased", "It becomes an Inferno (kfs) card: a computer will not read it", nil, None, 0),
+			ref Item("Erase and format", "Can take minutes on a big card, then a restart", "sdformat", None, 1)}, 0);
 	"capp" =>
 		return capppage(int arg);
 	"wall" =>
@@ -1255,6 +1267,14 @@ docmd(c: string)
 			break;
 		startwork("app "+string i, "Getting "+cat[i].title+"...");
 		return;
+	"sdrestart" =>
+		header("Restarting...");
+		e = reboot();
+	"sdformat" =>
+		if(sd == nil)
+			break;
+		startwork("sdformat", "Formatting the card...");
+		return;
 	"aopen" =>
 		e = upd->run(drawctxt, upd->lookup(arg));
 	"aremove" =>
@@ -1711,6 +1731,47 @@ appsitems(): array of ref Item
 		l = ref Item(a[i].title, sub, "go app "+a[i].name, More, 0) :: l;
 	}
 	l = ref Item("Get apps", "The catalog, from GitHub", "go appcat", More, 0) :: l;
+	if(sd != nil){
+		(nil, line) := sdstate();
+		l = ref Item("microSD card", line, "go sd", More, 0) :: l;
+	}
+	return rev(l);
+}
+
+sdstate(): (int, string)
+{
+	(st, info) := sd->state();
+	size := "";
+	if(info != nil)
+		size = info+"  ·  ";
+	case st {
+	Sdcard->Mounted =>
+		return (st, size+"Apps install here");
+	Sdcard->Unmounted =>
+		return (st, size+"Ready after a restart");
+	Sdcard->Foreign =>
+		return (st, size+"Not formatted for apps");
+	}
+	return (st, "No card");
+}
+
+sditems(): array of ref Item
+{
+	(st, line) := sdstate();
+	l: list of ref Item;
+	case st {
+	Sdcard->Mounted =>
+		l = ref Item("Apps and their files", "Installed on the card, in "+Sysupdate->SDAPPDIR, nil, None, 0) ::
+			ref Item("In use", line, nil, None, 0) :: nil;
+	Sdcard->Unmounted =>
+		l = ref Item("Restart", "The card is mounted when the Sticky starts", "sdrestart", None, 1) ::
+			ref Item("Formatted for apps", line, nil, None, 0) :: nil;
+	Sdcard->Foreign =>
+		l = ref Item("Format for apps", "Erases the card", "go sdfmt", More, 0) ::
+			ref Item("Card found", line, nil, None, 0) :: nil;
+	* =>
+		l = ref Item("No card", "Put a microSD card in the slot for big apps such as Chess", nil, None, 0) :: nil;
+	}
 	return rev(l);
 }
 
@@ -1721,7 +1782,7 @@ appitems(name: string): (string, string, array of ref Item, int)
 		return ("Apps", "home", appsitems(), 0);
 	return (a.title, "apps", array[] of {
 		ref Item("Open", a.desc, "aopen "+name, None, 1),
-		ref Item("Version "+a.version, "Installed in "+Sysupdate->APPDIR+"/"+name, nil, None, 0),
+		ref Item("Version "+a.version, "Installed in "+a.dir, nil, None, 0),
 		ref Item("Remove", "Deletes the app and its files", "aremove "+name, None, 0)}, 0);
 }
 
@@ -1764,7 +1825,7 @@ capppage(i: int): (string, string, array of ref Item, int)
 			act = "Update to "+a.version;
 	}
 	l: list of ref Item;
-	l = ref Item(act, sys->sprint("%d KB into %s", (a.size+1023)/1024, Sysupdate->APPDIR), "ainstall "+string i, None, 1) :: l;
+	l = ref Item(act, sys->sprint("%d KB into %s", (a.size+1023)/1024, upd->appdir()), "ainstall "+string i, None, 1) :: l;
 	if(a.desc != nil)
 		l = ref Item(a.title+" "+a.version, a.desc, nil, None, 0) :: l;
 	l = ref Item("Full access", "It can do anything you can: get apps you trust", nil, None, 0) :: l;
@@ -1805,6 +1866,8 @@ worker(what: string)
 		i := int arg;
 		if(i >= 0 && i < len cat)
 			e = upd->addapp(cat[i], progc);
+	"sdformat" =>
+		e = sd->format();
 	}
 	donec <-= (what, e);
 }
@@ -1826,6 +1889,12 @@ workdone(what, e: string)
 		if(e == nil && i >= 0 && i < len cat){
 			page = "app "+cat[i].name;
 			first = 0;
+		}
+	"sdformat" =>
+		# only the boot mounts the card (sdcard.m)
+		if(e == nil){
+			header("Restarting...");
+			e = reboot();
 		}
 	}
 	if(e != nil)
