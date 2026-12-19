@@ -108,6 +108,7 @@ enum {
 	DEBMS		= 24,		/* 3 amostras = 24 ms (ux: 25 ms) */
 	LONGMS		= 700,		/* long-press do ux-design §4.3 */
 	RPTMS		= 400,		/* repeticao do Up/Down */
+	HOLDMS		= 4000,		/* Power held: the power menu (/dev/powerkey) */
 
 	TICKFREQ	= 2000,		/* ack do release (ux-design §2.2a) */
 	TICKMS		= 20,
@@ -159,6 +160,53 @@ static ulong	nowms;		/* tempo do driver em ms (contado por amostra) */
 
 static ulong	nevents;	/* eventos enfileirados desde o boot */
 static int	evreaders;	/* opens of /dev/buttons */
+static int	holddone;	/* this Power press already sent "hold" */
+
+/*
+ * /dev/powerkey: what the Power key asks of the window system, one word
+ * per line: "hold" (held 4 s: open the power menu) and "sleep" (a sleep
+ * is due: the short press, or the autosleep; whoever reads draws its
+ * sleep screen and then writes `sleep' to /dev/power).  With no reader
+ * the kernel sleeps by itself, with the screen as it is.
+ */
+static Lock	pklk;
+static Rendez	pkr;
+static QLock	pkrdlk;
+static char	pkbuf[4][16];
+static int	pkrd, pkwr, pkn;
+static int	pkreaders;
+
+static int
+pkpending(void *a)
+{
+	USED(a);
+	return pkn > 0;
+}
+
+static void
+pkpost(char *w)
+{
+	lock(&pklk);
+	strncpy(pkbuf[pkwr], w, sizeof pkbuf[0]-1);
+	pkwr = (pkwr + 1) % nelem(pkbuf);
+	if(pkn >= nelem(pkbuf))
+		pkrd = (pkrd + 1) % nelem(pkbuf);
+	else
+		pkn++;
+	unlock(&pklk);
+	wakeup(&pkr);
+}
+
+/* sleep.c: a sleep is due; 1 if the window system takes it */
+int
+boardsleepdelegate(char *who)
+{
+	USED(who);
+	if(pkreaders == 0)
+		return 0;
+	pkpost("sleep\n");
+	return 1;
+}
 static ulong	npresses;	/* downs aceitos */
 
 /*
@@ -317,6 +365,7 @@ buttonssample(void)
 		if(v[i] == 0){
 			pressed[i] = 1;
 			longdone[i] = 0;
+			holddone = 0;
 			presstime[i] = nowms;
 			nextrep[i] = nowms + rptms;
 			npresses++;
@@ -348,6 +397,11 @@ buttonssample(void)
 		if(!longdone[i] && held >= (ulong)longms){
 			longdone[i] = 1;
 			emit(i, "long");
+		}
+		if(i == 0 && !holddone && held >= HOLDMS){
+			holddone = 1;
+			if(pkreaders > 0)
+				pkpost("hold\n");
 		}
 		/* repeticao independente do long (ux-design: 400 ms) */
 		if(btns[i].repeat && nowms >= nextrep[i]){
@@ -441,6 +495,7 @@ enum {
 	Qevents,
 	Qctl,
 	Qinfo,
+	Qpowerkey,
 };
 
 static Dirtab buttonstab[] = {
@@ -448,6 +503,7 @@ static Dirtab buttonstab[] = {
 	"buttons",	{ Qevents, 0 },		0,	0444,
 	"buttonsctl",	{ Qctl, 0 },		0,	0222,
 	"buttonsinfo",	{ Qinfo, 0 },		0,	0444,
+	"powerkey",	{ Qpowerkey, 0 },	0,	0444,
 };
 
 static void
@@ -539,6 +595,8 @@ buttonsopen(Chan *c, int omode)
 	c = devopen(c, omode, buttonstab, nelem(buttonstab), devgen);
 	if((ulong)c->qid.path == Qevents)
 		evreaders++;
+	if((ulong)c->qid.path == Qpowerkey)
+		pkreaders++;
 	return c;
 }
 
@@ -547,6 +605,8 @@ buttonsclose(Chan *c)
 {
 	if((ulong)c->qid.path == Qevents && (c->flag & COPEN) && evreaders > 0)
 		evreaders--;
+	if((ulong)c->qid.path == Qpowerkey && (c->flag & COPEN) && pkreaders > 0)
+		pkreaders--;
 }
 
 static long
@@ -563,6 +623,24 @@ buttonsread(Chan *c, void *a, long n, vlong off)
 		return readstr(off, a, n, buf);
 	case Qevents:
 		break;
+	case Qpowerkey:
+		qlock(&pkrdlk);
+		if(waserror()){
+			qunlock(&pkrdlk);
+			nexterror();
+		}
+		sleep(&pkr, pkpending, nil);
+		lock(&pklk);
+		len = strlen(pkbuf[pkrd]);
+		if(len > n)
+			len = n;
+		memmove(a, pkbuf[pkrd], len);
+		pkrd = (pkrd + 1) % nelem(pkbuf);
+		pkn--;
+		unlock(&pklk);
+		poperror();
+		qunlock(&pkrdlk);
+		return len;
 	default:
 		error(Ebadusefd);
 	}

@@ -74,6 +74,7 @@ ulong	boardsleepmask(void);
 void	boardsleepprep(void);
 void	boardsleepdone(ulong);
 void	boardsleepwoke(ulong);
+int	boardsleepdelegate(char*);
 char*	boardpinname(ulong);
 int	boardonbattery(void);
 ulong	boardinputs(void);

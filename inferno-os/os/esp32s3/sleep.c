@@ -925,6 +925,8 @@ sleeprequest(char *who)
 {
 	if(!powerkey || sleeping || (lastwakems && nowms() - lastwakems < 1000))
 		return;
+	if(boardsleepdelegate(who))
+		return;		/* the window system draws its screen and asks */
 	reqwho = who;
 	wakeup(&reqr);
 }
@@ -964,6 +966,10 @@ sleepkproc(void *arg)
 			continue;
 		if(boardonbattery() == 0)
 			continue;
+		if(boardsleepdelegate("autosleep")){
+			lastinputms = now;	/* asked once; again only after autosleep more */
+			continue;
+		}
 		if(waserror())
 			continue;
 		lightsleep(0, "autosleep");

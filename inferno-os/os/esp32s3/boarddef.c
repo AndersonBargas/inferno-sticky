@@ -79,6 +79,14 @@ boardsleepprep(void)
 {
 }
 
+/* a sleep is due (Power key, autosleep): 1 if a program takes it */
+WEAK int
+boardsleepdelegate(char *who)
+{
+	USED(who);
+	return 0;
+}
+
 /* right at the wake, interrupts still masked: only register reads */
 WEAK void
 boardsleepwoke(ulong pins)
