@@ -83,7 +83,8 @@ esp32s3-devkitc)
 	;;
 reterminal-sticky)
 	# 400x240 logical taps: start menu (15,224), its "shell" (30,18) and
-	# "about" (30,172) items (23 px rows; "kill" is the row under about),
+	# "about" (30,172) items (eight 25 px rows that end at the bar; "kill"
+	# is the row under about),
 	# the keyboard button (318,224) and the
 	# keyboard's hide key (370,226), then the tray (370,226) opens Virgil
 	# and its Time zone tile (300,140)
@@ -97,7 +98,7 @@ reterminal-sticky)
 	expect "theme applied"               '^wmstart: theme paradiso'
 	expect "panel refreshed"             "^($STAMP)?epd: r#1 "
 	expect "wm starts the toolbar"       'command: calling /dis/wm/toolbar.dis'
-	expect "menu has nine items"         'toolbar: menu last index=8'
+	expect "menu has eight items"        'toolbar: menu last index=7'
 	expect "menu opens a shell"          'wm: join client id=2'
 	# the setting commands (appl/sticky/cmd), typed on the UART into the
 	# shell window: the kernel logs each write

@@ -47,10 +47,10 @@ dns and cs bind into `/net` reach a shell or Charon opened from the menu.
 start                                        keyboard  tray
 ```
 
-* **Start menu**: shell, tasks, acme, apps ▸, memory, virgil, log, about,
-  kill, in 23 px rows (a finger's height rather than the font's; the nine
-  rows fill the 208 px above the bar exactly, so the menu never covers the
-  start button). **apps ▸** opens a second list beside it with
+* **Start menu**: shell, tasks, acme, apps ▸, memory, virgil, about,
+  kill, in 25 px rows (a finger's height rather than the font's; the eight
+  rows end at the bar, so the menu never covers the start button).
+  **apps ▸** opens a second list beside it with
   the apps installed from Virgil's catalog (`apps/README.md`) and *Get
   apps...*; the toolbar remakes it when `/data/apps` or `/n/sd/apps`
   changed, checked at each press on the bar. **kill** works like rio's
@@ -59,13 +59,15 @@ start                                        keyboard  tray
   writes `killgrp` to the pid its tkclient/wmclient reported). A tap on
   the desktop or on the bar gives up. The bar itself, and anything in the
   wm's or the bar's process group, is never killed; such a window is only
-  asked to `exit`. The Log
-  window shows what programs print on `/chan/wmstdout` and
-  `/chan/wmstderr` and, since this round, the kernel console too: the
-  same lines as the UART with their timestamps, read from `/dev/log`
-  (the 16 KB ring of `os/esp32s3/klog.c`, which already leaves out the
-  epd refresh reports so the Log cannot feed itself). It takes no task
-  button; it opens from the menu and hides again with its close button.
+  asked to `exit`.
+* **Log**: the first task button, as in the stock Inferno toolbar. The
+  window is part of the bar: it is made at boot, hidden, and never ends
+  (its close button, and kill, only hide it again). It shows what
+  programs print on `/chan/wmstdout` and `/chan/wmstderr` (a line on
+  stderr brings it up by itself) and the kernel console too: the same
+  lines as the UART with their timestamps, read from `/dev/log` (the
+  16 KB ring of `os/esp32s3/klog.c`, which already leaves out the epd
+  refresh reports so the Log cannot feed itself).
 * **Keyboard button** (⌨): shows or hides the on-screen keyboard. A target of its own, 48 px wide and the bar's full height, ruled off on both sides, and run on the finger's release: a Tk button fires only when press and release both land on it, and the panel's release drifts.
 * **Tray**: the clock and the battery always; the other icons only when
   the thing they stand for is there or on, so the bar stays quiet:
@@ -393,7 +395,7 @@ when it is brought to the front.
 | `inferno-os/appl/sticky/wm/wmstart.b` | the window system's start: theme, network, wm + toolbar |
 | `inferno-os/appl/sticky/cmd/sysinit.b` | the init: `/data/config` to the ctl files, `#i`, then wmstart or sh |
 | `inferno-os/appl/sticky/wm/wm.b` | `dock` for the keyboard; desktop colour from the theme; no `exit` |
-| `inferno-os/appl/sticky/wm/toolbar.b` | menu without Exit, the Log without a task button, keyboard button, tray |
+| `inferno-os/appl/sticky/wm/toolbar.b` | menu without Exit, the Log on a task button, keyboard button, tray |
 | `inferno-os/appl/sticky/wm/keyboard.b` | `wm/keyboard` |
 | `inferno-os/appl/sticky/settings/virgil.b` | `wm/virgil` |
 | `inferno-os/appl/sticky/wm/todo.b` | `wm/todo`, the to-do list |

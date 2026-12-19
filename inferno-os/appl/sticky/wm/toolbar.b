@@ -51,20 +51,19 @@ startsh:	int;	# -S: sobe /dis/wm/sh.dis junto com a barra
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
 # `menu' inserts at the top, so the items read shell, tasks, acme, (apps,
-# put in by appsmenu), memory, virgil, log, about, kill.  "kill" (rio's
-# Delete) is a request to the wm: the next tap on a window ends its
-# program (see Killcmd).  There is no Exit: the window system is the
+# put in by appsmenu), memory, virgil, about, kill.  The Log is not
+# there: as in the stock toolbar it has its task button on the bar.
+# "kill" (rio's Delete) is a request to the wm: the next tap on a window
+# ends its program (see Killcmd).  There is no Exit: the window system is the
 # Sticky's home, there is nothing under it to go back to.
 defaultscript :=
-	"{menu kill {wm-kill}; menu about {wm/about-orig &}; menu log {wm-log}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu acme {acme &}; menu tasks {wm/todo &}; menu shell {wm/sh &}}";
+	"{menu kill {wm-kill}; menu about {wm/about-orig &}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu acme {acme &}; menu tasks {wm/todo &}; menu shell {wm/sh &}}";
 
 # requests to the toolbar itself, not shell commands (see the exec case)
-Logcmd: con "wm-log";		# show the Log window
 Kbdcmd: con "wm-kbd";		# show or hide the on-screen keyboard
 Killcmd: con "wm-kill";		# the next tap on a window kills its program
-MenuItemH: con 21;	# start menu rows: as tall as fits, a finger rather than the font. Tk draws a row 2 px taller than -height, so nine rows and the border take 9*23+1 = 208 px, all of the room above the bar; a taller menu is clamped to the top and covers the start button, and the finger lifting off the button lands on the last item
+MenuItemH: con 23;	# start menu rows: as tall as fits, a finger rather than the font. Tk draws a row 2 px taller than -height, so eight rows and the border take 8*25+1 = 201 of the 208 px above the bar; a taller menu is clamped to the top and covers the start button, and the finger lifting off the button lands on the last item
 Virgilcmd: con "{wm/virgil &}";	# the control panel, from the tray (a block, as the menu sends)
-logid: string;			# the Log window's client: no task button
 drawctxt: ref Draw->Context;
 
 tbtop: ref Tk->Toplevel;
@@ -208,13 +207,6 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		traytick(tbtop, n);
 	s := <-exec =>
 		case trimcmd(s) {
-		Logcmd =>
-			# the Log has no button to destroy: ask it straight
-			if(logid != nil){
-				tkclient->wmctl(tbtop, sys->sprint("ctl %q untask", logid));
-				tkclient->wmctl(tbtop, sys->sprint("ctl %q kbdfocus 1", logid));
-			}
-			continue;
 		Kbdcmd =>
 			togglekbd(ctxt);
 			continue;
@@ -310,17 +302,10 @@ handlerequest(clientid: string, args: list of string): string
 		# task name
 		if(n != 2)
 			return "no task label given";
-		# The Log hides without a button: it opens from the menu.
-		if(logid == nil && hd tl args == "Log")
-			logid = clientid;
-		if(clientid == logid)
-			break;
 		iconify(clientid, hd tl args);
 	"untask" or
 	"unhide" =>
-		# the Log's own untask comes back here: it has no button
-		if(clientid != logid)
-			deiconify(clientid);
+		deiconify(clientid);
 	* =>
 		return "unknown request";
 	}
@@ -890,7 +875,7 @@ logappend(top: ref Tk->Toplevel, s: string)
 	tk->cmd(top, ".cons.t see end; update");
 }
 
-# "{wm-log}" (a menu block) and "wm-log" name the same request
+# "{wm-kbd}" (a menu block) and "wm-kbd" name the same request
 trimcmd(s: string): string
 {
 	while(s != nil && (s[0] == '{' || s[0] == ' '))
