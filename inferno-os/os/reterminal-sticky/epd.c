@@ -145,9 +145,12 @@
  * line, a page that redraws one bar every second).  A pixel driven once or
  * twice shows nothing.  Rounds 77-85 counted partials instead: 5 small or 10
  * large ones and the clean was due.  That flashed the screen with nothing on
- * it to clean: the tray clock alone is one small partial a minute, so a
- * Sticky left on the table flashed every ~5 minutes (owner, 2026-12-19:
- * "full refreshes even standing still, with no ghosts").
+ * it to clean.  The 2026-12-19 field log: opening and closing the menu 4
+ * times (the same 2043 pixels each time) or paging through Virgil 6-9
+ * times earned a clean, which flashed at the first 1.5 s pause, several
+ * times a minute of use; the tray clock alone (one small partial a
+ * minute) flashed an idle Sticky every ~5 minutes.  No ghost on the glass
+ * in any of them (owner: "full refreshes even standing still").
  *
  * Now the driver keeps, per framebuffer pixel, how many partials drove it
  * since the last grey full (`wearfb').  The clean is due when
@@ -159,10 +162,10 @@
  * that never goes quiet gets it after EPDPARTCAP more partials.
  */
 #ifndef EPDWEARK
-#define EPDWEARK	5	/* partials on one pixel before it counts as worn */
+#define EPDWEARK	10	/* partials on one pixel before it counts as worn */
 #endif
 #ifndef EPDWEARPM
-#define EPDWEARPM	10	/* worn pixels (per mille of the frame) for a clean */
+#define EPDWEARPM	20	/* worn pixels (per mille of the frame) for a clean */
 #endif
 #ifndef EPDWEARCAP
 #define EPDWEARCAP	240	/* one pixel driven this often: clean anyway (<= 255) */
