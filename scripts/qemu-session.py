@@ -67,6 +67,8 @@ def main():
     ap.add_argument("--shots", default="", help="t:file.png;t:file.png screendumps at absolute seconds")
     ap.add_argument("--secs", type=float, default=0, help="hard stop (0 = shot+2)")
     ap.add_argument("--psram", default="8")
+    ap.add_argument("--net", action="store_true",
+                    help="plug QEMU's open_eth card into slirp (images built with QEMUETH=1)")
     a = ap.parse_args()
 
     for p in ("/tmp/qemu-session-uart.sock", "/tmp/qemu-session-mon.sock"):
@@ -87,6 +89,8 @@ def main():
     ]
     if a.psram != "0":
         cmd += ["-global", "driver=ssi_psram,property=is_octal,value=true"]
+    if a.net:
+        cmd += ["-nic", "user,model=open_eth"]
 
     logf = open(a.log, "wb")
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)

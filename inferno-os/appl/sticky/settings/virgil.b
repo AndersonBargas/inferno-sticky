@@ -4,23 +4,41 @@ implement Virgil;
 # wm/virgil -- the Sticky's control panel.
 #
 # Virgil is Dante's guide through the Inferno; here he guides you
-# through the device's settings.  One window, one row per setting, big
-# touch targets, and nothing but files underneath (module/sysset.m and
-# module/theme.m):
+# through the device's settings.  It is made for a finger on a small
+# e-ink panel:
 #
-#   Theme    Paradiso, Purgatorio, Inferno  -> /data/theme, at the restart
-#   Power    Saver, Balanced, Performance   -> /dev/power and /data/power
-#   Scale    1x, 2x                         -> /data/scale, at the restart
-#   Sound    Off, On (the tick)             -> /dev/buttonsctl, /data/sound
-#   Charge   Off, On (the charger)          -> /dev/charge, /data/charge
+#   - the home page is a grid of big tiles, one per setting, each with
+#     its name and what it is set to now;
+#   - a tile opens the setting's own page: a list of tall rows, one per
+#     choice, with a radio mark on the one in use;
+#   - when a page holds more than fits, up and down arrows turn its pages (no
+#     scrolling: every move is one e-ink update, never a smear);
+#   - nothing is squeezed to fit: a new setting is one more tile, and
+#     the home page grows a second page when it needs one.
+#
+# Everything scales with the screen: at 1x (800x480) the targets and the
+# fonts are twice the size of 2x (400x240), so a tile is about the same
+# size under the finger either way.
+#
+# Settings, and the files under them (module/sysset.m, module/theme.m):
+#
+#   Theme      Paradiso, Purgatorio, Inferno  /data/theme, at the restart
+#   Scale      2x large, 1x small            /data/scale, at the restart
+#   Power      Saver, Balanced, Performance  /dev/power and /data/power
+#   Charger    On, Off                       /dev/charge, /data/charge
+#   Sound      On, Off (the tick)            /dev/buttonsctl, /data/sound
+#   Time zone  by region, then place         /data/timezone (a zone file
+#              path; wmstart binds it over /locale/timezone, so the clock
+#              follows at once)
+#   About      battery, uptime, processor, network, screen
 #
 # The theme and the scale are taken when the screen is set up, so they
-# wait for "Restart now"; the rest applies at once and is kept.  The
+# wait for "Restart now", which then shows as a tile of its own.  The
 # tray on the toolbar opens Virgil; a second start only brings the open
 # window to the front (/chan/virgil).
 #
-# The panel redraws only after a tap, and once a minute when the battery
-# or another setting changed under it: every redraw is an e-ink update.
+# The panel redraws only after a tap, and once a minute when what it
+# shows changed under it: every redraw is an e-ink update.
 #
 
 include "sys.m";
@@ -28,12 +46,16 @@ include "sys.m";
 
 include "draw.m";
 	draw: Draw;
+	Display, Image, Point, Rect: import draw;
 
 include "tk.m";
 	tk: Tk;
 
 include "tkclient.m";
 	tkclient: Tkclient;
+
+include "daytime.m";
+	daytime: Daytime;
 
 include "sysset.m";
 	ss: Sysset;
@@ -46,18 +68,48 @@ Virgil: module
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
+# one tile or row
+Item: adt {
+	title:	string;
+	sub:	string;		# second line, or nil
+	cmd:	string;		# sent on a tap; nil: shows only
+	mark:	int;		# None, Choice, Chosen or More
+	inv:	int;		# drawn in reverse (an action: Restart now)
+};
+None, Choice, Chosen, More: con iota-1;
+
+# a zone of /locale/zones
+Zone: adt {
+	region:	string;
+	file:	string;
+	label:	string;
+};
+
 t: ref Tk->Toplevel;
 profiles := array[] of {"saver", "balanced", "performance"};
 plabels := array[] of {"Saver", "Balanced", "Performance"};
 themes: array of string;
-paperbg := "white";	# the theme's widget background (unselected buttons)
+zones: array of Zone;
+regions: list of string;
+
+page := "home";		# the page shown
+first := 0;		# its first item (paging)
 pendscale := 0;		# scale picked but not applied yet
 pendtheme := "";	# theme picked but not applied yet
-laststate := "";	# what refresh() last drew, without the uptime
-msg := "";		# the last error
+laststate := "";	# what render() last drew
+msg := "";		# the last error, shown once in the header
+drawn := 0;		# .p exists
 
-HEAD: con "/fonts/lucidasans/boldlatin1.8.font";
-FONT: con "/fonts/lucidasans/latin1.8.font";
+u := 1;			# 2 at the 1x scale (800x480)
+W, H: int;		# window size
+paper := "white";
+ink := "black";
+TITLE, SMALL: string;	# fonts
+
+ZoneFile: con "/data/timezone";
+ZoneList: con "/locale/zones";
+ClockMin: con 1577836800;	# below 2020-01-01 there is no wall time
+Bar: con 32;			# wm's toolbar
 
 init(ctxt: ref Draw->Context, nil: list of string)
 {
@@ -76,6 +128,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	tkclient = load Tkclient Tkclient->PATH;
 	ss = load Sysset Sysset->PATH;
 	theme = load Theme Theme->PATH;
+	daytime = load Daytime Daytime->PATH;
 	if(tk == nil || tkclient == nil || ss == nil || theme == nil){
 		sys->fprint(sys->fildes(2), "virgil: cannot load modules: %r\n");
 		raise "fail:bad module";
@@ -90,28 +143,38 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	themes = array[len nl] of string;
 	for(i := 0; nl != nil; nl = tl nl)
 		themes[i++] = hd nl;
+	readzones();
 
-	titlectl: chan of string;
-	(t, titlectl) = tkclient->toplevel(ctxt, "", "Virgil", Tkclient->Appl);
+	(t, nil) = tkclient->toplevel(ctxt, "", "Virgil", Tkclient->Plain);
 	cmd := chan of string;
 	tk->namechan(t, cmd, "cmd");
-	build();
 
-	# fill the screen above the wm bar (32) and below the title (26),
-	# whatever the scale
+	# the whole screen above the wm bar
 	r := t.screenr;
-	w := r.max.x - r.min.x - 4;
-	h := r.max.y - r.min.y - 32 - 32;
-	if(w < 200)
-		w = 200;
-	if(h < 160)
-		h = 160;
-	tkcmd(". configure -width "+string w+" -height "+string h);
-	tkcmd(". configure -x "+string (r.min.x+2)+" -y "+string r.min.y);
+	if(r.dx() >= 600)
+		u = 2;
+	W = r.dx();
+	H = r.dy() - Bar;
+	if(u == 1){
+		TITLE = "/fonts/lucidasans/boldlatin1.8.font";
+		SMALL = "/fonts/lucidasans/latin1.7.font";
+	}else{
+		TITLE = "/fonts/lucidasans/boldlatin1.13.font";
+		SMALL = "/fonts/lucidasans/latin1.10.font";
+	}
+	tkcmd(". configure -width "+string W+" -height "+string H+
+		" -x "+string r.min.x+" -y "+string r.min.y);
+	tkcmd("pack propagate . 0");
+	tkcmd("label .probe");
+	paper = colour(tkcmd(".probe cget -bg"), "white");
+	ink = colour(tkcmd(".probe cget -fg"), "black");
+	tkcmd("destroy .probe");
+	glyphs(t.display);
 
-	refresh();
-	tkclient->onscreen(t, nil);
+	render();
+	tkclient->onscreen(t, "exact");
 	tkclient->startinput(t, "kbd"::"ptr"::nil);
+	sys->print("virgil: %dx%d u=%d\n", W, H, u);
 
 	tick := chan of int;
 	spawn ticker(tick, 60*1000);
@@ -128,77 +191,26 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	s := <-t.ctxt.ctl or
 	s = <-t.wreq =>
 		tkclient->wmctl(t, s);
-	s := <-titlectl =>
-		if(s == "exit"){
-			sys->fprint(sys->open("/prog/"+string sys->pctl(0, nil)+"/ctl", Sys->OWRITE), "killgrp");
-			exit;
-		}
-		tkclient->wmctl(t, s);
 	(nil, data, nil, wc) := <-vw =>
 		if(wc == nil)
 			break;
 		wc <-= (len data, nil);
-		# "raise": out of the task bar if it was there, then on top
 		tkclient->wmctl(t, "untask");
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
 	<-tick =>
 		if(statekey() != laststate)
-			refresh();
+			render();
 	c := <-cmd =>
 		docmd(c);
 	}
 }
 
-# One row: a heading on the left, buttons sharing the rest.
-rowcmds(name, title: string, items: array of (string, string)): list of string
+colour(s, def: string): string
 {
-	f := ".f."+name;
-	# built backwards, reversed at the end
-	l := "pack "+f+".h -side left -padx 2" ::
-		"label "+f+".h -text {"+title+"} -font "+HEAD+" -anchor w -width 58" ::
-		"frame "+f :: nil;
-	for(i := 0; i < len items; i++){
-		(id, label) := items[i];
-		b := f+"."+id;
-		l = "pack "+b+" -side left -expand 1 -fill x -padx 1" ::
-			"button "+b+" -text {"+label+"} -font "+FONT+" -height 20 -borderwidth 1 -command {send cmd "+name+" "+id+"}" :: l;
-	}
-	l = "pack "+f+" -fill x -pady 1" :: l;
-	return rev(l);
-}
-
-build()
-{
-	tkcmd("frame .f");
-	paperbg = tkcmd(".f cget -bg");
-	if(paperbg == nil || paperbg[0] == '!')
-		paperbg = "white";
-	ti := array[len themes] of (string, string);
-	for(i := 0; i < len themes; i++)
-		ti[i] = (themes[i], theme->get(themes[i]).label);
-	pi := array[len profiles] of (string, string);
-	for(i = 0; i < len profiles; i++)
-		pi[i] = (profiles[i], plabels[i]);
-	rows := array[] of {
-		rowcmds("theme", "Theme", ti),
-		rowcmds("power", "Power", pi),
-		rowcmds("scale", "Scale", array[] of {("1", "1x  small"), ("2", "2x  large")}),
-		rowcmds("sound", "Sound", array[] of {("off", "Off"), ("on", "On")}),
-		rowcmds("charge", "Charge", array[] of {("off", "Off"), ("on", "On")}),
-	};
-	for(i = 0; i < len rows; i++)
-		for(l := rows[i]; l != nil; l = tl l)
-			tkcmd(hd l);
-	tkcmd("label .f.info -text {} -font "+FONT+" -anchor w");
-	tkcmd("frame .f.r");
-	tkcmd("label .f.r.l -text {} -font "+FONT+" -anchor w");
-	tkcmd("button .f.r.go -text {Restart now} -font "+HEAD+" -height 20 -borderwidth 1 -command {send cmd restart}");
-	tkcmd("pack .f.r.l -side left -expand 1 -fill x");
-	tkcmd("pack .f.info -fill x -padx 4");
-	tkcmd("pack .f.r -fill x -padx 4");
-	tkcmd("pack .f -fill both -expand 1");
-	tkcmd("pack propagate . 0");
+	if(s == nil || s[0] == '!')
+		return def;
+	return s;
 }
 
 ticker(c: chan of int, ms: int)
@@ -209,28 +221,396 @@ ticker(c: chan of int, ms: int)
 	}
 }
 
+#
+# Pages
+#
+
+# title, parent page (nil: none), items, laid out as a grid
+pageitems(p: string): (string, string, array of ref Item, int)
+{
+	(what, arg) := split(p);
+	case what {
+	"home" =>
+		return ("Virgil", nil, homeitems(), 1);
+	"theme" =>
+		return ("Theme", "home", themeitems(), 0);
+	"scale" =>
+		return ("Scale", "home", scaleitems(), 0);
+	"power" =>
+		return ("Power", "home", poweritems(), 0);
+	"charge" =>
+		v := ss->charge();
+		if(v < 0)
+			return ("Charger", "home", array[] of {
+				ref Item("No charger", "This board has no charger control", nil, None, 0)}, 0);
+		return ("Charger", "home", array[] of {
+			ref Item("On", "Charges the battery from USB", "charge on", mark(v == 1), 0),
+			ref Item("Off", "Runs from USB, the battery rests", "charge off", mark(v == 0), 0)}, 0);
+	"sound" =>
+		v := ss->sound();
+		if(v < 0)
+			return ("Sound", "home", array[] of {
+				ref Item("No buzzer", "This board cannot tick", nil, None, 0)}, 0);
+		return ("Sound", "home", array[] of {
+			ref Item("On", "A short tick on each key and button", "sound on", mark(v == 1), 0),
+			ref Item("Off", "Silent", "sound off", mark(v == 0), 0)}, 0);
+	"zone" =>
+		return ("Time zone", "home", regionitems(), 0);
+	"zr" =>
+		return (arg, "zone", zoneitems(arg), 0);
+	"about" =>
+		return ("About", "home", aboutitems(), 0);
+	}
+	return ("Virgil", nil, homeitems(), 1);
+}
+
+mark(on: int): int
+{
+	if(on)
+		return Chosen;
+	return Choice;
+}
+
+homeitems(): array of ref Item
+{
+	l: list of ref Item;
+	tv := theme->get(showntheme()).label;
+	if(pendtheme != "")
+		tv += ", after restart";
+	l = ref Item("Theme", tv, "go theme", None, 0) :: l;
+
+	sv := "Large (2×)";
+	if(shownscale() == 1)
+		sv = "Small (1×)";
+	if(pendscale != 0)
+		sv += ", after restart";
+	l = ref Item("Scale", sv, "go scale", None, 0) :: l;
+
+	pw := ss->power();
+	pv := "unknown";
+	if(pw != nil)
+		for(i := 0; i < len profiles; i++)
+			if(profiles[i] == pw.profile)
+				pv = plabels[i];
+	l = ref Item("Power", pv, "go power", None, 0) :: l;
+	l = ref Item("Charger", onoff(ss->charge()), "go charge", None, 0) :: l;
+	l = ref Item("Sound", onoff(ss->sound()), "go sound", None, 0) :: l;
+	l = ref Item("Time zone", zonelabel(curzone()), "go zone", None, 0) :: l;
+
+	av := "";
+	b := ss->battery();
+	if(b != nil)
+		av = "Battery "+firstword(b);
+	else if(pw != nil)
+		av = "Up "+ss->uptime(pw.uptime);
+	l = ref Item("About", av, "go about", None, 0) :: l;
+	if(pending() != "")
+		l = ref Item("Restart now", pending(), "restart", None, 1) :: l;
+	return rev(l);
+}
+
+showntheme(): string
+{
+	if(pendtheme != "")
+		return pendtheme;
+	return theme->current().name;
+}
+
+shownscale(): int
+{
+	if(pendscale != 0)
+		return pendscale;
+	return ss->scale();
+}
+
+themeitems(): array of ref Item
+{
+	shown := showntheme();
+	l: list of ref Item;
+	for(i := 0; i < len themes; i++){
+		c := theme->get(themes[i]);
+		l = ref Item(c.label, c.desc, "theme "+c.name, mark(themes[i] == shown), 0) :: l;
+	}
+	return withrestart(l);
+}
+
+scaleitems(): array of ref Item
+{
+	if(!ss->canscale())
+		return array[] of {ref Item("Fixed", "This screen has one scale", nil, None, 0)};
+	sc := shownscale();
+	l := ref Item("Small  (1×)", "800×480: more room, small targets", "scale 1", mark(sc == 1), 0) ::
+		ref Item("Large  (2×)", "400×240: big text, finger-sized", "scale 2", mark(sc == 2), 0) :: nil;
+	return withrestart(l);
+}
+
+poweritems(): array of ref Item
+{
+	pw := ss->power();
+	cur := "";
+	if(pw != nil)
+		cur = pw.profile;
+	a := array[len profiles] of ref Item;
+	for(i := 0; i < len profiles; i++){
+		c := "power "+profiles[i];
+		if(pw == nil)
+			c = nil;
+		a[i] = ref Item(plabels[i], ss->profiledesc(profiles[i]), c, mark(profiles[i] == cur), 0);
+	}
+	return a;
+}
+
+regionitems(): array of ref Item
+{
+	cur := curzone();
+	l: list of ref Item;
+	for(rl := regions; rl != nil; rl = tl rl){
+		rg := hd rl;
+		if(rg == "UTC"){
+			l = ref Item("UTC", "Coordinated Universal Time", "tz UTC", mark(cur == "UTC"), 0) :: l;
+			continue;
+		}
+		n := 0;
+		sub := "";
+		for(i := 0; i < len zones; i++)
+			if(zones[i].region == rg){
+				n++;
+				if(zones[i].file == cur)
+					sub = zones[i].label;
+			}
+		if(sub == "")
+			sub = string n+" places";
+		l = ref Item(rg, sub, "go zr "+rg, More, 0) :: l;
+	}
+	return rev(l);
+}
+
+zoneitems(region: string): array of ref Item
+{
+	cur := curzone();
+	now := 0;
+	if(daytime != nil)
+		now = daytime->now();
+	l: list of ref Item;
+	for(i := 0; i < len zones; i++){
+		if(zones[i].region != region)
+			continue;
+		off := zoneoff(zones[i].file, now);
+		sub := utcoff(off);
+		if(now >= ClockMin){
+			s := (now + off) % 86400;
+			if(s < 0)
+				s += 86400;
+			sub += sys->sprint("  ·  now %.2d:%.2d", s/3600, s/60%60);
+		}
+		l = ref Item(zones[i].label, sub, "tz "+zones[i].file, mark(zones[i].file == cur), 0) :: l;
+	}
+	return rev(l);
+}
+
+aboutitems(): array of ref Item
+{
+	l: list of ref Item;
+	b := ss->battery();
+	if(b == nil)
+		b = "no gauge";
+	l = ref Item("Battery", b, nil, None, 0) :: l;
+	pw := ss->power();
+	if(pw != nil){
+		l = ref Item("Up", ss->uptime(pw.uptime), nil, None, 0) :: l;
+		l = ref Item("Processor", sys->sprint("%d MHz, %s profile", pw.cpu, pw.profile), nil, None, 0) :: l;
+	}
+	l = ref Item("Network", netinfo(), nil, None, 0) :: l;
+	l = ref Item("Screen", sys->sprint("%d×%d, %d× scale", W, H+Bar, ss->scale()), nil, None, 0) :: l;
+	l = ref Item("Time zone", zonelabel(curzone()), nil, None, 0) :: l;
+	return rev(l);
+}
+
+withrestart(l: list of ref Item): array of ref Item
+{
+	if(pending() != "")
+		l = ref Item("Restart now", pending(), "restart", None, 1) :: l;
+	return rev(l);
+}
+
+# what waits for a restart, or ""
+pending(): string
+{
+	what := "";
+	if(pendtheme != "")
+		what = theme->get(pendtheme).label+" theme";
+	if(pendscale != 0){
+		if(what != "")
+			what += " and ";
+		what += sys->sprint("%d× scale", pendscale);
+	}
+	return what;
+}
+
+onoff(v: int): string
+{
+	case v {
+	0 =>	return "Off";
+	1 =>	return "On";
+	}
+	return "Not on this board";
+}
+
+firstword(s: string): string
+{
+	(nil, l) := sys->tokenize(s, " ");
+	if(l == nil)
+		return s;
+	return hd l;
+}
+
+netinfo(): string
+{
+	fd := sys->open("/net/ipifc/0/status", Sys->OREAD);
+	if(fd == nil)
+		return "not connected";
+	buf := array[512] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return "not connected";
+	# "device ... \n\taddr mask net ...": the first address
+	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+	for(; lines != nil; lines = tl lines){
+		(nf, f) := sys->tokenize(hd lines, " \t");
+		if(nf >= 2 && hd f != "device" && hd f != "0.0.0.0" && hd f != "::")
+			return hd f;
+	}
+	return "no address yet";
+}
+
+#
+# Time zones
+#
+
+readzones()
+{
+	(nil, lines) := sys->tokenize(readfile(ZoneList), "\n");
+	l: list of Zone;
+	n := 0;
+	for(; lines != nil; lines = tl lines){
+		(nf, f) := sys->tokenize(hd lines, "|");
+		if(nf != 3)
+			continue;
+		z := Zone(hd f, hd tl f, hd tl tl f);
+		l = z :: l;
+		n++;
+		if(!member(z.region, regions))
+			regions = z.region :: regions;
+	}
+	regions = revs(regions);
+	zones = array[n] of Zone;
+	for(; l != nil; l = tl l)
+		zones[--n] = hd l;
+}
+
+# the file name of the zone in use ("America_Sao_Paulo"), "UTC" if none
+curzone(): string
+{
+	s := trim(readfile(ZoneFile));
+	if(s == nil)
+		return "UTC";
+	for(i := len s - 1; i >= 0; i--)
+		if(s[i] == '/')
+			return s[i+1:];
+	return s;
+}
+
+# the label up to its first comma: "São Paulo"
+zonelabel(file: string): string
+{
+	for(i := 0; i < len zones; i++)
+		if(zones[i].file == file){
+			l := zones[i].label;
+			for(j := 0; j < len l; j++)
+				if(l[j] == ',' || l[j] == '(')
+					return trim(l[0:j]);
+			return l;
+		}
+	return file;
+}
+
+# the zone's offset east of UTC at time now (seconds), as Daytime does it
+zoneoff(file: string, now: int): int
+{
+	(n, f) := sys->tokenize(readfile("/locale/"+file), " \t\n");
+	if(n < 4)
+		return 0;
+	std := int hd tl f;
+	dl := int hd tl tl tl f;
+	f = tl tl tl tl f;
+	t := now + std;
+	for(; f != nil && tl f != nil; f = tl tl f)
+		if(t >= int hd f && t < int hd tl f)
+			return dl;
+	return std;
+}
+
+utcoff(off: int): string
+{
+	if(off == 0)
+		return "UTC";
+	sign := "+";
+	if(off < 0){
+		sign = "-";
+		off = -off;
+	}
+	if(off % 3600 == 0)
+		return sys->sprint("UTC%s%d", sign, off/3600);
+	return sys->sprint("UTC%s%d:%.2d", sign, off/3600, off/60%60);
+}
+
+setzone(file: string): string
+{
+	(ok, nil) := sys->stat("/locale/"+file);
+	if(ok < 0)
+		return "no zone "+file;
+	fd := sys->create(ZoneFile, Sys->OWRITE, 8r666);
+	if(fd == nil || sys->fprint(fd, "/locale/%s\n", file) < 0)
+		return sys->sprint("cannot write %s: %r", ZoneFile);
+	return nil;
+}
+
+#
+# Taps
+#
+
 docmd(c: string)
 {
-	(nil, l) := sys->tokenize(c, " ");
-	if(l == nil)
-		return;
-	what := hd l;
-	arg := "";
-	if(tl l != nil)
-		arg = hd tl l;
+	(what, arg) := split(c);
 	msg = "";
 	e: string;
 	case what {
+	"go" =>
+		page = arg;
+		first = startat(page);
+	"back" =>
+		(nil, parent, nil, nil) := pageitems(page);
+		if(parent == nil)
+			parent = "home";
+		page = parent;
+		first = 0;
+	"up" =>
+		first -= perpage();
+		if(first < 0)
+			first = 0;
+	"down" =>
+		first += perpage();
+	"close" =>
+		sys->fprint(sys->open("/prog/"+string sys->pctl(0, nil)+"/ctl", Sys->OWRITE), "killgrp");
+		exit;
 	"theme" =>
-		if(arg == cursavedtheme())
+		if(arg == theme->current().name)
 			pendtheme = "";
 		else
 			pendtheme = arg;
 	"power" =>
 		e = ss->setpower(arg, 1);
 	"scale" =>
-		if(!ss->canscale())
-			return;
 		n := int arg;
 		if(n == ss->scale())
 			pendscale = 0;
@@ -242,10 +622,12 @@ docmd(c: string)
 			ss->beep(2000, 15);
 	"charge" =>
 		e = ss->setcharge(arg == "on", 1);
+	"tz" =>
+		e = setzone(arg);
 	"restart" =>
-		if(pendscale == 0 && pendtheme == "")
+		if(pending() == "")
 			return;
-		tkcmd(".f.r.l configure -text {Restarting...}; update");
+		header("Restarting...");
 		if(pendtheme != ""){
 			e = theme->save(pendtheme);
 			if(e == nil)
@@ -260,7 +642,21 @@ docmd(c: string)
 	}
 	if(e != nil)
 		msg = e;
-	refresh();
+	sys->print("virgil: %s -> %s\n", c, page);
+	render();
+}
+
+# a page opens on the part that holds the choice in use
+startat(p: string): int
+{
+	(nil, nil, items, grid) := pageitems(p);
+	n := nrows();
+	if(grid)
+		n *= 2;
+	for(i := 0; i < len items; i++)
+		if(items[i].mark == Chosen)
+			return i / n * n;
+	return 0;
 }
 
 reboot(): string
@@ -271,108 +667,318 @@ reboot(): string
 	return nil;
 }
 
-cursavedtheme(): string
+#
+# Drawing.  Every page is rebuilt from scratch: a header (Back or Close,
+# the page turners, the name) and rows that share the height left.
+#
+
+hh(): int
 {
-	return theme->current().name;
+	return 30*u;
 }
 
-# draw the chosen button of a row in reverse video
-mark(w: string, on: int)
+nrows(): int
 {
-	if(on)
-		tkcmd(w+" configure -bg black -fg white -activebackground black -activeforeground white");
-	else
-		tkcmd(w+" configure -bg "+paperbg+" -fg black -activebackground "+paperbg+" -activeforeground black");
+	n := (H - hh() - 1) / (40*u);
+	if(n < 1)
+		n = 1;
+	return n;
 }
 
-# the state shown, minus the uptime: the minute tick only redraws the
-# e-ink when this changes
-statekey(): string
+perpage(): int
 {
-	p := ss->power();
-	k := "";
-	if(p != nil)
-		k = p.profile+" "+string p.cpu;
-	return k+" "+string ss->scale()+" "+string pendscale+" "+pendtheme+" "+
-		string ss->sound()+" "+string ss->charge()+" "+ss->battery();
+	(nil, nil, nil, grid) := pageitems(page);
+	if(grid)
+		return 2*nrows();
+	return nrows();
 }
 
-refresh()
+render()
 {
 	laststate = statekey();
+	(title, parent, items, grid) := pageitems(page);
+	rows := nrows();
+	per := rows;
+	if(grid)
+		per *= 2;
+	if(first >= len items)
+		first = (len items - 1) / per * per;
+	if(first < 0)
+		first = 0;
+	npages := (len items + per - 1) / per;
 
-	shown := pendtheme;
-	if(shown == "")
-		shown = cursavedtheme();
-	for(i := 0; i < len themes; i++)
-		mark(".f.theme."+themes[i], themes[i] == shown);
+	if(drawn)
+		tkcmd("destroy .p");
+	drawn = 1;
+	tkcmd("frame .p -bg "+paper);
 
-	p := ss->power();
-	cur := "";
-	if(p != nil)
-		cur = p.profile;
-	for(i = 0; i < len profiles; i++){
-		mark(".f.power."+profiles[i], profiles[i] == cur);
-		if(p == nil)
-			tkcmd(".f.power."+profiles[i]+" configure -state disabled");
-	}
-
-	sc := ss->scale();
-	if(pendscale != 0)
-		sc = pendscale;
-	mark(".f.scale.1", sc == 1);
-	mark(".f.scale.2", sc == 2);
-	if(!ss->canscale())
-		tkcmd(".f.scale.1 configure -state disabled");
-
-	onoff("sound", ss->sound());
-	onoff("charge", ss->charge());
-
-	# one line of facts: the theme or profile picked, the battery, the uptime
-	info := "";
-	if(pendtheme != "")
-		info = theme->get(pendtheme).desc;
-	else if(p != nil)
-		info = ss->profiledesc(cur);
-	b := ss->battery();
-	if(b != nil)
-		info += "  ·  battery "+b;
-	if(p != nil)
-		info += "  ·  up "+ss->uptime(p.uptime);
-	tkcmd(".f.info configure -text '"+info);
-
-	what := "";
-	if(pendtheme != "")
-		what = theme->get(pendtheme).label+" theme";
-	if(pendscale != 0){
-		if(what != "")
-			what += " and ";
-		what += sys->sprint("%dx scale", pendscale);
-	}
-	if(msg != ""){
-		tkcmd(".f.r.l configure -text '"+msg);
-		tkcmd("pack forget .f.r.go");
-	}else if(what != ""){
-		tkcmd(".f.r.l configure -text '"+what+" after a restart");
-		tkcmd("pack .f.r.go -in .f.r -side right");
+	# header
+	tkcmd("frame .p.h -height "+string hh()+" -bg "+paper);
+	tkcmd("pack propagate .p.h 0");
+	if(parent != nil){
+		# the chevron and the word are one target
+		tkcmd("frame .p.h.back -bg "+paper);
+		tkcmd("label .p.h.back.i -image gback -bg "+paper);
+		tkcmd("label .p.h.back.t -text Back -font "+TITLE+" -bg "+paper+" -fg "+ink);
+		tkcmd("pack .p.h.back.i -side left -fill y -padx "+string (4*u));
+		tkcmd("pack .p.h.back.t -side left -fill y -padx "+string (6*u));
+		for(bl := ".p.h.back" :: ".p.h.back.i" :: ".p.h.back.t" :: nil; bl != nil; bl = tl bl)
+			tkcmd("bind "+hd bl+" <ButtonRelease-1> {send cmd back}");
+		vline(".p.h.s0");
+		tkcmd("pack .p.h.back .p.h.s0 -side left -fill y");
 	}else{
-		tkcmd(".f.r.l configure -text {Theme and scale apply after a restart}");
-		tkcmd("pack forget .f.r.go");
+		button(".p.h.close", "gclose", 48*u, "close");
+		vline(".p.h.s0");
+		tkcmd("pack .p.h.close .p.h.s0 -side right -fill y");
 	}
+	if(npages > 1){
+		pg := first/per;
+		button(".p.h.dn", "gdown", 48*u, "down");
+		vline(".p.h.s1");
+		button(".p.h.up", "gup", 48*u, "up");
+		vline(".p.h.s2");
+		if(pg == 0)
+			tkcmd(".p.h.up configure -image gnone");
+		if(pg == npages-1)
+			tkcmd(".p.h.dn configure -image gnone");
+		tkcmd("pack .p.h.dn .p.h.s1 .p.h.up .p.h.s2 -side right -fill y");
+		title += sys->sprint("  %d/%d", pg+1, npages);
+	}
+	if(msg != "")
+		title = msg;
+	tkcmd("label .p.h.t -font "+TITLE+" -anchor w"+
+		" -bg "+paper+" -fg "+ink+" -text "+tk->quote(title));
+	tkcmd("pack .p.h.t -side left -fill both -expand 1 -padx "+string (8*u));
+	tkcmd("pack .p.h -side top -fill x");
+	hline(".p.hs");
+	tkcmd("pack .p.hs -side top -fill x");
+
+	# rows
+	rh := (H - hh() - 1 - (rows-1)) / rows;
+	k := first;
+	for(r := 0; r < rows; r++){
+		f := ".p.r"+string r;
+		tkcmd("frame "+f+" -height "+string rh+" -bg "+paper);
+		tkcmd("pack propagate "+f+" 0");
+		if(grid){
+			w := f+".c0";
+			cell(w, items, k, W/2);
+			vline(f+".s");
+			tkcmd("pack "+w+" -side left -fill y");
+			tkcmd("pack "+f+".s -side left -fill y");
+			w = f+".c1";
+			cell(w, items, k+1, W - W/2 - 1);
+			tkcmd("pack "+w+" -side left -fill both -expand 1");
+			k += 2;
+		}else{
+			w := f+".c0";
+			cell(w, items, k, W);
+			tkcmd("pack "+w+" -side left -fill both -expand 1");
+			k++;
+		}
+		tkcmd("pack "+f+" -side top -fill x");
+		if(r < rows-1 && k < len items){
+			hline(f+"s");
+			tkcmd("pack "+f+"s -side top -fill x");
+		}
+	}
+	tkcmd("pack .p -fill both -expand 1");
 	tkcmd("update");
 }
 
-onoff(row: string, v: int)
+cell(w: string, items: array of ref Item, k: int, width: int)
 {
-	mark(".f."+row+".on", v == 1);
-	mark(".f."+row+".off", v == 0);
-	if(v < 0){
-		tkcmd(".f."+row+".on configure -state disabled");
-		tkcmd(".f."+row+".off configure -state disabled");
-	}
+	if(k < len items)
+		item(w, items[k], width);
+	else
+		tkcmd("frame "+w+" -bg "+paper+" -width "+string width);
 }
 
-rev(l: list of string): list of string
+# one tile or row: the title over the second line, the mark on the right
+item(w: string, it: ref Item, width: int)
+{
+	bg := paper;
+	fg := ink;
+	if(it.inv){
+		bg = ink;
+		fg = paper;
+	}
+	tkcmd("frame "+w+" -bg "+bg+" -width "+string width);
+	tkcmd("pack propagate "+w+" 0");
+	pad := string (10*u);
+	ws := w :: nil;
+	if(it.mark != None){
+		m := "goff";
+		case it.mark {
+		Chosen =>	m = "gon";
+		More =>	m = "gmore";
+		}
+		tkcmd("label "+w+".m -image "+m+" -bg "+bg);
+		tkcmd("pack "+w+".m -side right -fill y -padx "+pad);
+		ws = (w+".m") :: ws;
+	}
+	tkcmd("frame "+w+".x -bg "+bg);
+	tkcmd("label "+w+".x.t -font "+TITLE+" -anchor sw"+
+		" -bg "+bg+" -fg "+fg+" -text "+tk->quote(it.title));
+	ws = (w+".x") :: (w+".x.t") :: ws;
+	if(it.sub != nil){
+		tkcmd("label "+w+".x.s -font "+SMALL+" -anchor nw"+
+			" -bg "+bg+" -fg "+fg+" -text "+tk->quote(it.sub));
+		tkcmd("pack "+w+".x.t "+w+".x.s -side top -fill both -expand 1");
+		ws = (w+".x.s") :: ws;
+	}else{
+		tkcmd(w+".x.t configure -anchor w");
+		tkcmd("pack "+w+".x.t -side top -fill both -expand 1");
+	}
+	tkcmd("pack "+w+".x -side left -fill both -expand 1 -padx "+pad);
+	if(it.cmd != nil)
+		for(; ws != nil; ws = tl ws)
+			tkcmd("bind "+hd ws+" <ButtonRelease-1> {send cmd "+it.cmd+"}");
+}
+
+button(w, img: string, width: int, c: string)
+{
+	tkcmd("label "+w+" -image "+img+" -width "+string width+" -bg "+paper);
+	tkcmd("bind "+w+" <ButtonRelease-1> {send cmd "+c+"}");
+}
+
+#
+# The marks and arrows, drawn here so they are crisp and finger-sized at
+# both scales (the fonts' symbols are a few pixels tall): ink where the
+# mask is set, as wm/toolbar does its icons.
+#
+glyphs(d: ref Display)
+{
+	s := 16*u;
+	glyph(d, "goff", s, Choice);
+	glyph(d, "gon", s, Chosen);
+	glyph(d, "gmore", s, More);
+	glyph(d, "gup", s, 'u');
+	glyph(d, "gdown", s, 'd');
+	glyph(d, "gback", s, 'b');
+	glyph(d, "gclose", s, 'x');
+	glyph(d, "gnone", s, None);
+}
+
+glyph(d: ref Display, name: string, s: int, kind: int)
+{
+	r := Rect((0, 0), (s, s));
+	m := d.newimage(r, Draw->GREY1, 0, Draw->Black);
+	i := d.newimage(r, Draw->GREY1, 0, Draw->Black);
+	if(m == nil || i == nil)
+		return;
+	w := d.white;
+	c := Point(s/2, s/2);
+	th := u;		# line radius: strokes of 1+2*th pixels
+	ring := u-1;
+	q := s/4;
+	case kind {
+	Choice =>
+		m.ellipse(c, s/2-1, s/2-1, ring, w, (0, 0));
+	Chosen =>
+		m.ellipse(c, s/2-1, s/2-1, ring, w, (0, 0));
+		m.fillellipse(c, s/2-4*u, s/2-4*u, w, (0, 0));
+	More =>
+		m.line((c.x-q/2, c.y-q-q/2), (c.x+q/2, c.y), Draw->Endsquare, Draw->Endsquare, th, w, (0, 0));
+		m.line((c.x+q/2, c.y), (c.x-q/2, c.y+q+q/2), Draw->Endsquare, Draw->Endsquare, th, w, (0, 0));
+	'b' =>
+		m.line((c.x+q/2, c.y-q-q/2), (c.x-q/2, c.y), Draw->Endsquare, Draw->Endsquare, th, w, (0, 0));
+		m.line((c.x-q/2, c.y), (c.x+q/2, c.y+q+q/2), Draw->Endsquare, Draw->Endsquare, th, w, (0, 0));
+	'u' =>
+		m.fillpoly(array[] of {Point(c.x, q), Point(s-q/2, s-q), Point(q/2, s-q)}, ~0, w, (0, 0));
+	'd' =>
+		m.fillpoly(array[] of {Point(q/2, q), Point(s-q/2, q), Point(c.x, s-q)}, ~0, w, (0, 0));
+	'x' =>
+		m.line((q, q), (s-q, s-q), Draw->Endsquare, Draw->Endsquare, th, w, (0, 0));
+		m.line((s-q, q), (q, s-q), Draw->Endsquare, Draw->Endsquare, th, w, (0, 0));
+	}
+	tkcmd("image create bitmap "+name);
+	tk->putimage(t, name, i, m);
+}
+
+hline(w: string)
+{
+	tkcmd("frame "+w+" -height 1 -bg "+ink);
+}
+
+vline(w: string)
+{
+	tkcmd("frame "+w+" -width 1 -bg "+ink);
+}
+
+header(s: string)
+{
+	tkcmd(".p.h.t configure -text "+tk->quote(s));
+	tkcmd("update");
+}
+
+# what the page shows, so the minute tick redraws the e-ink only on a
+# change
+statekey(): string
+{
+	k := page+" "+string first+" "+string pendscale+" "+pendtheme+" "+msg+" "+curzone();
+	p := ss->power();
+	if(p != nil)
+		k += " "+p.profile+" "+string p.cpu;
+	k += " "+string ss->sound()+" "+string ss->charge()+" "+ss->battery();
+	if(page == "about"){
+		if(p != nil)
+			k += " "+ss->uptime(p.uptime);
+		k += " "+netinfo();
+	}else if(len page > 3 && page[0:3] == "zr " && daytime != nil)
+		k += " "+string (daytime->now()/60);
+	return k;
+}
+
+#
+# Little helpers
+#
+
+split(s: string): (string, string)
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == ' ')
+			return (s[0:i], s[i+1:]);
+	return (s, "");
+}
+
+readfile(f: string): string
+{
+	fd := sys->open(f, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[4096] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	return string buf[0:n];
+}
+
+trim(s: string): string
+{
+	while(s != nil && (s[len s-1] == ' ' || s[len s-1] == '\n'))
+		s = s[0:len s-1];
+	return s;
+}
+
+member(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
+}
+
+rev(l: list of ref Item): array of ref Item
+{
+	n := len l;
+	a := array[n] of ref Item;
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	return a;
+}
+
+revs(l: list of string): list of string
 {
 	r: list of string;
 	for(; l != nil; l = tl l)

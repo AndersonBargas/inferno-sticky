@@ -9,8 +9,17 @@ implement Wmstart;
 #      thing anyone does with the display);
 #   2. applies the theme kept in /data/theme (module/theme.m): the Tk
 #      colours go to /dev/theme before the first toplevel exists;
-#   3. runs wm with the toolbar as its first client (wm.b only starts a
+#   3. binds /data/timezone (the path of a zone file, picked in Virgil)
+#      over /locale/timezone, where Daytime looks;
+#   4. when there is a network card (/net/ether0: the WiFi station, or
+#      QEMU's ethernet), starts ndb/dns and ndb/cs, so names resolve in
+#      every window, and brings the IP address up with ip/dhcp in the
+#      background (it retries until the link answers, and renews);
+#   5. runs wm with the toolbar as its first client (wm.b only starts a
 #      client when it gets an argv, which the kernel does not give).
+#
+# Everything before wm runs in the namespace wm and its clients inherit:
+# dns and cs bind their files into /net here, before wm forks it.
 #
 # An argument picks another first client without rebuilding the image:
 #
@@ -20,6 +29,9 @@ include "sys.m";
 	sys: Sys;
 
 include "draw.m";
+	Context: import Draw;
+
+include "sh.m";
 
 include "wm.m";
 	wm: Wm;
@@ -35,6 +47,8 @@ Wmstart: module
 defaultclient := "/dis/wm/toolbar.dis";
 ScaleFile: con "/data/scale";
 EpdCtl: con "/dev/epdctl";
+TzFile: con "/data/timezone";
+TzLocale: con "/locale/timezone";
 
 init(ctxt: ref Draw->Context, argv: list of string)
 {
@@ -45,6 +59,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	sys = load Sys Sys->PATH;
 	setscale();
 	settheme();
+	settimezone();
+	netstart();
 
 	wm = load Wm "/dis/wm/wm.dis";
 	if(wm == nil) {
@@ -87,4 +103,83 @@ settheme()
 		sys->print("wmstart: theme: %s\n", e);
 	else
 		sys->print("wmstart: theme %s\n", c.name);
+}
+
+# Daytime reads /locale/timezone; the root image has UTC there.  Virgil
+# rewrites /data/timezone, so the file must exist (and be bound) from the
+# first boot on for a later pick to reach the windows already open.
+settimezone()
+{
+	(ok, nil) := sys->stat(TzFile);
+	if(ok < 0){
+		fd := sys->create(TzFile, Sys->OWRITE, 8r666);
+		if(fd == nil)
+			return;		# no /data: stay on UTC
+		sys->fprint(fd, "/locale/UTC\n");
+		fd = nil;
+	}
+	if(sys->bind(TzFile, TzLocale, Sys->MREPL) < 0)
+		sys->print("wmstart: bind %s: %r\n", TzFile);
+}
+
+netstart()
+{
+	(ok, nil) := sys->stat("/net/ether0");
+	if(ok < 0)
+		return;
+	# dns before cs: cs asks dns for names outside /lib/ndb.  Both bind
+	# their file into /net and return; dns reads the servers ip/dhcp
+	# writes to /net/ndb when it needs them.
+	run("/dis/ndb/dns.dis", "ndb/dns" :: nil);
+	run("/dis/ndb/cs.dis", "ndb/cs" :: nil);
+	spawn dhcp();
+}
+
+run(path: string, argv: list of string)
+{
+	done := chan of int;
+	spawn runner(path, argv, done);
+	<-done;
+}
+
+runner(path: string, argv: list of string, done: chan of int)
+{
+	{
+		c := load Command path;
+		if(c == nil)
+			sys->print("wmstart: cannot load %s: %r\n", path);
+		else
+			c->init(nil, argv);
+	}exception e{
+	"*" =>
+		sys->print("wmstart: %s: %s\n", hd argv, e);
+	}
+	done <-= 1;
+}
+
+dhcp()
+{
+	sys->pctl(Sys->NEWPGRP, nil);
+	(ok, nil) := sys->stat("/net/ipifc/0");
+	if(ok < 0){
+		fd := sys->open("/net/ipifc/clone", Sys->ORDWR);
+		if(fd == nil || sys->fprint(fd, "bind ether /net/ether0") < 0){
+			sys->print("wmstart: net: bind ether: %r\n");
+			return;
+		}
+		# like `echo bind ether ... > /net/ipifc/clone': the
+		# interface stays after the fd is closed
+	}
+	sys->print("wmstart: net: dhcp\n");
+	c := load Command "/dis/ip/dhcp.dis";
+	if(c == nil){
+		sys->print("wmstart: cannot load ip/dhcp: %r\n");
+		return;
+	}
+	{
+		c->init(nil, "ip/dhcp" :: "-r" :: "-m" :: "/net/ipifc/0" :: nil);
+	}exception e{
+	"*" =>
+		sys->print("wmstart: ip/dhcp: %s\n", e);
+	}
 }

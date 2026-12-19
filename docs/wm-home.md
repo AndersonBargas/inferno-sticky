@@ -26,7 +26,16 @@ still gives a UART-only shell.
    only before the screen is attached);
 2. applies the theme kept in `/data/theme` (see [Themes](#themes)): the Tk
    colours go to `/dev/theme` before the first toplevel exists;
-3. runs `wm` with `wm/toolbar` as its first client.
+3. binds `/data/timezone` over `/locale/timezone` (see
+   [Time zone](#time-zone)), creating it with UTC on the first boot;
+4. when there is a network card (`/net/ether0`: the WiFi station, or QEMU's
+   ethernet), starts `ndb/dns` and `ndb/cs` and brings the address up with
+   `ip/dhcp -r -m /net/ipifc/0` in the background (see [Network](#network));
+5. runs `wm` with `wm/toolbar` as its first client.
+
+Steps 3 and 4 happen in the namespace `wm` and every window inherit, before
+`wm` forks it: that is why the files dns and cs bind into `/net` reach a
+shell or Charon opened from the menu.
 
 ## The toolbar
 
@@ -51,7 +60,7 @@ start                                        keyboard  tray
   | microSD | a card is up | `/dev/sd0ctl` |
   | cloud (outline: connecting) | `cftunnel` runs | `/tmp/cftunnel` |
   | battery gauge + %, or a plug | there is a fuel gauge (plug: charging) | `/dev/battery` |
-  | `14:32` | always (`--:--` before the clock is set) | `/dev/time`, local time when `/locale/timezone` exists |
+  | `14:32` | always (`--:--` before the clock is set) | `/dev/time`, in the zone picked in Virgil |
 
   A tap anywhere on the tray opens Virgil. The tray is one Tk image drawn
   through a 1-bit mask, so it takes the bar's colour in every theme, and it
@@ -114,24 +123,72 @@ mono update.
 ## Virgil, the control panel
 
 Virgil is Dante's guide through the Inferno; `wm/virgil` guides you through
-the device's settings. Start menu → *virgil*, or a tap on the tray. One row
-per setting, the current choice in reverse video:
+the device's settings. Start menu → *virgil*, or a tap on the tray. It is
+made for a finger, and nothing is squeezed onto one screen:
 
-| Row | Choices | Applies |
+* the **home page** is a grid of big tiles (two columns, four rows at both
+  scales: 200×43 logical px at 2x), each with the setting's name and what
+  it is set to now;
+* a tile opens the setting's **own page**: one tall row per choice (400×43
+  at 2x), with a radio mark on the one in use;
+* a page that holds more than fits gets **up and down arrows** in its
+  header (and `2/5` after its name). There is no scrolling: on e-ink every
+  move is one clean update instead of a smear;
+* **Back** at the top left, **×** (close) at the top right of the home
+  page. The marks and arrows are drawn, not font glyphs, so they stay big
+  and crisp at both scales;
+* at scale 1 (800×480) everything, fonts included, is twice the size, so a
+  tile is about as big under the finger as at scale 2.
+
+| Tile | Page | Applies |
 |---|---|---|
-| Theme | Paradiso, Purgatorio, Inferno | after **Restart now** (`/data/theme`) |
-| Power | Saver, Balanced, Performance | at once, kept (`/dev/power`, `/data/power`) |
-| Scale | 1x small, 2x large | after **Restart now** (`/data/scale`) |
-| Sound | Off, On (the tick of the buttons and keys) | at once, kept (`/data/sound`) |
-| Charge | Off, On (the charger, for a Sticky that lives on USB) | at once, kept (`/data/charge`) |
+| Theme | Paradiso, Purgatorio, Inferno, each with what it is for | after **Restart now** (`/data/theme`) |
+| Scale | Large (2×), Small (1×) | after **Restart now** (`/data/scale`) |
+| Power | Saver, Balanced, Performance, with clock and trade-off | at once, kept (`/dev/power`, `/data/power`) |
+| Charger | On, Off (for a Sticky that lives on USB) | at once, kept (`/data/charge`) |
+| Sound | On, Off (the tick of the buttons and keys) | at once, kept (`/data/sound`) |
+| Time zone | region, then place, each with its UTC offset and time now | at once (`/data/timezone`) |
+| About | battery, uptime, processor, network address, screen, zone | (shows only) |
+| Restart now | appears, in reverse video, while a theme or scale waits | restarts the device |
 
-Under the rows: one line with the profile's (or the picked theme's)
-description, the battery and the uptime, and the pending restart. A second
-Virgil only brings the open one to the front (`/chan/virgil`). The panel
-redraws after a tap, and once a minute only if something it shows changed.
+A pending theme or scale also adds a **Restart now** row to its own page.
+A second Virgil only brings the open one to the front (`/chan/virgil`). The
+panel redraws after a tap, and once a minute only if something it shows
+changed. A new setting is one more tile: the home page grows a second page
+when the grid is full.
 
 The one-setting shell commands `power`, `charge`, `scale` and `sound` stay
 (`docs/power-profiles.md`).
+
+## Time zone
+
+Daytime reads `/locale/timezone` in Inferno's classic format (standard and
+daylight names and offsets, then the daylight saving intervals). The
+upstream zone files stop being right in 2019 (Brazil dropped its summer
+time that year, among others), so `scripts/mkzones.py` builds them from the
+IANA tz database for 2024–2037, for a list of 55 places, and writes the list
+Virgil shows (`/locale/zones`: region, file, label).
+
+The pick is kept in `/data/timezone` as the zone file's path
+(`/locale/America_Sao_Paulo`); `wmstart` binds it over `/locale/timezone`
+at boot, so a new pick reaches every window at once. The toolbar's clock
+notices the change at its next tick (10 s) and reloads Daytime.
+
+## Network
+
+With a network card present, the boot does what used to be typed by hand:
+
+```
+; ndb/dns; ndb/cs
+; echo bind ether /net/ether0 > /net/ipifc/clone
+; ip/dhcp -r -m /net/ipifc/0          # background: retries, renews the lease
+```
+
+dns reads the servers from `/net/ndb` when it needs them, so it can start
+before DHCP answers. On a WiFi build the kernel has already joined the
+network of `/data/wifi` by then. In QEMU (`QEMUETH=1`, `qemu-session.py
+--net`), a shell opened from the menu resolves `github.com` with nothing
+typed first.
 
 ## Themes
 
@@ -170,7 +227,7 @@ their own colours.
 
 | File | What |
 |---|---|
-| `inferno-os/appl/sticky/wm/wmstart.b` | the init: scale, theme, wm + toolbar |
+| `inferno-os/appl/sticky/wm/wmstart.b` | the init: scale, theme, time zone, network, wm + toolbar |
 | `inferno-os/appl/sticky/wm/wm.b` | `dock` for the keyboard; desktop colour from the theme; no `exit` |
 | `inferno-os/appl/sticky/wm/toolbar.b` | menu without Exit, the Log without a task button, keyboard button, tray |
 | `inferno-os/appl/sticky/wm/keyboard.b` | `wm/keyboard` |
@@ -179,4 +236,5 @@ their own colours.
 | `inferno-os/appl/sticky/lib/titlebar.b` | title bar colours from the theme |
 | `inferno-os/libtk/colrs.c`, `libtk/utils.c` | Tk theme and 1-bit mode |
 | `inferno-os/os/reterminal-sticky/devsensors.c` | `/dev/theme` |
+| `scripts/mkzones.py`, `rootimg/locale/` | the time zones |
 | `scripts/qemu-session.py` | QEMU driver: UART lines, taps and screendumps on one timeline |

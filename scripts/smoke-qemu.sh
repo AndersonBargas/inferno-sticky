@@ -83,9 +83,10 @@ esp32s3-devkitc)
 reterminal-sticky)
 	# 400x240 logical taps: start menu (15,224), its "shell" (30,104) and
 	# "about" (30,200) items, the keyboard button (318,224) and the
-	# keyboard's hide key (370,226)
+	# keyboard's hide key (370,226), then the tray (370,226) opens Virgil
+	# and its Time zone tile (300,140)
 	python3 "$ROOT/scripts/qemu-session.py" --img "$IMG" \
-		--clicks '28:15,224;31:30,104;48:318,224;56:370,226;60:15,224;63:30,200' \
+		--clicks '28:15,224;31:30,104;48:318,224;56:370,226;60:15,224;63:30,200;67:370,226;72:300,140' \
 		--sendat 40 'power -t balanced; charge -t off; charge -t on; sound -t on; sound -t off' \
 		--shotat 78 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true
@@ -111,6 +112,8 @@ reterminal-sticky)
 		echo "smoke: FAIL menu opens About (fewer than 5 clients joined)" >&2
 		FAIL=1
 	fi
+	expect "tray opens Virgil"           '^virgil: 400x208 u=1'
+	expect "Virgil opens a page"         '^virgil: go zone -> zone'
 	test -s "$SMOKE/$BOARD.png" && echo "smoke: ok   screendump $SMOKE/$BOARD.png" || {
 		echo "smoke: FAIL no screendump" >&2
 		FAIL=1

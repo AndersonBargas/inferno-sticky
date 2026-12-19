@@ -951,8 +951,19 @@ iconimage(d: ref Draw->Display, ic: array of string, u: int): (ref Draw->Image, 
 	return (i, m);
 }
 
+tzkey := "";
+
 nowclock(): string
 {
+	# Daytime reads the zone once: load it again when Virgil picked
+	# another one (wmstart binds /data/timezone over /locale/timezone)
+	(ok, d) := sys->stat("/locale/timezone");
+	if(ok >= 0){
+		k := sys->sprint("%d.%d.%bd", d.qid.vers, d.mtime, d.length);
+		if(tzkey != "" && k != tzkey)
+			daytime = load Daytime Daytime->PATH;
+		tzkey = k;
+	}
 	if(daytime == nil)
 		return "--:--";
 	t := daytime->now();
