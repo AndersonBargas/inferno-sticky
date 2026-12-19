@@ -138,12 +138,24 @@ int	touchwakeon = 1;
 /*
  * Intervalo do wake de ocioso (round 83).  Era a constante WAKEIDLEMS; o
  * perfil de energia escolhe: 5 s no equilibrado (o de sempre), 10 s no
- * economico e 1 s no desempenho.  E' o que decide quanto tempo depois de
+ * economico e (desde 2026-12-18) 5 s tambem no desempenho, ver profile.c.  E' o que decide quanto tempo depois de
  * uma pausa o primeiro toque pode demorar a aparecer: o GT911 entra em
  * green mode sozinho e o INT so' volta com um pulso de wake -- com 1 s o
  * "acordar" e' quase imperceptivel, com 10 s o dedo pode esperar.
  */
 static int touchwakems = WAKEIDLEMS;
+/*
+ * Set while touchwake() polls right after its INT pulse.  The pulse makes
+ * the GT911 emit a report, and with no finger on the glass that report
+ * can be the LAST touch again (the point still in its buffer): processed
+ * as a press, it is a phantom tap on the previous key -- "space types a
+ * letter, Delete types another one" in the field test.  During the wake
+ * a point is dropped unless a press is already open; a real finger keeps
+ * reporting and the next ordinary poll (10 ms later) takes it.  Releases
+ * are still processed (that is what the wake is for).
+ */
+static int touchinwake;
+static ulong touchechoes;
 
 /* light sleep (touchsuspend/touchresume) */
 static int touchparked;		/* the kproc leaves the chip alone */
@@ -963,6 +975,16 @@ touchpoll(void)
 		return r;
 	if(b && (st2 & 0x80) && (st2 & 0x0f) == 0)
 		return 0;		/* release chegou: descarta o ponto, nao limpa */
+	if(b && touchinwake && !touchb){
+		/* the wake pulse's echo of an old point: not a press */
+		z = 0;
+		if((r = regwrite(gt.addr, REGSTAT, &z, 1)) < 0)
+			return r;
+		if(++touchechoes <= 3 || touchechoes % 100 == 0)
+			print("touch: eco do wake descartado #%lud raw=(%d,%d)\n",
+				touchechoes, rawx, rawy);
+		return 0;
+	}
 	/* buffer liberado: 0 no status (senao nao ha' novo report) */
 	z = 0;
 	if((r = regwrite(gt.addr, REGSTAT, &z, 1)) < 0)
@@ -1031,6 +1053,7 @@ touchwake(char *why)
 	i2cpinconf(PINT, 1, 1);		/* solta: entrada com pull-up */
 	delay(5);
 	r = 0;
+	touchinwake = 1;
 	for(i = 0; i < 3; i++){
 		if(touchpoll() < 0){	/* erro de I2C */
 			r = -1;
@@ -1038,6 +1061,7 @@ touchwake(char *why)
 		}
 		delay(5);
 	}
+	touchinwake = 0;
 	return r;
 }
 
@@ -1234,7 +1258,14 @@ touchkproc(void *arg)
 				 */
 				if(r < 0)
 					timeoutlog("touchwake", (ulong)touchwakems*1000, ++touchwaketmo);
-				if(touchwakecnt >= WAKERETRY && touchok){
+				/*
+				 * By time, not by count: WAKERETRY wakes of
+				 * WAKEIDLEMS (~2 min) without a touch.  Counting
+				 * wakes made the rearm (EN + reset, ~1.4 s with
+				 * the touch dead) come every ~25 s with a 1 s
+				 * wake interval.
+				 */
+				if((ulong)touchwakecnt*touchwakems >= (ulong)WAKERETRY*WAKEIDLEMS && touchok){
 					touchwakecnt = 0;
 					touchrearm("auto: sem toque");
 				}

@@ -75,8 +75,15 @@ static struct {
 } proftab[Nprof] = {
 	[ProfEco]	= {  80, 10000, 10000, 250 },
 	[ProfBal]	= { 160,  5000,  5000, 150 },
-	[ProfPerf]	= { 240,  2000,  1000, 100 },
+	[ProfPerf]	= { 240,  2000,  5000, 100 },
 };
+/*
+ * Touch wake: 5 s in "performance" too (it was 1 s).  In the field test
+ * (2026-12-18) a pulse on the GT911's INT every second left the touch
+ * deaf for tens of seconds at a time, until the automatic rearm, and
+ * the wake's report replayed the previous tap.  5 s is the interval
+ * validated on the glass.
+ */
 
 static struct {
 	char	*name;
