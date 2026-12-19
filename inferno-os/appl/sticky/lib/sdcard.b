@@ -14,6 +14,8 @@ implement Sdcard;
 #		(the "sync" request does nothing), so after a power cut only
 #		an operation caught halfway can be off.
 #	-n sd	its request file is /chan/kfs.sd.cmd (`disk/kfscmd -n sd')
+#	-p fd	when formatting: the ream's percentage on fd, which
+#		Virgil shows while it works
 #	-r -b 8192	when formatting: 8 KB blocks.  Reaming writes the free
 #		list over the whole card, about 4 bytes for each block, so
 #		bigger blocks format a 32 GB card writing 16 MB instead of
@@ -60,7 +62,7 @@ mount(): string
 	return kfs("-A" :: "-c" :: "-n" :: "sd" :: DEV :: nil);
 }
 
-format(): string
+format(pct: chan of int): string
 {
 	if(mounted())
 		return "the card is in use";
@@ -69,10 +71,47 @@ format(): string
 	p := array[2] of ref Sys->FD;
 	if(sys->pipe(p) < 0)
 		return sys->sprint("pipe: %r");
+	args := "-A" :: "-n" :: "sdfmt" :: DEV :: nil;
+	# kfs -p: the ream's percentage, a line at each step, on a second pipe
+	q := array[2] of ref Sys->FD;
+	rpid := -1;
+	if(pct != nil && sys->pipe(q) >= 0){
+		args = "-p" :: string q[1].fd :: args;
+		pidc := chan of int;
+		spawn progress(q[0], pct, pidc);
+		rpid = <-pidc;
+		q[0] = nil;
+	}
 	r := chan of string;
-	spawn serve(p[1], "-r" :: "-b" :: "8192" :: "-A" :: "-n" :: "sdfmt" :: DEV :: nil, r);
+	spawn serve(p[1], "-r" :: "-b" :: "8192" :: args, r);
 	p[1] = nil;
-	return <-r;
+	e := <-r;
+	# serve's copy of the descriptor table keeps the write end, so the
+	# reader never sees the end of the pipe
+	if(rpid >= 0)
+		kill(rpid);
+	return e;
+}
+
+progress(fd: ref Sys->FD, pct: chan of int, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	buf := array[64] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0){
+		(nil, l) := sys->tokenize(string buf[0:n], "\n");
+		last := -1;
+		for(; l != nil; l = tl l)
+			last = int hd l;
+		if(last >= 0)
+			pct <-= last;
+	}
+}
+
+kill(pid: int)
+{
+	fd := sys->open("#p/"+string pid+"/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
 }
 
 mounted(): int
