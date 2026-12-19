@@ -7,8 +7,8 @@
 #   qemu          Espressif QEMU + qemu/patches (SSD1677 panel, GT911 touch),
 #                 cached by the hash of the patches and qemu/build.sh.
 #   smoke         both images in that QEMU: the devkitc shell answers on
-#                 the UART; on the Sticky vt boots, `wm' starts the
-#                 toolbar and its menu opens About (screendump as an artifact).
+#                 the UART; the Sticky boots straight into `wm' (toolbar,
+#                 menu, keyboard, Virgil; screendump as an artifact).
 name: ci
 
 on:
@@ -157,7 +157,7 @@ jobs:
       - name: Smoke test, esp32s3-devkitc (UART shell)
         run: ./scripts/smoke-qemu.sh esp32s3-devkitc
 
-      - name: Smoke test, reterminal-sticky (vt, then wm)
+      - name: Smoke test, reterminal-sticky (boot into wm)
         if: success() || failure()
         run: ./scripts/smoke-qemu.sh reterminal-sticky
 

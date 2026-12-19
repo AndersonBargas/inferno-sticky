@@ -1,0 +1,338 @@
+# The window system is home
+
+The Sticky boots straight into the window manager. There is no text
+console under it any more: the `vt` (the glass console that used to be the
+init and handed the screen to `wm`) is gone, and so is the toolbar's
+**Exit**. Everything the console gave you now lives inside `wm`:
+
+| Before (vt) | Now (wm) |
+|---|---|
+| the boot landed on a 66×17 text console | the boot lands on the desktop with the toolbar |
+| pt-BR keyboard drawn by the vt | `wm/keyboard`, an on-screen keyboard for every window |
+| the ruler: clock, battery, status icons | the **tray** at the right end of the toolbar |
+| `settings` (text menu) and `wm/settings` | `wm/virgil`, the control panel |
+| `wm` typed in the vt, **Exit** to come back | nothing to come back to: the wm is the init |
+
+The UART keeps working as a keyboard: what you type on it goes to the
+window that has the focus (open a **shell** from the menu first), and the
+kernel's log keeps going to it as before. `make image INITMOD=/dis/sh.dis`
+still gives a UART-only shell.
+
+## Boot
+
+`/dis/wm/wmstart.dis` is the default `INITMOD` (`os/esp32s3/main.c`). It
+
+1. applies the screen scale kept in `/data/scale` (`/dev/epdctl` takes it
+   only before the screen is attached);
+2. applies the theme kept in `/data/theme` (see [Themes](#themes)): the Tk
+   colours go to `/dev/theme` before the first toplevel exists;
+3. binds `/data/timezone` over `/locale/timezone` (see
+   [Time zone](#time-zone)), creating it with UTC on the first boot;
+4. when there is a network card (`/net/ether0`: the WiFi station, or QEMU's
+   ethernet), starts `ndb/dns` and `ndb/cs` and brings the address up with
+   `ip/dhcp -r -m /net/ipifc/0` in the background (see [Network](#network));
+5. runs `wm` with `wm/toolbar` as its first client.
+
+Steps 3 and 4 happen in the namespace `wm` and every window inherit, before
+`wm` forks it: that is why the files dns and cs bind into `/net` reach a
+shell or Charon opened from the menu.
+
+## The toolbar
+
+```
++----+--------------------------------------+-----+----------------------+
+| ⌂  | task buttons                          | ⌨  | ☁ ▭ ♪ ◔ ▮▮▮▮ 78%  14:32 |
++----+--------------------------------------+-----+----------------------+
+start                                        keyboard  tray
+```
+
+* **Start menu**: shell, acme, charon, memory, virgil, log, about, in
+  26 px rows (a finger's height rather than the font's). The Log
+  window shows what programs print on `/chan/wmstdout` and
+  `/chan/wmstderr` and, since this round, the kernel console too: the
+  same lines as the UART with their timestamps, read from `/dev/log`
+  (the 16 KB ring of `os/esp32s3/klog.c`, which already leaves out the
+  epd refresh reports so the Log cannot feed itself). It takes no task
+  button; it opens from the menu and hides again with its close button.
+* **Keyboard button** (⌨): shows or hides the on-screen keyboard. A target of its own, 48 px wide and the bar's full height, ruled off on both sides, and run on the finger's release: a Tk button fires only when press and release both land on it, and the panel's release drifts.
+* **Tray**: the clock and the battery always; the other icons only when
+  the thing they stand for is there or on, so the bar stays quiet:
+
+  | Icon | Shown when | Read from |
+  |---|---|---|
+  | Wi-Fi, four rising bars, 1–4 filled | there is a network card (all hollow: link down) | `/net/ether0/ifstats` |
+  | speaker | the sound tick is on | `/dev/buttonsinfo` |
+  | microSD | a card is up | `/dev/sd0ctl` |
+  | cloud (outline: connecting) | `cftunnel` runs | `/tmp/cftunnel` |
+  | battery gauge + %, a bolt beside it | there is a fuel gauge (bolt: charging) | `/dev/battery` |
+  | `14:32` | always (`--:--` before the clock is set) | `/dev/time`, in the zone picked in Virgil |
+
+  A tap anywhere on the tray opens Virgil. The tray is one Tk image drawn
+  through a 1-bit mask, so it takes the bar's colour in every theme, and it
+  is redrawn (one e-ink update) only when what it shows changed: the clock
+  once a minute, the rest when a value crosses what its icon can show (the
+  Wi-Fi bars have a 3 dB hysteresis). Bluetooth has no icon until there is
+  a stack.
+
+The clock and the tray are part of the toolbar, not programs of their own:
+a separate window would cost its own refreshes, and the design puts the
+status inside the bar (`docs/ux-design.md` §3.2).
+
+## The on-screen keyboard
+
+`wm/keyboard` docks at the bottom of the screen and covers the bar:
+
+* it tells the wm `dock 112` (the height in logical px); the wm shrinks
+  every maximised window to the space above it and keeps the keyboard on
+  top of whatever comes to the front; when the keyboard leaves (`dock 0`,
+  or the program ends) the windows grow back;
+* when any program ends, the wm moves its windows off the screen at once.
+  Its images are only freed when the collector sweeps them (a toplevel is
+  a cycle), which with the idle GC can take a minute; until then the
+  keyboard's window stayed on top, a white band over the bar and over the
+  window that had grown;
+* a tap on it never takes the keyboard focus: the key goes, through the
+  wm's `key` request, to the window you were typing into;
+* the ⌨↓ key, the toolbar button, or `echo toggle > /chan/keyboard` hides
+  it (the program ends).
+
+Four pages on the same grid; the bottom row never moves (page key, Ctrl,
+comma, space, full stop, a second page key, hide):
+
+```
+abc    q w e r t y u i o p        ?123   1 2 3 4 5 6 7 8 9 0
+       a s d f g h j k l ⌫               / - | < > ; & $ * ⌫
+       ⇧  z x c v b n m  ↵               #+= ' " { } = ( ) ↵
+       ?123 Ctrl , ␣ . áç ⌨↓             abc Ctrl , ␣ . áç ⌨↓
+
+#+=    [ ] ! ? # % ^ ~ ` \        áç     á à â ã é ê í ó ô õ
+       _ + @ : Esc Tab Home ↑ End ⌫      ú ü ç ñ ª º ° ± £ ⌫
+       ?123 PgUp PgDn , Del . ← ↓ → ↵    ⇧  « » ¿ ¡ § ´ ¨  ↵
+       abc Ctrl , ␣ . áç ⌨↓              abc Ctrl , ␣ . ?123 ⌨↓
+```
+
+* **⇧** once is one capital; a second tap is Caps Lock (a bar under the
+  arrow); a third turns it off. It works on the accents too (Á, Ç, Ñ…).
+* **Ctrl** is one-shot: the next letter goes as a control character.
+* The symbols page is ordered by what the Inferno shell and Limbo use most;
+  navigation keys share the second symbols page, with the arrows laid out
+  as a cross under Home/↑/End.
+
+The idea of separate letter, symbol and navigation pages comes from the
+SolarOS screen keyboard (`src/services/solar_os_screen_keyboard_layout.c`
+in nilseuropa/solar_os); the pt-BR page and the shell-first ordering are
+ours.
+
+E-ink rules: a key acts on **release** (and only if the finger is still on
+it), nothing is drawn for a press, the sound tick (when the sound is on)
+is the acknowledgement, and only the latched keys (Shift, Caps, Ctrl) are
+drawn reversed. Keys are 40×28 logical px (8.6 × 6.0 mm) on the 400×240
+screen and twice that at scale 1. Two tones only, so the panel uses its
+mono update.
+
+## Virgil, the control panel
+
+Virgil is Dante's guide through the Inferno; `wm/virgil` guides you through
+the device's settings. Start menu → *virgil*, or a tap on the tray. It is
+made for a finger, and nothing is squeezed onto one screen:
+
+* the **home page** is a grid of big tiles (two columns, four rows at both
+  scales: 200×43 logical px at 2x), each with the setting's name and what
+  it is set to now;
+* a tile opens the setting's **own page**: one tall row per choice (400×43
+  at 2x), with a radio mark on the one in use;
+* a page that holds more than fits turns with a **swipe** up or down
+  (24 px or more, mostly vertical), and with the **arrows** in its header,
+  which also say where you are (`2/5` after the name). A swipe turns a
+  whole page rather than scrolling: on e-ink every move is one clean update
+  instead of a smear. The touch panel reports each move of a held finger
+  as another press, so Virgil keeps the first press until the release;
+* **Back** at the top left, **×** (close) at the top right of the home
+  page. The marks and arrows are drawn, not font glyphs, so they stay big
+  and crisp at both scales;
+* at scale 1 (800×480) everything, fonts included, is twice the size, so a
+  tile is about as big under the finger as at scale 2.
+
+| Tile | Page | Applies |
+|---|---|---|
+| Wi-Fi | status (network, signal, address), networks in range, known networks, disconnect | at once (`/data/wifi`, `/data/wifinets`) |
+| Theme | Paradiso, Purgatorio, Inferno, each with what it is for | after **Restart now** (`/data/theme`) |
+| Scale | Large (2×), Small (1×) | after **Restart now** (`/data/scale`) |
+| Power | Saver, Balanced, Performance, with clock and trade-off | at once, kept (`/dev/power`, `/data/power`) |
+| Charger | On, Off (for a Sticky that lives on USB) | at once, kept (`/data/charge`) |
+| Sound | On, Off (the tick of the buttons and keys) | at once, kept (`/data/sound`) |
+| Time zone | region, then place, each with its UTC offset and time now | at once (`/data/timezone`) |
+| Board | the sensors, live (once a second while open): battery, current in mA, climate (°C, % humidity), motion (g) and rotation (°/s) from the IMU, sound level from the microphone, the clock chip; then processor, uptime, memory, system version, network, screen, zone | (shows only) |
+| Restart now | appears, in reverse video, while a theme or scale waits | restarts the device |
+
+A pending theme or scale also adds a **Restart now** row to its own page.
+A second Virgil only brings the open one to the front (`/chan/virgil`). The
+panel redraws after a tap, and once a minute only if something it shows
+changed; the Board page, once a second while it is open (never under a
+finger: a redraw in the middle of a swipe would lose the release). The
+sound level is "dB below full scale" of the microphone, not a calibrated
+dB SPL: the board has no reference for the microphone's sensitivity. A new setting is one more tile: the home page grows a second page
+when the grid is full.
+
+The one-setting shell commands `power`, `charge`, `scale` and `sound` stay
+(`docs/power-profiles.md`).
+
+## The house style: build like Virgil
+
+Virgil is the model for every app of the window system. A new app, or an old one being redone, follows
+these rules:
+
+* **A header that tells what is going on.** One bold line at the top:
+  Back (or ×) on the left, the page's name after it, and that line is
+  also the status. While the app works it says so there, in words, at
+  once: *Scanning...*, *Joining casa...*, *Restarting...*. An error goes
+  there too, shown once. No dialogs or spinners: on e-ink a word in the
+  header is one quick update, and the person always knows why they are
+  waiting.
+* **Big targets, one per thing.** A row or tile is at least 40 logical px
+  tall (43 at 2x) and as wide as it can be; the whole row is the target,
+  not a little button inside it. The touch panel's release drifts, so act
+  on the release of a press that started on the same target.
+* **Pages, not cramming.** When there is more than fits, add a page. A
+  vertical swipe turns a whole page (24 px or more, mostly vertical), the
+  header's arrows do the same and say where you are (`2/5`). Never smooth
+  scrolling: each turn is one clean e-ink update.
+* **Each row says what it is and what it is now.** A bold name, a small
+  line under it with the current value or what the choice is for; a radio
+  mark on the choice in use, a chevron on a row that opens a page.
+* **Ink on paper.** Black on white, 1px rules, no shadows, no grey fills,
+  so it is the same in the 1-bit Paradiso theme. Reverse video (white on
+  black) only for the one thing that needs doing now, such as *Restart
+  now* or *Join*.
+* **Drawn marks, not glyphs.** Arrows, chevrons, radio marks and the
+  close cross are small images drawn for the scale, so they are crisp and
+  big at 1x and 2x alike. At scale 1 everything, fonts included, doubles.
+* **Quiet when nothing changes.** Redraw after a tap; on a timer only if
+  something shown changed (Virgil's `statekey`). Every redraw is a panel
+  refresh and costs battery.
+* **Fonts**: `lucidasans/boldlatin1.8` for names and the header,
+  `lucidasans/latin1.7` for the small lines (13 and 10 at scale 1).
+
+`appl/sticky/settings/virgil.b` is the reference code: `header()`,
+`touch()`, the page list with `first`, and the glyph images.
+
+## Wi-Fi
+
+`appl/sticky/lib/wifinet.b` (`module/wifinet.m`) keeps the radio's side in
+files, and Virgil and `wmstart` share it:
+
+* **Status**: the network, its signal (Excellent, Good, Fair, Weak, and the
+  dBm) and the IP address, from `/net/ether0/ifstats` and `/net/ipifc`.
+* **Networks in range**: opening the page scans (a few seconds), strongest
+  first, one row per name, with the security and "saved". A tap on a saved
+  or open network joins it; any other opens the **password** page: an entry
+  at the top with the on-screen keyboard docked under it, **Show**, and
+  **Join** (Enter does it too). A wrong password puts the previous
+  `/data/wifi` back, so the next boot does not try it.
+* **Known networks**: every network joined, most recent first, in
+  `/data/wifinets` (`ssid`, `psk`, optional `wpa3` lines, a blank line
+  between networks, mode 0600; the network of an older `/data/wifi` counts
+  too). Each one: **Connect** or **Forget**.
+* **Joining** writes `/data/wifi` (what the kernel joins at boot and on
+  `join`), joins, and then restarts the address: the old `ip/dhcp` (its
+  pid in `/tmp/dhcp.pid`) goes, the interface is bound afresh and a new
+  `ip/dhcp -r -m` runs.
+* **Automatic**: when the boot did not join (the network of `/data/wifi`
+  out of range), `wmstart` scans after 20 s and joins the strongest known
+  network in range, and tries again every two minutes while the link is
+  down. **Disconnect** stops that until the next join (`/tmp/wifi.off`).
+
+Settings are files in `/data`, one per setting, not `ndb`: `ndb` is the
+network database (hosts, DNS, services) and fits names, not a theme.
+
+## Time zone
+
+Daytime reads `/locale/timezone` in Inferno's classic format (standard and
+daylight names and offsets, then the daylight saving intervals). The
+upstream zone files stop being right in 2019 (Brazil dropped its summer
+time that year, among others), so `scripts/mkzones.py` builds them from the
+IANA tz database for 2024–2037, for a list of 55 places, and writes the list
+Virgil shows (`/locale/zones`: region, file, label).
+
+The pick is kept in `/data/timezone` as the zone file's path
+(`/locale/America_Sao_Paulo`); `wmstart` binds it over `/locale/timezone`
+at boot, so a new pick reaches every window at once. The toolbar's clock
+notices the change at its next tick (10 s) and reloads Daytime.
+
+## Network
+
+With a network card present, the boot does what used to be typed by hand:
+
+```
+; ndb/dns; ndb/cs
+; echo bind ether /net/ether0 > /net/ipifc/clone
+; ip/dhcp -r -m /net/ipifc/0          # background: retries, renews the lease
+```
+
+dns reads the servers from `/net/ndb` when it needs them, so it can start
+before DHCP answers. On a WiFi build the kernel has already joined the
+network of `/data/wifi` by then. In QEMU (`QEMUETH=1`, `qemu-session.py
+--net`), a shell opened from the menu resolves `github.com` with nothing
+typed first.
+
+## Themes
+
+A theme is the Tk palette, the title bar colours and the desktop colour
+(`module/theme.m`, `appl/sticky/lib/theme.b`). The name is kept in
+`/data/theme`; without it the default is **Paradiso**.
+
+| Theme | Look | Why |
+|---|---|---|
+| **Paradiso** (default) | 1 bit: black on white paper, white desktop, windows boxed by a black line, black focused title, dotted grey idle title | every Tk colour is black or white, so the panel only ever needs its fast mono update and nothing ghosts in grey |
+| **Purgatorio** | paper widgets, grey desktop and grey idle titles | the 4-tone design of `docs/ux-design.md`: grey only where nothing changes often |
+| **Inferno** | the stock Inferno look: grey widgets, blue focus, grey desktop | the classic |
+
+How it works:
+
+* **Kernel** (`libtk/colrs.c`, `libtk/utils.c`): `tkthemectl()` overrides
+  the built-in Tk colours for every toplevel made afterwards. In **mono**
+  mode every colour Tk allocates is thresholded to black or white (what is
+  near paper, luminance ≥ 0xC0, is white; the rest ink, the same cut the
+  panel driver makes for its top level), and the 3D reliefs are flat 2D:
+  an ink line all round, no half shadow (a raised window border on white
+  paper used to show only its bottom and right side). So even an app that
+  hard-codes `#dddddd` or a grey selection comes out in two tones. The one
+  exception is `#c0c0c0`, the **dot grey**: a tiled 2×2 pattern with one
+  black dot, still pure black and white for the panel, used for the idle
+  title bars.
+* **`/dev/theme`** (`os/reterminal-sticky/devsensors.c`): one setting per
+  line, `reset`, `mono 0|1`, or `fg|bg|select|selbg|selfg|activebg|
+  activefg|disabled|highlight #rrggbb`; reading it shows the current ones.
+* **Limbo**: `wmstart` writes the theme there at boot; `wm` paints the
+  desktop with the theme's colour; the title bars (`appl/sticky/lib/
+  titlebar.b`) take the focused and idle colours from it.
+
+The title bars: a bold title a little larger than the text font, and flat
+24×20 buttons that are only a glyph in the bar's own colours (close ×,
+maximise □, to the task bar _), drawn as 1-bit images by
+`scripts/mktitlebits.py`. A window has the focus only when it takes the
+keyboard, as in stock Inferno (a shell does; Memory never does), so in
+Paradiso the focused bar is black and an idle one dotted grey with its
+title on a strip of paper. A 1-pixel rule closes the bar under the title.
+
+Open windows keep the colours they were made with, so a new theme waits
+for a restart, like the scale. Images keep their greys (the About
+picture); `wmclient` programs such as acme draw
+their own colours.
+
+## Files
+
+| File | What |
+|---|---|
+| `inferno-os/appl/sticky/wm/wmstart.b` | the init: scale, theme, time zone, network, wm + toolbar |
+| `inferno-os/appl/sticky/wm/wm.b` | `dock` for the keyboard; desktop colour from the theme; no `exit` |
+| `inferno-os/appl/sticky/wm/toolbar.b` | menu without Exit, the Log without a task button, keyboard button, tray |
+| `inferno-os/appl/sticky/wm/keyboard.b` | `wm/keyboard` |
+| `inferno-os/appl/sticky/settings/virgil.b` | `wm/virgil` |
+| `inferno-os/appl/sticky/lib/theme.b`, `module/theme.m` | the themes |
+| `inferno-os/appl/sticky/lib/titlebar.b` | title bar colours from the theme |
+| `inferno-os/libtk/colrs.c`, `libtk/utils.c` | Tk theme and 1-bit mode |
+| `inferno-os/os/reterminal-sticky/devsensors.c` | `/dev/theme` |
+| `inferno-os/appl/sticky/lib/wifinet.b`, `module/wifinet.m` | WiFi: scan, join, known networks, the address |
+| `scripts/mkzones.py`, `rootimg/locale/` | the time zones |
+| `scripts/qemu-session.py` | QEMU driver: UART lines, taps and screendumps on one timeline |
