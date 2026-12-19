@@ -124,6 +124,8 @@ showpass := 0;
 # updates and apps: the network work runs in a worker, the header says
 # what it is doing
 busy := "";			# what the worker does, or ""
+workpid := 0;			# the worker
+workgen := 0;			# bumped by each start and cancel: a late answer is dropped
 progc: chan of string;		# its steps, for the header
 donec: chan of (string, string);	# (what, error) when it ends
 rel: ref Release;		# the newest release, once checked
@@ -1111,8 +1113,15 @@ docmd(c: string)
 			return;
 		(what, arg) = split(c);
 	}
-	if(busy != "" && what != "close" && what != "up" && what != "down")
-		return;		# the header says what is going on
+	if(busy != ""){
+		# Back gives up a check or a catalog read; what writes to the
+		# flash (an update, an app) runs to its end, which the timeouts
+		# of lib/https bound
+		if(what == "back" && (busy == "check" || busy == "catalog"))
+			cancelwork();
+		else if(what != "close" && what != "up" && what != "down")
+			return;		# the header says what is going on
+	}
 	msg = "";
 	e: string;
 	case what {
@@ -1829,12 +1838,27 @@ capppage(i: int): (string, string, array of ref Item, int)
 startwork(what, status: string)
 {
 	busy = what;
+	workgen++;
+	if(what == "check" || what == "catalog")
+		status += "  (Back to stop)";
 	header(status);
-	spawn worker(what);
+	pidc := chan of int;
+	spawn worker(what, workgen, pidc);
+	workpid = <-pidc;
 }
 
-worker(what: string)
+cancelwork()
 {
+	fd := sys->open("/prog/"+string workpid+"/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+	workgen++;
+	busy = "";
+}
+
+worker(what: string, gen: int, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
 	(w, arg) := split(what);
 	e: string;
 	case w {
@@ -1861,11 +1885,15 @@ worker(what: string)
 	"sdformat" =>
 		e = sd->format();
 	}
-	donec <-= (what, e);
+	donec <-= (string gen+" "+what, e);
 }
 
 workdone(what, e: string)
 {
+	(g, w0) := split(what);
+	if(int g != workgen)
+		return;		# given up with Back
+	what = w0;
 	busy = "";
 	(w, arg) := split(what);
 	case w {
