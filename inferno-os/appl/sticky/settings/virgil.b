@@ -159,6 +159,7 @@ lastshape := "";
 lastsubs: array of string;
 pressx, pressy: int;	# where the finger went down
 pressing := 0;
+onscreen := 1;		# the window is on the screen, not hidden in the task list
 
 # The Board page shows the sensors live: it reads them once a second
 # while it is open (sens), and the microphone's level comes from a
@@ -289,11 +290,18 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tk->pointer(t, *s);
 	s := <-t.ctxt.ctl or
 	s = <-t.wreq =>
+		# hidden in the task list: the Board's sensors and microphone
+		# stop until it comes back (see onscreen)
+		if(s == "task" || (len s > 5 && s[0:5] == "task "))
+			onscreen = 0;
+		else if(s == "untask")
+			onscreen = 1;
 		tkclient->wmctl(t, s);
 	(nil, data, nil, wc) := <-vw =>
 		if(wc == nil)
 			break;
 		wc <-= (len data, nil);
+		onscreen = 1;
 		tkclient->wmctl(t, "untask");
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
@@ -305,7 +313,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		# the Board page: the sensors, live
 		# (never under a finger: a redraw in the middle of a swipe
 		# would destroy the row that holds the press)
-		if(page == "about" && !pressing){
+		if(page == "about" && onscreen && !pressing){
 			sens = readsens();
 			if(statekey() != laststate)
 				render();
@@ -330,7 +338,7 @@ colour(s, def: string): string
 boardticker(c: chan of int)
 {
 	for(;;){
-		if(page == "about"){
+		if(page == "about" && onscreen){
 			sys->sleep(1000);
 			c <-= 1;
 		}else
@@ -900,7 +908,7 @@ micproc()
 	if(math == nil)
 		math = load Math Math->PATH;
 	buf := array[3200] of byte;
-	while(page == "about"){
+	while(page == "about" && onscreen){
 		fd := sys->open("/dev/mic", Sys->OREAD);
 		if(fd == nil || math == nil){
 			micdb = "No microphone";
