@@ -54,13 +54,15 @@ setting a ctl file refused.
 | `sound=on\|off` | `/dev/buttonsctl`: `sound <w>` | the buttons' release tick |
 | `uartlog=on\|off` | `/dev/logctl`: `uart <w>` | the kernel log on the UART |
 | `stream=<name> period=<p> rec=on\|off` | `/mnt/streams/ctl` | one entry per stream; `rec on` loads its history from `/data/streams/<name>` ([streams.md](streams.md)) |
+| `ntp=<server>`, `ntpsync=<n>[smhd]\|boot\|off` | | read by `timesync` when it starts, not by sysinit: the NTP server (`pool.ntp.org`) and how often the clock is synced (`6h`); [timesync.md](timesync.md) |
 | `timezone=/locale/<zone>` | `/tmp/timezone`, bound over `/locale/timezone` | before wm forks the namespace, so a later pick reaches every window |
 | `theme=<name>` | `/dev/theme` | applied by `wm/wmstart` (Tk colours, before the first window) |
 | `wallpaper=<path>` | | read by `wm/wm` |
 
 ## Who writes it
 
-`lib/sysset` (`module/sysset.m`) is the only writer: Virgil, the one-setting
+`lib/sysset` (`module/sysset.m`) is the only writer: Virgil (its Clock tile
+writes `ntpsync=`), the one-setting
 commands (`power`, `charge`, `scale`, `sound`), `lib/theme` and
 `lib/wallpaper` go through `set(attr, value)`. It rewrites the line that has
 the attribute and keeps every other line, comments included, so a file edited

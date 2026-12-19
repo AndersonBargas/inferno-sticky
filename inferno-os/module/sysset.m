@@ -12,6 +12,7 @@
 #	theme=paradiso  wallpaper=/lib/wallpapers/x.bit
 #	timezone=/locale/America_Sao_Paulo
 #	stream=battery period=60 rec=on	one entry per stream
+#	ntp=pool.ntp.org  ntpsync=6h	read by timesync (docs/timesync.md)
 #
 # /dis/sysinit.dis calls apply() at boot, which writes them to:
 #
