@@ -111,15 +111,21 @@ the weights from another file; without the app folder it looks in
   as it is. The candidates: the root FS (`/lib/chess/david.bin`, 0.9 MB of
   the 4 MB slot, the app itself still from the catalog), the microSD, or
   a `/data` that reads big files straight from flash (kernel work).
-* **The JIT stalls the VM.** With the JIT on, a forward pass that runs
-  while another process is busy (the window drawing, or a second
-  `tpcheck`) can freeze every Dis process: two `tpcheck` started together
-  in QEMU print nothing more after the first position, and the second one
-  takes seconds to even load, as if the compiled loop were not giving the
-  processor back. Alone, `tpcheck` runs 150 positions without a hitch;
-  with `echo 0 > /dev/jit` the app always works, eight times slower
-  (about 40 s a move in QEMU instead of 5). It does not come from the
-  engine's allocations (a pass now allocates only the logits). This is a
-  bug in `libinterp/comp-xtensa.c` or the scheduler, to be found before
-  the app is published.
 
+## The JIT and QEMU
+
+An early build seemed to freeze the VM whenever the engine ran in a
+process spawned after the module was loaded (the app's think process, or
+a second `tpcheck`). It was not a freeze: the scheduler was fair, but
+every slice ran about 50 times slower. The compiled code came from the
+ordinary PSRAM pool, and the new process's stack was malloc'd right
+after it, in the same 4 KB page. QEMU treats every store to a page that
+holds translated code as self-modifying code and takes its slow path, so
+each write to the stack frame paid for it. `libinterp/comp-xtensa.c` now
+gives module code whole pages of its own and carves the small blocks
+(`comvec`, the initialiser and destructor of each type) out of pages that
+hold only code. Two `tpcheck` running together now take 8.3 s a position
+each (4.2 s alone), and a game in the window answers in seconds. On the
+chip a shared page only meant a shared cache line at the edge, which is
+harmless, so the device should not have seen the stall; this has not
+been checked on a device yet.

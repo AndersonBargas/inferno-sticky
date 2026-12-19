@@ -1205,8 +1205,6 @@ block(k: ref Blk)
 		asum[i] = as;
 	}
 
-	sys->sleep(0);
-
 	# projection, added to the residual
 	renorm(reshi(sc[7]));
 	l = k.proj;
@@ -1281,12 +1279,10 @@ forward(b: array of int, castle, ep: int, idx: array of int): (array of real, re
 		for(d = 0; d < D; d++)
 			x[t*D+d] = q16(emb[d]/u);
 	}
-	# a system call between blocks, as pawn_yield() in the C engine, so
-	# the window gets the processor during the seconds of a pass
-	for(l := 0; l < L; l++){
+	# no pawn_yield() as in the C engine: the VM preempts a pass by
+	# itself (2048 instructions, or 2048 backward jumps when compiled)
+	for(l := 0; l < L; l++)
 		block(blk[l]);
-		sys->sleep(0);
-	}
 
 	# final norm, then the policy: pq and pk for the 64 squares,
 	# quantized per square; logits only for the moves asked
