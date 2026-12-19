@@ -1,11 +1,11 @@
 #
 # System settings of the Sticky, read and written as files.
-# Used by /dis/settings.dis (text, for the vt) and /dis/wm/settings.dis.
+# Used by wm/virgil, the control panel (/dis/wm/virgil.dis).
 #
 #	/dev/power	energy profile (kernel, volatile)
 #	/data/power	profile applied at boot (kernel profload)
 #	/dev/epdctl	"scale N" on read; "reboot" restarts the device
-#	/data/scale	screen scale applied by the vt at boot
+#	/data/scale	screen scale applied by wm/wmstart at boot
 #	/dev/battery	fuel gauge, key=value
 #	/dev/charge	the charger, on|off (kernel, volatile)
 #	/data/charge	"off" keeps it off from boot (board.c boardload)
