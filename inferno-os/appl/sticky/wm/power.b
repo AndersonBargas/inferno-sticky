@@ -16,10 +16,12 @@ implement Power;
 # (`sleepin' and `wakein' in /dev/power), so they hold while no window is
 # open, and the menu shows what is set.
 #
-# The sleep screen is Brasa, the little flame, asleep: a mask per theme
-# (/icons/brasa-<theme>-<k>.bit, scripts/brasa.py) painted in the
-# theme's ink on its paper, over the whole screen.  The e-ink keeps it
-# while the device sleeps.  It goes when the device wakes.
+# The sleep screen is the InfernoOS emblem and its words: a mask in the
+# panel's 4 tones per scale (/icons/sleep-<k>.bit, scripts/sleepscreen.py)
+# painted in the theme's ink on its paper, or, with sleepscreen=dark in
+# /data/config (Virgil, Sleep screen), in its paper on its ink, over the
+# whole screen.  The e-ink keeps it while the device sleeps.  It goes
+# when the device wakes.
 #
 # Made for a finger: the menu is a grid of big buttons over the whole
 # screen above the wm bar, at both scales.
@@ -163,21 +165,23 @@ sleepnow(ctxt: ref Draw->Context)
 		" -x "+string r.min.x+" -y "+string r.min.y);
 	tkcmd(t, "pack propagate . 0");
 	(paper, ink) := colours(t);
-	img := brasa(t.display, Rect((0, 0), (r.dx(), r.dy())), k, paper, ink);
-	sys->print("power: sleep screen %dx%d k=%d paper=%.8ux ink=%.8ux img=%d\n",
-		r.dx(), r.dy(), k, paper, ink, img != nil);
-	if(img != nil){
-		tkcmd(t, "image create bitmap brasa");
-		tk->putimage(t, "brasa", img, nil);
-		tkcmd(t, "label .l -borderwidth 0 -image brasa");
-	}else
+	if(savedsleep() == "dark")
+		(paper, ink) = (ink, paper);
+	mask := t.display.open(sys->sprint("/icons/sleep-%d.bit", k));
+	sys->print("power: sleep screen %dx%d k=%d paper=%.8ux ink=%.8ux mask=%d\n",
+		r.dx(), r.dy(), k, paper, ink, mask != nil);
+	if(mask == nil){
 		tkcmd(t, "label .l -borderwidth 0 -text zZz");
-	tkcmd(t, "pack .l -expand 1 -fill both");
+		tkcmd(t, "pack .l -expand 1 -fill both");
+	}
 	tkcmd(t, "update");
-	# a flashing full refresh for the mascot, as e-readers do: the
-	# partials' residue does not stay on the glass while it sleeps
+	# a flashing full refresh for the picture, as e-readers do: the
+	# partials' residue does not stay on the glass while it sleeps,
+	# and it is the refresh that shows the 4 tones
 	ctl("/dev/epdctl", "clean");
 	tkclient->onscreen(t, "exact");
+	if(mask != nil && paint(t.image, mask, paper, ink))
+		ctl("/dev/epdctl", "clean");	# if the empty window was already shown
 	tkclient->startinput(t, "ptr"::nil);
 	stop := chan of int;
 	spawn tkclient->handler(t, stop);
@@ -213,35 +217,32 @@ hidekbd()
 	}
 }
 
-# the theme's mascot painted with its colours; nil if the file is missing
-brasa(d: ref Display, r: Rect, k: int, paper, ink: int): ref Image
+# The sleep screen straight on the window.  It used to be a copy of the
+# screen shown by a label, and at 1x (800x480) the label came up empty:
+# the screen slept on blank paper (seen in QEMU).  The mask has the
+# paper at its highest value and the ink at 0, so the window is filled
+# with ink and the paper goes through the mask.
+paint(win: ref Image, mask: ref Image, paper, ink: int): int
 {
-	name := savedtheme();
-	mask := d.open(sys->sprint("/icons/brasa-%s-%d.bit", name, k));
-	if(mask == nil)
-		mask = d.open(sys->sprint("/icons/brasa-paradiso-%d.bit", k));
-	if(mask == nil)
-		return nil;
-	img := d.newimage(r, d.image.chans, 0, paper);
-	if(img == nil)
-		return nil;
-	inkc := d.color(ink);
+	if(win == nil)
+		return 0;
+	d := win.display;
+	win.draw(win.r, d.color(ink), nil, Point(0, 0));
 	# centred: the mask is the size of the screen at its scale
-	o := Point((r.dx() - mask.r.dx())/2, (r.dy() - mask.r.dy())/2);
-	img.draw(mask.r.addpt(o), inkc, mask, mask.r.min);
-	return img;
+	o := Point((win.r.dx() - mask.r.dx())/2, (win.r.dy() - mask.r.dy())/2);
+	win.draw(mask.r.addpt(win.r.min.add(o)), d.color(paper), mask, mask.r.min);
+	win.flush(Draw->Flushnow);
+	return 1;
 }
 
-# theme= in /data/config
-savedtheme(): string
+# sleepscreen= in /data/config: "light" (nil, the default) or "dark"
+savedsleep(): string
 {
 	ss := load Sysset Sysset->PATH;
-	if(ss != nil){
-		ss->init();
-		if((t := ss->get("theme")) != nil)
-			return t;
-	}
-	return "paradiso";
+	if(ss == nil)
+		return nil;
+	ss->init();
+	return ss->get("sleepscreen");
 }
 
 # paper and ink of the theme, as Draw colours, from a probe widget

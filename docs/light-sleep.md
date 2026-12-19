@@ -109,11 +109,15 @@ echo 'wakein 7200' > /dev/power    # wake up in 2 h, whatever sleeps come betwee
 
 With `wm/power -d` running, the kernel does not sleep by itself on a short
 press, an autosleep or a `sleepin`: it says `sleep` on `/dev/powerkey`,
-and wm/power covers the screen with the Brasa badge (the sleeping flame in a ring,
-over the InfernoOS wordmark) in the
-theme's colours (`/icons/brasa-<theme>-<scale>.bit`, drawn by
-`scripts/brasa.py`), waits for the panel to show it and writes `sleep` to
-`/dev/power`. The e-ink keeps Brasa on the glass while the device sleeps.
+and wm/power covers the screen with the sleep screen (the InfernoOS emblem,
+a flame around a serif I in a ring with nodes, over INFERNO OS and SLEEPING)
+in the theme's colours: ink on paper, or paper on ink with
+`sleepscreen=dark` (Virgil, Sleep screen). The picture is one mask per
+scale in the panel's 4 tones (`/icons/sleep-<k>.bit`, drawn by
+`scripts/sleepscreen.py`), so the edges are smooth; the grey full refresh
+(`clean`) shows the 4 tones. wm/power waits for the panel to show it and
+writes `sleep` to `/dev/power`. The e-ink keeps the picture on the glass
+while the device sleeps.
 wm/power appends a `sleep` line before and a `woke` line after each sleep
 to `/data/sleeplog` (with the `/dev/power` line; it starts over past 8 KB):
 a `sleep` with no `woke` after it is a wake that never came.
