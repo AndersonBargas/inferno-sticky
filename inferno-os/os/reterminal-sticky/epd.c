@@ -137,39 +137,48 @@
 #define EPDAREAPCT	75
 #endif
 
-#ifndef EPDPARTMAX
-#define EPDPARTMAX	10	/* parciais seguidos antes de um grey full de
-				 * limpeza (o parcial mono deixa residuo) */
-#endif
 /*
- * Round 85 (relato do silicio): "digitando no terminal a tela comecou a
- * se esvaecer e depois um refresh diferente melhorou o contraste".  O
- * parcial mono (LUT 0xFC) deixa residuo; uma TROCA DE FICHA muda milhares
- * de pixels de uma vez e o residuo some no meio do desenho, mas TEXTO
- * (digitacao, rolagem) muda poucos pixels e o residuo se acumula na
- * mesma faixa -- era o "esvaecer".  Entao a contagem de limpeza e' mais
- * curta para mudancas pequenas (texto): EPDPARTTEXT parciais, contra
- * EPDPARTMAX para as grandes.  O limpeza e' o grey full (1,25 s), que
- * devolve o contraste.
+ * When the glass needs the grey clean (the 1.2 s flashing full).
+ *
+ * The mono partial leaves residue on the pixels it drives, and the residue
+ * builds up on a pixel that is driven again and again (typing over the same
+ * line, a page that redraws one bar every second).  A pixel driven once or
+ * twice shows nothing.  Rounds 77-85 counted partials instead: 5 small or 10
+ * large ones and the clean was due.  That flashed the screen with nothing on
+ * it to clean: the tray clock alone is one small partial a minute, so a
+ * Sticky left on the table flashed every ~5 minutes (owner, 2026-12-19:
+ * "full refreshes even standing still, with no ghosts").
+ *
+ * Now the driver keeps, per framebuffer pixel, how many partials drove it
+ * since the last grey full (`wearfb').  The clean is due when
+ *   - EPDWEARPM per mille of the frame has been driven EPDWEARK times or
+ *     more (a real area of worn pixels), or
+ *   - one pixel has been driven EPDWEARCAP times (a small spot that keeps
+ *     changing, e.g. the clock's minute digit: some hours apart).
+ * The due clean still waits for the screen to go quiet (EPDIDLEMS); a page
+ * that never goes quiet gets it after EPDPARTCAP more partials.
  */
-#ifndef EPDPARTTEXT
-#define EPDPARTTEXT	5	/* parciais pequenos (texto) antes de limpar */
+#ifndef EPDWEARK
+#define EPDWEARK	5	/* partials on one pixel before it counts as worn */
+#endif
+#ifndef EPDWEARPM
+#define EPDWEARPM	10	/* worn pixels (per mille of the frame) for a clean */
+#endif
+#ifndef EPDWEARCAP
+#define EPDWEARCAP	240	/* one pixel driven this often: clean anyway (<= 255) */
 #endif
 /*
  * The clean that is due waits for the screen to go quiet, but a page
  * that redraws every second (Virgil's Board, with the microphone's
  * level) never goes quiet: 88 partials in a row on the Sticky, the
- * screen fading until the page closed.  Past this many partials the
- * clean goes now, in place of the next partial.
+ * screen fading until the page closed.  Past this many partials after
+ * the clean became due, it goes now, in place of the next partial.
  */
 #ifndef EPDPARTCAP
-#define EPDPARTCAP	20
-#endif
-#ifndef EPDPARTEXTPX
-#define EPDPARTEXTPX	6000	/* ate' este numero de pixels mudados = texto */
+#define EPDPARTCAP	15
 #endif
 
-#define	EPDVER	"63.2"		/* marca no log: qual build esta' no silicio */
+#define	EPDVER	"63.3"		/* marca no log: qual build esta' no silicio */
 
 /* SPI2 = FSPI (host 1 do IDF), na base dos perifericos do S3 */
 enum {
@@ -437,8 +446,11 @@ static int epdcleannext;
 ulong	epdidleoffs, epdidlecleans;
 ulong	epdwinrefs, epdwinrows;		/* windowed partials, rows sent */
 static int lastpart;		/* o ultimo refresh foi partial */
-static int npartrun;		/* parciais grandes seguidos (EPDPARTMAX) */
-static int nparttext;		/* parciais de texto seguidos (EPDPARTTEXT) */
+static uchar *wearfb;		/* partials that drove each pixel since the last grey full */
+static int nworn;		/* pixels with wearfb >= EPDWEARK */
+static int wearhot;		/* some pixel reached EPDWEARCAP */
+static int npartdue;		/* partials since the clean became due (EPDPARTCAP) */
+static int npartrun;		/* partials since the last grey full (log only) */
 static ulong epdcleans;		/* limpezas de vidro forcadas (diagnostico) */
 static ulong epdskipempty;	/* refresh avoided: 2-bit diff of 0 pixels */
 static ulong lastoffus;		/* custo do power-off do partial */
@@ -1432,6 +1444,29 @@ monoable(uchar *fb, uchar *prev, int n, int *nchg, int *ngrey)
 }
 
 /*
+ * Wear of a mono partial: every pixel whose 2-bit level changes is driven
+ * by the waveform once more.  Returns how many pixels became worn (reached
+ * EPDWEARK) and sets `wearhot' when one reaches EPDWEARCAP.
+ */
+static int
+wearadd(uchar *fb, uchar *prev, uchar *wear, int n)
+{
+	int i, worn;
+
+	worn = 0;
+	for(i = 0; i < n; i++){
+		if((fb[i] >> 6) == (prev[i] >> 6) || wear[i] == 255)
+			continue;
+		wear[i]++;
+		if(wear[i] == EPDWEARK)
+			worn++;
+		if(wear[i] == EPDWEARCAP)
+			wearhot = 1;
+	}
+	return worn;
+}
+
+/*
  * Monta uma linha do plano (100 bytes, 8 pixels cada, bit 7 = pixel da
  * esquerda) a partir do framebuffer GREY8, ampliando para 800x480.  O
  * mapeamento 8 -> 2 bits e' v>>6; `plane' 0 = 0x24 (1 nos niveis 0/1),
@@ -1678,34 +1713,29 @@ dorefresh(void)
 		 * A regra de area (recusar o parcial quando o retangulo sujo
 		 * passava de 90% da tela) SAIU -- sessao de performance, §77.
 		 * Numa troca de ficha de texto o diff cobria o palco quase
-		 * inteiro (98,7% da area com 26% dos pixels mudando), entao
-		 * TODA troca virava grey full de 1,42 s.  O `monoable' acima
-		 * ja' garante que todo pixel que MUDA vai para L0/L3, e o
-		 * parcial mono so' aciona o pixel que muda: a area do
-		 * retangulo nao e' o que gera fantasma.
+		 * inteiro, entao TODA troca virava grey full de 1,42 s.  O
+		 * `monoable' acima ja' garante que todo pixel que MUDA vai para
+		 * L0/L3, e o parcial mono so' aciona o pixel que muda.
 		 *
-		 * Quem limpa o vidro de verdade e' o grey full periodico,
-		 * contado AQUI (EPDPARTMAX): o parcial mono deixa residuo, e
-		 * com a area livre uma sequencia longa de acoes de tinta
-		 * ficaria sem nenhum full.  Um full a cada 10 parciais limpa.
+		 * The grey clean is earned by wear, not by the number of
+		 * partials (see EPDWEARK above): only the pixels this partial
+		 * drives add to it.
 		 */
-		if(part){
-			/*
-			 * Duas corridas: mudancas pequenas (texto) acumulam
-			 * fantasma mais rapido no MESMO lugar; as grandes
-			 * (troca de ficha) espalham o residuo e podem
-			 * esperar EPDPARTMAX.
-			 */
-			if(nchg <= EPDPARTEXTPX)
-				nparttext++;
-			else
-				npartrun++;
-			if((nparttext >= EPDPARTTEXT || npartrun >= EPDPARTMAX) &&
-			   !epdforceclean && nparttext + npartrun < EPDPARTCAP){
+		if(part && wearfb == nil && (wearfb = malloc(w*h)) != nil)
+			memset(wearfb, 0, w*h);
+		if(part && wearfb != nil){
+			nworn += wearadd(fb + fy0*w, prevfb + fy0*w, wearfb + fy0*w, (fy1-fy0)*w);
+			if(!cleandue && (nworn >= (w*h/1000)*EPDWEARPM || wearhot)){
+				cleandue = 1;
+				npartdue = 0;
+			}
+		}
+		if(part && cleandue){
+			if(!epdforceclean && npartdue < EPDPARTCAP){
 				/* due, but not now: the kproc cleans when the
 				 * screen goes quiet (EPDIDLEMS) */
-				cleandue = 1;
-			}else if(nparttext >= EPDPARTTEXT || npartrun >= EPDPARTMAX){
+				npartdue++;
+			}else{
 #if BATGUARD
 				if(bqpct >= 0 && bqpct < BATLOW){
 					/*
@@ -1720,17 +1750,11 @@ dorefresh(void)
 					goto nolowclean;
 				}
 #endif
-				if(nparttext >= EPDPARTTEXT)
-					print("epd: cleaning the glass (%d text partials, nchg=%d)\n",
-						nparttext, nchg);
-				else
-					print("epd: cleaning the glass (%d partials, nchg=%d)\n",
-						npartrun, nchg);
+				print("epd: cleaning the glass (%d partials, %d worn px%s, nchg=%d)\n",
+					npartrun, nworn, wearhot ? ", hot spot" : "", nchg);
 				epdcleans++;
 				why = "clean";
 				part = 0;
-				nparttext = 0;
-				npartrun = 0;
 			}
 nolowclean:
 			;
@@ -1741,8 +1765,12 @@ nolowclean:
 		}
 		epdcleannext = 0;
 		if(!part){
-			/* um grey full tambem limpa: zera as duas corridas */
-			nparttext = 0;
+			/* a grey full cleans the glass: the wear starts over */
+			if(wearfb != nil)
+				memset(wearfb, 0, w*h);
+			nworn = 0;
+			wearhot = 0;
+			npartdue = 0;
 			npartrun = 0;
 			cleandue = 0;
 #if BATGUARD
@@ -2041,8 +2069,8 @@ nolowclean:
 		prevok = 1;
 	}
 #endif
-	if(!part)
-		npartrun = 0;		/* o full de limpeza zerou a sequencia */
+	if(part)
+		npartrun++;
 	lastpart = part;
 	lastnchg = nchg;
 	phase(PH_LOG);
