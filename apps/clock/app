@@ -1,0 +1,6 @@
+# clock for the Virgil catalog (apps/README.md)
+version 1.0
+run wm/clock
+title Clock
+desc An analogue clock in a window
+dis appl/wm/clock.b wm/clock.dis

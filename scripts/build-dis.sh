@@ -186,7 +186,7 @@ lib/ipattr.b                              rootimg/dis/lib/ipattr.dis
 cmd/cftunnel/cftunnel.b                   rootimg/dis/cftunnel.dis
 cmd/cftunnel/h2.b                         rootimg/dis/cftunnel/h2.dis
 cmd/cftunnel/hpack.b                      rootimg/dis/cftunnel/hpack.dis
-cmd/cftunnel/cftls.b                      rootimg/dis/cftunnel/cftls.dis
+cmd/cftunnel/cftls.b                      rootimg/dis/lib/cftls.dis
 cmd/cftunnel/quic.b                       rootimg/dis/cftunnel/quic.dis
 lib/capnp.b                               rootimg/dis/lib/capnp.dis
 lib/json.b                                rootimg/dis/lib/json.dis

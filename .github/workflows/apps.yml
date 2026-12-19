@@ -1,0 +1,70 @@
+# The apps Virgil installs (apps/README.md): every app under apps/ is
+# compiled to Dis and packed by scripts/mkapps.py, then published with
+# the catalog (apps.txt) in the release tagged "apps".  That release is a
+# pre-release on purpose: releases/latest stays the newest system, which
+# the updater reads (module/sysupdate.m).  Apps are not in the image.
+name: apps
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'apps/**'
+      - 'inferno-os/module/**'
+      - 'inferno-os/limbo/**'
+      - 'scripts/mkapps.py'
+      - '.github/workflows/apps.yml'
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'scripts/mkapps.py'
+      - '.github/workflows/apps.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  apps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bison
+
+      - name: Limbo from source
+        run: mkdir -p out/host && OUT=$PWD/out/host/limbo ./hostbuild/build-limbo.sh
+
+      - name: Build the packages
+        run: LIMBO=$PWD/out/host/limbo python3 scripts/mkapps.py -o out/apps
+
+      - name: Publish
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view apps >/dev/null 2>&1; then
+            gh release create apps --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "InfernoOS apps" \
+              --notes "Apps for the reTerminal Sticky, installed from Virgil (Apps → Get apps). Rebuilt from apps/ on every change; not part of the system image."
+          fi
+          gh release upload apps out/apps/* --clobber
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### Apps'
+            echo
+            echo '| app | version | bytes | title |'
+            echo '|---|---|---|---|'
+            grep -v '^#' out/apps/apps.txt | awk -F'\t' '{printf "| %s | %s | %s | %s |\n", $1, $2, $3, $7}'
+          } >> "$GITHUB_STEP_SUMMARY"

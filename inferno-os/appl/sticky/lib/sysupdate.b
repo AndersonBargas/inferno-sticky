@@ -282,7 +282,7 @@ ctl(c: string): string
 
 sources(): list of string
 {
-	l := LATEST+"apps.txt" :: nil;
+	l := CATALOG :: nil;
 	(nil, lines) := sys->tokenize(readfile(SOURCES), "\n");
 	for(; lines != nil; lines = tl lines){
 		s := trim(hd lines);

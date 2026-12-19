@@ -8,9 +8,10 @@
 # docs/ota.md), checks both SHA-256 sums against the manifest and
 # commits; the next boot is a trial that confirm() keeps.
 #
-# Apps: a catalog (apps.txt, published with the release, plus any
-# other catalogs listed in /data/apps/sources) names packages: a tar of
-# .dis files.  An installed app lives in /data/apps/<name>/:
+# Apps: a catalog (CATALOG, which .github/workflows/apps.yml builds
+# from apps/ and publishes in the release tagged "apps", plus any other
+# catalogs listed in /data/apps/sources) names packages: a tar of .dis
+# files.  Apps are not in the system image (apps/README.md).  An installed app lives in /data/apps/<name>/:
 #
 #	app	name, version, title, run, desc, source (one "key value" a line)
 #	dis/	its .dis files, laid out as under /dis
@@ -32,6 +33,7 @@ Sysupdate: module
 	REPO:	con "AndersonBargas/inferno-sticky";
 	BOARD:	con "reterminal-sticky";
 	LATEST:	con "https://github.com/"+REPO+"/releases/latest/download/";
+	CATALOG:	con "https://github.com/"+REPO+"/releases/download/apps/apps.txt";
 	APPDIR:	con "/data/apps";
 	SOURCES:	con "/data/apps/sources";
 	RELEASE:	con "/data/release";	# "version commit" of the last release written

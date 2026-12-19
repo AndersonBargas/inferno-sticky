@@ -3,55 +3,67 @@
 
     ./scripts/mkapps.py [-o out/apps] [--limbo out/host/limbo]
 
-For each app of apps/catalog it compiles the listed Limbo sources, packs
+For each app in apps/<name>/app it compiles the listed Limbo sources, packs
 them as dis/<path> in a ustar archive (app-<name>.tar, fixed owner, mode
 and time, so the same source gives the same bytes) and writes apps.txt,
 one tab-separated line per app:
 
     name version size sha256 file run title description
 
-The release workflow publishes apps.txt and the tars with the release,
-so https://github.com/<repo>/releases/latest/download/apps.txt is the
-catalog Virgil reads (module/sysupdate.m, docs/apps.md).
+The apps workflow (.github/workflows/apps.yml) publishes apps.txt and
+the tars in the release tagged "apps", apart from the system releases, so
+https://github.com/<repo>/releases/download/apps/apps.txt is the catalog
+Virgil reads (module/sysupdate.m, apps/README.md).
 """
-import argparse, hashlib, io, os, subprocess, sys, tarfile
+import argparse, hashlib, io, os, re, subprocess, sys, tarfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APPL = os.path.join(ROOT, 'inferno-os', 'appl')
 MOD = os.path.join(ROOT, 'inferno-os', 'module')
 
 
-def parse(path):
-    apps, cur = [], None
-    for n, line in enumerate(open(path, encoding='utf-8'), 1):
-        line = line.strip()
-        if not line or line.startswith('#'):
+def parse(appsdir, only=None):
+    """apps/<name>/app: version, run, title, desc and "dis <source> <path>"
+    lines.  A source "appl/..." is under inferno-os/appl; any other is
+    relative to the app's own folder."""
+    apps = []
+    for name in sorted(os.listdir(appsdir)):
+        path = os.path.join(appsdir, name, 'app')
+        if not os.path.isfile(path) or (only and name not in only):
             continue
-        k, _, v = line.partition(' ')
-        if k == 'app':
-            f = v.split(None, 2)
-            if len(f) != 3:
-                sys.exit('%s:%d: app <name> <version> <run>' % (path, n))
-            cur = {'name': f[0], 'version': f[1], 'run': f[2], 'title': f[0], 'desc': '', 'dis': []}
-            apps.append(cur)
-        elif cur is None:
-            sys.exit('%s:%d: %s before any app' % (path, n, k))
-        elif k in ('title', 'desc'):
+        if not re.fullmatch(r'[a-z0-9_-]{1,32}', name):
+            sys.exit('%s: the folder name is the app name: a-z 0-9 - _' % path)
+        cur = {'name': name, 'version': None, 'run': None, 'title': name, 'desc': '', 'dis': []}
+        for n, line in enumerate(open(path, encoding='utf-8'), 1):
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            k, _, v = line.partition(' ')
+            v = v.strip()
             if '\t' in v:
                 sys.exit('%s:%d: no tabs' % (path, n))
-            cur[k] = v
-        elif k == 'dis':
-            f = v.split()
-            if len(f) != 2:
-                sys.exit('%s:%d: dis <source> <path>' % (path, n))
-            cur['dis'].append(tuple(f))
-        else:
-            sys.exit('%s:%d: unknown %s' % (path, n, k))
+            if k in ('version', 'run', 'title', 'desc'):
+                cur[k] = v
+            elif k == 'dis':
+                f = v.split()
+                if len(f) != 2:
+                    sys.exit('%s:%d: dis <source> <path under dis/>' % (path, n))
+                src = f[0]
+                if src.startswith('appl/'):
+                    src = os.path.join(APPL, src[5:])
+                else:
+                    src = os.path.join(appsdir, name, src)
+                cur['dis'].append((src, f[1]))
+            else:
+                sys.exit('%s:%d: unknown %s' % (path, n, k))
+        if not cur['version'] or not cur['run'] or not cur['dis']:
+            sys.exit('%s: needs version, run and at least one dis line' % path)
+        apps.append(cur)
     return apps
 
 
 def limbo(lim, src, out):
-    d = os.path.dirname(os.path.join(APPL, src))
+    d = os.path.dirname(src)
     env = dict(os.environ, ROOT=os.path.join(ROOT, 'inferno-os'))
     subprocess.run([lim, '-w', '-I' + MOD, '-I.', '-o', out, os.path.basename(src)],
                    cwd=d, env=env, check=True)
@@ -78,11 +90,12 @@ def main():
     ap.add_argument('--limbo', default=os.environ.get('LIMBO', os.path.join(ROOT, 'out', 'host', 'limbo')))
     ap.add_argument('--build', default=os.path.join(ROOT, 'out', 'apps-build'),
                     help='where the .dis files are compiled (not published)')
-    ap.add_argument('--catalog', default=os.path.join(ROOT, 'apps', 'catalog'))
+    ap.add_argument('--apps', default=os.path.join(ROOT, 'apps'))
+    ap.add_argument('names', nargs='*', help='only these apps')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     lines = ['# InfernoOS apps for the Sticky: name version size sha256 file run title description']
-    for app in parse(a.catalog):
+    for app in parse(a.apps, a.names):
         files = []
         for src, dst in app['dis']:
             out = os.path.join(a.build, app['name'], dst)
