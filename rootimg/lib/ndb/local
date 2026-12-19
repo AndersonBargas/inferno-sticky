@@ -2,7 +2,7 @@
 # /lib/ndb/local -- the Sticky's network database (ndb(6), attrdb)
 #
 # Read-only, in the root FS.  Site settings that change per unit live in
-# /data/lib/ndb/local (persistent; see os/esp32s3/ramfs.c), which is
+# /data/lib/ndb/local (persistent; sysinit creates it), which is
 # listed first so that its entries win.
 #
 database=

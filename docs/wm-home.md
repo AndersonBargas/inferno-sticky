@@ -20,22 +20,23 @@ still gives a UART-only shell.
 
 ## Boot
 
-`/dis/wm/wmstart.dis` is the default `INITMOD` (`os/esp32s3/main.c`). It
+The kernel's first module is `/dis/sysinit.dis` (`INITMOD`,
+`os/esp32s3/main.c`). It applies the settings of `/data/config` by writing
+the ctl files, the screen scale (before the screen is attached) and the
+time zone among them ([settings.md](settings.md)), binds `#i` and runs
+`/dis/wm/wmstart.dis`, which
 
-1. applies the screen scale kept in `/data/scale` (`/dev/epdctl` takes it
-   only before the screen is attached);
-2. applies the theme kept in `/data/theme` (see [Themes](#themes)): the Tk
-   colours go to `/dev/theme` before the first toplevel exists;
-3. binds `/data/timezone` over `/locale/timezone` (see
-   [Time zone](#time-zone)), creating it with UTC on the first boot;
-4. when there is a network card (`/net/ether0`: the WiFi station, or QEMU's
+1. applies the theme (`theme=`, see [Themes](#themes)): the Tk colours go
+   to `/dev/theme` before the first toplevel exists;
+2. when there is a network card (`/net/ether0`: the WiFi station, or QEMU's
    ethernet), starts `ndb/dns` and `ndb/cs` and brings the address up with
-   `ip/dhcp -r -m /net/ipifc/0` in the background (see [Network](#network));
-5. runs `wm` with `wm/toolbar` as its first client.
+   `ip/dhcp -r -m /net/ipifc/0` in the background (see [Network](#network)),
+   and a WiFi radio joins the strongest known network in range;
+3. runs `wm` with `wm/toolbar` as its first client.
 
-Steps 3 and 4 happen in the namespace `wm` and every window inherit, before
-`wm` forks it: that is why the files dns and cs bind into `/net` reach a
-shell or Charon opened from the menu.
+Everything before `wm` happens in the namespace `wm` and every window
+inherit, before `wm` forks it: that is why the time zone bind and the files
+dns and cs bind into `/net` reach a shell or Charon opened from the menu.
 
 ## The toolbar
 
@@ -156,14 +157,14 @@ made for a finger, and nothing is squeezed onto one screen:
 
 | Tile | Page | Applies |
 |---|---|---|
-| Wi-Fi | status (network, signal, address), networks in range, known networks, disconnect | at once (`/data/wifi`, `/data/wifinets`) |
-| Theme | Paradiso, Purgatorio, Inferno, each with what it is for | after **Restart now** (`/data/theme`) |
-| Scale | Large (2×), Small (1×) | after **Restart now** (`/data/scale`) |
-| Power | Saver, Balanced, Performance, with clock and trade-off | at once, kept (`/dev/power`, `/data/power`) |
-| Charger | On, Off (for a Sticky that lives on USB) | at once, kept (`/data/charge`) |
-| Sound | On, Off (the tick of the buttons and keys) | at once, kept (`/data/sound`) |
-| Time zone | region, then place, each with its UTC offset and time now | at once (`/data/timezone`) |
-| Wallpaper | None, or a picture: the ones that come with the system, then yours | at once (`/data/wallpaper`) |
+| Wi-Fi | status (network, signal, address), networks in range, known networks, disconnect | at once (`/data/wifinets`) |
+| Theme | Paradiso, Purgatorio, Inferno, each with what it is for | after **Restart now** (`theme=`) |
+| Scale | Large (2×), Small (1×) | after **Restart now** (`scale=`) |
+| Power | Saver, Balanced, Performance, with clock and trade-off | at once, kept (`/dev/power`, `power=`) |
+| Charger | On, Off (for a Sticky that lives on USB) | at once, kept (`charge=`) |
+| Sound | On, Off (the tick of the buttons and keys) | at once, kept (`sound=`) |
+| Time zone | region, then place, each with its UTC offset and time now | at once (`timezone=`) |
+| Wallpaper | None, or a picture: the ones that come with the system, then yours | at once (`wallpaper=`) |
 | Board | the sensors, live (once a second while open): battery, current in mA, climate (°C, % humidity), motion (g) and rotation (°/s) from the IMU, sound level from the microphone, the clock chip; then processor, uptime, memory, system version, network, screen, zone | (shows only) |
 | Updates | this system's version; **Check for updates** reads the newest GitHub release, **Install** writes it into the other A/B slot, **Restart now** boots it on trial, then **Keep this version** or **Go back** ([ota.md](ota.md#from-virgil)) | over the air, `/data` kept |
 | Apps | installed apps (**Open**, **Remove**) and **Get apps**, the catalog ([apps/README.md](../apps/README.md)) | `/data/apps` |
@@ -255,23 +256,24 @@ files, and Virgil and `wmstart` share it:
   first, one row per name, with the security and "saved". A tap on a saved
   or open network joins it; any other opens the **password** page: an entry
   at the top with the on-screen keyboard docked under it, **Show**, and
-  **Join** (Enter does it too). A wrong password puts the previous
-  `/data/wifi` back, so the next boot does not try it.
+  **Join** (Enter does it too). A network is only remembered once it
+  joins, so a wrong password is not tried again.
 * **Known networks**: every network joined, most recent first, in
-  `/data/wifinets` (`ssid`, `psk`, optional `wpa3` lines, a blank line
-  between networks, mode 0600; the network of an older `/data/wifi` counts
-  too). Each one: **Connect** or **Forget**.
-* **Joining** writes `/data/wifi` (what the kernel joins at boot and on
-  `join`), joins, and then restarts the address: the old `ip/dhcp` (its
+  `/data/wifinets` (attrdb, one `essid=… psk=… [auth=wpa3]` entry per
+  network, mode 0600; [settings.md](settings.md)). Each one: **Connect** or
+  **Forget**.
+* **Joining** writes `join 'essid' 'passphrase' [wpa3]` to
+  `/net/ether0/clone` (the kernel keeps it in memory only), and then
+  restarts the address: the old `ip/dhcp` (its
   pid in `/tmp/dhcp.pid`) goes, the interface is bound afresh and a new
   `ip/dhcp -r -m` runs.
-* **Automatic**: when the boot did not join (the network of `/data/wifi`
-  out of range), `wmstart` scans after 20 s and joins the strongest known
-  network in range, and tries again every two minutes while the link is
+* **Automatic**: the kernel joins nothing by itself; at boot `wmstart`
+  scans and joins the strongest known network in range, and tries again every two minutes while the link is
   down. **Disconnect** stops that until the next join (`/tmp/wifi.off`).
 
-Settings are files in `/data`, one per setting, not `ndb`: `ndb` is the
-network database (hosts, DNS, services) and fits names, not a theme.
+Settings are attrdb pairs in `/data/config`, the same format as `ndb`, in
+a file of their own: `ndb` is the network database (hosts, DNS, services)
+and fits names, not a theme ([settings.md](settings.md)).
 
 ## Time zone
 
@@ -282,9 +284,10 @@ time that year, among others), so `scripts/mkzones.py` builds them from the
 IANA tz database for 2024–2037, for a list of 55 places, and writes the list
 Virgil shows (`/locale/zones`: region, file, label).
 
-The pick is kept in `/data/timezone` as the zone file's path
-(`/locale/America_Sao_Paulo`); `wmstart` binds it over `/locale/timezone`
-at boot, so a new pick reaches every window at once. The toolbar's clock
+The pick is kept as `timezone=/locale/America_Sao_Paulo` in
+`/data/config`; sysinit writes that path to `/tmp/timezone` and binds it over
+`/locale/timezone` at boot, and Virgil rewrites `/tmp/timezone` on a new
+pick, so it reaches every window at once. The toolbar's clock
 notices the change at its next tick (10 s) and reloads Daytime.
 
 ## Network
@@ -298,16 +301,16 @@ With a network card present, the boot does what used to be typed by hand:
 ```
 
 dns reads the servers from `/net/ndb` when it needs them, so it can start
-before DHCP answers. On a WiFi build the kernel has already joined the
-network of `/data/wifi` by then. In QEMU (`QEMUETH=1`, `qemu-session.py
+before DHCP answers. On a WiFi build `wmstart` joins the strongest known
+network in range (`/data/wifinets`) right after. In QEMU (`QEMUETH=1`, `qemu-session.py
 --net`), a shell opened from the menu resolves `github.com` with nothing
 typed first.
 
 ## Themes
 
 A theme is the Tk palette, the title bar colours and the desktop colour
-(`module/theme.m`, `appl/sticky/lib/theme.b`). The name is kept in
-`/data/theme`; without it the default is **Paradiso**.
+(`module/theme.m`, `appl/sticky/lib/theme.b`). The name is kept as
+`theme=` in `/data/config`; without it the default is **Paradiso**.
 
 | Theme | Look | Why |
 |---|---|---|
@@ -377,7 +380,8 @@ when it is brought to the front.
 
 | File | What |
 |---|---|
-| `inferno-os/appl/sticky/wm/wmstart.b` | the init: scale, theme, time zone, network, wm + toolbar |
+| `inferno-os/appl/sticky/wm/wmstart.b` | the window system's start: theme, network, wm + toolbar |
+| `inferno-os/appl/sticky/cmd/sysinit.b` | the init: `/data/config` to the ctl files, `#i`, then wmstart or sh |
 | `inferno-os/appl/sticky/wm/wm.b` | `dock` for the keyboard; desktop colour from the theme; no `exit` |
 | `inferno-os/appl/sticky/wm/toolbar.b` | menu without Exit, the Log without a task button, keyboard button, tray |
 | `inferno-os/appl/sticky/wm/keyboard.b` | `wm/keyboard` |

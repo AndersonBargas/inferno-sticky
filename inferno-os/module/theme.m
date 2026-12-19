@@ -19,7 +19,6 @@
 Theme: module
 {
 	PATH:	con "/dis/lib/theme.dis";
-	File:	con "/data/theme";
 	Ctl:	con "/dev/theme";
 	Default:	con "paradiso";
 

@@ -1262,50 +1262,20 @@ mklog(Rfs *fs, Rnode *dir, char *name, int isdir)
 }
 
 /*
- * Primeira vez (log vazio): cria a arvore padrao.  Tudo passa pelo log,
- * entao o proximo boot ja' encontra isso.  Idempotente: nome que ja'
- * existe nao e' recriado.
+ * Primeira vez (log vazio): so' o /data/ctl.  Configuracao (o
+ * /data/lib/ndb/local, o /data/config) e' coisa do espaco de usuario:
+ * o sysinit cria o que faltar.  Idempotente.
  */
 static void
 mkdefaults(Rfs *fs)
 {
-	Rnode *root, *lib, *ndb, *n;
-	char *cfg =
-		"# /data/lib/ndb/local -- configuracoes deste aparelho (ndb(6), attrdb)\n"
-		"# O /lib/ndb/local le' este arquivo primeiro: o que estiver aqui vence.\n";
-	ulong len;
+	Rnode *root, *n;
 
 	root = &fs->node[0];
-	len = strlen(cfg);
-
 	if((n = findchild(fs, root, "ctl")) != nil)
 		ctlid = n->id;
 	else if((n = mklog(fs, root, "ctl", 0)) != nil)
 		ctlid = n->id;
-
-	lib = findchild(fs, root, "lib");
-	if(lib == nil)
-		lib = mklog(fs, root, "lib", 1);
-	if(lib == nil)
-		return;
-	ndb = findchild(fs, lib, "ndb");
-	if(ndb == nil)
-		ndb = mklog(fs, lib, "ndb", 1);
-	if(ndb == nil)
-		return;
-	if(findchild(fs, ndb, "local") != nil)
-		return;
-
-	n = mklog(fs, ndb, "local", 0);
-	if(n == nil)
-		return;
-	/* o conteudo vai como um registro de write, depois do create */
-	if(logappend(fs, Logwrite, n->id, 0, 0, 0, nil, cfg, len) != 0)
-		return;
-	grow(fs, n, len);
-	memmove(n->data, cfg, len);
-	n->length = len;
-	fs->nbytes += len;
 }
 
 /*

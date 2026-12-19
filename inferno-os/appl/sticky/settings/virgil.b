@@ -23,16 +23,17 @@ implement Virgil;
 #
 # Settings, and the files under them (module/sysset.m, module/theme.m):
 #
-#   Theme      Paradiso, Purgatorio, Inferno  /data/theme, at the restart
-#   Scale      2x large, 1x small            /data/scale, at the restart
-#   Power      Saver, Balanced, Performance  /dev/power and /data/power
-#   Charger    On, Off                       /dev/charge, /data/charge
-#   Sound      On, Off (the tick)            /dev/buttonsctl, /data/sound
-#   Time zone  by region, then place         /data/timezone (a zone file
-#              path; wmstart binds it over /locale/timezone, so the clock
-#              follows at once)
-#   Wallpaper  none, or a picture (PNG, JPEG, GIF, .bit)  /data/wallpaper;
+#   Theme      Paradiso, Purgatorio, Inferno  theme=, at the restart
+#   Scale      2x large, 1x small            scale=, at the restart
+#   Power      Saver, Balanced, Performance  /dev/power and power=
+#   Charger    On, Off                       /dev/charge and charge=
+#   Sound      On, Off (the tick)            /dev/buttonsctl and sound=
+#   Time zone  by region, then place         timezone= (a zone file path;
+#              sysinit binds /tmp/timezone over /locale/timezone, so the
+#              clock follows at once)
+#   Wallpaper  none, or a picture (PNG, JPEG, GIF, .bit)  wallpaper=;
 #              the wm shows it at once (module/wallpaper.m)
+#   (the settings are attrdb pairs in /data/config, through lib/sysset)
 #   Board      sensors live (battery, current, climate, motion, sound),
 #              processor, memory, system, network, screen
 #   Updates    the system over the air: the newest GitHub release into
@@ -172,7 +173,6 @@ paper := "white";
 ink := "black";
 TITLE, SMALL: string;	# fonts
 
-ZoneFile: con "/data/timezone";
 ZoneList: con "/locale/zones";
 ClockMin: con 1577836800;	# below 2020-01-01 there is no wall time
 Bar: con 32;			# wm's toolbar
@@ -1016,9 +1016,7 @@ readzones()
 # the file name of the zone in use ("America_Sao_Paulo"), "UTC" if none
 curzone(): string
 {
-	s := trim(readfile(ZoneFile));
-	if(s == nil)
-		return "UTC";
+	s := ss->zone();
 	for(i := len s - 1; i >= 0; i--)
 		if(s[i] == '/')
 			return s[i+1:];
@@ -1071,13 +1069,7 @@ utcoff(off: int): string
 
 setzone(file: string): string
 {
-	(ok, nil) := sys->stat("/locale/"+file);
-	if(ok < 0)
-		return "no zone "+file;
-	fd := sys->create(ZoneFile, Sys->OWRITE, 8r666);
-	if(fd == nil || sys->fprint(fd, "/locale/%s\n", file) < 0)
-		return sys->sprint("cannot write %s: %r", ZoneFile);
-	return nil;
+	return ss->setzone("/locale/"+file);
 }
 
 #

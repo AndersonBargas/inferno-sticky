@@ -121,9 +121,13 @@ Ethernet II frames: it calls our rx callback with each data frame, and
 `esp_wifi_internal_tx` takes the frames we send. The supplicant is
 `wifi/wpa.c` (WPA2-PSK).
 
-At boot the kernel reads the network from `/data/wifi`, two lines: the SSID
-and the passphrase. It associates, waits up to 20 s, and hands the link to
-`#l0`. The credentials stay on the device and never go into the repository.
+The kernel reads no file for the network: it joins what is written to the
+card's ctl (`join 'essid' 'passphrase' [wpa3]`, or `essid`, `key`, `wpa3 on`
+and a bare `join`), associates, waits up to 20 s, and hands the link to `#l0`.
+At boot it only scans; `wm/wmstart` joins the strongest known network in range
+(`/data/wifinets`, attrdb, [settings.md](settings.md)). A machine that imports
+the Sticky's `/net` joins a network with the same messages. The credentials
+stay on the device and never go into the repository.
 
 ```
 ; echo bind ether /net/ether0 > /net/ipifc/clone
@@ -146,7 +150,6 @@ traffic was tested there. Still to do:
 * a DNS client in the root FS (there is no `ndb/dns` yet);
 * mDNS over WiFi (the multicast path is in place; it needs a network that
   carries it);
-* the SSID and key through the card's `ctl`, instead of only at boot;
 * WPA3 (SAE), PMF and 64-hex PSKs;
 * modem power save. It loses the AP's beacons today, so it stays off.
 
@@ -157,14 +160,14 @@ traffic was tested there. Still to do:
 ```
 ; wifi                         # joined network and RSSI, or "not joined"
 ; wifi scan                    # what is in range, strongest first (about 3 s)
-; echo passphrase | wifi join 'My Network'     # writes /data/wifi, then joins
+; echo passphrase | wifi join 'My Network'     # joins, then remembers it
 ; echo passphrase | wifi -3 join 'My Network'  # asks for WPA3-SAE (WIFISAE=1 images)
 ; wifi -n join 'Cafe'          # an open network
 ; wifi leave
-; wifi known                   # the network of /data/wifi
-; wifi forget                  # removes /data/wifi
+; wifi known                   # the known networks, most recent first
+; wifi forget 'My Network'     # drops it from /data/wifinets
 ```
 
-The passphrase comes from standard input, never from an argument (arguments are readable in `/prog`). `join` writes `/data/wifi`, so the network is also the one the next boot joins. It does not touch the IP address. After joining a different network, run `ip/dhcp /net/ipifc/0` again.
+The passphrase comes from standard input, never from an argument (arguments are readable in `/prog`). `join` goes through `lib/wifinet`, as Virgil does: a network that joins is remembered in `/data/wifinets`, which the next boot tries, and `ip/dhcp` starts on it.
 
-Under the command, the driver takes `scan`, `join` and `leave` written to `/net/ether0/clone`. `/net/ether0/ifstats` lists the state (`link`, `ssid`, `rssi`, `reason` of the last disconnect) and one `ap rssi channel auth bssid essid` line per network of the last scan.
+Under the command, the driver takes `scan`, `essid`, `key`, `wpa3`, `join` and `leave` written to `/net/ether0/clone` (quoted as in `tokenize(2)`). `/net/ether0/ifstats` lists the state (`link`, `ssid`, `rssi`, `reason` of the last disconnect) and one `ap rssi channel auth bssid essid` line per network of the last scan.

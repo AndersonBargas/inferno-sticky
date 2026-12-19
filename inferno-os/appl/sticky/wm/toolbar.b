@@ -1016,7 +1016,7 @@ tzkey := "";
 nowclock(): string
 {
 	# Daytime reads the zone once: load it again when Virgil picked
-	# another one (wmstart binds /data/timezone over /locale/timezone)
+	# another one (sysinit binds /tmp/timezone over /locale/timezone)
 	(ok, d) := sys->stat("/locale/timezone");
 	if(ok >= 0){
 		k := sys->sprint("%d.%d.%bd", d.qid.vers, d.mtime, d.length);

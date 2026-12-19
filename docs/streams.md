@@ -61,15 +61,23 @@ Periods are seconds, or `90s`, `5m`, `1h`; `0` stops. `err` counts
 samples that failed (a sensor missing or an I2C error; in QEMU, which
 has no gauge, battery only counts errors).
 
-The period and `rec` of every stream are saved in `/data/streams/ctl`
-(the same commands, one per line) and applied at boot. With no saved
-config only `battery` runs, every 60 s, in RAM only.
+The kernel saves none of this. What the next boot applies is one
+`stream=` entry per stream in `/data/config` ([settings.md](settings.md)),
+which sysinit writes to this ctl:
+
+```
+stream=battery period=60 rec=on
+stream=th period=5m rec=on
+```
+
+With nothing saved only `battery` runs, every 60 s, in RAM only.
 
 ## Recording on `/data`
 
 With `rec on`, the samples also go, as the same text lines, to
-`/data/streams/<name>`. At boot a recorded stream loads that file back
-into RAM, so a graph survives a reboot or a dead battery.
+`/data/streams/<name>`. Turning `rec` on (at boot, from `/data/config`)
+loads that file back into RAM, so a graph survives a reboot or a dead
+battery.
 
 `/data` is an append-only log on the flash (`esp32s3/ramfs.c`): every
 write costs a 64-byte record header, and the 1.94 MB log is only

@@ -7,7 +7,7 @@ implement Scale;
 #	scale [-n] 1|2		1 = 800x480, 2 = 400x240 (the default)
 #
 # The scale is fixed once the screen is attached, so a change is saved
-# in /data/scale and the device restarts into it.  -n only saves it:
+# as scale= in /data/config and the device restarts into it.  -n only saves it:
 # the next boot applies it.  The files are those of
 # docs/power-profiles.md, through module/sysset.m.
 #
@@ -93,13 +93,8 @@ set(n, norestart: int)
 		return;
 	}
 	if(norestart){
-		fd := sys->create("/data/scale", Sys->OWRITE, 8r664);
-		if(fd == nil)
-			fail(sys->sprint("/data/scale: %r"));
-		# one byte: /data does not truncate, but the vt and the kernel
-		# read only the first character
-		if(sys->fprint(fd, "%d", n) != 1)
-			fail(sys->sprint("/data/scale: %r"));
+		if((e := ss->savescale(n)) != nil)
+			fail(e);
 		status();
 		return;
 	}

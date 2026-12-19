@@ -11,16 +11,18 @@
 /* 64 KB at the top of D/IRAM, below the data cache (see mem.h) */
 
 /*
- * Initial Dis module.  The default is the window system (/dis/wm/wmstart.dis):
- * it applies the screen scale and the theme kept in /data, then runs wm with
- * the toolbar.  Other inits by flag:
+ * Initial Dis module.  The default is /dis/sysinit.dis: it applies the
+ * settings in /data/config (attrdb) by writing the ctl files, then runs the
+ * window system (/dis/wm/wmstart.dis), or sh where there is none.  The
+ * kernel itself reads no configuration.  Other inits by flag:
  *   make image INITMOD=/dis/sh.dis       # shell on the UART only
  *   make image INITMOD=/dis/wm/wm.dis    # bare window manager, no client
  * The console FS embedded in DRAM (the fallback when the rootfs partition
  * is refused, see rootsel.c) only has sh: then the boot uses FALLBACKMOD.
  */
+#define	DEFAULTINIT	"/dis/sysinit.dis"
 #ifndef INITMOD
-#define	INITMOD	"/dis/wm/wmstart.dis"
+#define	INITMOD	DEFAULTINIT
 #endif
 #define	FALLBACKMOD	"/dis/sh.dis"
 
@@ -584,23 +586,13 @@ kdemoproc(void *arg)
 	if(kbind("#d", "/fd", MREPL) < 0)
 		print("bind #d /fd: %s\n", up->env->errstr);
 	/*
-	 * The screen scale (/data/scale: 1 = 800x480, 2 = 400x240) must be
-	 * set before devdraw attaches the screen, and binding #i attaches
-	 * it.  So #i goes on /dev only here, after /data is up.
+	 * #i (draw): binding it attaches the screen, and the screen scale
+	 * (/dev/epdctl `scale N') can only change before that.  The scale is
+	 * a setting, so the default init binds #i itself after writing it
+	 * (appl/sticky/cmd/sysinit.b); any other init gets it here.
 	 */
-	{
-		int fd, n;
-		char sb[8];
-
-		fd = kopen("/data/scale", OREAD);
-		if(fd >= 0){
-			n = kread(fd, sb, sizeof sb - 1);
-			kclose(fd);
-			if(n > 0 && (sb[0] == '1' || sb[0] == '2'))
-				screensetscale(sb[0] - '0');
-		}
+	if(!rootfsfull || strcmp(INITMOD, DEFAULTINIT) != 0)
 		print("bind i=%d\n", kbind("#i", "/dev", MAFTER));
-	}
 	/*
 	 * BUGFIX round 81: `int=` is the interrupt check after flashwr in a
 	 * normal kproc context (the `boot: apos flashwr' still runs with the
@@ -609,11 +601,6 @@ kdemoproc(void *arg)
 	 */
 	print("fs: /tmp=%d /data=%d int=%d fw=%d %s\n", fsr, fsd, islo(),
 		flashwrok, (fsr < 0 || fsd < 0) ? up->env->errstr : "");
-	/* the energy profile saved by the settings program (profile.c) */
-	if(fsd >= 0){
-		profload();
-		sleepload();	/* autosleep and sleepmode (sleep.c) */
-	}
 	/* OTA (#O): /dev/ota, /dev/otactl, /dev/otakernel, /dev/otarootfs */
 	if(kbind("#O", "/dev", MAFTER) < 0)
 		print("bind #O /dev: %s\n", up->env->errstr);

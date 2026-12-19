@@ -1,21 +1,19 @@
 #
-# The Sticky's WiFi as files, for wm/virgil and wm/wmstart.
+# The Sticky's WiFi as files, for wm/virgil, wm/wmstart and wifi(1).
 #
 #	/net/ether0/ifstats	the radio: link, ssid, rssi, and one "ap"
 #				line per network of the last scan
-#	/net/ether0/clone	takes scan, join (with /data/wifi) and leave
-#	/data/wifi		the network the kernel joins at boot and on
-#				"join": essid, passphrase (empty: open) and
-#				an optional "wpa3" line (appl/cmd/wifi.b)
-#	/data/wifinets		the known networks, one block each:
-#					ssid <essid>
-#					psk <passphrase>	(empty: open)
-#					wpa3			(optional)
-#				and a blank line between blocks
+#	/net/ether0/clone	takes scan, essid, key, wpa3, join and leave
+#				(join 'essid' 'key' [wpa3] in one message);
+#				the kernel keeps the network in memory only
+#	/data/wifinets		the known networks, attrdb(6), one entry each,
+#				the most recent first:
+#					essid='Casa' psk='passphrase' [auth=wpa3]
+#				(psk='' is an open network)
 #	/tmp/dhcp.pid		the process (group) of the running ip/dhcp
 #
-# Passphrases never go into arguments (they are readable in /prog) and the
-# files are created 0600.
+# Passphrases never go into arguments (they are readable in /prog) and
+# /data/wifinets is created 0600.
 #
 Wifinet: module
 {
@@ -47,7 +45,7 @@ Wifinet: module
 	forget:	fn(essid: string): string;
 	lookup:	fn(essid: string): ref Net;
 
-	join:	fn(n: ref Net): string;	# write /data/wifi, join, renew the address
+	join:	fn(n: ref Net): string;	# join through the ctl, remember it, renew the address
 	leave:	fn(): string;
 	autojoin:	fn(): string;		# not joined: the strongest known network in range
 	dhcp:	fn();			# (re)start ip/dhcp -r -m in a group of its own
