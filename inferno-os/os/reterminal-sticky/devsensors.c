@@ -76,6 +76,7 @@
 #include "kernel.h"
 
 void	chargeenable(int);	/* power.c */
+void	streamsbeat(void);	/* devstreams.c */
 int	chargeenabled(void);
 
 enum {
@@ -241,7 +242,7 @@ i2cerror(char *who, int r)
 static long
 sensorsread(Chan *c, void *a, long n, vlong off)
 {
-	char buf[160];
+	char buf[320];
 	char st[320];		/* I2CSTATMAX em i2c.c */
 	int f, m, r;
 
@@ -522,7 +523,7 @@ static long
 sensorswrite(Chan *c, void *va, long n, vlong off)
 {
 	char buf[64];
-	char pbuf[128];
+	char pbuf[320];
 	char *p, *e;
 	int v[6], nf, ms, sw;
 
@@ -783,7 +784,9 @@ sensorsinit(void)
 	 * silicio e o boot ja' tem o que fazer.
 	 */
 	bq27220init();
-	beathook = bqbeat;	/* battery log + bqpct refresh, once a minute */
+	/* battery log + bqpct refresh once a minute, then the metric
+	 * streams (devstreams.c calls bqbeat first) */
+	beathook = streamsbeat;
 	buzzerinit();
 	n = rtcok + thok + imuok;
 	print("sensors: rtc=%d th=%d imu=%d bq=%d buzzer=1 (%d de 3 no barramento)\n",

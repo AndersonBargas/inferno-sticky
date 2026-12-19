@@ -50,16 +50,16 @@ startsh:	int;	# -S: sobe /dis/wm/sh.dis junto com a barra
 # but the Sticky's root has no /dis/sh/std.dis: `load std' failed, the
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
-# `menu' inserts at the top, so the items read shell, acme, charon,
+# `menu' inserts at the top, so the items read shell, compras, acme, charon,
 # memory, virgil, log, about.  There is no Exit: the window system is
 # the Sticky's home, there is nothing under it to go back to.
 defaultscript :=
-	"{menu about {wm/about-orig &}; menu log {wm-log}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu charon {charon &}; menu acme {acme &}; menu shell {wm/sh &}}";
+	"{menu about {wm/about-orig &}; menu log {wm-log}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu charon {charon &}; menu acme {acme &}; menu compras {wm/compras &}; menu shell {wm/sh &}}";
 
 # requests to the toolbar itself, not shell commands (see the exec case)
 Logcmd: con "wm-log";		# show the Log window
 Kbdcmd: con "wm-kbd";		# show or hide the on-screen keyboard
-MenuItemH: con 26;	# start menu rows: a finger's height, not the font's
+MenuItemH: con 25;	# start menu rows: a finger's height, not the font's; eight of them (200 px) fit above the 32 px bar
 Virgilcmd: con "{wm/virgil &}";	# the control panel, from the tray (a block, as the menu sends)
 logid: string;			# the Log window's client: no task button
 drawctxt: ref Draw->Context;

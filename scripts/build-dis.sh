@@ -84,6 +84,8 @@ sticky/lib/wifinet.b                      rootimg/dis/lib/wifinet.dis
 sticky/lib/https.b                        rootimg/dis/lib/https.dis
 sticky/lib/sysupdate.b                    rootimg/dis/lib/sysupdate.dis
 sticky/settings/virgil.b                  rootimg/dis/wm/virgil.dis
+sticky/wm/compras.b                       rootimg/dis/wm/compras.dis
+sticky/wm/power.b                         rootimg/dis/wm/power.dis
 # authentication, factotum and ndb (docs/auth.md)
 cmd/getauthinfo.b                         rootimg/dis/getauthinfo.dis
 cmd/listen.b                              rootimg/dis/listen.dis
