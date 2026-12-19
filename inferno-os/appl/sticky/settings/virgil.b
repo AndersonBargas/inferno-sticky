@@ -174,6 +174,11 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		sys->fprint(sys->fildes(2), "virgil: no window context\n");
 		raise "fail:bad context";
 	}
+	# "wm/virgil trial" (lib/wmsetup, at every boot): only when this
+	# boot is a trial after an update, to keep or undo it
+	trial := argv != nil && tl argv != nil && hd tl argv == "trial";
+	if(trial && !ontrial())
+		return;
 	# one Virgil: a second start brings the first to the front
 	if((fd := sys->open("/chan/virgil", Sys->OWRITE)) != nil){
 		sys->fprint(fd, "raise");
@@ -236,8 +241,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	tkcmd("destroy .probe");
 	glyphs(t.display);
 
-	# "wm/virgil update" opens on that page (wmstart, on a trial boot)
-	if(argv != nil && tl argv != nil && hd tl argv == "update" && upd != nil)
+	# "wm/virgil update" opens on that page, and so does a trial boot
+	if(argv != nil && tl argv != nil && (hd tl argv == "update" || trial) && upd != nil)
 		page = "update";
 	render();
 	tkclient->onscreen(t, "exact");
@@ -1558,6 +1563,16 @@ statekey(): string
 # and taps wait until it ends (except close and the page turners).
 #
 
+# the boot is a trial (os/esp32s3/ota.c), read without loading Sysupdate
+ontrial(): int
+{
+	(nil, l) := sys->tokenize(readfile("/dev/ota"), "\n");
+	for(; l != nil; l = tl l)
+		if(len hd l > 11 && (hd l)[0:11] == "boot: em te")
+			return 1;
+	return 0;
+}
+
 updatevalue(): (string, int)
 {
 	o := upd->ota();
@@ -1622,6 +1637,8 @@ updateitems(): array of ref Item
 		cs = relerr;
 	else if(rel != nil && !upd->newer(rel, o))
 		cs = "Up to date ("+rel.version+")";
+	else if(rel != nil)
+		cs = rel.version+" is out";
 	l = ref Item("Check for updates", cs, "ucheck", None, 0) :: l;
 	if(rel != nil && upd->newer(rel, o)){
 		mb := real (rel.kernel.size + rel.rootfs.size) / (1024.0*1024.0);
@@ -1698,7 +1715,7 @@ capppage(i: int): (string, string, array of ref Item, int)
 	l = ref Item(act, sys->sprint("%d KB into %s", (a.size+1023)/1024, Sysupdate->APPDIR), "ainstall "+string i, None, 1) :: l;
 	if(a.desc != nil)
 		l = ref Item(a.title+" "+a.version, a.desc, nil, None, 0) :: l;
-	l = ref Item("Full access", "An app can do anything you can: get it only from a source you trust", nil, None, 0) :: l;
+	l = ref Item("Full access", "It can do anything you can: get apps you trust", nil, None, 0) :: l;
 	if(h != nil)
 		l = ref Item("Open", "The installed version", "aopen "+a.name, None, 0) :: l;
 	return (a.title, "appcat", rev(l), 0);

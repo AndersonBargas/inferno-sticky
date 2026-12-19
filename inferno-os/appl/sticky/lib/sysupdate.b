@@ -452,27 +452,21 @@ addapp(a: ref App, progress: chan of string): string
 
 	progress <-= "Installing...";
 	mkdir(APPDIR);
+	# the package is checked: unpack it in place of the old version
+	# (the /data file system has no rename); a failure halfway leaves
+	# nothing behind
 	dir := APPDIR+"/"+a.name;
-	tmp := dir+".new";
-	rmtree(tmp);
-	if(!mkdir(tmp))
-		return sys->sprint("cannot make %s: %r", tmp);
-	if((e = untar(buf, tmp)) != nil){
-		rmtree(tmp);
+	rmtree(dir);
+	if(!mkdir(dir))
+		return sys->sprint("cannot make %s: %r", dir);
+	if((e = untar(buf, dir)) != nil){
+		rmtree(dir);
 		return e;
 	}
 	meta := "version "+a.version+"\ntitle "+a.title+"\nrun "+a.run+"\n"+
 		"desc "+a.desc+"\nsource "+a.source+"\nsha256 "+a.sha256+"\n";
-	if((e = writefile(tmp+"/app", meta)) != nil){
-		rmtree(tmp);
-		return e;
-	}
-	rmtree(dir);
-	dd := sys->nulldir;
-	dd.name = a.name;
-	if(sys->wstat(tmp, dd) < 0){
-		e = sys->sprint("cannot rename %s: %r", tmp);
-		rmtree(tmp);
+	if((e = writefile(dir+"/app", meta)) != nil){
+		rmtree(dir);
 		return e;
 	}
 	return nil;

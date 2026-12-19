@@ -3,7 +3,8 @@
 # charon, memory, virgil, log, about).  Example:
 #	menu clock {wm/clock &}
 
-# A trial boot after an update over the air (docs/ota.md): open Virgil on
-# its Updates page, where "Keep this version" confirms it.  Unconfirmed,
-# the unit goes back to the version before when the trial ends.
-{grep -s 'boot: em teste' /dev/ota >[2] /dev/null && wm/virgil update} &
+# A trial boot after an update over the air (docs/ota.md): Virgil opens on
+# its Updates page, where "Keep this version" confirms it; unconfirmed,
+# the unit goes back to the version before when the trial ends.  On any
+# other boot Virgil quits at once.
+wm/virgil trial &
