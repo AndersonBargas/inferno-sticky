@@ -44,7 +44,7 @@ static SDL_FingerID touch_id = 0;	/* the finger that drives the pointer */
 static Uint64 touch_t0 = 0;
 static float touch_x0, touch_y0;	/* window points */
 static int touch_moved = 0;
-static int touch_long = 0;
+static int touch_pending = 0;		/* button 1 not sent yet: tap, drag or long press? */
 static int twotap = 0;
 static Uint64 twotap_t0 = 0;
 #endif
@@ -452,11 +452,15 @@ touch_event(SDL_Event *ev)
 			touch_x0 = x;
 			touch_y0 = y;
 			touch_moved = 0;
-			touch_long = 0;
 			twotap = 0;
+			/*
+			 * Only move the pointer for now.  Going from button 1 to
+			 * button 3 without a release is a chord (paste, in acme).
+			 */
+			touch_pending = 1;
 			map_mouse_coords(x, y, &mouse_x, &mouse_y);
-			mouse_buttons = 1;
-			mousetrack(mouse_buttons, mouse_x, mouse_y, 0);
+			mouse_buttons = 0;
+			mousetrack(0, mouse_x, mouse_y, 0);
 			/* the keyboard, when it opens, keeps this spot in view */
 			r.x = (int)x;
 			r.y = (int)y;
@@ -468,6 +472,7 @@ touch_event(SDL_Event *ev)
 				twotap = 1;
 				twotap_t0 = now;
 			}
+			touch_pending = 0;
 			if(mouse_buttons){
 				mouse_buttons = 0;
 				mousetrack(0, mouse_x, mouse_y, 0);
@@ -480,6 +485,12 @@ touch_event(SDL_Event *ev)
 			break;
 		if(SDL_fabsf(x - touch_x0) > StillPts || SDL_fabsf(y - touch_y0) > StillPts)
 			touch_moved = 1;
+		if(touch_pending && touch_moved){
+			/* a drag: press where the finger came down */
+			touch_pending = 0;
+			mouse_buttons = 1;
+			mousetrack(mouse_buttons, mouse_x, mouse_y, 0);
+		}
 		if(touch_n == 1 && mouse_buttons){
 			map_mouse_coords(x, y, &mouse_x, &mouse_y);
 			mousetrack(mouse_buttons, mouse_x, mouse_y, 0);
@@ -490,7 +501,14 @@ touch_event(SDL_Event *ev)
 	case SDL_EVENT_FINGER_CANCELED:
 		if(touch_n > 0)
 			touch_n--;
-		if(f->fingerID == touch_id && mouse_buttons){
+		if(f->fingerID == touch_id && touch_pending){
+			/* a tap: the whole click now (devpointer queues both changes) */
+			touch_pending = 0;
+			if(ev->type == SDL_EVENT_FINGER_UP){
+				mousetrack(1, mouse_x, mouse_y, 0);
+				mousetrack(0, mouse_x, mouse_y, 0);
+			}
+		}else if(f->fingerID == touch_id && mouse_buttons){
 			map_mouse_coords(x, y, &mouse_x, &mouse_y);
 			mouse_buttons = 0;
 			mousetrack(0, mouse_x, mouse_y, 0);
@@ -510,13 +528,13 @@ touch_timeout(void)
 {
 	Uint64 now, due;
 
-	if(touch_n != 1 || mouse_buttons != 1 || touch_moved || touch_long)
+	if(touch_n != 1 || !touch_pending)
 		return -1;
 	now = SDL_GetTicks();
 	due = touch_t0 + LongPressMs;
 	if(now >= due){
-		/* finger held still: from button 1 straight to button 3 */
-		touch_long = 1;
+		/* finger held still: button 3 */
+		touch_pending = 0;
 		mouse_buttons = 4;
 		mousetrack(mouse_buttons, mouse_x, mouse_y, 0);
 		return -1;
