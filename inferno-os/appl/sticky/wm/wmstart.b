@@ -13,6 +13,8 @@ implement Wmstart;
 #      background (it retries until the link answers, and renews); a
 #      WiFi radio joins the strongest known network in range
 #      (lib/wifinet, /data/wifinets): the kernel joins nothing by itself;
+#      timesync sets the clock from an NTP server once there is an
+#      address, and again every ntpsync= (appl/sticky/cmd/timesync.b);
 #   3. mounts a microSD card formatted for apps (kfs) on /n/sd
 #      (module/sdcard.m): here, because wm and its clients fork the
 #      namespace, so only a mount made before wm reaches every window;
@@ -97,6 +99,10 @@ netstart()
 	# writes to /net/ndb when it needs them.
 	run("/dis/ndb/dns.dis", "ndb/dns" :: nil);
 	run("/dis/ndb/cs.dis", "ndb/cs" :: nil);
+	# the wall clock from the network: timesync starts its service
+	# (/chan/timesync) and returns; the service syncs once the card has
+	# an address and then sleeps until the next one (ntpsync=)
+	run("/dis/timesync.dis", "timesync" :: nil);
 	wifinet = load Wifinet Wifinet->PATH;
 	if(wifinet == nil){
 		sys->print("wmstart: cannot load %s: %r\n", Wifinet->PATH);
