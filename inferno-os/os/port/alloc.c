@@ -540,18 +540,19 @@ poolactivity(Pool *p)
  * mainmem, the blocks grouped by the pc of the malloc that made them
  * (the tag every malloc already records, Npadlong above), largest
  * first.  addr2line -e kernel.elf turns the pcs into functions.  The
- * walk runs with the pool locked and allocates nothing.
+ * walk runs with the pool locked and allocates nothing; the table is
+ * allocated for the read (as static .bss it was 6 KB of DRAM).
  */
 enum {
 	Ntag	= 512,
 	Ntagout	= 48,
 };
-static struct {
+typedef struct Memtag Memtag;
+struct Memtag {
 	ulong	pc;
 	ulong	bytes;
 	ulong	n;
-} tags[Ntag];
-static Lock taglock;
+};
 
 int
 poolmemtags(char *va, int count)
@@ -560,10 +561,12 @@ poolmemtags(char *va, int count)
 	Bhdr *bc, *ec, *b;
 	ulong arena, used, nused, fr, big, pc, h, x;
 	int i, j, k, n, ntag, best, lost;
+	Memtag *tags;
 
 	n = 0;
-	lock(&taglock);
-	memset(tags, 0, sizeof tags);
+	tags = malloc(Ntag*sizeof(Memtag));
+	if(tags == nil)
+		return 0;
 	ntag = 0;
 	lost = 0;
 	for(i = 0; i < table.n; i++){
@@ -624,7 +627,7 @@ poolmemtags(char *va, int count)
 		n += snprint(va+n, count-n, "%#.8lux %8lud %6lud\n", tags[best].pc, tags[best].bytes, tags[best].n);
 		tags[best].n = 0;
 	}
-	unlock(&taglock);
+	free(tags);
 	return n;
 }
 
