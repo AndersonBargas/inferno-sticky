@@ -120,7 +120,27 @@ profapply(int n)
 	beatset(proftab[n].beatms);
 	touchwakeset(proftab[n].wakems);
 	epdsetquiet(proftab[n].quietms);
+	if(wifipshook != nil)
+		wifipshook(profwifips());
 	return 0;
+}
+
+/*
+ * WiFi power save follows the profile: off in performance (the radio
+ * stays awake, ping ~12 ms), modem sleep in balanced and saver (the
+ * radio sleeps between DTIM beacons; ping 100-200 ms, but the radio is
+ * the largest drain on the battery).  The wifi driver, when there is
+ * one, sets wifipshook and also reads profwifips() after each join.
+ */
+void	(*wifipshook)(int);
+static int	wifipsforce = -1;	/* `wifips on|off' (tests); -1 = follow the profile */
+
+int
+profwifips(void)
+{
+	if(wifipsforce >= 0)
+		return wifipsforce;
+	return powprofile != ProfPerf;
 }
 
 int
@@ -147,6 +167,20 @@ profctl(char *line)
 	if(nf == 2 && strcmp(f[0], "profile") == 0){
 		if(profset(f[1]) < 0)
 			return "power: unknown profile (saver|balanced|performance)";
+		return nil;
+	}
+	if(nf == 2 && strcmp(f[0], "wifips") == 0){
+		/* override for tests: on, off, or auto (follow the profile) */
+		if(strcmp(f[1], "on") == 0)
+			wifipsforce = 1;
+		else if(strcmp(f[1], "off") == 0)
+			wifipsforce = 0;
+		else if(strcmp(f[1], "auto") == 0)
+			wifipsforce = -1;
+		else
+			return "power: wifips on|off|auto";
+		if(wifipshook != nil)
+			wifipshook(profwifips());
 		return nil;
 	}
 	if(nf == 2 && strcmp(f[0], "cpu") == 0){
@@ -229,9 +263,10 @@ profstr(char *buf, int n)
 {
 	char sb[192];
 
-	snprint(buf, n, "profile=%s cpu=%d beat=%d wake=%d quiet=%d maxcpu=%d reset=0x%x resetok=%d uptime=%ludms %s\n",
+	snprint(buf, n, "profile=%s cpu=%d beat=%d wake=%d quiet=%d wifips=%s maxcpu=%d reset=0x%x resetok=%d uptime=%ludms %s\n",
 		profnames[powprofile], clockmhz, proftab[powprofile].beatms,
 		proftab[powprofile].wakems, proftab[powprofile].quietms,
+		profwifips() ? "on" : "off",
 		cpumaxmhz(), resetcause(), resetnormal(resetcause()), clockuptimems(), sleepstr(sb, sizeof sb));
 	return buf;
 }

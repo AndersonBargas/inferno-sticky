@@ -198,7 +198,8 @@ Build the flash image and write it to the device:
 KEEPDATA=1 ./scripts/flash.sh out/flash-inferno-rootfs.bin /dev/cu.usbmodemXXXX
 ```
 
-Tagged releases (`v*`) are built by CI and can be flashed from the browser at
+Every merge into `master` that passes CI becomes a release (`v0.2.N`), which
+Virgil installs over the air and the browser flashes at
 <https://andersonbargas.com/infernoos/>; see [`docs/release.md`](docs/release.md).
 
 After that, updates do not need the cable: the device writes the new kernel
@@ -320,7 +321,7 @@ Start at [`docs/README.md`](docs/README.md). The main documents:
 | [`docs/gc-options.md`](docs/gc-options.md) | how the Dis collector works here and which GC options are worth it |
 | [`docs/infernode-notes.md`](docs/infernode-notes.md) | what the InferNode fork did (JIT, GC, allocator) and what transfers |
 | [`docs/roadmap.md`](docs/roadmap.md) | phases, open items and the principles behind them |
-| [`docs/release.md`](docs/release.md) | releases built by CI, the files of a release, and the web flasher (install vs. update that keeps `/data`) |
+| [`docs/release.md`](docs/release.md) | a release for every green merge, the version numbers, the files of a release, and the web flasher (install vs. update that keeps `/data`) |
 | [`docs/cftunnel.md`](docs/cftunnel.md) | the Cloudflare Tunnel client: protocol pieces, usage, remote 9P access, tests |
 | [`docs/limbo-host.md`](docs/limbo-host.md) | building Limbo on the host and compiling Dis for the target |
 | [`docs/UPSTREAM.md`](docs/UPSTREAM.md) | the exact Inferno 4e base commit |

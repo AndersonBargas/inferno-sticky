@@ -1002,7 +1002,7 @@ namec(char *aname, int amode, int omode, ulong perm)
 	int n, prefix, len, t, nomount, npath;
 	Chan *c, *cnew;
 	Cname *cname;
-	Elemlist e;
+	volatile Elemlist e;	/* filled after waserror(), freed in its handler: see devwalk */
 	Rune r;
 	Mhead *m;
 	char *createerr, tmperrbuf[ERRMAX];
@@ -1078,7 +1078,7 @@ namec(char *aname, int amode, int omode, ulong perm)
 	/*
 	 * Build a list of elements in the path.
 	 */
-	parsename(name, &e);
+	parsename(name, (Elemlist*)&e);
 
 	/*
 	 * On create, ....

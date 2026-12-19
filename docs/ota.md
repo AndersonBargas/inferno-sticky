@@ -52,7 +52,9 @@ one.
 1. opening the page reads `manifest.json` of the newest release
    (`https://github.com/AndersonBargas/inferno-sticky/releases/latest/download/`,
    docs/release.md) and compares its commit with the running kernel's
-   (`kernel: inferno <commit>` in `/dev/ota`);
+   (`kernel: inferno <commit>` in `/dev/ota`). Every green merge into
+   `master` is a release (docs/release.md), so a different commit means
+   there is a newer system;
 2. **Install** streams `kernel.bin` into `/dev/otakernel` and `rootfs.img`
    into `/dev/otarootfs` straight from the download (the header shows
    *Downloading system 35%*), checks both SHA-256 sums against the

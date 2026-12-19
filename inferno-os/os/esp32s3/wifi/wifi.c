@@ -472,10 +472,34 @@ struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
 	uchar	sae_h2e_identifier[32];
 };
 extern int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
+extern int	wifi_ev_beaconlost;
+extern ulong	phywakes;		/* osi.c: PHY wakes from modem sleep */
+extern ulong	phytracks;		/* osi.c: PLL tracking runs */
+
+/*
+ * Modem sleep lost every beacon in round 25 (STA_BEACON_TIMEOUT about
+ * 8 s after the association, then reason 200).  If a beacon timeout
+ * shows up while it is on, it stays off for the rest of the boot: the
+ * link drops once, and the next `wifi join' runs without power save.
+ */
+static int	wifi_ps;		/* 1 = modem sleep set (energy profile) */
+static int	wifi_psbad;
+static int	wifi_psbl0;
+
+static int
+wifipswant(void)
+{
+	if(wifi_ps && wifi_ev_beaconlost != wifi_psbl0 && !wifi_psbad){
+		wifi_psbad = 1;
+		print("wifi: beacon lost with modem sleep on: power save off until reboot\n");
+	}
+	return profwifips() && !wifi_psbad;
+}
 extern void	wpa_report(void);
 extern void	etherwifi_up(void);	/* etherwifi.c */
 
 int	wifi_inited;		/* esp_wifi_init_internal returned 0 */
+static void	wifipsset(int);
 
 static int
 wifi_never(void *a);
@@ -564,23 +588,61 @@ wificonnect(void)
 		extern int esp_wifi_sta_get_rssi(int*);
 		int ps, rssi;
 
-		/* power save off again, now that the link is up: the modem
-		 * sleep holds frames for us until the next DTIM beacon */
+		/*
+		 * Now that the link is up, the power save the energy profile
+		 * asks for: none in performance (frames arrive at once, ping
+		 * ~12 ms), modem sleep in balanced and saver (the AP holds
+		 * frames until the next DTIM beacon; the radio sleeps in
+		 * between, which is most of the battery).  The association
+		 * itself always runs with power save off (see above).
+		 */
 		ps = rssi = -1;
 		memset(a, 0, sizeof a);
 		a[0] = (ulong)&ps;
 		wifi_callw((void*)esp_wifi_get_ps, a);
 		memset(a, 0, sizeof a);
-		a[0] = 0;		/* WIFI_PS_NONE */
+		a[0] = wifipswant() ? 1 : 0;	/* WIFI_PS_MIN_MODEM : WIFI_PS_NONE */
 		r = (int)wifi_callw((void*)esp_wifi_set_ps, a);
+		wifi_ps = a[0];
+		wifi_psbl0 = wifi_ev_beaconlost;
 		memset(a, 0, sizeof a);
 		a[0] = (ulong)&rssi;
 		wifi_callw((void*)esp_wifi_sta_get_rssi, a);
-		print("wifi: up: ps was %d, set_ps(NONE) -> 0x%ux; rssi %d\n", ps, (uint)r, rssi);
+		print("wifi: up: ps was %d, set_ps(%s) -> 0x%ux; rssi %d\n", ps,
+			wifi_ps ? "MIN_MODEM" : "NONE", (uint)r, rssi);
 		etherwifi_up();
 	}
 	memset(&cfg, 0, sizeof cfg);
 	return wifi_ev_connected != c0;
+}
+
+/*
+ * Energy profile change (profile.c, wifipshook): modem sleep on or off
+ * right away.  Before the radio starts there is nothing to do; the next
+ * join reads profwifips() itself.
+ */
+static void
+wifipsset(int on)
+{
+	extern int esp_wifi_set_ps(int);
+	ulong a[6];
+	int r;
+
+	if(!wifi_inited || up == nil)
+		return;
+	on = on && wifipswant();
+	if(on == wifi_ps)
+		return;
+	qlock(&wifictl);
+	memset(a, 0, sizeof a);
+	a[0] = on ? 1 : 0;	/* WIFI_PS_MIN_MODEM : WIFI_PS_NONE */
+	r = (int)wifi_callw((void*)esp_wifi_set_ps, a);
+	if(r == 0){
+		wifi_ps = on;
+		wifi_psbl0 = wifi_ev_beaconlost;
+	}
+	qunlock(&wifictl);
+	print("wifi: set_ps(%s) -> 0x%ux (energy profile)\n", on ? "MIN_MODEM" : "NONE", (uint)r);
 }
 
 static int
@@ -788,6 +850,8 @@ wifi_status(char *p, char *e, int up)
 	p = seprint(p, e, "ssid %s\n", up ? curssid : "");
 	p = seprint(p, e, "rssi %d\n", rssi);
 	p = seprint(p, e, "reason %d\n", wifi_ev_reason);
+	p = seprint(p, e, "ps %s phywakes %lud phytracks %lud beaconlost %d\n",
+		wifi_ps ? "modem" : "none", phywakes, phytracks, wifi_ev_beaconlost);
 	for(i = 0; i < napr; i++){
 		rec = aprec + i*APRECSZ;
 		p = seprint(p, e, "ap %d %d %d %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux %.32s\n",
@@ -988,6 +1052,8 @@ wifishiminit(void)
 	r = (int)wifi_callw((void*)esp_wifi_init_internal, a);
 	wifi_osi_log("esp_wifi_init_internal -> 0x%ux", (uint)r);
 	wifi_inited = r == 0;
+	if(wifi_inited)
+		wifipshook = wifipsset;
 	{
 		extern int wpa_selftest(void);
 		wpa_selftest();

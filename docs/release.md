@@ -7,13 +7,35 @@ The web flasher at <https://andersonbargas.com/infernoos/> writes those files
 from the browser (Web Serial, esptool-js); `esptool` on the command line can
 write the same image.
 
-## Cutting a release
+## Every merge is a release
+
+Each push to `master` whose [`ci`](../.github/workflows/ci.yml) run
+passes (build, regenerated files, reproducible kernel, both QEMU smoke tests)
+is released by itself: the release workflow starts when `ci` finishes green,
+builds the Sticky at the commit `ci` tested and publishes it as the
+**latest** release, so the updater in Virgil and the web flasher see it at
+once. A red or cancelled `ci` releases nothing.
+
+The tag is `vMAJOR.MINOR.N`: [`VERSION`](../VERSION) holds `MAJOR.MINOR`
+and [`scripts/nextversion.sh`](../scripts/nextversion.sh) picks `N`, one past
+the highest `vMAJOR.MINOR.*` tag (`0` if there is none). So merges go
+`v0.2.0`, `v0.2.1`, `v0.2.2`, ... and a pull request that changes `VERSION`
+to `0.3` makes its merge `v0.3.0`. The workflow creates the tag together with
+the release, at the tested commit.
+
+Releases go one at a time, so two merges can not take the same number. If
+`master` has already moved on when a run starts, it leaves the release to
+the newer commit's own run (that commit holds the older one's changes); a
+commit that already carries a `v` tag is not released again. The notes list
+the pull requests since the previous release.
+
+## Cutting a release by hand
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-The workflow builds the Sticky at the tag with ESP-IDF v5.5.6 (the same
+A pushed tag builds the Sticky at the tag with ESP-IDF v5.5.6 (the same
 install and cache as `ci.yml`), checks that the regenerated files match the
 committed ones, runs `mkrelease.py` and publishes release `v0.1.0`. From the
 Actions tab, *Run workflow* does the same for a tag that already exists, with

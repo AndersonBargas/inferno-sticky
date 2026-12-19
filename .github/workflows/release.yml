@@ -1,19 +1,28 @@
 # Build the Sticky image from source and publish it as a GitHub release
 # (docs/release.md).
 #
+#   ci green on master   every push to master whose `ci' run succeeds is
+#                        released: the tag is the next vMAJOR.MINOR.N
+#                        (VERSION, scripts/nextversion.sh), created with the
+#                        release at the commit ci tested
 #   push a tag v*        build at that tag, publish release <tag>
 #   workflow_dispatch    the same for an existing tag; `flags' overrides
 #                        the make flags of the image
 #
 # The release carries boot.bin, kernel.bin, rootfs.img, manifest.json,
-# SHA256SUMS and the whole 16 MB image (scripts/mkrelease.py).  The web
-# flasher at andersonbargas.com/infernoos reads
-# releases/latest/download/manifest.json when the site is built; if the
+# SHA256SUMS and the whole 16 MB image (scripts/mkrelease.py).  A full
+# release is marked latest, so the updater in Virgil (module/sysupdate.m)
+# and the web flasher at andersonbargas.com/infernoos, which both read
+# releases/latest/download/manifest.json, pick it up.  If the
 # NETLIFY_BUILD_HOOK secret is set, this workflow asks Netlify to rebuild
 # the site once the release is out.
 name: release
 
 on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [master]
   push:
     tags: ['v*']
   workflow_dispatch:
@@ -30,28 +39,93 @@ on:
         type: boolean
         default: false
 
+# One release at a time, so two merges in a row can not pick the same
+# number; a run waiting here is replaced by a newer one (the newer commit
+# holds the older one's changes).
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: release
   cancel-in-progress: false
 
 permissions:
   contents: write
 
 env:
-  TAG: ${{ github.event.inputs.tag || github.ref_name }}
   # The delivery image of the README, with the radio that `wifi join' needs
   # (WIFI=3 WIFIPHY=1, docs/network.md).
   DEFAULT_FLAGS: EPDPARTIAL=1 WIFI=3 WIFIPHY=1 LATEINIT=1 BATGUARD=1 BATLOW=15 IDLEGC=1 HOTDEC=1
 
 jobs:
-  release:
+  # Which tag to build, and whether to build at all.
+  version:
+    # automatic: only after a green ci of a push to master (not a PR whose
+    # branch is called master, not a failed or cancelled run)
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'master' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
+      auto: ${{ steps.version.outputs.auto }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
-          fetch-depth: 1
+          # the commit ci tested, or the tag
+          ref: ${{ github.event.workflow_run.head_sha || github.event.inputs.tag || github.ref_name }}
+          fetch-depth: 0        # the tags
+
+      - name: Version
+        id: version
+        env:
+          AUTO: ${{ github.event_name == 'workflow_run' }}
+          TAG_IN: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          if [ "$AUTO" = true ]; then
+            tag=$(./scripts/nextversion.sh HEAD)
+            if [ -z "$tag" ]; then
+              echo "${sha:0:8} is already released as $(git tag --points-at HEAD | grep '^v' | head -1)"
+              exit 0
+            fi
+            # a newer commit on master has a ci run of its own: leave the
+            # release to it (it holds this commit's changes)
+            git fetch -q origin master
+            if [ "$(git rev-parse FETCH_HEAD)" != "$sha" ]; then
+              echo "master moved on to $(git rev-parse --short=8 FETCH_HEAD): its own run releases it"
+              exit 0
+            fi
+          else
+            tag=$TAG_IN
+          fi
+          case "$tag" in
+          v[0-9]*) ;;
+          *) echo "bad tag: $tag" >&2; exit 1 ;;
+          esac
+          echo "release $tag at ${sha:0:8}"
+          {
+            echo "tag=$tag"
+            echo "sha=$sha"
+            echo "auto=$AUTO"
+          } >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      SHA: ${{ needs.version.outputs.sha }}
+      AUTO: ${{ needs.version.outputs.auto }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0        # the history since the last release, for the notes
 
       - name: Image flags
         env:
@@ -103,10 +177,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
         run: |
+          # the pull requests since the last release, listed by GitHub
+          # after these notes
+          prev=$(git tag -l 'v*' --merged HEAD --sort=-v:refname | grep -vx "$TAG" | head -1 || true)
+          gen=--generate-notes
+          [ -n "$prev" ] && gen="--generate-notes --notes-start-tag $prev"
           {
             echo "InfernoOS for the Seeed reTerminal Sticky, built from \`$(git rev-parse --short HEAD)\` by the release workflow."
             echo
-            echo "Flash it from the browser at https://andersonbargas.com/infernoos/ or with esptool (docs/release.md)."
+            echo "Update from Virgil (Updates), flash it from the browser at https://andersonbargas.com/infernoos/ or with esptool (docs/release.md)."
             echo
             echo "Image flags: \`$IMAGE_FLAGS\`"
             echo
@@ -114,13 +193,18 @@ jobs:
             cat out/release/SHA256SUMS
             echo '```'
           } > "$RUNNER_TEMP/notes.md"
-          pre=
-          [ "$PRERELEASE" = true ] && pre=--prerelease
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/release/* --clobber
+          elif [ "$AUTO" = true ]; then
+            # creates the tag at the commit ci tested; latest, so that
+            # releases/latest (the updater, the web flasher) points here
+            gh release create "$TAG" out/release/* --target "$SHA" --latest \
+              --title "InfernoOS $TAG" --notes-file "$RUNNER_TEMP/notes.md" $gen
           else
+            pre=
+            [ "$PRERELEASE" = true ] && pre=--prerelease
             gh release create "$TAG" out/release/* --verify-tag $pre \
-              --title "InfernoOS $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+              --title "InfernoOS $TAG" --notes-file "$RUNNER_TEMP/notes.md" $gen
           fi
 
       - name: Rebuild the site

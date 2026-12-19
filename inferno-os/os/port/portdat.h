@@ -486,6 +486,8 @@ struct Proc
 	Rendez		sleep;		/* place for syssleep/debug */
 	int		killed;		/* by swiproc */
 	int		kp;		/* true if a kernel process */
+	uvlong		cpuus;		/* CPU time run, us (cpuout; /dev/kprocs) */
+	uvlong		cpuin;		/* clock when it last got the CPU, 0 = not running */
 	ulong		alarm;		/* Time of call */
 	int		pri;		/* scheduler priority */
 	ulong		twhen;

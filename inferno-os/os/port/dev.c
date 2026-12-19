@@ -128,7 +128,18 @@ devclone(Chan *c)
 Walkqid*
 devwalk(Chan *c, Chan *nc, char **name, int nname, Dirtab *tab, int ntab, Devgen *gen)
 {
-	int i, j, alloc;
+	int i, j;
+	/*
+	 * volatile: set after waserror() and read in its handler.  The
+	 * label jump (gotolabel) restores only the callee-saved registers
+	 * of the waserror() point, so with gcc -O a value kept in a register
+	 * came back as 0 and the error path never closed wq->clone: every
+	 * walk that failed leaked a Chan (384 B for /nothere, ~2 KB in
+	 * the /dev union, where a walk fails on each device before the one
+	 * that has the file).  Measured in QEMU: 300 failed walks, 0 B
+	 * left with this.
+	 */
+	volatile int alloc;
 	Walkqid *wq;
 	char *n;
 	Dir dir;

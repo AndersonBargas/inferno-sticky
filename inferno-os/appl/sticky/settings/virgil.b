@@ -153,8 +153,15 @@ pendtheme := "";	# theme picked but not applied yet
 laststate := "";	# what render() last drew
 msg := "";		# the last error, shown once in the header
 drawn := 0;		# .p exists
+# What render() last built: the page's shape (everything but the items'
+# second lines) and those second lines.  A redraw of the same shape, the
+# Board page once a second, only changes the labels that changed instead
+# of building the page again (see render).
+lastshape := "";
+lastsubs: array of string;
 pressx, pressy: int;	# where the finger went down
 pressing := 0;
+onscreen := 1;		# the window is on the screen, not hidden in the task list
 
 # The Board page shows the sensors live: it reads them once a second
 # while it is open (sens), and the microphone's level comes from a
@@ -291,11 +298,18 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tk->pointer(t, *s);
 	s := <-t.ctxt.ctl or
 	s = <-t.wreq =>
+		# hidden in the task list: the Board's sensors and microphone
+		# stop until it comes back (see onscreen)
+		if(s == "task" || (len s > 5 && s[0:5] == "task "))
+			onscreen = 0;
+		else if(s == "untask")
+			onscreen = 1;
 		tkclient->wmctl(t, s);
 	(nil, data, nil, wc) := <-vw =>
 		if(wc == nil)
 			break;
 		wc <-= (len data, nil);
+		onscreen = 1;
 		tkclient->wmctl(t, "untask");
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
@@ -309,7 +323,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		# the Board page: the sensors, live
 		# (never under a finger: a redraw in the middle of a swipe
 		# would destroy the row that holds the press)
-		if(page == "about" && !pressing){
+		if(page == "about" && onscreen && !pressing){
 			sens = readsens();
 			if(statekey() != laststate)
 				render();
@@ -334,7 +348,7 @@ colour(s, def: string): string
 boardticker(c: chan of int)
 {
 	for(;;){
-		if(page == "about"){
+		if(page == "about" && onscreen){
 			sys->sleep(1000);
 			c <-= 1;
 		}else
@@ -1012,7 +1026,7 @@ micproc()
 	if(math == nil)
 		math = load Math Math->PATH;
 	buf := array[3200] of byte;
-	while(page == "about"){
+	while(page == "about" && onscreen){
 		fd := sys->open("/dev/mic", Sys->OREAD);
 		if(fd == nil || math == nil){
 			micdb = "No microphone";
@@ -1500,6 +1514,42 @@ render()
 		first = 0;
 	npages := (len items + per - 1) / per;
 
+	# The same page with only some second lines changed (the Board's
+	# sensors, once a second): change those labels in place.  Building
+	# the ~100 widgets of a page again every second cost CPU, a whole
+	# page of e-ink, and memory that did not come back (~14 KB/s on the
+	# Board, until the wm itself had none left).
+	if(page != "wpass"){
+		shown := 0;
+		if(first < len items)
+			shown = len items - first;
+		if(shown > rows*(grid+1))
+			shown = rows*(grid+1);
+		shape := sys->sprint("%s %d %d %d %d %q %q %d", page, first, rows, grid, npages, title, msg, shown);
+		subs := array[shown] of string;
+		for(i := 0; i < shown; i++){
+			it := items[first+i];
+			shape += sys->sprint(" %q %q %d %d %d", it.title, it.cmd, it.mark, it.inv, it.sub == nil);
+			subs[i] = it.sub;
+		}
+		if(drawn && shape == lastshape && len lastsubs == shown){
+			changed := 0;
+			for(i = 0; i < shown; i++){
+				if(subs[i] == lastsubs[i])
+					continue;
+				w := sys->sprint(".p.r%d.c%d.x.s", i/(grid+1), i%(grid+1));
+				tkcmd(w+" configure -text "+tk->quote(subs[i]));
+				changed = 1;
+			}
+			lastsubs = subs;
+			if(changed)
+				tkcmd("update");
+			return;
+		}
+		lastshape = shape;
+		lastsubs = subs;
+	}else
+		lastshape = "";
 	if(drawn)
 		tkcmd("destroy .p");
 	drawn = 1;
@@ -1720,6 +1770,7 @@ vline(w: string)
 
 header(s: string)
 {
+	lastshape = "";		# the header no longer says what render() put there
 	tkcmd(".p.h.t configure -text "+tk->quote(s));
 	tkcmd("update");
 }
