@@ -587,7 +587,10 @@ TokenSource.new(b: ref CU->ByteSource, chset : Btos, mtype: int) : ref TokenSour
 		chset,		# chset
 		ts,			# state
 		mtype,		# mtype
-		0			# inxmp
+		0,			# inxmp
+		0,			# rawtag
+		nil,			# raw
+		nil			# rawtok
 	);
 	dbg = int (CU->config).dbg['x'];
 	warn = (int (CU->config).dbg['w']) || dbg;
@@ -606,6 +609,19 @@ TokenSource.gettoks(ts: self ref TokenSource): array of ref Token
 		pcdstate : ref TSstate;
 gather:
 		while(ai < ToksMax-1) {	# always allow space for a Data token
+			if(ts.rawtag != 0) {
+				rtok := rawdata(ts);
+				if(rtok == nil) {
+					# more input needed; what was read stays read
+					lim = ts.state.bi;
+					break gather;
+				}
+				# build wants the tag and its text in one batch
+				a[ai++] = ts.rawtok;
+				a[ai++] = rtok;
+				ts.rawtok = nil;
+				continue;
+			}
 			state := getstate(ts);
 			c := getchar(ts);
 			if (c < ' ') {
@@ -638,25 +654,15 @@ gather:
 							pcdstate = nil;
 							a[ai++] = tok;
 						}
-					Tstyle or Tsvg or Ttemplate =>
+					Tstyle or Tsvg or Ttemplate or Tscript =>
 						# raw text up to the end tag: the style
-						# sheet for build, the rest skipped there
-						pcdstate = state;
-						pcdai = ai-1;
-						tok = gettagdata(ts, tok.tag, 0);
-						if(tok != nil) {
-							pcdstate = nil;
-							a[ai++] = tok;
-						}
-					Tscript =>
-						pcdstate = state;
-						pcdai = ai-1;
-						# special rules for getting Data
-						tok = getscriptdata(ts);
-						if(tok != nil) {
-							pcdstate = nil;
-							a[ai++] = tok;
-						}
+						# sheet for build, the rest skipped.
+						# rawdata reads it at the top of the loop.
+						pcdstate = nil;
+						ts.rawtag = tok.tag;
+						ts.raw = "";
+						ts.rawtok = tok;
+						ai--;
 					Txmp =>
 						pcdstate = nil;
 						ts.inxmp = 1;
@@ -713,6 +719,8 @@ gather:
 		ts.b.lim = lim;
 	else
 		ts.b.lim = ts.state.prevbi;
+	# nothing before the conversion block in hand is read again
+	ts.b.keep = ts.state.prevbi;
 	if(ai == 0)
 		return nil;
 	return a[0:ai];
@@ -728,7 +736,8 @@ TokenSource.setchset(ts: self ref TokenSource, chset: Btos)
 	if (nchars > 0 && nchars < len st.s) {
 		# align bi to the current input char
 		bs := ts.b;
-		(nil, nil, n) := ts.chset->btos(st.prevcsstate, bs.data[st.prevbi:st.bi], nchars);
+		(d, o) := window(bs);
+		(nil, nil, n) := ts.chset->btos(st.prevcsstate, d[st.prevbi-o:st.bi-o], nchars);
 		st.bi = st.prevbi + n;
 		st.prevbi = st.bi;
 	}
@@ -839,13 +848,78 @@ getdata(ts: ref TokenSource, firstc : int): ref Token
 
 # The rules for lexing scripts are different (ugh).
 # Gather up everything until see a </SCRIPT>.
-getscriptdata(ts: ref TokenSource): ref Token
+# The text of <style>, <script>, <svg> or <template> can be most of a
+# page (uol.com.br: 360 KB of 711), and nobody reads it except the style
+# sheet parser, and the script interpreter when there is one.  So it is
+# read as it arrives, across calls of gettoks, without going back to its
+# start each time more input comes, and it is only kept if it will be
+# read, a style sheet up to RAWMAX characters.
+# Returns the Data token at the end tag (left unread) or at eof, nil if
+# more input is needed.
+RAWMAX: con 48*1024;
+
+rawdata(ts: ref TokenSource): ref Token
 {
-	tok := gettagdata(ts, Tscript, 0);
-	if (tok != nil)
-		tok.text = CU->stripscript(tok.text);
-	return tok;
+	tag := ts.rawtag;
+	scripts := tag == Tscript && (CU->config).doscripts;
+	keep := scripts || tag == Tstyle;
+	for(;;) {
+		c := getchar(ts);
+		if(c < 0)
+			break;
+		if(c == '<') {
+			tstate := getstate(ts);
+			tok := gettag(ts);
+			more := tok == nil && !eof(ts);
+			rewind(ts, tstate);
+			if(more || (tok != nil && tok.tag == tag+RBRA)) {
+				ungetchar(ts);	# the '<' again next time
+				if(more)
+					return nil;
+				return rawend(ts, scripts);
+			}
+			# not our end tag: text like the rest
+		}
+		if(!keep || c == 0)
+			continue;
+		if(scripts) {
+			ts.raw[len ts.raw] = c;
+			continue;
+		}
+		# style sheet: kept small and in one byte a character, since
+		# a string with one wide character costs four times as much
+		n := len ts.raw;
+		if(n >= RAWMAX)
+			continue;
+		if(c >= 16r80)
+			c = '?';
+		if(c == '\n' || c == '\t' || c == '\r')
+			c = ' ';
+		if(c == ' ' && (n == 0 || ts.raw[n-1] == ' '))
+			continue;
+		ts.raw[n] = c;
+	}
+	if(eof(ts))
+		return rawend(ts, scripts);
+	return nil;
 }
+
+rawend(ts: ref TokenSource, scripts: int): ref Token
+{
+	s := ts.raw;
+	if(scripts)
+		s = CU->stripscript(s);
+	else if(len s >= RAWMAX) {
+		# cut short: end at the last whole rule
+		for(i := len s - 1; i > 0 && s[i] != '}'; i--)
+			;
+		s = s[0:i+1];
+	}
+	ts.rawtag = 0;
+	ts.raw = nil;
+	return ref Token(Data, s, nil);
+}
+
 
 gettagdata(ts: ref TokenSource, tag, doentities: int): ref Token
 {
@@ -1321,6 +1395,17 @@ Token.tostring(t: self ref Token) : string
 
 CONVBLK : con 1024;		# number of characters to convert at a time
 
+# The bytes of bs still in memory and the offset of the first: the
+# producer (CU->mkroom) drops what is before bs.keep.  bs.edata must be
+# read before this is called: a later window holds at least that much.
+window(bs: ref CU->ByteSource): (array of byte, int)
+{
+	w := bs.win;
+	if(w != nil)
+		return (w.data, w.off);
+	return (bs.data, 0);
+}
+
 # Returns -1 if no complete character left before current end of data.
 getchar(ts: ref TokenSource): int
 {
@@ -1334,7 +1419,8 @@ getchar(ts: ref TokenSource): int
 		edata := bs.edata;
 		if (st.bi >= edata)
 			return -1;
-		(state, s, n ) := ts.chset->btos(st.csstate, bs.data[st.bi:edata], CONVBLK);
+		(d, o) := window(bs);
+		(state, s, n ) := ts.chset->btos(st.csstate, d[st.bi-o:edata-o], CONVBLK);
 		if (s == nil) {
 			if (bs.eof && edata == bs.edata) {
 				# must have been an encoding error at eof

@@ -191,11 +191,11 @@ getdata(nc: ref Netconn, bs: ref ByteSource): int
 {
 	dfd := nc.conn.dfd;
 	CU->assert(dfd != nil);
-	if (bs.data == nil || bs.edata >= len bs.data) {
+	if (bs.data == nil || bs.edata-bs.off >= len bs.data) {
 		closeconn(nc);
 		return 0;
 	}
-	buf := bs.data[bs.edata:];
+	buf := bs.data[bs.edata-bs.off:];
 	n := len buf;
 	if (nc.tbuf != nil) {
 		# initial overread of header

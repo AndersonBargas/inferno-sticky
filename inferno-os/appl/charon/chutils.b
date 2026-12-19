@@ -340,7 +340,10 @@ startreq(req: ref ReqInfo) : ref ByteSource
 			1,		# refnc
 			0,		# eof
 			0,		# lim
-			0		# seenhdr
+			0,		# seenhdr
+			0,		# off
+			-1,		# keep
+			nil		# win
 		);
 
 	G->progress <-= (bs.id, G->Pstart, 0, req.url.tostring());
@@ -756,6 +759,48 @@ eloop:
 	<- ach;
 }
 
+# A response longer than this is read through a buffer that starts at
+# this size, even when its length is known: see mkroom.
+WINsize : con 64*1024;
+WINmax : con 256*1024;
+
+# Make room in bs.data for more of the response.  What the consumer
+# has finished with (before bs.keep) is dropped; the buffer only grows
+# when less than half of it can go.  A consumer that falls behind is
+# given a moment first: the network is not to fill the memory with a
+# page that Lex would have let go of.
+mkroom(bs: ref ByteSource)
+{
+	n := len bs.data;
+	if(bs.edata - bs.off < n)
+		return;
+	if(bs.keep >= 0) {
+		# a second while the buffer is small; once it is big, as long
+		# as it takes Lex to fetch a style sheet it stopped for
+		wait := 20;
+		if(n >= WINmax)
+			wait = 600;
+		for(i := 0; i < wait && bs.keep - bs.off < n/2 && bs.refgo; i++)
+			sys->sleep(50);
+	}
+	drop := 0;
+	if(bs.keep > bs.off)
+		drop = bs.keep - bs.off;
+	if(drop > n)
+		drop = n;
+	nlen := n;
+	if(drop < n/2)
+		nlen = 2*n;
+	length := bs.hdr.length;
+	if(length > 0 && nlen > length - (bs.off+drop))
+		nlen = length - (bs.off+drop);
+	nd := array [nlen] of byte;
+	nd[:] = bs.data[drop:];
+	bs.data = nd;
+	bs.off += drop;
+	bs.win = ref Win(nd, bs.off);
+}
+
 ncgetdata(t: Transport, nc: ref Netconn, bs: ref ByteSource): int
 {
 	hdr := bs.hdr;
@@ -767,26 +812,34 @@ ncgetdata(t: Transport, nc: ref Netconn, bs: ref ByteSource): int
 			else
 				blen = UEBufsize;
 		}
+		else if (blen > WINsize)
+			blen = WINsize;
 		bs.data = array[blen] of byte;
+		bs.win = ref Win(bs.data, bs.off);
 	}
 	nr := 0;
+	if (bs.refgo == 0 && bs.edata != hdr.length) {
+		# nobody is reading any more (page abandoned, or too
+		# large): the rest is not worth the memory
+		nc.conn = nil;
+		nc.connected = 0;
+		return 0;
+	}
 	if (hdr.length > 0) {
 		if (bs.edata == hdr.length)
 			return 0;
+		mkroom(bs);
 		nr = t->getdata(nc, bs);
 		if (nr <= 0)
 			return 0;
 	} else {
 		# don't know data length - keep growing input buffer as needed
-		if (bs.edata == len bs.data) {
-			nd := array [2*len bs.data] of byte;
-			nd[:] = bs.data;
-			bs.data = nd;
-		}
+		mkroom(bs);
 		nr = t->getdata(nc, bs);
 		if (nr <= 0) {
 			# assume EOF
-			bs.data = bs.data[0:bs.edata];
+			bs.data = bs.data[0:bs.edata-bs.off];
+			bs.win = ref Win(bs.data, bs.off);
 			bs.err = "";
 			hdr.length = bs.edata;
 			nc.connected = 0;
@@ -794,7 +847,12 @@ ncgetdata(t: Transport, nc: ref Netconn, bs: ref ByteSource): int
 		}
 	}
 	bs.edata += nr;
-	G->progress <-= (bs.id, G->Phavedata, 100*bs.edata/len bs.data, "");
+	pct := 100;
+	if(hdr.length > 0)
+		pct = 100*(bs.edata/1024)/(hdr.length/1024+1);
+	else if(len bs.data > 0)
+		pct = 100*(bs.edata-bs.off)/len bs.data;
+	G->progress <-= (bs.id, G->Phavedata, pct, "");
 	return 1;
 }
 
@@ -850,6 +908,7 @@ ByteSource.free(bs: self ref ByteSource)
 	bs.req = nil;
 	bs.hdr = nil;
 	bs.data = nil;
+	bs.win = nil;
 	bs.err = "";
 	bs.net = nil;
 }
@@ -885,7 +944,10 @@ ByteSource.stringsource(s: string) : ref ByteSource
 			0,		# refnc
 			1,		# eof	- edata is final
 			0,		# lim
-			1		# seenhdr
+			1,		# seenhdr
+			0,		# off
+			-1,		# keep
+			nil		# win
 		);
 	return bs;
 }

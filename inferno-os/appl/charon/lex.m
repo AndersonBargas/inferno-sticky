@@ -81,6 +81,9 @@ Lex: module
 		state : ref TSstate;
 		mtype: int;				# CU->TextHtml or CU->TextPlain
 		inxmp: int;
+		rawtag: int;				# inside <style>, <script>, <svg>, <template>: the tag, else 0
+		raw: string;				# its text so far, if anything will read it
+		rawtok: ref Token;			# its start tag, given to build together with the text
 
 		new: fn(b: ref CharonUtils->ByteSource, chset : Btos, mtype: int) : ref TokenSource;
 		gettoks: fn(ts: self ref TokenSource) : array of ref Token;
