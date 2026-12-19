@@ -79,6 +79,43 @@ klogappend(char *s, int n)
 		klogvalid = Logsize;
 }
 
+/*
+ * Each line goes in with the time it ended, "[   12.34] ", so the Log
+ * window can tell when things happened (the UART has its own, finer
+ * stamps; see uart.c).  Added after the filter, which matches the line's
+ * own start.  Nothing if the SYSTIMER does not count (QEMU without it).
+ */
+static void
+klogstamp(void)
+{
+	char b[24], *p;
+	uvlong us;
+	ulong sec, cs;
+	int i;
+
+	us = perfnowus();
+	if(us == 0)
+		return;
+	sec = us / 1000000;
+	cs = (us % 1000000) / 10000;
+	p = b + sizeof b;
+	*--p = ' ';
+	*--p = ']';
+	*--p = '0' + cs % 10;
+	*--p = '0' + cs / 10;
+	*--p = '.';
+	i = 0;
+	do{
+		*--p = '0' + sec % 10;
+		sec /= 10;
+		i++;
+	}while(sec != 0);
+	while(i++ < 5)
+		*--p = ' ';
+	*--p = '[';
+	klogappend(p, b + sizeof b - p);
+}
+
 static int
 klogfiltered(char *line, int n)
 {
@@ -110,6 +147,8 @@ klogputs(char *s, int n)
 		if(c == '\n'){
 			drop = klogbol && klogfiltered(klogline, kloglen);
 			if(!drop){
+				if(klogbol)
+					klogstamp();
 				klogappend(klogline, kloglen);
 				klogappend("\n", 1);
 			}
@@ -119,8 +158,11 @@ klogputs(char *s, int n)
 		}
 		if(kloglen >= Logmax-1){
 			drop = klogbol && klogfiltered(klogline, kloglen);
-			if(!drop)
+			if(!drop){
+				if(klogbol)
+					klogstamp();
 				klogappend(klogline, kloglen);
+			}
 			kloglen = 0;
 			klogbol = 0;	/* the rest of the line has no filter */
 		}

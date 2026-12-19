@@ -96,6 +96,7 @@ enum {
 	Qcharge,
 	Qmic,
 	Qmicctl,
+	Qtheme,
 };
 
 static Dirtab sensorstab[] = {
@@ -115,7 +116,35 @@ static Dirtab sensorstab[] = {
 	"charge",	{Qcharge, 0},		0,	0666,
 	"mic",		{Qmic, 0},		0,	0444,
 	"micctl",	{Qmicctl, 0},		0,	0666,
+	"theme",	{Qtheme, 0},		0,	0666,
 };
+
+/* libtk/colrs.c (tk.h needs draw.h) */
+extern char*	tkthemectl(char*);
+extern int	tkthemestr(char*, int);
+
+static void
+themewrite(void *va, long n)
+{
+	char line[96], *s, *e, *err;
+	long i, j;
+
+	s = va;
+	for(i = 0; i < n; i = j + 1){
+		for(j = i; j < n && s[j] != '\n'; j++)
+			;
+		if(j - i >= (long)sizeof line)
+			error("theme: line too long");
+		memmove(line, s+i, j-i);
+		line[j-i] = 0;
+		if((e = strchr(line, '\r')) != nil)
+			*e = 0;
+		if(line[0] == 0 || line[0] == '#')
+			continue;
+		if((err = tkthemectl(line)) != nil)
+			error(err);
+	}
+}
 
 /*
  * Quebra o texto em inteiros aceitando os separadores usuais
@@ -281,6 +310,9 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qcharge:
 		snprint(buf, sizeof buf, "%s\n", chargeenabled() ? "on" : "off");
 		break;
+	case Qtheme:
+		st[tkthemestr(st, sizeof st - 1)] = 0;
+		return readstr(off, a, n, st);
 	default:
 		return 0;
 	}
@@ -563,7 +595,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		/*
 		 *   scale 1|2   the logical screen is the panel (800x480) or
 		 *               half of it (400x240).  Only before /dev/draw
-		 *               attaches the screen: the vt applies /data/scale
+		 *               attaches the screen: wmstart applies /data/scale
 		 *               at start; afterwards change it with "reboot".
 		 *   reboot      software reset
 		 *   dither on|off  grey drawn as a dither pattern in the fast
@@ -629,6 +661,14 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		else
 			error("charge: use on or off");
 		print("charge: %s\n", chargeenabled() ? "on" : "off");
+		break;
+	case Qtheme:
+		/*
+		 * Tk colours for the toplevels made from now on, one setting
+		 * per line (libtk/colrs.c): "mono 1", "bg #ffffff", "reset".
+		 * The window system writes /data/theme here at boot.
+		 */
+		themewrite(va, n);
 		break;
 	case Qlog:
 		/* injeta no anel (teste/eco de programas) */

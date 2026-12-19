@@ -75,7 +75,7 @@ remoterules: list of ref Rule;
 connindex := 0;
 nconn := 0;	# 0: the default (1 for a quick tunnel, 2 with a token)
 
-# /tmp/cftunnel: what the console's ruler shows (appl/vt/vt.b).  Three
+# /tmp/cftunnel: what the toolbar's tray shows (appl/sticky/wm/toolbar.b).  Three
 # lines, "pid N", "up K" (edge connections registered now) and
 # "conns M"; the pid lets a reader tell a stale file from a running
 # tunnel.  Rewritten on every registration and drop, removed by fatal.
