@@ -200,7 +200,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		return;
 	# one Virgil: a second start brings the first to the front
 	if((fd := sys->open("/chan/virgil", Sys->OWRITE)) != nil){
-		sys->fprint(fd, "raise");
+		if(argv != nil && tl argv != nil && hd tl argv == "apps")
+			sys->fprint(fd, "apps");
+		else
+			sys->fprint(fd, "raise");
 		return;
 	}
 	draw = load Draw Draw->PATH;
@@ -273,6 +276,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	tkclient->onscreen(t, "exact");
 	tkclient->startinput(t, "kbd"::"ptr"::nil);
 	sys->print("virgil: %dx%d u=%d\n", W, H, u);
+	# "wm/virgil apps" (the start menu's Apps > Get apps...) opens the catalog
+	if(argv != nil && tl argv != nil && hd tl argv == "apps" && upd != nil)
+		docmd("go appcat");
 
 	tick := chan of int;
 	spawn ticker(tick, 60*1000);
@@ -305,6 +311,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tkclient->wmctl(t, "untask");
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
+		if(string data == "apps" && busy == "" && page != "wpass" && upd != nil)
+			docmd("go appcat");
 	<-tick =>
 		# never under a password being typed
 		if(page != "wpass" && busy == "" && statekey() != laststate)

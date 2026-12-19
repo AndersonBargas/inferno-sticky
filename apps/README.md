@@ -83,7 +83,10 @@ newest **system** release, which the updater reads.
     and 128 files and folders in all, shared with the Wi-Fi, keys and
     settings. Virgil refuses a package over 1 MB or a file over 256 KB
     there, and says the app needs a card. Keep small apps to tens of KB.
-* **Open**: from the app's page in Virgil. The app runs in a namespace of
+* **Open**: from the start menu's **apps ▸** (every installed app, by
+  title, and *Get apps...* at the bottom, which opens the catalog), from
+  the app's page in Virgil, or from the shell with `app <name>` (`app`
+  alone lists them). The app runs in a namespace of
   its own, with its `dis/` bound **after** the system's `/dis`, directory
   by directory: it can add modules, never replace one. Its folder is the
   current directory, so it opens its data files by plain name.
@@ -110,6 +113,9 @@ A catalog on a server with a private certificate needs its root in
 Programs of Inferno's own `appl/wm` that were not in the image:
 Minesweeper, Reversi, Connect Four, Snake, Blocks (`wm/tetris`), Clock and
 Stopwatch.
+
+Charon, the web browser ([`docs/charon.md`](../docs/charon.md)), left the
+image for this catalog (300 KB of dis, so it fits in `/data`).
 
 Written for the Sticky: Music ([`music/`](music/README.md)), an MP3
 player that plays through the computer's speakers when the Sticky runs

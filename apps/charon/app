@@ -1,0 +1,35 @@
+# charon, the web browser (docs/charon.md), for the Virgil catalog
+# (apps/README.md).  The plain files it reads stay in the system: its
+# fonts (/fonts/charon), its start page (/services/webget), the charset
+# tables (/lib/convcs) and the TLS roots (/lib/tls/ca.pem).
+version 1.0
+run charon
+title Charon
+desc The web browser, with TLS 1.3
+dis appl/charon/charon.b charon.dis
+dis appl/charon/build.b charon/build.dis
+dis appl/charon/chutils.b charon/chutils.dis
+dis appl/charon/cookiesrv.b charon/cookiesrv.dis
+dis appl/charon/css.b charon/css.dis
+dis appl/charon/ctype.b charon/ctype.dis
+dis appl/charon/date.b charon/date.dis
+dis appl/charon/event.b charon/event.dis
+dis appl/charon/file.b charon/file.dis
+dis appl/charon/ftp.b charon/ftp.dis
+dis appl/charon/gui.b charon/gui.dis
+dis appl/charon/http.b charon/http.dis
+dis appl/charon/img.b charon/img.dis
+dis appl/charon/layout.b charon/layout.dis
+dis appl/charon/lex.b charon/lex.dis
+dis appl/charon/url.b charon/url.dis
+dis appl/lib/strinttab.b lib/strinttab.dis
+dis appl/lib/dialog.b lib/dialog.dis
+dis appl/lib/cfg.b lib/cfg.dis
+dis appl/lib/convcs/convcs.b lib/convcs/convcs.dis
+dis appl/lib/convcs/8bit_stob.b lib/convcs/8bit_stob.dis
+dis appl/lib/convcs/cp_btos.b lib/convcs/cp_btos.dis
+dis appl/lib/convcs/cp_stob.b lib/convcs/cp_stob.dis
+dis appl/lib/convcs/utf8_btos.b lib/convcs/utf8_btos.dis
+dis appl/lib/convcs/utf8_stob.b lib/convcs/utf8_stob.dis
+dis appl/lib/convcs/utf16_btos.b lib/convcs/utf16_btos.dis
+dis appl/lib/convcs/utf16_stob.b lib/convcs/utf16_stob.dis
