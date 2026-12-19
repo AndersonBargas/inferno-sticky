@@ -55,6 +55,13 @@
  *                                           KB, mais a parte fixa (kernel,
  *                                           framebuffer); ver memstatstr
  *                                           em ../esp32s3/main.c
+ *   /dev/kprocs   CPU use: a first line
+ *                   "uptime=123456ms idle=98000ms sleep=0ms cpu=7% vm=93%"
+ *                 (idle = the core stopped in waiti, measured on the
+ *                 SYSTIMER; cpu = busy over the last beat; vm = Dis VM
+ *                 idle since boot, as the beat line), then one line per
+ *                 process: pid, name, state, CPU ms run (measured at
+ *                 every switch; clock.c cpuin/cpuout, proc.c procstat)
  *   /dev/log      o console do kernel (anel de 16 KB, ver klog.c): ler e'
  *                 acompanhar ao vivo (bloqueia quando nao ha' nada novo);
  *                 escrever injeta uma linha.  /dev/logctl: "clear" zera,
@@ -93,6 +100,7 @@ enum {
 	Qi2cctl,
 	Qepdctl,
 	Qmemstat,
+	Qkprocs,
 	Qcharge,
 	Qmic,
 	Qmicctl,
@@ -113,6 +121,7 @@ static Dirtab sensorstab[] = {
 	"i2cctl",	{Qi2cctl, 0},		0,	0666,
 	"epdctl",	{Qepdctl, 0},		0,	0666,
 	"memstat",	{Qmemstat, 0},		0,	0444,
+	"kprocs",	{Qkprocs, 0},		0,	0444,
 	"charge",	{Qcharge, 0},		0,	0666,
 	"mic",		{Qmic, 0},		0,	0444,
 	"micctl",	{Qmicctl, 0},		0,	0666,
@@ -239,6 +248,32 @@ i2cerror(char *who, int r)
 	error(msg);
 }
 
+/* /dev/kprocs: the summary line, then proc.c's one line per process */
+static long
+kprocsread(void *a, long n, vlong off)
+{
+	char *b, *p, *e;
+	uvlong now;
+	int vm;
+
+	b = smalloc(64*conf.nproc + 128);
+	if(waserror()){
+		free(b);
+		nexterror();
+	}
+	e = b + 64*conf.nproc + 128;
+	now = perfnowus();
+	vm = now ? (int)(disidleus*100/now) : 0;
+	p = seprint(b, e, "uptime=%ludms idle=%ludms sleep=%ludms cpu=%d%% vm=%d%%\n",
+		(ulong)(now/1000), (ulong)(cpuidleus/1000), (ulong)(cpusleepus/1000),
+		beatcpu, vm);
+	procstat(p, e);
+	n = readstr(off, a, n, b);
+	poperror();
+	free(b);
+	return n;
+}
+
 static long
 sensorsread(Chan *c, void *a, long n, vlong off)
 {
@@ -307,6 +342,8 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qmemstat:
 		memstatstr(buf, sizeof buf);
 		break;
+	case Qkprocs:
+		return kprocsread(a, n, off);
 	case Qcharge:
 		snprint(buf, sizeof buf, "%s\n", chargeenabled() ? "on" : "off");
 		break;
