@@ -17,6 +17,7 @@ rootimg/; appl/wm/ keeps the stock Inferno versions.
 	sh.b		wm/sh sized to fit above the bar
 	wmstart.b	the init (INITMOD): /data/scale, /data/theme, then
 			wm + toolbar
+	compras.b	wm/compras, the shopping list (/data/compras)
 	wmsh.b, wmlog.b	shell and log clients used during bring-up
 	power.b		the Power key: the power menu (held 4 s) and the
 			sleep screen with Brasa (/icons/brasa-*.bit,
