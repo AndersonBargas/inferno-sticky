@@ -262,7 +262,17 @@ long		seconds(void);
 void		(*serwrite)(char*, int);
 int		setcolor(ulong, ulong, ulong, ulong);
 void		settod(vlong);
+/*
+ * returns_twice: setlabel() comes back a second time from gotolabel(),
+ * like setjmp; without it gcc may keep values in registers across the
+ * call that the second return does not restore.  A local changed after
+ * waserror() and used in its handler still has to be volatile.
+ */
+#ifdef __GNUC__
+int		setlabel(Label*) __attribute__((returns_twice));
+#else
 int		setlabel(Label*);
+#endif
 void		setmalloctag(void*, ulong);
 int		setpri(int);
 void		setrealloctag(void*, ulong);
