@@ -162,13 +162,16 @@ made for a finger, and nothing is squeezed onto one screen:
 | Charger | On, Off (for a Sticky that lives on USB) | at once, kept (`/data/charge`) |
 | Sound | On, Off (the tick of the buttons and keys) | at once, kept (`/data/sound`) |
 | Time zone | region, then place, each with its UTC offset and time now | at once (`/data/timezone`) |
-| About | battery, uptime, processor, network address, screen, zone | (shows only) |
+| Board | the sensors, live (once a second while open): battery, current in mA, climate (°C, % humidity), motion (g) and rotation (°/s) from the IMU, sound level from the microphone, the clock chip; then processor, uptime, memory, system version, network, screen, zone | (shows only) |
 | Restart now | appears, in reverse video, while a theme or scale waits | restarts the device |
 
 A pending theme or scale also adds a **Restart now** row to its own page.
 A second Virgil only brings the open one to the front (`/chan/virgil`). The
 panel redraws after a tap, and once a minute only if something it shows
-changed. A new setting is one more tile: the home page grows a second page
+changed; the Board page, once a second while it is open (never under a
+finger: a redraw in the middle of a swipe would lose the release). The
+sound level is "dB below full scale" of the microphone, not a calibrated
+dB SPL: the board has no reference for the microphone's sensitivity. A new setting is one more tile: the home page grows a second page
 when the grid is full.
 
 The one-setting shell commands `power`, `charge`, `scale` and `sound` stay
