@@ -196,7 +196,7 @@
 #define EPDPARTCAP	10
 #endif
 
-#define	EPDVER	"63.5"		/* marca no log: qual build esta' no silicio */
+#define	EPDVER	"63.6"		/* marca no log: qual build esta' no silicio */
 
 /* SPI2 = FSPI (host 1 do IDF), na base dos perifericos do S3 */
 enum {
@@ -447,6 +447,27 @@ static uchar dnew[2][2][4][4][2], dold[2][2][4][4][2];	/* [reinforce][row parity
 #define EPDREINF	4
 #endif
 int	epdreinf = EPDREINF;
+/*
+ * Inverse pre-pass before the grey clean (owner, 2026-12-19, after the dark
+ * sleep screen still showed the taskbar's ghost: "SolarOS shows the
+ * inverted image quickly and then the final one; the inverse throws the
+ * pixels to the total opposite of what they will be").  Only for the
+ * "clean" that wm/power asks before the sleep screen (owner: "just the
+ * switch to the rest screen; the rest follows the driver's good
+ * practice"); the partial-count and idle cleans stay a plain grey full.
+ * A fast mono
+ * partial drives every pixel to the opposite of its final bit (greys as
+ * their dither pattern), then the grey full paints the final image from
+ * there.  Each pixel crosses the whole range, so what the partials left
+ * on the glass is wiped instead of showing through.  ~0.6 s more per
+ * clean.
+ */
+#ifndef EPDINVCLEAN
+#define EPDINVCLEAN	1
+#endif
+int	epdinvclean = EPDINVCLEAN;
+static int invthis;		/* this refresh is the /dev/epdctl "clean" one */
+ulong	epdinvpasses;
 static int nreinf;		/* real partials since the last reinforce or grey full */
 static int reinfnow;		/* the current partial re-drives every B/W pixel */
 ulong	epdreinfs;
@@ -1605,6 +1626,80 @@ hvoff(void)
 	return usince(t);
 }
 
+/*
+ * The inverse pre-pass (epdinvclean): 0x24 = the inverse of the final
+ * panel bit, 0x26 = the final bit, so the fast LUT drives every pixel to
+ * its opposite; then power off.  Called right after a softinit; the grey
+ * full that follows does its own softinit.
+ */
+static int
+invpass(uchar *fb, int w, int h)
+{
+	static uchar homex[] = { 0x00, 0x00 };
+	static uchar homey[] = { 0xdf, 0x01 };
+	uchar row[ROWBYTES], *src;
+	int pass, y, x, b, bit;
+
+	cmd1(0x3c, 0xc0);		/* border HiZ, as the mono partial */
+	for(pass = 0; pass < 2; pass++){
+		cmddata(0x4e, homex, sizeof homex);
+		cmddata(0x4f, homey, sizeof homey);
+		CS_LO();
+		DC_LO();
+		spibyte(pass == 0 ? 0x24 : 0x26);
+		DC_HI();
+		for(y = 0; y < PANELH; y++){
+			if(epdabort)
+				break;
+			src = fb + (y*h/PANELH)*w;
+			b = 0;
+			for(x = 0; x < PANELW; x++){
+				bit = ditbit(src[x*w/PANELW] >> 6, x, y);
+				if(pass == 0)
+					bit = !bit;	/* new: the opposite */
+				b = b<<1 | bit;
+				if((x & 7) == 7){
+					row[x>>3] = b;
+					b = 0;
+				}
+			}
+			spiwrite(row, ROWBYTES);
+		}
+		CS_HI();
+	}
+	if(spierr || epdabort)
+		return -1;
+	cmd1(0x21, 0x00);
+	cmd1(0x22, 0xfc);
+	cmd(0x20);
+	if(waitidleus(BUSYMAX*1000UL, "inverse pass") < 0)
+		return -1;
+	cmd1(0x3c, 0x80);
+	cmd1(0x22, 0x03);
+	cmd(0x20);
+	waitidleus(BUSYMAX*1000UL, "power-off");
+	epdinvpasses++;
+	return 0;
+}
+
+/*
+ * The sleep screen's clean (/dev/epdctl "clean", which wm/power writes
+ * before it) starts with the inverse pre-pass.  A failed pass
+ * only costs the pre-pass: the grey full still runs after its softinit.
+ */
+static void
+invclean(int part, char *why, int fills, uchar *ref, int w, int h)
+{
+	USED(why);
+	if(part || !epdinvclean || !hadfb || !invthis)
+		return;
+	invthis = 0;
+	if(softinit(fills) < 0)
+		return;
+	if(invpass(ref, w, h) < 0)
+		print("epd: inverse pass failed; grey clean only\n");
+}
+
 static int
 dorefresh(void)
 {
@@ -1813,6 +1908,7 @@ nolowclean:
 			part = 0;
 			why = "clean";
 		}
+		invthis = epdcleannext;	/* the sleep screen: inverse pre-pass */
 		epdcleannext = 0;
 		if(!part){
 			/* a grey full cleans the glass: the wear starts over */
@@ -1901,7 +1997,7 @@ nolowclean:
 	t1 = nowus();
 	if(win){
 		resetus = swus = filloldus = fillnewus = 0;
-	}else if(hvoff(), softinit(fills) < 0){
+	}else if(hvoff(), invclean(part, why, fills, ref, w, h), softinit(fills) < 0){
 		epdinrefresh = 0;
 		if(spihw){
 			spifail("softinit without BUSY");
