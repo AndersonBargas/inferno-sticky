@@ -12,7 +12,21 @@ What the port has is the LE controller and a host in Limbo:
     kernel  #b/hci, #b/hcictl     Espressif's controller blob, plain HCI
     Limbo   blefs  -> /n/ble      GAP scan/connect, L2CAP, ATT/GATT client
 
+## In Virgil
+
+Virgil's **Bluetooth** page (`appl/sticky/settings/virgil.b`) is the
+front of all this. *Turn on* starts `blefs` on `/dev/hci` (or on
+`/chan/hcisim`, when the image has no controller and a `blesim` runs);
+*Devices in range* scans for four seconds and lists what answered; a tap
+on a device connects and shows its services, with the device name and
+the battery level when it has them. *Turn off* unmounts `/n/ble`: blefs
+resets the controller (links and scan go away) and exits. The controller
+itself stays up until the next restart. The setting is not kept: after a
+restart Bluetooth is off again.
+
 ## Building
+
+The release images are built with `BLE=1`.
 
     make image ... WIFI=3 WIFIPHY=1 BLE=1
 

@@ -86,6 +86,8 @@ include "sysupdate.m";
 	upd: Sysupdate;
 	Release, App: import upd;
 
+include "sh.m";
+
 include "math.m";
 	math: Math;
 
@@ -432,6 +434,15 @@ pageitems(p: string): (string, string, array of ref Item, int)
 			ref Item("Dark", "Paper on ink", "sleepscr dark", mark(dark), 0)}, 0);
 	"wifi" =>
 		return ("Wi-Fi", "home", wifiitems(), 0);
+	"bt" =>
+		return ("Bluetooth", "home", btitems(), 0);
+	"bscan" =>
+		return ("Devices in range", "bt", bscanitems(), 0);
+	"bdev" =>
+		i := int arg;
+		if(i < 0 || i >= len bdevs)
+			return ("Devices in range", "bt", bscanitems(), 0);
+		return (bdevs[i].label(), "bscan", bdevitems(i), 0);
 	"wscan" =>
 		return ("Networks in range", "wifi", scanitems(), 0);
 	"wknown" =>
@@ -467,6 +478,7 @@ homeitems(): array of ref Item
 	l: list of ref Item;
 	if(wifi != nil && wifi->present())
 		l = ref Item("Wi-Fi", wifivalue(), "go wifi", None, 0) :: l;
+	l = ref Item("Bluetooth", btvalue(), "go bt", None, 0) :: l;
 	tv := theme->get(showntheme()).label;
 	if(pendtheme != "")
 		tv += ", after restart";
@@ -516,6 +528,320 @@ homeitems(): array of ref Item
 	if(pending() != "")
 		l = ref Item("Restart now", pending(), "restart", None, 1) :: l;
 	return rev(l);
+}
+
+#
+# Bluetooth LE (docs/ble.md).  The kernel has the controller (/dev/hci,
+# off at boot); blefs is the host and serves /n/ble.  On starts blefs,
+# Off unmounts it.  The controller itself has no way back to off: its
+# radio rests again at the next restart.
+#
+
+BleMnt: con "/n/ble";
+
+Bdev: adt {
+	addr:	string;
+	atype:	string;		# public or random
+	rssi:	int;
+	name:	string;		# nil: it advertises none
+
+	label:	fn(d: self ref Bdev): string;
+};
+bdevs: array of ref Bdev;	# the last scan, as shown
+
+Bdev.label(d: self ref Bdev): string
+{
+	if(d.name != nil)
+		return d.name;
+	return d.addr;
+}
+
+# the HCI file: the controller's, or the one of a running blesim
+bthci(): string
+{
+	if(sys->stat("/dev/hcictl").t0 >= 0)
+		return "/dev/hci";
+	if(sys->stat("/chan/hcisim").t0 >= 0)
+		return "/chan/hcisim";
+	return nil;
+}
+
+btpresent(): int
+{
+	return bthci() != nil || bton();
+}
+
+bton(): int
+{
+	return readfile(BleMnt+"/ctl") != nil;
+}
+
+# a line of /n/ble/ctl that starts with the word w: the rest of it
+btfield(w: string): string
+{
+	(nil, ll) := sys->tokenize(readfile(BleMnt+"/ctl"), "\n");
+	for(; ll != nil; ll = tl ll){
+		(a, b) := split(hd ll);
+		if(a == w)
+			return b;
+	}
+	return nil;
+}
+
+# the state of the link to addr: nil, "discovering" or "ready"
+btlink(addr: string): string
+{
+	(nil, ll) := sys->tokenize(readfile(BleMnt+"/ctl"), "\n");
+	for(; ll != nil; ll = tl ll){
+		(nil, f) := sys->tokenize(hd ll, " ");
+		if(len f >= 6 && hd f == "connected" && hd tl f == addr){
+			while(tl f != nil)
+				f = tl f;
+			return hd f;
+		}
+	}
+	return nil;
+}
+
+btlinks(): int
+{
+	n := 0;
+	(nil, ll) := sys->tokenize(readfile(BleMnt+"/ctl"), "\n");
+	for(; ll != nil; ll = tl ll)
+		if(len hd ll > 10 && (hd ll)[0:10] == "connected ")
+			n++;
+	return n;
+}
+
+btvalue(): string
+{
+	if(!btpresent())
+		return "Not in this image";
+	if(!bton())
+		return "Off";
+	n := btlinks();
+	if(n == 1)
+		return "On, 1 device";
+	if(n > 1)
+		return "On, "+string n+" devices";
+	return "On";
+}
+
+btitems(): array of ref Item
+{
+	if(!btpresent())
+		return array[] of {ref Item("No Bluetooth radio", "This image was built without Bluetooth (BLE=1)", nil, None, 0)};
+	if(!bton())
+		return array[] of {
+			ref Item("Off", "Low Energy only: sensors and remotes, not headphones", nil, None, 0),
+			ref Item("Turn on", "Uses the same radio as Wi-Fi", "bton", None, 0)};
+	l: list of ref Item;
+	sub := "Starting";
+	if((a := btfield("addr")) != nil)
+		sub = "This Sticky is "+a;
+	else if((e := btfield("error")) != nil)
+		sub = e;
+	l = ref Item("On", sub, nil, None, 0) :: l;
+	l = ref Item("Devices in range", "Scan, then tap one to connect", "go bscan", More, 0) :: l;
+	for(i := 0; i < len bdevs; i++)
+		if((st := btlink(bdevs[i].addr)) != nil)
+			l = ref Item(bdevs[i].label(), "Connected  ·  "+st, "go bdev "+string i, More, 0) :: l;
+	l = ref Item("Turn off", "The radio rests again after a restart", "btoff", None, 0) :: l;
+	return rev(l);
+}
+
+bscanitems(): array of ref Item
+{
+	l: list of ref Item;
+	for(i := 0; i < len bdevs; i++){
+		d := bdevs[i];
+		sub := signal(d.rssi)+sys->sprint(" (%d dBm)", d.rssi);
+		if(d.name != nil)
+			sub += "  ·  "+d.addr;
+		m := None;
+		if(btlink(d.addr) != nil)
+			m = Chosen;
+		l = ref Item(d.label(), sub, "go bdev "+string i, m, 0) :: l;
+	}
+	if(bdevs == nil)
+		l = ref Item("Nothing in range", "Wake the device up, or scan again", nil, None, 0) :: l;
+	l = ref Item("Scan again", "Takes a few seconds", "brescan", None, 0) :: l;
+	return rev(l);
+}
+
+# the well known services, by their 16-bit UUID
+svcname(u: string): string
+{
+	case u {
+	"1800" =>	return "Generic access";
+	"1801" =>	return "Generic attribute";
+	"180a" =>	return "Device information";
+	"180d" =>	return "Heart rate";
+	"180f" =>	return "Battery";
+	"1812" =>	return "Keyboard or mouse (HID)";
+	"1816" =>	return "Cycling speed and cadence";
+	"181a" =>	return "Environment sensor";
+	"181c" =>	return "User data";
+	"fe95" =>	return "Xiaomi";
+	}
+	if(len u > 8)
+		return "Service "+u[0:8]+"...";
+	return "Service "+u;
+}
+
+bdevitems(i: int): array of ref Item
+{
+	d := bdevs[i];
+	st := btlink(d.addr);
+	if(st == nil)
+		return array[] of {
+			ref Item("Not connected", d.addr+"  ·  "+d.atype+" address", nil, None, 0),
+			ref Item("Connect", "Reads what the device offers", "bconn "+string i, None, 0)};
+	l: list of ref Item;
+	sub := "Reading its services";
+	if(st == "ready")
+		sub = d.addr;
+	l = ref Item("Connected", sub, nil, None, 0) :: l;
+	dir := BleMnt+"/"+d.addr;
+	(nil, ll) := sys->tokenize(readfile(dir+"/ctl"), "\n");
+	for(; ll != nil; ll = tl ll){
+		(nil, f) := sys->tokenize(hd ll, " ");
+		if(len f < 2 || hd f != "service" || (hd ll)[0] == '\t')
+			continue;
+		uu := hd tl f;
+		sub = uu;
+		if(uu == "180f"){
+			b := array[1] of byte;
+			fd := sys->open(dir+"/180f/2a19/value", Sys->OREAD);
+			if(fd != nil && sys->read(fd, b, 1) == 1)
+				sub = string int b[0]+"%";
+		}else if(uu == "1800"){
+			if((nm := trim(readfile(dir+"/1800/2a00/value"))) != nil)
+				sub = nm;
+		}
+		l = ref Item(svcname(uu), sub, nil, None, 0) :: l;
+	}
+	l = ref Item("Disconnect", nil, "bdisc "+string i, None, 0) :: l;
+	return rev(l);
+}
+
+btwrite(s: string): string
+{
+	fd := sys->open(BleMnt+"/ctl", Sys->OWRITE);
+	if(fd == nil)
+		return "Bluetooth is off";
+	if(sys->fprint(fd, "%s", s) < 0)
+		return sys->sprint("%r");
+	return nil;
+}
+
+# blefs in a group of its own: it outlives Virgil's window
+runblefs(c: Command, hci: string, done: chan of string)
+{
+	sys->pctl(Sys->NEWPGRP, nil);
+	{
+		c->init(nil, "blefs" :: "-d" :: hci :: "-m" :: BleMnt :: nil);
+		done <-= nil;
+	}exception e{
+	"fail:*" =>
+		done <-= "Bluetooth did not start ("+e[5:]+")";
+	}
+}
+
+btstart(): string
+{
+	if(bton())
+		return nil;
+	hci := bthci();
+	if(hci == nil)
+		return "This image has no Bluetooth";
+	header("Turning Bluetooth on...");
+	c := load Command "/dis/blefs.dis";
+	if(c == nil)
+		return sys->sprint("cannot load blefs: %r");
+	done := chan of string;
+	spawn runblefs(c, hci, done);
+	if((e := <-done) != nil)
+		return e;
+	# the controller answers the reset within a second
+	for(i := 0; i < 20; i++){
+		if(btfield("addr") != nil)
+			return nil;
+		if((e = btfield("error")) != nil)
+			break;
+		sys->sleep(250);
+	}
+	sys->unmount(nil, BleMnt);
+	if(e == nil)
+		e = "no answer";
+	return "The controller did not start: "+e;
+}
+
+btstop(): string
+{
+	header("Turning Bluetooth off...");
+	bdevs = nil;
+	if(sys->unmount(nil, BleMnt) < 0)
+		return sys->sprint("cannot stop Bluetooth: %r");
+	return nil;
+}
+
+btscan(): string
+{
+	header("Scanning...");
+	if((e := btwrite("scan on")) != nil)
+		return e;
+	sys->sleep(4000);
+	btwrite("scan off");
+	(nil, ll) := sys->tokenize(readfile(BleMnt+"/devices"), "\n");
+	l: list of ref Bdev;
+	for(; ll != nil; ll = tl ll){
+		(n, f) := sys->tokenize(hd ll, " ");
+		if(n < 4)
+			continue;
+		d := ref Bdev(hd f, hd tl f, int hd tl tl f, joinw(tl tl tl f));
+		if(d.name == "-")
+			d.name = nil;
+		# the named first, each kind by signal
+		l = d :: l;
+	}
+	bdevs = array[len l] of ref Bdev;
+	for(i := 0; l != nil; l = tl l)
+		bdevs[i++] = hd l;
+	for(i = 1; i < len bdevs; i++){
+		d := bdevs[i];
+		for(j := i; j > 0 && before(d, bdevs[j-1]); j--)
+			bdevs[j] = bdevs[j-1];
+		bdevs[j] = d;
+	}
+	first = 0;
+	return nil;
+}
+
+before(a, b: ref Bdev): int
+{
+	if((a.name != nil) != (b.name != nil))
+		return a.name != nil;
+	return a.rssi > b.rssi;
+}
+
+btconnect(d: ref Bdev): string
+{
+	header("Connecting to "+d.label()+"...");
+	if((e := btwrite("connect "+d.addr+" "+d.atype)) != nil)
+		return e;
+	# the link, then the services
+	for(i := 0; i < 60; i++){
+		st := btlink(d.addr);
+		if(st == "ready")
+			return nil;
+		if(st == nil && i >= 2 && btfield("connecting") == nil)
+			break;
+		sys->sleep(250);
+	}
+	if(btlink(d.addr) != nil)
+		return nil;		# the page shows the services as they come
+	return "No answer from "+d.label();
 }
 
 #
@@ -1278,6 +1604,8 @@ docmd(c: string)
 		page = arg;
 		if(page == "wscan")
 			e = doscan();
+		if(page == "bscan" && len bdevs == 0)
+			e = btscan();
 		if(page == "update" && rel == nil && relerr == ""){
 			o := upd->ota();
 			if(o.ok && !o.trial && !o.staged){
@@ -1360,6 +1688,20 @@ docmd(c: string)
 		e = ss->set("sleepscreen", v);
 	"wleave" =>
 		e = wifi->leave();
+	"bton" =>
+		e = btstart();
+	"btoff" =>
+		e = btstop();
+	"brescan" =>
+		e = btscan();
+	"bconn" =>
+		i := int arg;
+		if(i >= 0 && i < len bdevs)
+			e = btconnect(bdevs[i]);
+	"bdisc" =>
+		i := int arg;
+		if(i >= 0 && i < len bdevs)
+			e = btwrite("disconnect "+bdevs[i].addr);
 	"wrescan" =>
 		e = doscan();
 	"wap" =>
@@ -1814,6 +2156,10 @@ statekey(): string
 				k += " "+signal(rssi);
 		}
 	}
+	if(page == "home")
+		k += " "+btvalue();
+	else if(page == "bt" || len page > 4 && page[0:4] == "bdev")
+		k += " "+readfile(BleMnt+"/ctl");
 	if(page == "about"){
 		if(p != nil)
 			k += " "+ss->uptime(p.uptime);

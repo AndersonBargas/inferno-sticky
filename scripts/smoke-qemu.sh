@@ -87,11 +87,12 @@ reterminal-sticky)
 	# kill and shell are the first three, about is the last),
 	# the keyboard button (318,224) and the
 	# keyboard's hide key (370,226), then the tray (370,226) opens Virgil
-	# and its Time zone tile (300,140)
+	# its Bluetooth tile (100,45), Back (40,15) and the Time zone tile
+	# (100,180)
 	python3 "$ROOT/scripts/qemu-session.py" --img "$IMG" \
-		--clicks '28:15,224;31:30,70;48:318,224;56:370,226;60:15,224;63:30,195;67:370,226;72:300,140' \
+		--clicks '28:15,224;31:30,70;48:318,224;56:370,226;60:15,224;63:30,195;67:370,226;72:100,45;75:40,15;78:100,180' \
 		--sendat 40 'power -t balanced; charge -t off; charge -t on; sound -t on; sound -t off' \
-		--shotat 78 --shot "$SMOKE/$BOARD.png" \
+		--shotat 84 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true
 	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/sysinit.dis"'
 	expect "sysinit applies the settings" 'sysinit: /data/config applied'
@@ -117,6 +118,7 @@ reterminal-sticky)
 		FAIL=1
 	fi
 	expect "tray opens Virgil"           '^virgil: 400x208 u=1'
+	expect "Virgil opens Bluetooth"      '^virgil: go bt -> bt'
 	expect "Virgil opens a page"         '^virgil: go zone -> zone'
 	test -s "$SMOKE/$BOARD.png" && echo "smoke: ok   screendump $SMOKE/$BOARD.png" || {
 		echo "smoke: FAIL no screendump" >&2

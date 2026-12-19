@@ -210,6 +210,7 @@ aclfree := 1;
 aclq: list of array of byte;
 
 pktc: chan of array of byte;
+readerpid: int;
 
 init(nil: ref Draw->Context, argv: list of string)
 {
@@ -272,7 +273,9 @@ init(nil: ref Draw->Context, argv: list of string)
 	mknode(Qdevices, Kdevices, nil, nil);
 
 	pktc = chan of array of byte;
-	spawn reader();
+	pidc := chan of int;
+	spawn reader(pidc);
+	readerpid = <-pidc;
 	hcistart();
 
 	sync := chan of int;
@@ -285,8 +288,9 @@ init(nil: ref Draw->Context, argv: list of string)
 	fds = nil;
 }
 
-reader()
+reader(pidc: chan of int)
 {
+	pidc <-= sys->pctl(0, nil);
 	buf := array[2048] of byte;
 	for(;;){
 		n := sys->read(hcifd, buf, len buf);
@@ -308,6 +312,12 @@ serve(tchan: chan of ref Tmsg, sync: chan of int)
 	for(;;) alt {
 	gm := <-tchan =>
 		if(gm == nil){
+			# unmounted: drop the links and the scan (HCI Reset) and
+			# let go of the HCI file, so that a later blefs can open it
+			sys->write(hcifd, array[] of {byte 16r01, byte 16r03, byte 16r0c, byte 0}, 4);
+			kfd := sys->open("/prog/"+string readerpid+"/ctl", Sys->OWRITE);
+			if(kfd != nil)
+				sys->fprint(kfd, "kill");
 			tree.quit();
 			exit;
 		}

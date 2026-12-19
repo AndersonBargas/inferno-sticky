@@ -51,8 +51,9 @@ permissions:
 
 env:
   # The delivery image of the README, with the radio that `wifi join' needs
-  # (WIFI=3 WIFIPHY=1, docs/network.md).
-  DEFAULT_FLAGS: EPDPARTIAL=1 WIFI=3 WIFIPHY=1 LATEINIT=1 BATGUARD=1 BATLOW=15 IDLEGC=1 HOTDEC=1
+  # (WIFI=3 WIFIPHY=1, docs/network.md) and the Bluetooth LE controller,
+  # off until Virgil turns it on (BLE=1, docs/ble.md).
+  DEFAULT_FLAGS: EPDPARTIAL=1 WIFI=3 WIFIPHY=1 BLE=1 LATEINIT=1 BATGUARD=1 BATLOW=15 IDLEGC=1 HOTDEC=1
 
 jobs:
   # Which tag to build, and whether to build at all.
