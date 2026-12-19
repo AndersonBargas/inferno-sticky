@@ -159,10 +159,15 @@ boardload(void)
 	}
 }
 
+void	streamsinit(void);	/* devstreams.c */
+
 void
 boardinit(void)
 {
 	boardload();
+	/* /mnt/streams: saved config and recorded history from /data; the
+	 * samples start with the beat, after the sensors are probed */
+	streamsinit();
 	/* Power: the latch was already taken in main(); here only the state on
 	 * the console and the Power button kproc (4 s panic, see power.c). */
 	powerstatus();
