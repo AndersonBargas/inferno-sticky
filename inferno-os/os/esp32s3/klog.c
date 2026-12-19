@@ -331,7 +331,7 @@ timeoutlog(char *name, ulong us, int n)
 	if(n > 1 && (n % 100) != 0)
 		return;
 	if(us >= 1000000)
-		print("timeout: %s apos %lud ms (esperas=%d)\n", name, us/1000, n);
+		print("timeout: %s after %lud ms (waits=%d)\n", name, us/1000, n);
 	else
-		print("timeout: %s apos %lud us (esperas=%d)\n", name, us, n);
+		print("timeout: %s after %lud us (waits=%d)\n", name, us, n);
 }

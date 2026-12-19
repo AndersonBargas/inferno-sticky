@@ -532,7 +532,7 @@ newmp(void *dst, void *src, Type *t)
 			while(m != 0) {
 				if((m & c) && (wp = *q) != H) {
 					if((ulong)wp < 0x3c000000 || (ulong)wp >= 0x40400000)
-						print("newmp: ponteiro invalido i=%d m=%x wp=%p size=%d np=%d\n", i, m, wp, t->size, t->np);
+						print("newmp: invalid pointer i=%d m=%x wp=%p size=%d np=%d\n", i, m, wp, t->size, t->np);
 					h = D2H(wp);
 					if(h->t == &Tarray)
 						*q = arraycpy(wp);

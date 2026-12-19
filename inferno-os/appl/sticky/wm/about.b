@@ -26,7 +26,7 @@ tkcfg(version: string): array of string
 	# um rotulo curto, que e' o que a tela do Sticky consegue mostrar.
 	return  array[] of {
 	"frame .f -bg black -borderwidth 2 -relief ridge",
-	"label .l1 -bg black -fg #ffaa00 -text {Inferno no ESP32-S3}",
+	"label .l1 -bg black -fg #ffaa00 -text {Inferno on ESP32-S3}",
 	"pack .l1 -in .f",
 	"pack .f -ipadx 4 -ipady 2",
 	"pack propagate . 0",
@@ -57,7 +57,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		return;
 	}
 
-	sys->print("about: modulos carregados\n");
+	sys->print("about: modules loaded\n");
 	tkclient->init();
 	sys->print("about: tkclient init ok\n");
 	(t, menubut) := tkclient->toplevel(ctxt, "", "About Inferno", Tkclient->Resize);

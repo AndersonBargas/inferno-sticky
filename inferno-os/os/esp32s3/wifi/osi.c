@@ -221,7 +221,7 @@ osi_malloc(ulong n)
 		n = 1;
 	p = malloc(n);
 	if(p == nil)
-		wifi_osi_log("heap: malloc(%lud) falhou", n);
+		wifi_osi_log("heap: malloc(%lud) failed", n);
 	return p;
 }
 
@@ -332,15 +332,15 @@ osi_malloc_internal(ulong n)
 		splx(x);
 		iallocs++;
 		if(iallocs <= 40)
-			wifi_osi_log("heap: interna %lud B em %p (arena %lud/%d)",
+			wifi_osi_log("heap: internal %lud B at %p (arena %lud/%d)",
 				n, h + 2, iused, IARENA);
 		return h + 2;
 	}
 	splx(x);
 	ifallback++;
 	if(ifallback <= 8 || (ifallback & 255) == 0)
-		wifi_osi_log("heap: arena interna cheia (%lud/%d, %lud livres em pedacos), "
-			"%lud B vao para a PSRAM (%lud vezes)",
+		wifi_osi_log("heap: internal arena full (%lud/%d, %lud free in fragments), "
+			"%lud B go to PSRAM (%lud times)",
 			iused, IARENA, ifreebytes, n, ifallback);
 	return osi_malloc(n);
 }
@@ -394,7 +394,7 @@ osi_free(void *p)
 	if(isinternal(p)){
 		h = (ulong*)p - 2;
 		if(h[1] != IMAGIC){
-			wifi_osi_log("heap: free interno invalido %p", p);
+			wifi_osi_log("heap: invalid internal free %p", p);
 			return;
 		}
 		x = splhi();
@@ -414,7 +414,7 @@ osi_calloc(ulong n, ulong sz)
 		return osi_malloc(1);
 	p = mallocz(n * sz, 1);
 	if(p == nil)
-		wifi_osi_log("heap: calloc(%lud,%lud) falhou", n, sz);
+		wifi_osi_log("heap: calloc(%lud,%lud) failed", n, sz);
 	return p;
 }
 
@@ -431,7 +431,7 @@ osi_realloc(void *p, ulong n)
 	}
 	q = realloc(p, n);
 	if(q == nil)
-		wifi_osi_log("heap: realloc(%p,%lud) falhou", p, n);
+		wifi_osi_log("heap: realloc(%p,%lud) failed", p, n);
 	return q;
 }
 
@@ -547,9 +547,9 @@ osi_set_intr(int cpu, uint source, uint num, int prio)
 {
 	USED(cpu);
 	if(intrroute((int)source, (int)num) < 0)
-		wifi_osi_log("set_intr: fonte %d -> linha %d falhou", source, num);
+		wifi_osi_log("set_intr: source %d -> line %d failed", source, num);
 	else if(num != 0 && num != 4)
-		wifi_osi_log("set_intr: fonte %d na linha %d (prio %d)", source, num, prio);
+		wifi_osi_log("set_intr: source %d on line %d (prio %d)", source, num, prio);
 	/* a prio nao e' configuravel no Xtensa: o nivel vem do core-isa.h.
 	 * O blob usa 1 para MAC/BB e e' o unico nivel que atendemos. */
 }
@@ -601,7 +601,7 @@ void
 osi_set_isr(int n, void *f, void *arg)
 {
 	if(n < 0 || n >= 32){
-		wifi_osi_log("set_isr: linha %d fora da tabela", n);
+		wifi_osi_log("set_isr: line %d outside the table", n);
 		return;
 	}
 	wifi_osi_isr[n] = (void(*)(void*))f;
@@ -631,7 +631,7 @@ osi_task_yield_from_isr(void)
 {
 	/* nao ha troca de contexto de ISR enquanto o blob roda numa janela
 	 * rotacionada (ver comentario do topo); so' anotamos. */
-	warnonce(12, "yield_from_isr: ignorado (sem preempcao em janela)");
+	warnonce(12, "yield_from_isr: ignored (no preemption inside a window)");
 }
 
 /* ultima fila em que a ppTask dormiu (so' para o autoteste do wake) */
@@ -706,7 +706,7 @@ osi_semphr_delete(void *v)
 	if(s == nil)
 		return;
 	if(s->magic != SEMMAGIC){
-		wifi_osi_log("semphr_delete: %p nao e' um semaforo nosso", v);
+		wifi_osi_log("semphr_delete: %p is not one of our semaphores", v);
 		return;
 	}
 	s->magic = 0;
@@ -735,8 +735,8 @@ osi_semphr_take(void *v, uint ticks)
 	if(ticks == 0 || up == nil){
 		if(!s->warned){
 			s->warned = 1;
-			wifi_osi_log("semphr_take(%p, %lud ticks): sem contexto de "
-				"processo; devolve 0", v, (ulong)ticks);
+			wifi_osi_log("semphr_take(%p, %lud ticks): no process "
+				"context; returns 0", v, (ulong)ticks);
 		}
 		return 0;
 	}
@@ -795,7 +795,7 @@ osi_mutex_lock(void *v)
 	}
 	if(!s->warned){
 		s->warned = 1;
-		wifi_osi_log("mutex_lock(%p): ja' tomado (owner %p); devolve 0",
+		wifi_osi_log("mutex_lock(%p): already taken (owner %p); returns 0",
 			v, s->owner);
 	}
 	return 0;
@@ -906,7 +906,7 @@ osi_queue_delete(void *v)
 	if(q == nil)
 		return;
 	if(q->magic != QMAGIC){
-		wifi_osi_log("queue_delete: %p nao e' uma fila nossa", v);
+		wifi_osi_log("queue_delete: %p is not one of our queues", v);
 		return;
 	}
 	q->magic = 0;
@@ -1002,7 +1002,7 @@ osi_queue_send(void *v, void *item, uint ticks)
 		return 1;
 	if(ticks != 0 && !q->warned){
 		q->warned = 1;
-		wifi_osi_log("queue_send(%p): cheia (bloqueio nao implementado)",
+		wifi_osi_log("queue_send(%p): full (blocking not implemented)",
 			v);
 	}
 	return 0;
@@ -1052,7 +1052,7 @@ osi_queue_recv(void *v, void *item, uint ticks)
 		return 1;
 	if(!q->warned){
 		q->warned = 1;
-		wifi_osi_log("queue_recv(%p): timeout sem item", v);
+		wifi_osi_log("queue_recv(%p): timeout with no item", v);
 	}
 	return 0;
 }
@@ -1152,8 +1152,8 @@ osi_event_group_wait_bits(void *v, uint want, int clearonxit,
 	}
 	if(!e->warned){
 		e->warned = 1;
-		wifi_osi_log("event_group_wait_bits(%p, %ux): timeout; devolve "
-			"o estado atual", v, want);
+		wifi_osi_log("event_group_wait_bits(%p, %ux): timeout; returns "
+			"the current state", v, want);
 	}
 	return cur;
 }
@@ -1220,7 +1220,7 @@ task_new(void (*fn)(void*), char *name, uint stack, void *param, uint prio,
 		if(!wtasks[i].used)
 			break;
 	if(i == NTASK){
-		wifi_osi_log("task_create: tabela cheia (%d)", NTASK);
+		wifi_osi_log("task_create: table full (%d)", NTASK);
 		return nil;
 	}
 	t = &wtasks[i];
@@ -1278,7 +1278,7 @@ wifi_task_proc(void *arg)
 	/* a Wsave tem que existir antes de entrar no blob: o hook do
 	 * sched() nao pode alocar no meio da cadeia windowed */
 	wifi_wsave_prepare();
-	wifi_osi_log("task %s: kproc %p rodando (pilha do kernel, %d B, "
+	wifi_osi_log("task %s: kproc %p running (kernel stack, %d B, "
 		"wb=%d ws=0x%x)", t->name, up, KSTACK, wifi_getwb(), wifi_getws());
 	memset(a, 0, sizeof a);
 	a[0] = (ulong)t->param;
@@ -1286,7 +1286,7 @@ wifi_task_proc(void *arg)
 	 * psram_romcall (janela 0 -> 2).  Ela nao retorna (laco da ppTask);
 	 * se retornar, o kproc fica dormindo em vez de queimar CPU. */
 	wifi_callw((void*)t->fn, a);
-	wifi_osi_log("task %s: a funcao do blob retornou", t->name);
+	wifi_osi_log("task %s: the blob function returned", t->name);
 	for(;;)
 		sleep(&t->r, never, nil);
 }
@@ -1307,7 +1307,7 @@ wifi_task_dump(void)
 
 	for(t = wifitasklist; t != nil; t = t->next)
 		if(t->p != nil)
-			wifi_osi_log("task %s: proc %p estado %d pc=%p "
+			wifi_osi_log("task %s: proc %p state %d pc=%p "
 				"pri=%d", t->name, t->p, t->p->state,
 				(void*)t->p->pc, t->p->pri);
 }
@@ -1356,7 +1356,7 @@ osi_task_create_pinned(void *fn, char *name, uint stack, void *param,
 		task_start(t);
 	wifi_osi_log("task %s: %d B, prio %d, core %d%s",
 		t->name, (int)stack, (int)prio, (int)core,
-		t->p != nil ? " (kproc criado)" : " (kproc adiado ate' o scheduler)");
+		t->p != nil ? " (kproc created)" : " (kproc deferred until the scheduler)");
 	return 1;			/* pdPASS */
 }
 
@@ -1374,7 +1374,7 @@ osi_task_delete(void *handle)
 
 	t = task_of(handle);
 	if(t == nil){
-		warnonce(38, "task_delete: handle desconhecido");
+		warnonce(38, "task_delete: unknown handle");
 		return;
 	}
 	wifi_osi_log("task %s: delete", t->name);
@@ -1392,7 +1392,7 @@ osi_task_delay(uint ticks)
 	if(ticks == 0)
 		return;
 	if(up == nil){
-		warnonce(39, "task_delay no boot: sem processo");
+		warnonce(39, "task_delay at boot: no process");
 		return;
 	}
 	wifi_delay(ticks);
@@ -1522,7 +1522,7 @@ nvs_put(uint handle, char *key, void *val, int len)
 			if(!nvstab[i].used)
 				break;
 		if(i == NNVS){
-			wifi_osi_log("nvs: tabela cheia (%d chaves)", NNVS);
+			wifi_osi_log("nvs: table full (%d keys)", NNVS);
 			return ESP_ERR_NVS_NO_FREE_PAGES;
 		}
 		e = &nvstab[i];
@@ -1532,7 +1532,7 @@ nvs_put(uint handle, char *key, void *val, int len)
 		strncpy(e->key, key, sizeof e->key - 1);
 	}
 	if(nvsbytes - e->len + len > NVSBUDGET){
-		wifi_osi_log("nvs: orcamento de %d B estourado", NVSBUDGET);
+		wifi_osi_log("nvs: %d B budget exceeded", NVSBUDGET);
 		return ESP_ERR_NVS_NO_FREE_PAGES;
 	}
 	copy = osi_malloc(len);
@@ -1711,7 +1711,7 @@ wt_arm(ETSTimer *t, uvlong us, int repeat)
 			if(!wtimers[i].used)
 				break;
 		if(i == NTIMER){
-			warnonce(56, "timer: tabela de timers cheia");
+			warnonce(56, "timer: timer table full");
 			return;
 		}
 		w = &wtimers[i];
@@ -1892,8 +1892,8 @@ wifi_fake_phy(void)
 		wifi_fakefuns[i] = (void*)wifi_wstub0;
 	g_phyFuns = wifi_fakefuns;
 	wifi_fakeused = 1;
-	wifi_osi_log("phy: g_phyFuns FALSA (%d entradas -> wifi_wstub0); "
-		"so' para QEMU", nelem(wifi_fakefuns));
+	wifi_osi_log("phy: FAKE g_phyFuns (%d entries -> wifi_wstub0); "
+		"QEMU only", nelem(wifi_fakefuns));
 }
 
 int
@@ -1939,7 +1939,7 @@ osi_phy_enable(void)
 	if(phyup)
 		return;
 	if(!wifi_phy){
-		warnonce(53, "phy_enable: WIFIPHY=0 (sem PHY; so' para QEMU)");
+		warnonce(53, "phy_enable: WIFIPHY=0 (no PHY; QEMU only)");
 		return;
 	}
 	if(wifi_phy == 2){
@@ -1977,7 +1977,7 @@ osi_phy_enable(void)
 	wifi_osi_log("phy: register_chipv7_phy(init_data, cal, FULL) ...");
 	r = (int)wifi_callw((void*)register_chipv7_phy, a);
 	wifi_osi_log("phy: register_chipv7_phy -> %d (g_phyFuns %s)",
-		r, g_phyFuns == nil ? "NULA" : "ok");
+		r, g_phyFuns == nil ? "NIL" : "ok");
 	/*
 	 * 3) phy_wifi_enable_set(1), como o adapter do IDF/NuttX faz DEPOIS
 	 * do esp_phy_enable (`esp32s3_wifi_adapter.c:1953`: esp_phy_enable()
@@ -2025,7 +2025,7 @@ int
 osi_phy_update_country_info(char *country)
 {
 	USED(country);
-	warnonce(54, "phy_update_country_info: sem tabela regulatoria (Fase C)");
+	warnonce(54, "phy_update_country_info: no regulatory table (Phase C)");
 	return ESP_OK;
 }
 
@@ -2092,7 +2092,7 @@ osi_read_mac(uchar *mac, uint type)
 		/* efuse ilegivel/vazia: MAC localmente administrada */
 		mac[0] = 0x02; mac[1] = 0x00; mac[2] = 0x00;
 		mac[3] = 0x00; mac[4] = 0x00; mac[5] = 0x01;
-		wifi_osi_log("read_mac: efuse vazia, uso MAC local");
+		wifi_osi_log("read_mac: efuse empty, using a local MAC");
 	}
 	if(type == 1)
 		mac[5] += 1;
@@ -2129,7 +2129,7 @@ osi_stub_null(void)
 
 		if((osi_stubseen[w] & bit) == 0){
 			osi_stubseen[w] |= bit;
-			wifi_osi_log("slot %d %s: stub (devolve 0)", slot,
+			wifi_osi_log("slot %d %s: stub (returns 0)", slot,
 				wifi_osi_name[slot]);
 		}
 	}
@@ -2232,12 +2232,12 @@ wifi_osi_check(wifi_osi_funcs_t *f)
 	if(f == nil)
 		return ESP_ERR_INVALID_ARG;
 	if(f->_version != WIFI_OSI_VERSION){
-		wifi_osi_log("vtable: versao %d, esperada %d", f->_version,
+		wifi_osi_log("vtable: version %d, expected %d", f->_version,
 			WIFI_OSI_VERSION);
 		return ESP_ERR_INVALID_ARG;
 	}
 	if(f->_magic != WIFI_OSI_MAGIC){
-		wifi_osi_log("vtable: magic 0x%ux em +0x1dc, esperado 0x%ux",
+		wifi_osi_log("vtable: magic 0x%ux at +0x1dc, expected 0x%ux",
 			(uint)f->_magic, (uint)WIFI_OSI_MAGIC);
 		return ESP_ERR_INVALID_ARG;
 	}
@@ -2252,14 +2252,14 @@ wifi_shim_register(wifi_osi_funcs_t *f)
 
 	r = wifi_osi_check(f);
 	if(r != ESP_OK){
-		wifi_osi_log("registro recusado pelo shim (0x%ux)", (uint)r);
+		wifi_osi_log("registration rejected by the shim (0x%ux)", (uint)r);
 		return r;
 	}
 	memset(a, 0, sizeof a);
 	a[0] = (ulong)f;
 	r = (int)wifi_callw((void*)wifi_osi_funcs_register, a);
 	if(r != ESP_OK)
-		wifi_osi_log("o blob recusou a vtable (0x%ux)", (uint)r);
+		wifi_osi_log("the blob rejected the vtable (0x%ux)", (uint)r);
 	return r;
 }
 

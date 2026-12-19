@@ -121,7 +121,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 
 	load_();
 
-	(t, nil) = tkclient->toplevel(ctxt, "", "Tarefas", Tkclient->Plain);
+	(t, nil) = tkclient->toplevel(ctxt, "", "Tasks", Tkclient->Plain);
 	cmd := chan of string;
 	tk->namechan(t, cmd, "cmd");
 
@@ -231,10 +231,10 @@ save(): string
 	}
 	fd := sys->create(ListFile, Sys->OWRITE, 8r644);
 	if(fd == nil)
-		return sys->sprint("Não salvou: %r");
+		return sys->sprint("Not saved: %r");
 	b := array of byte s;
 	if(sys->write(fd, b, len b) != len b)
-		return sys->sprint("Não salvou: %r");
+		return sys->sprint("Not saved: %r");
 	return nil;
 }
 
@@ -300,12 +300,12 @@ pagerows(): (string, string, array of ref Row)
 		l: list of ref Row;
 		got := len items - left();
 		if(got > 0){
-			gs := "Tira da lista o item já feito";
+			gs := "Takes the done item off the list";
 			if(got > 1)
-				gs = sys->sprint("Tira da lista os %d já feitos", got);
-			l = ref Row("Remover os feitos", gs,
+				gs = sys->sprint("Takes the %d done items off the list", got);
+			l = ref Row("Remove the done ones", gs,
 				"clear", nil, nil, 0) :: l;
-			l = ref Row("Desmarcar todos", "Para usar a mesma lista outra vez",
+			l = ref Row("Untick all", "To use the same list again",
 				"reset", nil, nil, 0) :: l;
 		}
 		o := order();
@@ -313,14 +313,14 @@ pagerows(): (string, string, array of ref Row)
 			it := items[o[k]];
 			sub: string;
 			if(it.done)
-				sub = "feito";
+				sub = "done";
 			l = ref Row(it.name, sub, "del "+string o[k], nil, "gdel", 0) :: l;
 		}
 		if(len items == 0)
-			l = ref Row("A lista está vazia", "Volte e toque em + para adicionar", nil, nil, nil, 0) :: l;
-		return ("Editar", "list", rev(l));
+			l = ref Row("The list is empty", "Go back and tap + to add", nil, nil, nil, 0) :: l;
+		return ("Edit", "list", rev(l));
 	"add" =>
-		return ("Novo item", "list", nil);
+		return ("New item", "list", nil);
 	}
 	o := order();
 	a := array[len o] of ref Row;
@@ -333,14 +333,14 @@ pagerows(): (string, string, array of ref Row)
 	}
 	if(len a == 0)
 		a = array[] of {
-			ref Row("Nada na lista ainda", "Toque em + para adicionar um item", "go add", nil, nil, 0)};
-	title := "Tarefas";
+			ref Row("Nothing on the list yet", "Tap + to add an item", "go add", nil, nil, 0)};
+	title := "Tasks";
 	if(len items != 0){
 		n := left();
 		if(n == 0)
-			title = "Tudo feito!";
+			title = "All done!";
 		else
-			title = sys->sprint("Faltam %d de %d", n, len items);
+			title = sys->sprint("%d of %d left", n, len items);
 	}
 	return (title, nil, a);
 }
@@ -416,7 +416,7 @@ docmd(c: string)
 		}
 		e = add(s);
 		if(e == nil)
-			msg = "Adicionado: "+items[len items-1].name;
+			msg = "Added: "+items[len items-1].name;
 	"del" =>
 		remove(int arg);
 		e = save();
@@ -522,7 +522,7 @@ render()
 	if(parent != nil){
 		tkcmd("frame .p.h.back -bg "+paper);
 		tkcmd("label .p.h.back.i -image gback -bg "+paper);
-		tkcmd("label .p.h.back.t -text Voltar -font "+TITLE+" -bg "+paper+" -fg "+ink);
+		tkcmd("label .p.h.back.t -text Back -font "+TITLE+" -bg "+paper+" -fg "+ink);
 		tkcmd("pack .p.h.back.i -side left -fill y -padx "+string (4*u));
 		tkcmd("pack .p.h.back.t -side left -fill y -padx "+string (6*u));
 		for(bl := ".p.h.back" :: ".p.h.back.i" :: ".p.h.back.t" :: nil; bl != nil; bl = tl bl)
@@ -537,7 +537,7 @@ render()
 		vline(".p.h.s3");
 		tkcmd("pack .p.h.add .p.h.s3 -side right -fill y");
 		if(len items != 0){
-			tkcmd("label .p.h.ed -text Editar -font "+TITLE+" -bg "+paper+" -fg "+ink+" -padx "+string (8*u));
+			tkcmd("label .p.h.ed -text Edit -font "+TITLE+" -bg "+paper+" -fg "+ink+" -padx "+string (8*u));
 			tkcmd("bind .p.h.ed <ButtonRelease-1> {send cmd go edit}");
 			vline(".p.h.s4");
 			tkcmd("pack .p.h.ed .p.h.s4 -side right -fill y");
@@ -603,7 +603,7 @@ addbody()
 	tkcmd("pack .p.r0 -side top -fill x");
 	hline(".p.r0s");
 	tkcmd("pack .p.r0s -side top -fill x");
-	r := ref Row("Adicionar", "Enter faz o mesmo", "add", nil, nil, 1);
+	r := ref Row("Add", "Enter does the same", "add", nil, nil, 1);
 	row(".p.r1", r, rh);
 	tkcmd("pack .p.r1 -side top -fill x");
 	tkcmd("focus .p.r0.e");

@@ -352,7 +352,7 @@ main(void)
 	print("stack_top=%p sp~%p\n", _stack_top, &conf);
 	print("ps: %p (INTLEVEL=%lud EXCM=%d WOE=%d UM=%d)%s\n",
 		bootps, bootps&0xf, (bootps>>4)&1, (bootps>>18)&1, (bootps>>5)&1,
-		((bootps>>18)&1) ? "" : " -- WOE=0! forca em _startup");
+		((bootps>>18)&1) ? "" : " -- WOE=0! force it in _startup");
 
 	/* Exception vectors BEFORE touching PSRAM: if init (or the test)
 	 * faults, our handler prints cause/epc/vaddr instead of letting the
@@ -422,7 +422,7 @@ main(void)
 #if WINTEST != 2
 	{
 		int r = wintestrun();
-		print("wintest: boot %s (24 call8, r=%d)\n", r == 0 ? "ok" : "FALHOU", r);
+		print("wintest: boot %s (24 call8, r=%d)\n", r == 0 ? "ok" : "FAILED", r);
 	}
 #endif
 #endif
@@ -441,20 +441,20 @@ main(void)
 
 	print("\nInferno\n");
 	if(psramok)
-		print("esp32s3: %lud KB livres (%lud KB DRAM + %lud KB PSRAM), %d paginas\n",
+		print("esp32s3: %lud KB free (%lud KB DRAM + %lud KB PSRAM), %d pages\n",
 			conf.npage*BY2PG/1024, bank0bytes/1024, bank1bytes/1024, conf.npage);
 	else
-		print("esp32s3: %lud KB livres (%lud KB DRAM, sem PSRAM), %d paginas\n",
+		print("esp32s3: %lud KB free (%lud KB DRAM, no PSRAM), %d pages\n",
 			conf.npage*BY2PG/1024, bank1bytes/1024, conf.npage);
 	print("psram: %s %s\n", psramstatus, psramdetail);
 	print("psram: clk core=%d flash=%d psram=%d init=%d mr0=%2.2ux mr1=%2.2ux mr2=%2.2ux mr8=%2.2ux\n",
 		psramclkcore, psramclkflash, psramclkpsram, psramclkinit,
 		psrammr0, psrammr1, psrammr2, psrammr8);
 	if(!psramok && psramnbad){
-		print("psram: %d erros, 1o em %p (esperado %p, lido %p)\n",
+		print("psram: %d errors, first at %p (expected %p, read %p)\n",
 			psramnbad, psrambadaddr, psrambadexp, psrambadgot);
 	}
-	print("drom[%p]=%p (esperado ABCD5432)\n", DROM_BASE, *(volatile ulong*)DROM_BASE);
+	print("drom[%p]=%p (expected ABCD5432)\n", DROM_BASE, *(volatile ulong*)DROM_BASE);
 	/* read the app_desc version[] string BYTE by byte: it is the same kind
 	 * of access devroot does on root FS files (now in the flash window,
 	 * 0x3D000000 -- see flash.c). */
@@ -465,7 +465,7 @@ main(void)
 	 * lives in DRAM.  See rootsel.c and docs/port-plan.md §67. */
 	rootfsinit();
 	perfmark("rootfs");
-	print("hello %s %d %c\n", "mundo", 42, 'x');
+	print("hello %s %d %c\n", "world", 42, 'x');
 
 	/*
 	 * Writes to the `data' partition (round 78): flashwr.c finds the
@@ -489,14 +489,14 @@ main(void)
 	 * at the point where it ends.  `islo()' reads INTLEVEL from PS: 1 =
 	 * interrupts open (the normal state from here on).
 	 */
-	print("boot: apos flashwr (int=%d ok=%d)\n", islo(), flashwrok);
+	print("boot: after flashwr (int=%d ok=%d)\n", islo(), flashwrok);
 
 	uartputc('7'); uartputc('\n');
 	links();
 	procinit();
 	uartputc('8'); uartputc('\n');
 	perfmark("proc");
-	print("proc: criando processo\n");
+	print("proc: creating process\n");
 	userinit();
 	print("proc: schedinit\n");
 	schedinit();
@@ -574,9 +574,9 @@ kdemoproc(void *arg)
 	 * works the same).
 	 */
 	ramfsinit();
-	print("boot: apos ramfs\n");
+	print("boot: after ramfs\n");
 	datafsinit();
-	print("boot: apos datafs\n");
+	print("boot: after datafs\n");
 	/* MCREATE: without that flag mount forbids creating inside the
 	 * mounted directory ("mounted directory forbids creation") -- which
 	 * is what the writable FS needs. */
@@ -653,11 +653,11 @@ void
 kprocreturn(void *fn)
 {
 	if(up == nil){
-		print("kproc: funcao %p retornou sem up; parado\n", fn);
+		print("kproc: function %p returned with no up; halted\n", fn);
 		for(;;)
 			delay(100);
 	}
-	print("kproc: %s retornou (fn=%p); parado (bug: kproc nao pode retornar)\n",
+	print("kproc: %s returned (fn=%p); halted (bug: a kproc must not return)\n",
 		up->text, fn);
 	for(;;)
 		sleep(&up->sleep, return0, nil);

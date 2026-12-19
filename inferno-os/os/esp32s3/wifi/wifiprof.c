@@ -83,7 +83,7 @@ wifi_prof_start(void)
 	faultprofn = &profn;
 	faultprofsz = NPROF;
 	wifi_prof_on = 1;
-	intrputs("[wifi] prof: ligado (100 Hz, anel 512)\n");
+	intrputs("[wifi] prof: on (100 Hz, ring of 512)\n");
 }
 
 void
@@ -91,7 +91,7 @@ wifi_prof_stop(void)
 {
 	wifi_prof_on = 0;
 	if(!profdumped)
-		intrputs("[wifi] prof: bring-up terminou, sem despejo\n");
+		intrputs("[wifi] prof: bring-up finished, no dump\n");
 }
 
 static void
@@ -157,7 +157,7 @@ prof_dump(Ureg *ur)
 		if(profbuf[i] >= PROFBASE && profbuf[i] < PROFBASE + PROFSZ)
 			k++;
 	snprint(buf, sizeof buf,
-		"[wifi] prof: %d amostras, pc=%p wb=%lud, fora=0x%x\n",
+		"[wifi] prof: %d samples, pc=%p wb=%lud, outside=0x%x\n",
 		n, (void*)ur->pc, getwb(), nz);
 	intrputs(buf);
 
@@ -184,9 +184,9 @@ prof_dump(Ureg *ur)
 	 * wifi.c (fase P0, §91) le' tambem DIG_PWC/DIG_ISO/RST_EN/c00/d04
 	 * e o WDEV_RND (0x6003507c).  Esta e' a leitura "depois" da janela
 	 * de 5 s; a "antes" e' a `pos-powerup`/`pre-start` do boot. */
-	wifi_probe_dump(profdumped <= 1 ? "depois5s" : "depois10s");
+	wifi_probe_dump(profdumped <= 1 ? "after5s" : "after10s");
 	if(profdumped <= 1)
-		wifi_regdump("depois5s");
+		wifi_regdump("after5s");
 
 	/* teste do handshake: o registrador aceita escrita? o bit 0 aparece
 	 * depois de um tempo?  (le, forca bit 1, le de novo, espera 1 ms,
