@@ -1,25 +1,26 @@
-implement Compras;
+implement Todo;
 
 #
-# wm/compras -- a shopping list for a finger on the Sticky's e-ink.
+# wm/todo -- a to-do list for a finger on the Sticky's e-ink: tasks,
+# shopping, anything that is a line of text with a box beside it.
 #
 # The list page shows one tall row per item, with a box on the left.
-# A tap on a row ticks the item (it is in the cart) or unticks it.
-# Items still to get come first, in the order they were added; ticked
-# ones go to the end, so the first page is always what is left.
+# A tap on a row ticks the item (done) or unticks it.  Items still to
+# do come first, in the order they were added; ticked ones go to the
+# end, so the first page is always what is left.
 #
 #   +  (header)     opens the Novo item page: an entry at the top and the
 #                   on-screen keyboard docked under it; Enter or Adicionar
 #                   adds the item and keeps the page open for the next one
-#   Editar          a page with Remover os pegos, Desmarcar todos (to use
+#   Editar          a page with Remover os feitos, Desmarcar todos (to use
 #                   the same list next week) and every item with an x to
 #                   remove it
 #   swipe up/down   turns the page, as do the arrows in the header
 #
-# The list lives in /data/compras, one item per line, "x " (ticked) or
-# "- " (to get) before the name, written again after every change, so a
+# The list lives in /data/todo, one item per line, "x " (done) or
+# "- " (to do) before the name, written again after every change, so a
 # restart or a flat battery loses nothing.  It is plain text: from a
-# shell, "echo '- leite' >> /data/compras" adds an item too, and the
+# shell, "echo '- pagar a luz' >> /data/todo" adds an item too, and the
 # list reads it the next time it opens.
 #
 # E-ink rules (docs/ux-design.md): a tap acts on release, nothing is
@@ -46,7 +47,7 @@ include "tkclient.m";
 include "sysset.m";
 	ss: Sysset;
 
-Compras: module
+Todo: module
 {
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
 };
@@ -71,7 +72,7 @@ Row: adt {
 	inv:	int;		# reverse video (an action)
 };
 
-ListFile: con "/data/compras";
+ListFile: con "/data/todo";
 Bar: con 32;			# wm's toolbar
 
 t: ref Tk->Toplevel;
@@ -95,11 +96,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
 	if(ctxt == nil){
-		sys->fprint(sys->fildes(2), "compras: no window context\n");
+		sys->fprint(sys->fildes(2), "todo: no window context\n");
 		raise "fail:bad context";
 	}
 	# one list: a second start brings the first to the front
-	if((fd := sys->open("/chan/compras", Sys->OWRITE)) != nil){
+	if((fd := sys->open("/chan/todo", Sys->OWRITE)) != nil){
 		sys->fprint(fd, "raise");
 		return;
 	}
@@ -108,7 +109,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	tkclient = load Tkclient Tkclient->PATH;
 	ss = load Sysset Sysset->PATH;
 	if(tk == nil || tkclient == nil){
-		sys->fprint(sys->fildes(2), "compras: cannot load modules: %r\n");
+		sys->fprint(sys->fildes(2), "todo: cannot load modules: %r\n");
 		raise "fail:bad module";
 	}
 	if(ss != nil)
@@ -116,11 +117,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	tkclient->init();
 	drawctxt = ctxt;
 	sys->pctl(Sys->NEWPGRP, nil);
-	cctl := sys->file2chan("/chan", "compras");
+	cctl := sys->file2chan("/chan", "todo");
 
 	load_();
 
-	(t, nil) = tkclient->toplevel(ctxt, "", "Compras", Tkclient->Plain);
+	(t, nil) = tkclient->toplevel(ctxt, "", "Tarefas", Tkclient->Plain);
 	cmd := chan of string;
 	tk->namechan(t, cmd, "cmd");
 
@@ -148,7 +149,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	render();
 	tkclient->onscreen(t, "exact");
 	tkclient->startinput(t, "kbd"::"ptr"::nil);
-	sys->print("compras: %dx%d u=%d, %d items\n", W, H, u, len items);
+	sys->print("todo: %dx%d u=%d, %d items\n", W, H, u, len items);
 
 	dummy := chan of (int, array of byte, int, Sys->Rwrite);
 	cw := dummy;
@@ -237,7 +238,7 @@ save(): string
 	return nil;
 }
 
-# the items in the order shown: to get first, then the ticked ones
+# the items in the order shown: to do first, then the ticked ones
 order(): array of int
 {
 	a := array[len items] of int;
@@ -299,10 +300,10 @@ pagerows(): (string, string, array of ref Row)
 		l: list of ref Row;
 		got := len items - left();
 		if(got > 0){
-			gs := "Tira da lista o item já no carrinho";
+			gs := "Tira da lista o item já feito";
 			if(got > 1)
-				gs = sys->sprint("Tira da lista os %d já no carrinho", got);
-			l = ref Row("Remover os pegos", gs,
+				gs = sys->sprint("Tira da lista os %d já feitos", got);
+			l = ref Row("Remover os feitos", gs,
 				"clear", nil, nil, 0) :: l;
 			l = ref Row("Desmarcar todos", "Para usar a mesma lista outra vez",
 				"reset", nil, nil, 0) :: l;
@@ -312,7 +313,7 @@ pagerows(): (string, string, array of ref Row)
 			it := items[o[k]];
 			sub: string;
 			if(it.done)
-				sub = "no carrinho";
+				sub = "feito";
 			l = ref Row(it.name, sub, "del "+string o[k], nil, "gdel", 0) :: l;
 		}
 		if(len items == 0)
@@ -333,11 +334,11 @@ pagerows(): (string, string, array of ref Row)
 	if(len a == 0)
 		a = array[] of {
 			ref Row("Nada na lista ainda", "Toque em + para adicionar um item", "go add", nil, nil, 0)};
-	title := "Compras";
+	title := "Tarefas";
 	if(len items != 0){
 		n := left();
 		if(n == 0)
-			title = "Tudo no carrinho!";
+			title = "Tudo feito!";
 		else
 			title = sys->sprint("Faltam %d de %d", n, len items);
 	}
@@ -779,6 +780,6 @@ tkcmd(s: string): string
 {
 	r := tk->cmd(t, s);
 	if(r != nil && r[0] == '!')
-		sys->print("compras: tk error %s on %s\n", r, s);
+		sys->print("todo: tk error %s on %s\n", r, s);
 	return r;
 }

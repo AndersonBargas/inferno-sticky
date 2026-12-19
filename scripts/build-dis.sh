@@ -91,7 +91,7 @@ lib/readpng.b                             rootimg/dis/lib/readpng.dis
 lib/readjpg.b                             rootimg/dis/lib/readjpg.dis
 lib/readgif.b                             rootimg/dis/lib/readgif.dis
 sticky/settings/virgil.b                  rootimg/dis/wm/virgil.dis
-sticky/wm/compras.b                       rootimg/dis/wm/compras.dis
+sticky/wm/todo.b                          rootimg/dis/wm/todo.dis
 sticky/wm/power.b                         rootimg/dis/wm/power.dis
 # authentication, factotum and ndb (docs/auth.md)
 cmd/getauthinfo.b                         rootimg/dis/getauthinfo.dis
