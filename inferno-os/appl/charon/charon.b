@@ -745,8 +745,22 @@ goproc(g: ref GoSpec)
 	else {
 		if (g.kind == GoSettext)
 			settext(g, f, g.body);
-		else
-			err = get(g, f, origkind, hn);
+		else {
+			# A page that needs more memory than there is left (a
+			# 700 KB front page on 8 MB) used to leave this
+			# process broken and the window on "Fetching" forever.
+			{
+				err = get(g, f, origkind, hn);
+				gomain = nil;
+			} exception {
+			"out of memory*" =>
+				f.reset();
+				if(gomain != nil)
+					CU->freebs(gomain);	# the document's bytes
+				gomain = nil;
+				err = X("page too large for the memory left", "gui");
+			}
+		}
 
 		if(doscripts && J->defaultStatus != "")
 			status = J->defaultStatus;
@@ -832,6 +846,8 @@ getproc(g: ref GoSpec, f: ref Frame, origkind: int, hn: ref HistNode, done : cha
 	done <-= (f, get(g, f, origkind, hn));
 }
 
+gomain: ref ByteSource;	# the document get() is fetching, for go()
+
 get(g: ref GoSpec, f: ref Frame, origkind: int, hn: ref HistNode) : string
 {
 	curres, newres: ResourceState;
@@ -849,7 +865,7 @@ get(g: ref GoSpec, f: ref Frame, origkind: int, hn: ref HistNode) : string
 	auth := "";
 	error := "";
 	for(nredirs := 0; ; nredirs++) {
-		bsmain = CU->startreq(ri);
+		gomain = bsmain = CU->startreq(ri);
 		error = bsmain.err;
 		if(error != "") {
 			CU->freebs(bsmain);
