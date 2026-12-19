@@ -212,7 +212,7 @@ i2cerror(char *who, int r)
 static long
 sensorsread(Chan *c, void *a, long n, vlong off)
 {
-	char buf[160];
+	char buf[320];
 	char st[320];		/* I2CSTATMAX em i2c.c */
 	int f, m, r;
 
@@ -490,7 +490,7 @@ static long
 sensorswrite(Chan *c, void *va, long n, vlong off)
 {
 	char buf[64];
-	char pbuf[128];
+	char pbuf[320];
 	char *p, *e;
 	int v[6], nf, ms, sw;
 

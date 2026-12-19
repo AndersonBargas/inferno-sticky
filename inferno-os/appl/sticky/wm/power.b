@@ -1,0 +1,447 @@
+implement Power;
+
+#
+# wm/power -- what the Power key does in the window system.
+#
+#   wm/power -d   the daemon the toolbar starts at boot: reads
+#                 /dev/powerkey and, for each line,
+#                   hold   (Power held 4 s) opens the power menu;
+#                   sleep  (a short press, the autosleep or a scheduled
+#                          sleep) shows the sleep screen, then sleeps.
+#   wm/power      opens the power menu now.
+#   wm/power -s   sleeps now, with the sleep screen.
+#
+# The menu: Sleep now, Sleep in... (5, 15, 30, 60 min), Wake in...
+# (30 min, 1, 2, 8 h), Restart.  The schedules are the kernel's
+# (`sleepin' and `wakein' in /dev/power), so they hold while no window is
+# open, and the menu shows what is set.
+#
+# The sleep screen is Brasa, the little flame, asleep: a mask per theme
+# (/icons/brasa-<theme>-<k>.bit, scripts/brasa.py) painted in the
+# theme's ink on its paper, over the whole screen.  The e-ink keeps it
+# while the device sleeps.  It goes when the device wakes.
+#
+# Made for a finger: the menu is a grid of big buttons over the whole
+# screen above the wm bar, at both scales.
+#
+
+include "sys.m";
+	sys: Sys;
+
+include "draw.m";
+	draw: Draw;
+	Display, Image, Point, Rect: import draw;
+
+include "tk.m";
+	tk: Tk;
+
+include "tkclient.m";
+	tkclient: Tkclient;
+
+Power: module
+{
+	init:	fn(ctxt: ref Draw->Context, argv: list of string);
+};
+
+Bar: con 32;			# wm's toolbar
+EpdWait: con 2500;		# ms for the panel to show the screen before the sleep
+ThemeFile: con "/data/theme";
+
+menuopen := 0;
+asleep := 0;
+
+init(ctxt: ref Draw->Context, argv: list of string)
+{
+	sys = load Sys Sys->PATH;
+	if(ctxt == nil){
+		sys->fprint(sys->fildes(2), "power: no window context\n");
+		raise "fail:bad context";
+	}
+	draw = load Draw Draw->PATH;
+	tk = load Tk Tk->PATH;
+	tkclient = load Tkclient Tkclient->PATH;
+	if(tk == nil || tkclient == nil){
+		sys->fprint(sys->fildes(2), "power: cannot load modules: %r\n");
+		raise "fail:bad module";
+	}
+	tkclient->init();
+	if(argv != nil)
+		argv = tl argv;
+	if(argv != nil && hd argv == "-d"){
+		daemon(ctxt);
+		return;
+	}
+	if(argv != nil && hd argv == "-s"){
+		sleepnow(ctxt);
+		return;
+	}
+	menu(ctxt);
+}
+
+#
+# The daemon
+#
+
+daemon(ctxt: ref Draw->Context)
+{
+	sys->pctl(Sys->NEWPGRP, nil);
+	fd := sys->open("/dev/powerkey", Sys->OREAD);
+	if(fd == nil){
+		sys->fprint(sys->fildes(2), "power: /dev/powerkey: %r\n");
+		return;
+	}
+	sys->print("power: daemon up\n");
+	buf := array[32] of byte;
+	for(;;){
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0){
+			sys->fprint(sys->fildes(2), "power: /dev/powerkey: %r\n");
+			return;
+		}
+		(nil, words) := sys->tokenize(string buf[0:n], " \t\n");
+		for(; words != nil; words = tl words)
+			case hd words {
+			"hold" =>
+				if(!menuopen && !asleep)
+					spawn menu(ctxt);
+			"sleep" =>
+				if(!asleep)
+					spawn sleepnow(ctxt);
+			}
+	}
+}
+
+#
+# The sleep screen
+#
+
+sleepnow(ctxt: ref Draw->Context)
+{
+	if(asleep)
+		return;
+	asleep = 1;
+	(t, nil) := tkclient->toplevel(ctxt, "", "Sleep", Tkclient->Plain);
+	r := t.screenr;
+	k := 1;
+	if(r.dx() >= 600)
+		k = 2;
+	tkcmd(t, ". configure -bd 0 -width "+string r.dx()+" -height "+string r.dy()+
+		" -x "+string r.min.x+" -y "+string r.min.y);
+	tkcmd(t, "pack propagate . 0");
+	(paper, ink) := colours(t);
+	img := brasa(t.display, Rect((0, 0), (r.dx(), r.dy())), k, paper, ink);
+	sys->print("power: sleep screen %dx%d k=%d paper=%.8ux ink=%.8ux img=%d\n",
+		r.dx(), r.dy(), k, paper, ink, img != nil);
+	if(img != nil){
+		tkcmd(t, "image create bitmap brasa");
+		tk->putimage(t, "brasa", img, nil);
+		tkcmd(t, "label .l -borderwidth 0 -image brasa");
+	}else
+		tkcmd(t, "label .l -borderwidth 0 -text zZz");
+	tkcmd(t, "pack .l -expand 1 -fill both");
+	tkcmd(t, "update");
+	tkclient->onscreen(t, "exact");
+	tkclient->startinput(t, "ptr"::nil);
+	stop := chan of int;
+	spawn tkclient->handler(t, stop);
+
+	sys->sleep(EpdWait);		# the panel shows it before the sleep
+	if((err := ctl("/dev/power", "sleep")) != nil)
+		sys->fprint(sys->fildes(2), "power: sleep: %s\n", err);
+	stop <-= 1;
+	tkcmd(t, "destroy .");
+	t = nil;
+	asleep = 0;
+}
+
+# the theme's mascot painted with its colours; nil if the file is missing
+brasa(d: ref Display, r: Rect, k: int, paper, ink: int): ref Image
+{
+	name := savedtheme();
+	mask := d.open(sys->sprint("/icons/brasa-%s-%d.bit", name, k));
+	if(mask == nil)
+		mask = d.open(sys->sprint("/icons/brasa-paradiso-%d.bit", k));
+	if(mask == nil)
+		return nil;
+	img := d.newimage(r, d.image.chans, 0, paper);
+	if(img == nil)
+		return nil;
+	inkc := d.color(ink);
+	# centred: the mask is the size of the screen at its scale
+	o := Point((r.dx() - mask.r.dx())/2, (r.dy() - mask.r.dy())/2);
+	img.draw(mask.r.addpt(o), inkc, mask, mask.r.min);
+	return img;
+}
+
+savedtheme(): string
+{
+	s := readfile(ThemeFile);
+	(nil, w) := sys->tokenize(s, " \t\n");
+	if(w == nil)
+		return "paradiso";
+	return hd w;
+}
+
+# paper and ink of the theme, as Draw colours, from a probe widget
+colours(t: ref Tk->Toplevel): (int, int)
+{
+	tkcmd(t, "label .probe");
+	bg := rgba(tkcmd(t, ".probe cget -bg"), int 16rFFFFFFFF);
+	fg := rgba(tkcmd(t, ".probe cget -fg"), int 16r000000FF);
+	tkcmd(t, "destroy .probe");
+	return (bg, fg);
+}
+
+rgba(s: string, def: int): int
+{
+	case s {
+	"white" =>	return int 16rFFFFFFFF;
+	"black" =>	return int 16r000000FF;
+	}
+	if(len s != 7 && len s != 9 || s[0] != '#')
+		return def;
+	v := 0;
+	for(i := 1; i < len s; i++){
+		c := s[i];
+		case c {
+		'0' to '9' =>	c -= '0';
+		'a' to 'f' =>	c -= 'a' - 10;
+		'A' to 'F' =>	c -= 'A' - 10;
+		* =>	return def;
+		}
+		v = (v << 4) | c;
+	}
+	if(len s == 7)
+		v = (v << 8) | 16rFF;
+	return v;
+}
+
+#
+# The menu
+#
+
+t: ref Tk->Toplevel;
+page := "home";
+TITLE, BIG: string;
+
+menu(ctxt: ref Draw->Context)
+{
+	if(menuopen)
+		return;
+	menuopen = 1;
+	(top, nil) := tkclient->toplevel(ctxt, "", "Power", Tkclient->Plain);
+	t = top;
+	cmd := chan of string;
+	tk->namechan(t, cmd, "cmd");
+	r := t.screenr;
+	W := r.dx();
+	H := r.dy() - Bar;
+	# as Virgil: the 1x scale (800x480) gets the fonts twice the size
+	if(W >= 600){
+		TITLE = "/fonts/lucidasans/boldlatin1.13.font";
+		BIG = "/fonts/lucidasans/boldlatin1.13.font";
+	}else{
+		TITLE = "/fonts/lucidasans/boldlatin1.8.font";
+		BIG = "/fonts/lucidasans/boldlatin1.8.font";
+	}
+	tkcmd(t, ". configure -bd 0 -width "+string W+" -height "+string H+
+		" -x "+string r.min.x+" -y "+string r.min.y);
+	tkcmd(t, "pack propagate . 0");
+	page = "home";
+	drawn = 0;
+	render();
+	tkclient->onscreen(t, "exact");
+	tkclient->startinput(t, "kbd"::"ptr"::nil);
+
+	for(;;) alt {
+	s := <-t.ctxt.kbd =>
+		tk->keyboard(t, s);
+	s := <-t.ctxt.ptr =>
+		tk->pointer(t, *s);
+	s := <-t.ctxt.ctl or
+	s = <-t.wreq =>
+		tkclient->wmctl(t, s);
+	c := <-cmd =>
+		if(docmd(ctxt, c) == 0){
+			tkcmd(t, "destroy .");
+			t = nil;
+			menuopen = 0;
+			return;
+		}
+	}
+}
+
+# a button cell: label and the command it sends
+Cell: adt {
+	label:	string;
+	cmd:	string;
+};
+
+cells(): (string, array of Cell)
+{
+	case page {
+	"sleepin" =>
+		return ("Sleep in", array[] of {
+			Cell("5 minutes", "sleepin 300"),
+			Cell("15 minutes", "sleepin 900"),
+			Cell("30 minutes", "sleepin 1800"),
+			Cell("1 hour", "sleepin 3600"),
+			Cell("Not scheduled", "sleepin off"),
+			Cell("Back", "go home"),
+		});
+	"wakein" =>
+		return ("Wake in", array[] of {
+			Cell("30 minutes", "wakein 1800"),
+			Cell("1 hour", "wakein 3600"),
+			Cell("2 hours", "wakein 7200"),
+			Cell("8 hours", "wakein 28800"),
+			Cell("Not scheduled", "wakein off"),
+			Cell("Back", "go home"),
+		});
+	"restart" =>
+		return ("Restart now?", array[] of {
+			Cell("Restart", "reboot"),
+			Cell("Back", "go home"),
+		});
+	}
+	return (status(), array[] of {
+		Cell("Sleep now", "now"),
+		Cell("Sleep in...", "go sleepin"),
+		Cell("Wake in...", "go wakein"),
+		Cell("Restart...", "go restart"),
+		Cell("Close", "close"),
+	});
+}
+
+drawn := 0;
+
+render()
+{
+	if(drawn)
+		tkcmd(t, "destroy .p");
+	drawn = 1;
+	tkcmd(t, "frame .p -bd 0");
+	(title, cs) := cells();
+	tkcmd(t, "label .p.title -font "+TITLE+" -text {"+title+"}");
+	tkcmd(t, "grid .p.title -row 0 -column 0 -columnspan 2 -sticky ew -pady 2");
+	for(i := 0; i < len cs; i++){
+		w := ".p.b"+string i;
+		tkcmd(t, "button "+w+" -font "+BIG+" -bd 2 -text {"+cs[i].label+
+			"} -command {send cmd "+cs[i].cmd+"}");
+		row := 1 + i/2;
+		col := i%2;
+		if(i == len cs - 1 && col == 0)
+			tkcmd(t, "grid "+w+" -row "+string row+" -column 0 -columnspan 2 -sticky nsew -padx 3 -pady 3");
+		else
+			tkcmd(t, "grid "+w+" -row "+string row+" -column "+string col+" -sticky nsew -padx 3 -pady 3");
+	}
+	nrow := 1 + (len cs + 1)/2;
+	for(i = 1; i < nrow; i++)
+		tkcmd(t, "grid rowconfigure .p "+string i+" -weight 1");
+	tkcmd(t, "grid columnconfigure .p 0 -weight 1");
+	tkcmd(t, "grid columnconfigure .p 1 -weight 1");
+	tkcmd(t, "pack .p -expand 1 -fill both");
+	tkcmd(t, "update");
+}
+
+# 0: close the menu
+docmd(ctxt: ref Draw->Context, c: string): int
+{
+	(nil, w) := sys->tokenize(c, " ");
+	if(w == nil)
+		return 1;
+	case hd w {
+	"close" =>
+		return 0;
+	"now" =>
+		spawn sleepnow(ctxt);
+		return 0;
+	"go" =>
+		if(tl w != nil)
+			page = hd tl w;
+		render();
+	"sleepin" or "wakein" =>
+		if((err := ctl("/dev/power", c)) != nil)
+			sys->fprint(sys->fildes(2), "power: %s\n", err);
+		page = "home";
+		render();
+	"reboot" =>
+		ctl("/dev/epdctl", "reboot");
+	}
+	return 1;
+}
+
+# the home page's title: what is scheduled
+status(): string
+{
+	s := readfile("/dev/power");
+	sin := field(s, "sleepin=");
+	win := field(s, "wakein=");
+	l: list of string;
+	if(win > 0)
+		l = "wakes in "+span(win) :: l;
+	if(sin > 0)
+		l = "sleeps in "+span(sin) :: l;
+	if(l == nil)
+		return "Power";
+	r := "Power: "+hd l;
+	for(l = tl l; l != nil; l = tl l)
+		r += ", "+hd l;
+	return r;
+}
+
+span(secs: int): string
+{
+	if(secs < 60)
+		return string secs+" s";
+	m := (secs + 59)/60;
+	if(m < 60)
+		return string m+" min";
+	return sys->sprint("%d h %02d", m/60, m%60);
+}
+
+field(s, key: string): int
+{
+	for(i := 0; i + len key <= len s; i++)
+		if(s[i:i+len key] == key){
+			v := 0;
+			for(j := i + len key; j < len s && s[j] >= '0' && s[j] <= '9'; j++)
+				v = v*10 + s[j] - '0';
+			return v;
+		}
+	return 0;
+}
+
+#
+# Helpers
+#
+
+tkcmd(top: ref Tk->Toplevel, s: string): string
+{
+	r := tk->cmd(top, s);
+	if(r != nil && r[0] == '!')
+		sys->print("power: tk error %s on '%s'\n", r, s);
+	return r;
+}
+
+ctl(file, s: string): string
+{
+	fd := sys->open(file, Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%s: %r", file);
+	if(sys->fprint(fd, "%s", s) < 0)
+		return sys->sprint("%r");
+	return nil;
+}
+
+readfile(name: string): string
+{
+	fd := sys->open(name, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[512] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	return string buf[0:n];
+}

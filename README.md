@@ -100,7 +100,7 @@ It is not finished — the list below is deliberately blunt.
 | Remote screen | `cpu` service (`auxi/rstyxd`, `sh /lib/cpusrv`): the Sticky's `wm` runs on the Sticky and draws on another Inferno's screen (an `emu` on a Mac in full screen), with classic certificate authentication; tested in QEMU at 1920x1080; see [`docs/cpu.md`](docs/cpu.md) |
 | Cloudflare Tunnel | `cftunnel`, a native `cloudflared`: TLS 1.3, HTTP/2 and QUIC in Limbo; serves HTTP, WebSocket (`cloudflared access tcp/ssh`) and TCP origins through the edge; tested in QEMU against a mock edge; see [`docs/cftunnel.md`](docs/cftunnel.md) |
 | Web browser | `charon` in the wm menu: HTTPS with TLS 1.3 and Mozilla's roots, gzip/deflate and chunked bodies, HTTPS through a `CONNECT` proxy; HTML5 elements and a small CSS engine (selectors, cascade, `@media`, `display: none`, fonts, colors), no JavaScript; tested in QEMU; see [`docs/charon.md`](docs/charon.md) |
-| Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md) |
+| Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md). Light sleep (`echo sleep > /dev/power`, `autosleep N`): the buttons and the RTC timer wake it, the touch screen does not; timer and Power wake checked on silicon, current not yet measured; see [`docs/light-sleep.md`](docs/light-sleep.md) |
 | Floating point | Dis `real` (double) through libgcc's Xtensa soft-float built for call0, the `Math` module (fdlibm, dtoa, `%g` in print); awk, seq, calc, units and fc in the rootfs; `floattest` checks it; see [`docs/float.md`](docs/float.md) |
 | Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery. One short command per setting, saved in `/data`: `power`, `charge` (charger on/off, for a Sticky that lives on USB), `scale`, `sound` ([docs/power-profiles.md](docs/power-profiles.md)) |
 | Updates | over the air with A/B slots (kernel + root FS as a pair) and rollback by the IDF bootloader: `/dev/ota`, `/dev/otactl`, `/dev/otakernel`, `/dev/otarootfs`; a trial boot that is not confirmed goes back to the old slot; see [`docs/ota.md`](docs/ota.md) |
@@ -115,7 +115,7 @@ It is not finished — the list below is deliberately blunt.
 | WiFi | the RTOS shim is complete enough to run the blob: 120-slot OS vtable, minimum blob link, PHY/clock path, a real `ppTask`/ets-timer kproc and genuinely blocking slots (`WIFI=3`). The radio still does not associate: on silicon `start` reaches the PHY and stops after `_event_post`/`chm_init`, so there is no scan and no connect. |
 | BLE | not started (same blob family, no controller integration yet) |
 | Rotation / scale | fixed 800×480; DPI scale and runtime rotation are not implemented |
-| Power robustness | no brownout detector or safe-shutdown path; light sleep is not implemented |
+| Power robustness | no brownout detector or safe-shutdown path; light sleep is new and still has to be checked on silicon ([`docs/light-sleep.md`](docs/light-sleep.md)) |
 
 The development log with measurements for every round is in
 [`docs/port-plan.md`](docs/port-plan.md); the phases still open are in

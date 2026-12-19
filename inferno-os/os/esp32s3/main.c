@@ -615,13 +615,17 @@ kdemoproc(void *arg)
 	print("fs: /tmp=%d /data=%d int=%d fw=%d %s\n", fsr, fsd, islo(),
 		flashwrok, (fsr < 0 || fsd < 0) ? up->env->errstr : "");
 	/* the energy profile saved by the settings program (profile.c) */
-	if(fsd >= 0)
+	if(fsd >= 0){
 		profload();
+		sleepload();	/* autosleep and sleepmode (sleep.c) */
+	}
 	/* OTA (#O): /dev/ota, /dev/otactl, /dev/otakernel, /dev/otarootfs */
 	if(kbind("#O", "/dev", MAFTER) < 0)
 		print("bind #O /dev: %s\n", up->env->errstr);
 	otastart();
 	kproc("uart", uartkproc, nil, 0);
+	/* light sleep after a while without input, when autosleep is set */
+	kproc("sleep", sleepkproc, nil, 0);
 	/* the board's devices: power button, panel, touch, sensors, buttons
 	 * (os/<board>/board.c) */
 	boardinit();
