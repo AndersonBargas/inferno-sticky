@@ -719,6 +719,21 @@ osi_mutex_delete(void *v)
 	osi_semphr_delete(v);
 }
 
+/* the count changes with interrupts off: the blob gives from the MAC
+ * interrupt (see q_push) */
+static int
+sem_trytake(Sem *s)
+{
+	int x, ok;
+
+	x = splhi();
+	ok = s->cnt > 0;
+	if(ok)
+		s->cnt--;
+	splx(x);
+	return ok;
+}
+
 int
 osi_semphr_take(void *v, uint ticks)
 {
@@ -728,10 +743,8 @@ osi_semphr_take(void *v, uint ticks)
 		wifi_osi_log("semphr_take: %p invalido (slot %d)", v, wifi_osi_lastslot);
 		return 0;
 	}
-	if(s->cnt > 0){
-		s->cnt--;
+	if(sem_trytake(s))
 		return 1;
-	}
 	if(ticks == 0 || up == nil){
 		if(!s->warned){
 			s->warned = 1;
@@ -742,10 +755,8 @@ osi_semphr_take(void *v, uint ticks)
 	}
 	/* bloqueia de verdade (Fase C): o processo dorme e a janela de
 	 * registrador do blob e' salva/restaurada por wifi_block() */
-	if(wifi_block(&s->r, sem_avail, s, ticks) && s->cnt > 0){
-		s->cnt--;
+	if(wifi_block(&s->r, sem_avail, s, ticks) && sem_trytake(s))
 		return 1;
-	}
 	return 0;
 }
 
@@ -753,6 +764,7 @@ int
 osi_semphr_give(void *v)
 {
 	Sem *s = v;
+	int x;
 
 	if(s == nil)		/* o blob zera o handle apos o handshake */
 		return 0;
@@ -760,8 +772,10 @@ osi_semphr_give(void *v)
 		wifi_osi_log("semphr_give: %p invalido", v);
 		return 0;
 	}
+	x = splhi();
 	if(s->cnt < s->max)
 		s->cnt++;
+	splx(x);
 	wwakeup(&s->r);
 	return 1;
 }
@@ -955,13 +969,28 @@ osi_wifi_delete_queue(void *v)
 	osi_free(w);
 }
 
+/*
+ * The blob posts to these queues from the MAC interrupt
+ * (_queue_send_from_isr, real interrupts with WIFIINT=1) while ppTask
+ * and the wifi task push and pop from process context.  head, tail and
+ * cnt must change together, with interrupts off: an interrupt between
+ * the copy and the `cnt--' of a pop (or the `cnt++' of a push) lost its
+ * update, and a later pop handed the blob the same item again.  The
+ * blob then freed the same event twice: `panic: alloc:D2B ... in free
+ * blk' from _free, 41 min into the first long run with modem sleep,
+ * which raises the interrupt rate a lot (about 10 PHY wakes a second).
+ */
 static int
 q_push(Q *q, void *item, int front)
 {
 	uchar *slot;
+	int x;
 
-	if(q->cnt >= q->n)
+	x = splhi();
+	if(q->cnt >= q->n){
+		splx(x);
 		return 0;
+	}
 	if(front){
 		q->head = (q->head + q->n - 1) % q->n;
 		slot = q->buf + q->head * q->isz;
@@ -971,6 +1000,7 @@ q_push(Q *q, void *item, int front)
 	}
 	memmove(slot, item, q->isz);
 	q->cnt++;
+	splx(x);
 	wwakeup(&q->r);
 	return 1;
 }
@@ -979,13 +1009,18 @@ static int
 q_pop(Q *q, void *item)
 {
 	uchar *slot;
+	int x;
 
-	if(q->cnt <= 0)
+	x = splhi();
+	if(q->cnt <= 0){
+		splx(x);
 		return 0;
+	}
 	slot = q->buf + q->head * q->isz;
 	memmove(item, slot, q->isz);
 	q->head = (q->head + 1) % q->n;
 	q->cnt--;
+	splx(x);
 	return 1;
 }
 
