@@ -15,6 +15,8 @@ include "string.m";
 include "sh.m";
 include "winplace.m";
 	winplace: Winplace;
+include "theme.m";
+	theme: Theme;
 
 Wm: module {
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
@@ -27,11 +29,12 @@ argv2s(l: list of string): string
 	return hd l;
 }
 
-Ptrstarted, Kbdstarted, Controlstarted, Controller, Fixedorigin: con 1<<iota;
+Ptrstarted, Kbdstarted, Controlstarted, Controller, Fixedorigin, Docked: con 1<<iota;
 Bdwidth: con 3;
 Sminx, Sminy, Smaxx, Smaxy: con iota;
 Minx, Miny, Maxx, Maxy: con 1<<iota;
-Background: con int 16r777777FF;
+Background: con int 16r777777FF;	# the desktop without a theme
+background := Background;
 
 screen: ref Screen;
 display: ref Display;
@@ -44,6 +47,15 @@ allowcontrol := 1;
 # a janela maximizada e' 400x208, nao cobre a toolbar.  Sem isto o max
 # esconderia a barra e nao haveria como voltar.
 Bar: con 32;
+
+# The on-screen keyboard (wm/keyboard) docks at the bottom with "dock h":
+# it covers the bar and the h px above it, maximised windows shrink to
+# what is left above it, taps on it never take the keyboard focus from
+# the window being typed into, and it stays on top of the other windows.
+# "dock 0", or the client leaving, gives the space back.
+dockc: ref Client;
+wmwin: ref Wmclient->Window;
+dockh := 0;
 
 # Estado de maximizacao por (cliente, tag).  Fica aqui, e nao no Client
 # do wmsrv, para nao mudar o modulo (o .dis do wmsrv e' compartilhado) e
@@ -153,6 +165,11 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		badmodule(Winplace->PATH);
 	winplace->init();
 
+	if((theme = load Theme Theme->PATH) != nil){
+		theme->init();
+		background = theme->current().desktop;
+	}
+
 	sys->pctl(Sys->NEWPGRP|Sys->FORKNS, nil);
 	if (ctxt == nil)
 		ctxt = wmclient->makedrawcontext();
@@ -163,6 +180,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	if(ctxt.wm == nil)
 		buts = Wmclient->Plain;
 	win := wmclient->window(ctxt, "Wm", buts);
+	wmwin = win;
 	sys->print("wm: window ok\n");
 	wmclient->win.reshape(((0, 0), (100, 100)));
 	wmclient->win.onscreen("place");
@@ -237,8 +255,12 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			c := wmsrv->find(p.xy);
 			if(c != nil){
 				ptrfocus = c;
-				c.ctl <-= "raise";
-				setfocus(win, c);
+				# a tap on the keyboard types into the window that
+				# has the focus: no raise, no focus change
+				if((c.flags & Docked) == 0){
+					c.ctl <-= "raise";
+					setfocus(win, c);
+				}
 			}
 		}
 		if(ptrfocus != nil && (ptrfocus.flags & Ptrstarted) != 0){
@@ -270,6 +292,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	(c, data, rc) := <-req =>
 		# if client leaving
 		if(rc == nil){
+			offscreen(c);
 			c.remove();
 			ptrpenddrop(c.id);
 			forgetclient(c);
@@ -281,6 +304,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 				kbdfocus = nil;
 			if(c == controller)
 				controller = nil;
+			if(c == dockc)
+				setdock(nil, 0);
 			controlevent("delclient " + string c.id);
 			for(z := wmsrv->top(); z != nil; z = z.znext)
 				if(z.flags & Kbdstarted)
@@ -369,6 +394,8 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 				ptrpendflush(c);
 			}
 		"kbd" =>
+			if(c.flags & Docked)
+				break;
 			c.flags |= Kbdstarted;
 			# XXX this means that any new window grabs the focus from the current
 			# application, but usually you want this to happen... how can we distinguish
@@ -443,6 +470,17 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		# refazer (o About e' um cliente, nao um desenho do wm).
 	"raise" =>
 		c.top();
+		keepdock(c);
+	"dock" =>
+		# dock h: the keyboard takes the bottom h px (see dockc)
+		if(n != 2)
+			return "bad arg count";
+		h := int hd tl args;
+		if(h <= 0){
+			if(c == dockc)
+				setdock(nil, 0);
+		}else
+			setdock(c, h);
 	"lower" =>
 		c.bottom();
 	"!move" or
@@ -495,12 +533,6 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		if(z == nil)
 			return "no such client";
 		z.ctl <-= str->quoted(tl tl args);
-	"exit" =>
-		# Sticky: the toolbar's Exit item.  Only the controller may end
-		# the window system.
-		if(c != controller)
-			return "you are not in control";
-		wmexit(c);
 	"endcontrol" =>
 		if(c != controller)
 			return "invalid request";
@@ -513,31 +545,6 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		controller.ctl <-= "request " + string c.id + " " + req;
 	}
 	return nil;
-}
-
-# Sticky: leave the window system.  Every other client is asked to exit
-# (wm/sh, acme and Memory run in their own process groups and kill
-# them), then the wm kills its own group: itself, the toolbar, the Log
-# and the About.  The sends do not block, so a client that is busy
-# cannot hold the exit up.  The VT that launched the wm sees it die and
-# takes the glass back.
-wmexit(ctlr: ref Client)
-{
-	sys->print("wm: exit (pid %d)\n", sys->pctl(0, nil));
-	for(z := wmsrv->top(); z != nil; z = z.znext){
-		if(z == ctlr)
-			continue;
-		alt {
-		z.ctl <-= "exit" =>
-			;
-		* =>
-			sys->print("wm: client %d busy, not told to exit\n", z.id);
-		}
-	}
-	fd := sys->open("/prog/" + string sys->pctl(0, nil) + "/ctl", Sys->OWRITE);
-	if(fd == nil || sys->fprint(fd, "killgrp") < 0)
-		sys->print("wm: exit: killgrp: %r\n");
-	exit;
 }
 
 Fix: con 1000;
@@ -660,13 +667,74 @@ sizewin(ptrc: chan of ref Pointer, c: ref Client, w: ref Window, minsize: Point)
 	return reshape(c, w.tag, sweep(ptrc, r, offset, borders, move, show, minsize));
 }
 
-# Retangulo util da tela: tudo menos a barra fixa de baixo.
+# Retangulo util da tela: tudo menos a barra fixa de baixo (ou o
+# teclado, quando ele esta' acoplado e e' mais alto que a barra).
 maxrect(): Rect
 {
 	r := screen.image.r;
-	if(r.dy() > Bar)
-		r.max.y -= Bar;
+	h := Bar;
+	if(dockh > h)
+		h = dockh;
+	if(r.dy() > h)
+		r.max.y -= h;
 	return r;
+}
+
+# The keyboard docks (c, h) or leaves (nil, 0).  Every maximised window
+# is asked to take the new maximum: the client reissues the reshape,
+# exactly as when the screen itself changes size (reshaped).
+setdock(c: ref Client, h: int)
+{
+	if(dockc != nil && dockc != c)
+		dockc.flags &= ~Docked;
+	dockc = c;
+	dockh = h;
+	if(c != nil){
+		c.flags |= Docked;
+		c.flags &= ~Kbdstarted;
+		if(c == kbdfocus){
+			for(z := wmsrv->top(); z != nil; z = z.znext)
+				if(z != c && (z.flags & Kbdstarted))
+					break;
+			setfocus(wmwin, z);
+		}
+	}
+	sys->print("wm: dock %d\n", h);
+	mr := maxrect();
+	for(m := maxstates; m != nil; m = tl m){
+		ms := hd m;
+		for(z := wmsrv->top(); z != nil; z = z.znext)
+			if(z.id == ms.id && z != c){
+				# the childminder drains ctl: this does not block
+				if((w := z.window(ms.tag)) != nil && !w.r.eq(mr))
+					z.ctl <-= sys->sprint("!reshape %q -1 %s", ms.tag, r2s(mr));
+				break;
+			}
+	}
+	if(c != nil)
+		c.top();
+}
+
+# A client that leaves takes its windows off the screen at once.  Its
+# images are only freed when the collector sweeps them (a Tk or wmclient
+# toplevel is a cycle), which with the idle GC can be a minute away; till
+# then the window stayed on top of whatever it covered -- the keyboard
+# left a white band over the toolbar and over the window that had just
+# grown.  An origin off the screen repaints what it uncovers and marks
+# the panel dirty in the same step.
+offscreen(c: ref Client)
+{
+	x := screen.image.r.max.x + 16;
+	for(l := c.wins; l != nil; l = tl l)
+		if((i := (hd l).img) != nil)
+			i.origin(i.r.min, (x, i.r.min.y));
+}
+
+# Whatever comes to the front, the docked keyboard stays above it.
+keepdock(c: ref Client)
+{
+	if(dockc != nil && c != dockc)
+		dockc.top();
 }
 
 maxof(c: ref Client, tag: string): ref Maxstate
@@ -806,8 +874,10 @@ reshape(c: ref Client, tag: string, r: Rect): string
 		if(c.setimage(tag, img) == -1)
 			return "can't do two at once";
 	}
-	if(!same)
+	if(!same){
 		c.top();
+		keepdock(c);
+	}
 	return nil;
 }
 
@@ -910,7 +980,7 @@ setfocus(win: ref Wmclient->Window, new: ref Client)
 makescreen(img: ref Image): ref Screen
 {
 	sys->print("wm: allocate...\n");
-	screen = Screen.allocate(img, img.display.color(Background), 0);
+	screen = Screen.allocate(img, img.display.color(background), 0);
 	sys->print("wm: allocate ok\n");
 	img.draw(img.r, screen.fill, nil, screen.fill.r.min);
 	sys->print("wm: draw ok\n");

@@ -1,10 +1,11 @@
-The Sticky's settings programs (see docs/power-profiles.md).
+The Sticky's settings programs (see docs/wm-home.md and
+docs/power-profiles.md).
 
 	sysset.b	the module that knows the files (/dev/power,
 			/data/power, /dev/epdctl, /data/scale, /dev/battery);
 			interface in module/sysset.m
-	settings.b	`settings' for the shell / vt: menu or arguments
-	wmsettings.b	wm/settings, the touch panel
+	virgil.b	wm/virgil, the control panel: theme, power, scale,
+			sound, charger
 
 The one-setting commands power, charge, scale and sound
 (../cmd/*.b) use the same module.
@@ -12,5 +13,4 @@ The one-setting commands power, charge, scale and sound
 Build (from inferno-os/, with the host limbo; see docs/limbo-host.md):
 
 	../hostbuild/limbo -I module -o ../rootimg/dis/lib/sysset.dis appl/sticky/settings/sysset.b
-	../hostbuild/limbo -I module -o ../rootimg/dis/settings.dis appl/sticky/settings/settings.b
-	../hostbuild/limbo -I module -o ../rootimg/dis/wm/settings.dis appl/sticky/settings/wmsettings.b
+	../hostbuild/limbo -I module -o ../rootimg/dis/wm/virgil.dis appl/sticky/settings/virgil.b
