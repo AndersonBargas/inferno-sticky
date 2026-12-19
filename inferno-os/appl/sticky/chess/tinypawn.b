@@ -26,6 +26,8 @@ include "sys.m";
 	sys: Sys;
 include "math.m";
 	math: Math;
+include "qmat.m";
+	qmat: Qmat;	# the products in C (libinterp/qmat.c), when the kernel has it
 include "tinypawn.m";
 
 # ---------------------------------------------------------------- position
@@ -559,6 +561,7 @@ init(): string
 	math = load Math Math->PATH;
 	if(math == nil)
 		return sys->sprint("cannot load %s: %r", Math->PATH);
+	qmat = load Qmat Qmat->PATH;
 	knr = array[] of {1, 2, 2, 1, -1, -2, -2, -1};
 	knf = array[] of {2, 1, -1, -2, -2, -1, 1, 2};
 	kgr = array[] of {1, 1, 0, -1, -1, -1, 0, 1};
@@ -899,9 +902,15 @@ layernorm(z: array of real, n: int, w, b: array of real)
 
 # Dot products of the rows of a weight tile with 64 activation rows,
 # both shifted bytes: out[t*l.rows + i] = sum_j w[i][j]*y[t][j], signed.
-# Two weight rows by two activation rows at a time.
+# Nine tenths of a pass: in C when the kernel has $Qmat; else here, two
+# weight rows by two activation rows at a time, unsigned with the sums
+# correcting for the shift.
 matmul(l: ref Lin, y: array of byte, ysum: array of int, out: array of int)
 {
+	if(qmat != nil){
+		qmat->mul(B, l.w, l.rows, l.n, y, 64, out);
+		return;
+	}
 	n := l.n;
 	rows := l.rows;
 	c := 16384*n;

@@ -15,6 +15,7 @@ $L -t Loader -I../module ../module/runt.m > loadermod.h
 $L -t Freetype -I../module ../module/runt.m > freetypemod.h
 $L -t Crypt -I../module ../module/runt.m > cryptmod.h
 $L -t IPints -I../module ../module/runt.m > ipintsmod.h
+$L -t Qmat -I../module ../module/runt.m > qmatmod.h
 $L -t Keyring -I../module keyringif.m > keyring.h
 $L -a -I../module keyringif.m > keyringif.h
 echo "ok: $(ls -la runt.h sysmod.h | wc -l) headers"

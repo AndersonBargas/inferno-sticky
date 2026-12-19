@@ -55,10 +55,31 @@ engine) on 139 positions of TinyPawn's `ref/test.fen` (every ninth line):
 the logits. The value head differs by 0.005 on average (logit units). The
 move generator gives perft 3 = 97862 on "kiwipete", as it should.
 
-A forward pass takes about 5 s in QEMU with the JIT; the silicon number is
-still to be measured (`tpcheck` prints it per position). Most of the time
-is in `matmul` (the 2x2 blocked byte dot products), so that is where a
-faster version would start.
+The first twelve lines of `ref/test.fen` (an opening, where moves are
+close) are a harder sample: 10 of 12 pick the same move, and the two that
+differ are near ties (1.447 against 1.437 and 1.235 against 1.216 in the
+logits).
+
+### Speed
+
+Almost all of a pass is int8 dot products (~55 million multiply-adds).
+In Dis each one is several bounds-checked instructions, so in Limbo they
+ran 30 to 100 times slower than in C. They now go to `$Qmat`
+(`module/qmat.m`, `libinterp/qmat.c`), a builtin module of one function:
+`mul(w, wo, rows, n, y, ntok, out)`, the raw sums of shifted bytes with
+the same 2x2 blocking; the correction stays in Limbo. If the module is
+not there (an older kernel), `tinypawn.b` falls back to its own loop.
+The results are bit for bit the same as the Limbo loop (the twelve lines
+above, compared in QEMU with and without `$Qmat`).
+
+In QEMU with the JIT a pass went from 4.6 s to 2.2 s. QEMU does not keep
+the chip's timing, so that ratio says little about the device, where the
+Dis loop was relatively slower and the gain should be larger; the device
+number is still to be measured (`tpcheck` prints it per position). The
+next step, if the device needs it, is the S3's 128-bit SIMD (PIE,
+`EE.VMULAS.S8.ACCX`, 16 products an instruction) inside `qmat.c`; QEMU
+does not emulate those instructions, so that has to be tested on a
+device.
 
 ## The app
 
@@ -93,6 +114,7 @@ and bare kings (or one minor piece).
 |---|---|
 | `inferno-os/module/tinypawn.m` | the engine's interface |
 | `inferno-os/appl/sticky/chess/tinypawn.b` | the engine |
+| `inferno-os/module/qmat.m`, `inferno-os/libinterp/qmat.c` | `$Qmat`, the int8 products in C (in the kernel) |
 | `inferno-os/appl/sticky/chess/chess.b` | the window |
 | `inferno-os/appl/sticky/chess/tpcheck.b` | the check against the C engine, and perft |
 | `inferno-os/appl/sticky/chess/NOTICE` | TinyPawn's licence |

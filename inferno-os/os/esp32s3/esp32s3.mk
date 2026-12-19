@@ -426,6 +426,7 @@ LI += keyring ipint crypt
 CFLAGS += -DKEYRING=1
 endif
 LI += comp-xtensa
+LI += qmat
 
 # Floating point (docs/float.md).  The core has a single-precision FPU
 # that the kernel leaves off (CPENABLE 0, no FP context switch), and Dis

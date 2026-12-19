@@ -14,6 +14,7 @@
 extern void keyringmodinit(void);
 extern void cryptmodinit(void);
 extern void mathmodinit(void);
+extern void qmatmodinit(void);
 
 void
 modinit(void)
@@ -24,6 +25,7 @@ modinit(void)
 #ifdef MATH
 	mathmodinit();		/* Math: fdlibm, dtoa, %g/%e/%f in print (docs/float.md) */
 #endif
+	qmatmodinit();		/* Qmat: int8 matrix products (wm/chess) */
 #ifdef KEYRING
 	keyringmodinit();	/* Keyring (and IPints): authentication, certificates */
 	cryptmodinit();		/* Crypt: hashes, ciphers, RSA/DSA/ElGamal for factotum */
