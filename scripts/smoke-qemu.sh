@@ -81,12 +81,12 @@ esp32s3-devkitc)
 	fi
 	;;
 reterminal-sticky)
-	# 400x240 logical taps: start menu (15,224), its "shell" (30,104) and
-	# "about" (30,200) items, the keyboard button (318,224) and the
+	# 400x240 logical taps: start menu (15,224), its "shell" (30,26) and
+	# "about" (30,194) items (26 px rows), the keyboard button (318,224) and the
 	# keyboard's hide key (370,226), then the tray (370,226) opens Virgil
 	# and its Time zone tile (300,140)
 	python3 "$ROOT/scripts/qemu-session.py" --img "$IMG" \
-		--clicks '28:15,224;31:30,104;48:318,224;56:370,226;60:15,224;63:30,200;67:370,226;72:300,140' \
+		--clicks '28:15,224;31:30,26;48:318,224;56:370,226;60:15,224;63:30,194;67:370,226;72:300,140' \
 		--sendat 40 'power -t balanced; charge -t off; charge -t on; sound -t on; sound -t off' \
 		--shotat 78 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true

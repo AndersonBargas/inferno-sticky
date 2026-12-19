@@ -80,6 +80,7 @@ sticky/wm/wmsh.b                          rootimg/dis/wm/wmsh.dis
 sticky/wm/wmstart.b                       rootimg/dis/wm/wmstart.dis
 sticky/wm/keyboard.b                      rootimg/dis/wm/keyboard.dis
 sticky/lib/theme.b                        rootimg/dis/lib/theme.dis
+sticky/lib/wifinet.b                      rootimg/dis/lib/wifinet.dis
 sticky/settings/virgil.b                  rootimg/dis/wm/virgil.dis
 # authentication, factotum and ndb (docs/auth.md)
 cmd/getauthinfo.b                         rootimg/dis/getauthinfo.dis

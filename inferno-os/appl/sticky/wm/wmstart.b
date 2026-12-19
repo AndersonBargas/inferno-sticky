@@ -14,7 +14,9 @@ implement Wmstart;
 #   4. when there is a network card (/net/ether0: the WiFi station, or
 #      QEMU's ethernet), starts ndb/dns and ndb/cs, so names resolve in
 #      every window, and brings the IP address up with ip/dhcp in the
-#      background (it retries until the link answers, and renews);
+#      background (it retries until the link answers, and renews); a
+#      WiFi radio that is not joined tries the known networks
+#      (lib/wifinet, /data/wifinets);
 #   5. runs wm with the toolbar as its first client (wm.b only starts a
 #      client when it gets an argv, which the kernel does not give).
 #
@@ -38,6 +40,9 @@ include "wm.m";
 
 include "theme.m";
 	theme: Theme;
+
+include "wifinet.m";
+	wifinet: Wifinet;
 
 Wmstart: module
 {
@@ -132,7 +137,16 @@ netstart()
 	# writes to /net/ndb when it needs them.
 	run("/dis/ndb/dns.dis", "ndb/dns" :: nil);
 	run("/dis/ndb/cs.dis", "ndb/cs" :: nil);
-	spawn dhcp();
+	wifinet = load Wifinet Wifinet->PATH;
+	if(wifinet == nil){
+		sys->print("wmstart: cannot load %s: %r\n", Wifinet->PATH);
+		return;
+	}
+	wifinet->init();
+	sys->print("wmstart: net: dhcp\n");
+	wifinet->dhcp();
+	if(wifinet->present())
+		spawn autojoin();
 }
 
 run(path: string, argv: list of string)
@@ -157,29 +171,20 @@ runner(path: string, argv: list of string, done: chan of int)
 	done <-= 1;
 }
 
-dhcp()
+# A WiFi radio that did not join the network of /data/wifi at boot (out
+# of range, or none yet) tries the strongest known network in range, and
+# again every two minutes while the link stays down.
+autojoin()
 {
 	sys->pctl(Sys->NEWPGRP, nil);
-	(ok, nil) := sys->stat("/net/ipifc/0");
-	if(ok < 0){
-		fd := sys->open("/net/ipifc/clone", Sys->ORDWR);
-		if(fd == nil || sys->fprint(fd, "bind ether /net/ether0") < 0){
-			sys->print("wmstart: net: bind ether: %r\n");
-			return;
+	sys->sleep(20*1000);
+	for(;;){
+		(up, nil, nil) := wifinet->status();
+		if(!up){
+			e := wifinet->autojoin();
+			if(e != nil)
+				sys->print("wmstart: wifi: %s\n", e);
 		}
-		# like `echo bind ether ... > /net/ipifc/clone': the
-		# interface stays after the fd is closed
-	}
-	sys->print("wmstart: net: dhcp\n");
-	c := load Command "/dis/ip/dhcp.dis";
-	if(c == nil){
-		sys->print("wmstart: cannot load ip/dhcp: %r\n");
-		return;
-	}
-	{
-		c->init(nil, "ip/dhcp" :: "-r" :: "-m" :: "/net/ipifc/0" :: nil);
-	}exception e{
-	"*" =>
-		sys->print("wmstart: ip/dhcp: %s\n", e);
+		sys->sleep(120*1000);
 	}
 }

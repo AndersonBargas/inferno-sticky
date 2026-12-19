@@ -67,6 +67,8 @@ def main():
     ap.add_argument("--shots", default="", help="t:file.png;t:file.png screendumps at absolute seconds")
     ap.add_argument("--secs", type=float, default=0, help="hard stop (0 = shot+2)")
     ap.add_argument("--psram", default="8")
+    ap.add_argument("--drags", default="",
+                    help="swipes: t:x1,y1>x2,y2;... (press, slide, release)")
     ap.add_argument("--net", action="store_true",
                     help="plug QEMU's open_eth card into slirp (images built with QEMUETH=1)")
     a = ap.parse_args()
@@ -142,6 +144,13 @@ def main():
         if item:
             t, xy = item.split(":")
             events.append((float(t), "tap", tuple(int(v) for v in xy.split(","))))
+    for item in a.drags.split(";"):
+        item = item.strip()
+        if item:
+            t, xy = item.split(":")
+            p0, p1 = xy.split(">")
+            events.append((float(t), "drag", (tuple(int(v) for v in p0.split(",")),
+                                              tuple(int(v) for v in p1.split(",")))))
     for item in a.shots.split(";"):
         item = item.strip()
         if item:
@@ -163,6 +172,22 @@ def main():
             time.sleep(0.2)
             monsend("mouse_button 0")
             print("harness: tap %d,%d at %.1fs" % (x, y, t), file=sys.stderr)
+        elif kind == "drag":
+            (x0, y0), (x1, y1) = data
+            monsend("mouse_move %d %d" % (x0 * 2 - cx, y0 * 2 - cy))
+            cx, cy = x0 * 2, y0 * 2
+            time.sleep(0.4)
+            monsend("mouse_button 1")
+            steps = 6
+            for i in range(1, steps + 1):
+                time.sleep(0.08)
+                nx = (x0 + (x1 - x0) * i // steps) * 2
+                ny = (y0 + (y1 - y0) * i // steps) * 2
+                monsend("mouse_move %d %d" % (nx - cx, ny - cy))
+                cx, cy = nx, ny
+            time.sleep(0.2)
+            monsend("mouse_button 0")
+            print("harness: drag %d,%d>%d,%d at %.1fs" % (x0, y0, x1, y1, t), file=sys.stderr)
         else:
             ppm = "/tmp/qemu-session-shot.ppm"
             monsend("screendump %s" % ppm)

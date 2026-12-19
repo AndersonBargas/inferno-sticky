@@ -46,10 +46,11 @@ shell or Charon opened from the menu.
 start                                        keyboard  tray
 ```
 
-* **Start menu**: shell, acme, charon, memory, virgil, log, about. The Log
+* **Start menu**: shell, acme, charon, memory, virgil, log, about, in
+  26 px rows (a finger's height rather than the font's). The Log
   window (what programs print on `/chan/wmstdout`) no longer takes a task
   button; it opens from the menu and hides again with its close button.
-* **Keyboard button** (⌨): shows or hides the on-screen keyboard. A target of its own, 48 px wide and the bar's full height, ruled off on both sides, so a tap near it does not land on the tray.
+* **Keyboard button** (⌨): shows or hides the on-screen keyboard. A target of its own, 48 px wide and the bar's full height, ruled off on both sides, and run on the finger's release: a Tk button fires only when press and release both land on it, and the panel's release drifts.
 * **Tray**: the clock and the battery always; the other icons only when
   the thing they stand for is there or on, so the bar stays quiet:
 
@@ -131,9 +132,12 @@ made for a finger, and nothing is squeezed onto one screen:
   it is set to now;
 * a tile opens the setting's **own page**: one tall row per choice (400×43
   at 2x), with a radio mark on the one in use;
-* a page that holds more than fits gets **up and down arrows** in its
-  header (and `2/5` after its name). There is no scrolling: on e-ink every
-  move is one clean update instead of a smear;
+* a page that holds more than fits turns with a **swipe** up or down
+  (24 px or more, mostly vertical), and with the **arrows** in its header,
+  which also say where you are (`2/5` after the name). A swipe turns a
+  whole page rather than scrolling: on e-ink every move is one clean update
+  instead of a smear. The touch panel reports each move of a held finger
+  as another press, so Virgil keeps the first press until the release;
 * **Back** at the top left, **×** (close) at the top right of the home
   page. The marks and arrows are drawn, not font glyphs, so they stay big
   and crisp at both scales;
@@ -142,6 +146,7 @@ made for a finger, and nothing is squeezed onto one screen:
 
 | Tile | Page | Applies |
 |---|---|---|
+| Wi-Fi | status (network, signal, address), networks in range, known networks, disconnect | at once (`/data/wifi`, `/data/wifinets`) |
 | Theme | Paradiso, Purgatorio, Inferno, each with what it is for | after **Restart now** (`/data/theme`) |
 | Scale | Large (2×), Small (1×) | after **Restart now** (`/data/scale`) |
 | Power | Saver, Balanced, Performance, with clock and trade-off | at once, kept (`/dev/power`, `/data/power`) |
@@ -159,6 +164,35 @@ when the grid is full.
 
 The one-setting shell commands `power`, `charge`, `scale` and `sound` stay
 (`docs/power-profiles.md`).
+
+## Wi-Fi
+
+`appl/sticky/lib/wifinet.b` (`module/wifinet.m`) keeps the radio's side in
+files, and Virgil and `wmstart` share it:
+
+* **Status**: the network, its signal (Excellent, Good, Fair, Weak, and the
+  dBm) and the IP address, from `/net/ether0/ifstats` and `/net/ipifc`.
+* **Networks in range**: opening the page scans (a few seconds), strongest
+  first, one row per name, with the security and "saved". A tap on a saved
+  or open network joins it; any other opens the **password** page: an entry
+  at the top with the on-screen keyboard docked under it, **Show**, and
+  **Join** (Enter does it too). A wrong password puts the previous
+  `/data/wifi` back, so the next boot does not try it.
+* **Known networks**: every network joined, most recent first, in
+  `/data/wifinets` (`ssid`, `psk`, optional `wpa3` lines, a blank line
+  between networks, mode 0600; the network of an older `/data/wifi` counts
+  too). Each one: **Connect** or **Forget**.
+* **Joining** writes `/data/wifi` (what the kernel joins at boot and on
+  `join`), joins, and then restarts the address: the old `ip/dhcp` (its
+  pid in `/tmp/dhcp.pid`) goes, the interface is bound afresh and a new
+  `ip/dhcp -r -m` runs.
+* **Automatic**: when the boot did not join (the network of `/data/wifi`
+  out of range), `wmstart` scans after 20 s and joins the strongest known
+  network in range, and tries again every two minutes while the link is
+  down. **Disconnect** stops that until the next join (`/tmp/wifi.off`).
+
+Settings are files in `/data`, one per setting, not `ndb`: `ndb` is the
+network database (hosts, DNS, services) and fits names, not a theme.
 
 ## Time zone
 
@@ -248,5 +282,6 @@ their own colours.
 | `inferno-os/appl/sticky/lib/titlebar.b` | title bar colours from the theme |
 | `inferno-os/libtk/colrs.c`, `libtk/utils.c` | Tk theme and 1-bit mode |
 | `inferno-os/os/reterminal-sticky/devsensors.c` | `/dev/theme` |
+| `inferno-os/appl/sticky/lib/wifinet.b`, `module/wifinet.m` | WiFi: scan, join, known networks, the address |
 | `scripts/mkzones.py`, `rootimg/locale/` | the time zones |
 | `scripts/qemu-session.py` | QEMU driver: UART lines, taps and screendumps on one timeline |

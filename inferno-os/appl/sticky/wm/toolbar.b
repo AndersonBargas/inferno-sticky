@@ -59,6 +59,7 @@ defaultscript :=
 # requests to the toolbar itself, not shell commands (see the exec case)
 Logcmd: con "wm-log";		# show the Log window
 Kbdcmd: con "wm-kbd";		# show or hide the on-screen keyboard
+MenuItemH: con 26;	# start menu rows: a finger's height, not the font's
 Virgilcmd: con "{wm/virgil &}";	# the control panel, from the tray (a block, as the menu sends)
 logid: string;			# the Log window's client: no task button
 drawctxt: ref Draw->Context;
@@ -140,6 +141,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	drawctxt = ctxt;
 
 	tbtop = toolbar(ctxt, startmenu, exec, task);
+	powerkeyd(ctxt);
 	tkclient->startinput(tbtop, "ptr" :: "control" :: nil);
 	layout(tbtop);
 	trayinit(tbtop);
@@ -480,7 +482,7 @@ builtin_menu(nil: ref Context, nil: Sh, argv: list of ref Listnode): string
 			cmd(tbtop, ".m insert 0 separator");
 		else
 			cmd(tbtop, ".m insert 0 command -label " + tk->quote(primary) +
-				" -command {send exec " + w + "}");
+				" -height " + string MenuItemH + " -command {send exec " + w + "}");
 	} else {
 		secondary := (hd argv).word;
 		argv = tl argv;
@@ -721,6 +723,33 @@ togglekbd(ctxt: ref Draw->Context)
 	spawn kbdrun(kbd, ctxt);
 }
 
+# The power menu (holding the Power key; /dis/wm/power.dis, from the
+# light-sleep work): a daemon that waits on /dev/powerkey, started here
+# because it needs the wm's context.  Absent from the image: nothing.
+powerkeyd(ctxt: ref Draw->Context)
+{
+	(ok, nil) := sys->stat("/dis/wm/power.dis");
+	if(ok < 0)
+		return;
+	p := load Client "/dis/wm/power.dis";
+	if(p == nil){
+		sys->print("toolbar: cannot load /dis/wm/power.dis: %r\n");
+		return;
+	}
+	spawn powerrun(p, ctxt);
+}
+
+powerrun(p: Client, ctxt: ref Draw->Context)
+{
+	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	{
+		p->init(ctxt, "power" :: "-d" :: nil);
+	}exception e{
+	"*" =>
+		sys->print("toolbar: wm/power: %s\n", e);
+	}
+}
+
 kbdrun(kbd: Client, ctxt: ref Draw->Context)
 {
 	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
@@ -792,8 +821,11 @@ trayinit(top: ref Tk->Toplevel)
 	# the keyboard button is a finger-sized target of its own (48 wide,
 	# the bar's full height), ruled off from the tray: with only the
 	# icon to hit, a tap beside it landed on the tray and opened Virgil
-	cmd(top, "button .toolbar.kbd -image kbdimg -borderwidth 0 -relief flat -takefocus 0"+
-		" -width "+string (48*tray.u)+" -command {send exec " + Kbdcmd + "}");
+	# a label run on the finger's release, as the tray is: a Tk button
+	# fires only when press and release both land on it, and the touch
+	# panel's release drifts off a small target
+	cmd(top, "label .toolbar.kbd -image kbdimg -borderwidth 0 -width "+string (48*tray.u));
+	cmd(top, "bind .toolbar.kbd <ButtonRelease-1> {send exec " + Kbdcmd + "}");
 	cmd(top, "frame .toolbar.kbdrule -width 1 -bg black");
 	cmd(top, "frame .toolbar.kbdrule2 -width 1 -bg black");
 	cmd(top, "label .toolbar.tray -image trayimg -borderwidth 0");

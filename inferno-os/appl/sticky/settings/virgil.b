@@ -11,8 +11,9 @@ implement Virgil;
 #     its name and what it is set to now;
 #   - a tile opens the setting's own page: a list of tall rows, one per
 #     choice, with a radio mark on the one in use;
-#   - when a page holds more than fits, up and down arrows turn its pages (no
-#     scrolling: every move is one e-ink update, never a smear);
+#   - when a page holds more than fits, a swipe up or down turns its
+#     pages, and so do the arrows in the header, which also say where you
+#     are (no scrolling: every move is one e-ink update, never a smear);
 #   - nothing is squeezed to fit: a new setting is one more tile, and
 #     the home page grows a second page when it needs one.
 #
@@ -63,6 +64,10 @@ include "sysset.m";
 include "theme.m";
 	theme: Theme;
 
+include "wifinet.m";
+	wifi: Wifinet;
+	Ap, Net: import wifi;
+
 Virgil: module
 {
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
@@ -86,6 +91,17 @@ Zone: adt {
 };
 
 t: ref Tk->Toplevel;
+drawctxt: ref Draw->Context;
+aps: array of ref Ap;		# the last scan, as shown
+nets: array of ref Net;		# the known networks, as shown
+passfor: ref Ap;		# the network the password page is for
+showpass := 0;
+
+# wm/keyboard, started for the password
+Kbd: module
+{
+	init:	fn(ctxt: ref Draw->Context, argv: list of string);
+};
 profiles := array[] of {"saver", "balanced", "performance"};
 plabels := array[] of {"Saver", "Balanced", "Performance"};
 themes: array of string;
@@ -99,6 +115,8 @@ pendtheme := "";	# theme picked but not applied yet
 laststate := "";	# what render() last drew
 msg := "";		# the last error, shown once in the header
 drawn := 0;		# .p exists
+pressx, pressy: int;	# where the finger went down
+pressing := 0;
 
 u := 1;			# 2 at the 1x scale (800x480)
 W, H: int;		# window size
@@ -129,6 +147,10 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	ss = load Sysset Sysset->PATH;
 	theme = load Theme Theme->PATH;
 	daytime = load Daytime Daytime->PATH;
+	wifi = load Wifinet Wifinet->PATH;
+	if(wifi != nil)
+		wifi->init();
+	drawctxt = ctxt;
 	if(tk == nil || tkclient == nil || ss == nil || theme == nil){
 		sys->fprint(sys->fildes(2), "virgil: cannot load modules: %r\n");
 		raise "fail:bad module";
@@ -199,7 +221,8 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
 	<-tick =>
-		if(statekey() != laststate)
+		# never under a password being typed
+		if(page != "wpass" && statekey() != laststate)
 			render();
 	c := <-cmd =>
 		docmd(c);
@@ -260,6 +283,21 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		return (arg, "zone", zoneitems(arg), 0);
 	"about" =>
 		return ("About", "home", aboutitems(), 0);
+	"wifi" =>
+		return ("Wi-Fi", "home", wifiitems(), 0);
+	"wscan" =>
+		return ("Networks in range", "wifi", scanitems(), 0);
+	"wknown" =>
+		return ("Known networks", "wifi", knownitems(), 0);
+	"wnet" =>
+		i := int arg;
+		if(i < 0 || i >= len nets)
+			return ("Known networks", "wifi", knownitems(), 0);
+		return (nets[i].essid, "wknown", array[] of {
+			ref Item("Connect", "Join this network now", "wjoin "+arg, None, 0),
+			ref Item("Forget", "Remove it and its password", "wforget "+arg, None, 0)}, 0);
+	"wpass" =>
+		return ("Password", "wscan", nil, 0);
 	}
 	return ("Virgil", nil, homeitems(), 1);
 }
@@ -274,6 +312,8 @@ mark(on: int): int
 homeitems(): array of ref Item
 {
 	l: list of ref Item;
+	if(wifi != nil && wifi->present())
+		l = ref Item("Wi-Fi", wifivalue(), "go wifi", None, 0) :: l;
 	tv := theme->get(showntheme()).label;
 	if(pendtheme != "")
 		tv += ", after restart";
@@ -307,6 +347,175 @@ homeitems(): array of ref Item
 	if(pending() != "")
 		l = ref Item("Restart now", pending(), "restart", None, 1) :: l;
 	return rev(l);
+}
+
+#
+# Wi-Fi
+#
+
+signal(rssi: int): string
+{
+	if(rssi >= -55)
+		return "Excellent";
+	if(rssi >= -67)
+		return "Good";
+	if(rssi >= -75)
+		return "Fair";
+	return "Weak";
+}
+
+wifivalue(): string
+{
+	(up, essid, nil) := wifi->status();
+	if(up)
+		return essid;
+	return "Not connected";
+}
+
+wifiitems(): array of ref Item
+{
+	if(wifi == nil || !wifi->present())
+		return array[] of {ref Item("No Wi-Fi radio", "This image was built without WiFi", nil, None, 0)};
+	l: list of ref Item;
+	(up, essid, rssi) := wifi->status();
+	if(up){
+		sub := "Connected  ·  "+signal(rssi)+sys->sprint(" (%d dBm)", rssi);
+		a := wifi->address();
+		if(a != nil)
+			sub += "  ·  "+a;
+		else
+			sub += "  ·  no address yet";
+		l = ref Item(essid, sub, nil, None, 0) :: l;
+	}else
+		l = ref Item("Not connected", "Pick a network in range", nil, None, 0) :: l;
+	l = ref Item("Networks in range", "Scan, then tap one to join", "go wscan", More, 0) :: l;
+	n := len wifi->known();
+	ks := "None saved yet";
+	if(n == 1)
+		ks = "1 saved, joined by itself when in range";
+	else if(n > 1)
+		ks = string n+" saved, joined by themselves when in range";
+	l = ref Item("Known networks", ks, "go wknown", More, 0) :: l;
+	if(up)
+		l = ref Item("Disconnect", "Stays off until you join again", "wleave", None, 0) :: l;
+	return rev(l);
+}
+
+scanitems(): array of ref Item
+{
+	(up, cur, nil) := wifi->status();
+	l: list of ref Item;
+	for(i := 0; i < len aps; i++){
+		a := aps[i];
+		sub := signal(a.rssi)+"  ·  "+wifi->authname(a.auth);
+		if(wifi->lookup(a.essid) != nil)
+			sub += "  ·  saved";
+		m := None;
+		if(up && a.essid == cur)
+			m = Chosen;
+		l = ref Item(a.essid, sub, "wap "+string i, m, 0) :: l;
+	}
+	if(aps == nil)
+		l = ref Item("Nothing in range", "Move closer, or scan again", nil, None, 0) :: l;
+	l = ref Item("Scan again", "Takes a few seconds", "wrescan", None, 0) :: l;
+	return rev(l);
+}
+
+knownitems(): array of ref Item
+{
+	nl := wifi->known();
+	nets = array[len nl] of ref Net;
+	for(i := 0; nl != nil; nl = tl nl)
+		nets[i++] = hd nl;
+	(up, cur, nil) := wifi->status();
+	l: list of ref Item;
+	for(i = 0; i < len nets; i++){
+		sub := "Password saved";
+		if(nets[i].psk == "")
+			sub = "Open network";
+		if(up && nets[i].essid == cur)
+			sub = "Connected now  ·  "+sub;
+		l = ref Item(nets[i].essid, sub, "go wnet "+string i, More, 0) :: l;
+	}
+	if(nets == nil)
+		l = ref Item("No saved networks", "Join one from Networks in range", nil, None, 0) :: l;
+	return rev(l);
+}
+
+doscan(): string
+{
+	header("Scanning...");
+	(al, e) := wifi->scan();
+	aps = array[len al] of ref Ap;
+	for(i := 0; al != nil; al = tl al)
+		aps[i++] = hd al;
+	return e;
+}
+
+dojoin(n: ref Net): string
+{
+	header("Joining "+n.essid+"...");
+	e := wifi->join(n);
+	if(e == nil){
+		page = "wifi";
+		first = 0;
+	}
+	return e;
+}
+
+# the password page: an entry over the keyboard, Show and Join
+passbody()
+{
+	rh := 40*u;
+	tkcmd("frame .p.r0 -height "+string rh+" -bg "+paper);
+	tkcmd("pack propagate .p.r0 0");
+	tkcmd("label .p.r0.l -font "+SMALL+" -anchor w -bg "+paper+" -fg "+ink+
+		" -text "+tk->quote(passfor.essid+"  ·  "+wifi->authname(passfor.auth)));
+	show := "*";
+	if(showpass)
+		show = "";
+	tkcmd("entry .p.r0.e -font "+TITLE+" -bg "+paper+" -fg "+ink+" -borderwidth 1 -relief sunken -show '"+show);
+	tkcmd("pack .p.r0.l -side top -fill x -padx "+string (10*u));
+	tkcmd("pack .p.r0.e -side top -fill x -padx "+string (10*u));
+	tkcmd("bind .p.r0.e <Key-\n> {send cmd wconnect}");
+	tkcmd("pack .p.r0 -side top -fill x");
+	hline(".p.r0s");
+	tkcmd("pack .p.r0s -side top -fill x");
+	tkcmd("frame .p.r1 -height "+string rh+" -bg "+paper);
+	tkcmd("pack propagate .p.r1 0");
+	sv := "Show";
+	if(showpass)
+		sv = "Hide";
+	item(".p.r1.c0", ref Item(sv, "the password", "wshow", None, 0), W/2);
+	vline(".p.r1.s");
+	item(".p.r1.c1", ref Item("Join", "Enter does it too", "wconnect", None, 1), W - W/2 - 1);
+	tkcmd("pack .p.r1.c0 .p.r1.s -side left -fill y");
+	tkcmd("pack .p.r1.c1 -side left -fill both -expand 1");
+	tkcmd("pack .p.r1 -side top -fill x");
+	tkcmd("focus .p.r0.e");
+	tkclient->wmctl(t, "kbdfocus 1");
+}
+
+keyboard(on: int)
+{
+	fd := sys->open("/chan/keyboard", Sys->OWRITE);
+	if(!on){
+		if(fd != nil)
+			sys->fprint(fd, "hide");
+		return;
+	}
+	if(fd != nil)
+		return;		# already up
+	k := load Kbd "/dis/wm/keyboard.dis";
+	if(k == nil)
+		return;
+	spawn kbdproc(k);
+}
+
+kbdproc(k: Kbd)
+{
+	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	k->init(drawctxt, "keyboard" :: nil);
 }
 
 showntheme(): string
@@ -421,6 +630,8 @@ aboutitems(): array of ref Item
 		l = ref Item("Processor", sys->sprint("%d MHz, %s profile", pw.cpu, pw.profile), nil, None, 0) :: l;
 	}
 	l = ref Item("Network", netinfo(), nil, None, 0) :: l;
+	if(wifi != nil && wifi->present())
+		l = ref Item("Wi-Fi", wifivalue(), nil, None, 0) :: l;
 	l = ref Item("Screen", sys->sprint("%d×%d, %d× scale", W, H+Bar, ss->scale()), nil, None, 0) :: l;
 	l = ref Item("Time zone", zonelabel(curzone()), nil, None, 0) :: l;
 	return rev(l);
@@ -582,13 +793,49 @@ setzone(file: string): string
 docmd(c: string)
 {
 	(what, arg) := split(c);
+	case what {
+	"press" =>
+		# the touch panel reports every move of a held finger as
+		# another press: keep where it went down
+		if(pressing)
+			return;
+		(nil, f) := sys->tokenize(arg, " ");
+		if(len f >= 2){
+			pressx = int hd f;
+			pressy = int hd tl f;
+			pressing = 1;
+		}
+		return;
+	"release" =>
+		pressing = 0;
+		(n, f) := sys->tokenize(arg, " ");
+		if(n < 3)
+			return;
+		dx := int hd f - pressx;
+		dy := int hd tl f - pressy;
+		if(dy*dy > (24*u)*(24*u) && dy*dy > 2*dx*dx){
+			# up: the next page; down: the one before
+			if(dy < 0)
+				c = "down";
+			else
+				c = "up";
+		}else
+			c = joinw(tl tl f);
+		if(c == "none")
+			return;
+		(what, arg) = split(c);
+	}
 	msg = "";
 	e: string;
 	case what {
 	"go" =>
 		page = arg;
+		if(page == "wscan")
+			e = doscan();
 		first = startat(page);
 	"back" =>
+		if(page == "wpass")
+			keyboard(0);
 		(nil, parent, nil, nil) := pageitems(page);
 		if(parent == nil)
 			parent = "home";
@@ -601,6 +848,7 @@ docmd(c: string)
 	"down" =>
 		first += perpage();
 	"close" =>
+		keyboard(0);
 		sys->fprint(sys->open("/prog/"+string sys->pctl(0, nil)+"/ctl", Sys->OWRITE), "killgrp");
 		exit;
 	"theme" =>
@@ -624,6 +872,56 @@ docmd(c: string)
 		e = ss->setcharge(arg == "on", 1);
 	"tz" =>
 		e = setzone(arg);
+	"wleave" =>
+		e = wifi->leave();
+	"wrescan" =>
+		e = doscan();
+	"wap" =>
+		i := int arg;
+		if(i < 0 || i >= len aps)
+			break;
+		a := aps[i];
+		if((n := wifi->lookup(a.essid)) != nil)
+			e = dojoin(n);
+		else if(a.auth == 0)
+			e = dojoin(ref Net(a.essid, "", 0));
+		else{
+			passfor = a;
+			showpass = 0;
+			page = "wpass";
+			keyboard(1);
+		}
+	"wshow" =>
+		pw := tkcmd(".p.r0.e get");
+		showpass = !showpass;
+		render();
+		tkcmd(".p.r0.e insert 0 "+tk->quote(pw));
+		tkcmd("update");
+		return;
+	"wconnect" =>
+		if(passfor == nil)
+			break;
+		pw := tkcmd(".p.r0.e get");
+		if(pw != nil && pw[0] == '!')
+			pw = "";
+		keyboard(0);
+		e = dojoin(ref Net(passfor.essid, pw, passfor.auth == 6));
+		pw = nil;
+		if(e != nil){
+			msg = e;
+			page = "wpass";
+			keyboard(1);
+		}
+	"wjoin" =>
+		i := int arg;
+		if(i >= 0 && i < len nets)
+			e = dojoin(nets[i]);
+	"wforget" =>
+		i := int arg;
+		if(i >= 0 && i < len nets)
+			e = wifi->forget(nets[i].essid);
+		page = "wknown";
+		first = 0;
 	"restart" =>
 		if(pending() == "")
 			return;
@@ -753,6 +1051,13 @@ render()
 	hline(".p.hs");
 	tkcmd("pack .p.hs -side top -fill x");
 
+	if(page == "wpass"){
+		passbody();
+		tkcmd("pack .p -fill both -expand 1");
+		tkcmd("update");
+		return;
+	}
+
 	# rows
 	rh := (H - hh() - 1 - (rows-1)) / rows;
 	k := first;
@@ -790,8 +1095,10 @@ cell(w: string, items: array of ref Item, k: int, width: int)
 {
 	if(k < len items)
 		item(w, items[k], width);
-	else
+	else{
 		tkcmd("frame "+w+" -bg "+paper+" -width "+string width);
+		touch(w, "none");
+	}
 }
 
 # one tile or row: the title over the second line, the mark on the right
@@ -831,9 +1138,19 @@ item(w: string, it: ref Item, width: int)
 		tkcmd("pack "+w+".x.t -side top -fill both -expand 1");
 	}
 	tkcmd("pack "+w+".x -side left -fill both -expand 1 -padx "+pad);
-	if(it.cmd != nil)
-		for(; ws != nil; ws = tl ws)
-			tkcmd("bind "+hd ws+" <ButtonRelease-1> {send cmd "+it.cmd+"}");
+	c := it.cmd;
+	if(c == nil)
+		c = "none";
+	for(; ws != nil; ws = tl ws)
+		touch(hd ws, c);
+}
+
+# a tap runs the item's command; a vertical swipe across the rows turns
+# the page instead (one e-ink update a swipe, no smear)
+touch(w, c: string)
+{
+	tkcmd("bind "+w+" <ButtonPress-1> {send cmd press %X %Y}");
+	tkcmd("bind "+w+" <ButtonRelease-1> {send cmd release %X %Y "+c+"}");
 }
 
 button(w, img: string, width: int, c: string)
@@ -921,6 +1238,14 @@ statekey(): string
 	if(p != nil)
 		k += " "+p.profile+" "+string p.cpu;
 	k += " "+string ss->sound()+" "+string ss->charge()+" "+ss->battery();
+	if(page == "wifi" || page == "home"){
+		if(wifi != nil && wifi->present()){
+			(up, essid, rssi) := wifi->status();
+			k += sys->sprint(" %d %q %s", up, essid, wifi->address());
+			if(page == "wifi")
+				k += " "+signal(rssi);
+		}
+	}
 	if(page == "about"){
 		if(p != nil)
 			k += " "+ss->uptime(p.uptime);
@@ -933,6 +1258,17 @@ statekey(): string
 #
 # Little helpers
 #
+
+joinw(l: list of string): string
+{
+	s := "";
+	for(; l != nil; l = tl l){
+		if(s != "")
+			s += " ";
+		s += hd l;
+	}
+	return s;
+}
 
 split(s: string): (string, string)
 {
