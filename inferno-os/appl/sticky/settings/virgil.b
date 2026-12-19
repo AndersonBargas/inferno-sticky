@@ -1138,7 +1138,7 @@ docmd(c: string)
 				return;
 			}
 		}
-		if(page == "appcat" && cat == nil){
+		if(page == "appcat" && len cat == 0){
 			first = 0;
 			startwork("catalog", "Loading the catalog...");
 			return;
@@ -1803,7 +1803,7 @@ catitems(): array of ref Item
 			sub += "  ·  "+a.desc;
 		l = ref Item(a.title, sub, "go capp "+string i, More, 0) :: l;
 	}
-	if(cat == nil){
+	if(len cat == 0){
 		s := "The catalog is empty";
 		if(caterr != "")
 			s = caterr;
@@ -1875,7 +1875,7 @@ worker(what: string, gen: int, pidc: chan of int)
 		caterr = "";
 		if(ce != nil)
 			caterr = ce;
-		if(c != nil)
+		if(len c > 0)
 			ce = nil;	# what came is shown; the rest says why in the list
 		e = ce;
 	"app" =>
