@@ -378,6 +378,8 @@ char*	profnth(int);			/* name of profile n */
 int	profidx(char*);			/* index of the name, -1 if it does not exist */
 char*	profstr(char*, int);		/* profile=... cpu=... beat=... ... */
 extern int	powprofile;
+int	profwifips(void);		/* 1 = wifi modem sleep wanted (not performance) */
+extern void	(*wifipshook)(int);	/* set by the wifi driver */
 
 
 void	kprocreturn(void*);	/* kproctramp: a kproc returned (bug; parks it) */

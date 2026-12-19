@@ -13,6 +13,12 @@ done from the shell with `cat` and `echo`.
 | `balanced` (boot default) | 160 MHz | 5 s | 150 ms | 5 s |
 | `performance` | 240 MHz | 1 s | 100 ms | 2 s |
 
+WiFi power save follows the profile too: off in `performance` (the radio stays
+awake, ping about 12 ms) and modem sleep in `balanced` and `saver` (the radio
+sleeps between the AP's DTIM beacons; ping 100-200 ms, much less drain). It
+changes at once when the profile changes, and `/dev/power` shows it as
+`wifips=on|off`. See docs/network.md for the beacon-loss guard.
+
 * **CPU**: the Limbo interpreter, the drawing path and the e-ink wait loops
   all scale with it. APB stays at 80 MHz at every frequency, so the UART, the
   panel's SPI, the buzzer's LEDC and the SYSTIMER (the kernel clock) keep their
@@ -60,7 +66,7 @@ retries cover that.
 
 | File | Read | Write |
 |---|---|---|
-| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 reset=0x1 resetok=1 uptime=123456ms autosleep=0 sleepmode=xtal sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240`; `sleep [s]`, `autosleep <s>\|off`, `sleepmode xtal\|pll\|full`, `sleepio gpio\|rtc\|both\|none` ([light-sleep.md](light-sleep.md)) |
+| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 wifips=on maxcpu=240 reset=0x1 resetok=1 uptime=123456ms autosleep=0 sleepmode=xtal sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240`, `wifips on\|off\|auto`; `sleep [s]`, `autosleep <s>\|off`, `sleepmode xtal\|pll\|full`, `sleepio gpio\|rtc\|both\|none` ([light-sleep.md](light-sleep.md)) |
 | `/data/config` | what the next boot applies: `power=`, `cpu=`, `autosleep=`, `sleepmode=`, `scale=`, `charge=`, `sound=` ([settings.md](settings.md)) | attrdb pairs; sysinit writes them to the files above |
 | `/dev/epdctl` | `scale N` | `reboot` restarts the device |
 | `/dev/battery` | fuel gauge, `percent=… status=…`; the kernel also reads it once a minute and logs `bat: 63% 3871mV -182mA 472/750mAh discharging` on the console at every percent step (at least every 10 min), with a `bat: ALERTA` at 15%, 5%, 2% and under 3400 mV while discharging. The same lines, prefixed with the uptime in minutes (`t=123`) and a `boot` line per start, go to `/data/batlog` (32 KB, then it starts over), so a run on battery can be read after the cell dies: `cat /data/batlog`. The same reading feeds the `battery` stream (`/mnt/streams/battery`, one event a minute for graphs, [streams.md](streams.md)) | |
