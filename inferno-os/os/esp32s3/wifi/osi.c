@@ -1188,7 +1188,7 @@ struct Wtask {
 
 enum {
 	TASKMAGIC	= 0x5441534b,	/* 'TASK' */
-	NTASK		= 4,
+	NTASK		= 8,	/* the WiFi blob's tasks + the BLE controller's */
 };
 
 static Wtask	wtasks[NTASK];
@@ -1859,6 +1859,13 @@ int		osi_read_mac(uchar*, uint);
 
 static uchar	phycaldata[CALDATASZ] __attribute__((aligned(16)));
 static int	phyup;
+
+/* the PHY is calibrated once and shared with the BLE controller (ble/ble.c) */
+int
+wifi_phy_isup(void)
+{
+	return phyup;
+}
 
 /*
  * WIFIPHY=0 desliga a init da PHY (o QEMU nao emula os registradores

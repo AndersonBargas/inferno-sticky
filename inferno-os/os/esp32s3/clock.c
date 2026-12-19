@@ -191,6 +191,13 @@ stread(void)
 	return (hi << 32) | streg(STUNIT0_VALUE_LO);
 }
 
+/* time in microseconds since boot, 64 bits (the BLE controller's clock) */
+uvlong
+clockus64(void)
+{
+	return stread() / STTICKUS;
+}
+
 /* time in microseconds since boot (32-bit wrap ~71 min) */
 ulong
 clockus(void)
