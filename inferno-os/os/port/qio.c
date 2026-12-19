@@ -1165,7 +1165,7 @@ ulong noblockcnt;
  *  add a block to a queue obeying flow control
  */
 long
-qbwrite(Queue *q, Block *b)
+qbwrite(Queue *q, Block * volatile b)	/* volatile: set to nil after waserror(), tested in its handler */
 {
 	int n, dowakeup;
 

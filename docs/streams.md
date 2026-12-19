@@ -12,8 +12,34 @@ with a periodic ingestion you turn on for the ones you need, then plot).
 /mnt/streams/th         C %                    SHT40
 /mnt/streams/imu        ax ay az gx gy gz      LSM6DS3TR-C, g and deg/s
 /mnt/streams/mem        sramK psramK           used, as /dev/memstat
-/mnt/streams/cpu        busy% MHz              Dis VM busy since the last sample
+/mnt/streams/cpu        busy% MHz vm%          CPU busy, clock, Dis VM busy, since the last sample
 ```
+
+## CPU use
+
+`busy%` in the `cpu` stream is the core's real use: the kernel times every
+`waiti` of the idle loop on the SYSTIMER (`clock.c`, `idlehands`), so
+busy = 100 − idle over the window. `vm%` is the older figure, the Dis VM
+alone, which misses the kernel processes (the e-ink refresh, touch,
+uart, Wi-Fi). The same busy figure is the `cpu=NN%` of the `beat:` line.
+
+`/dev/kprocs` gives the totals and the CPU time of each kernel process,
+measured at every process switch:
+
+```
+% cat /dev/kprocs
+uptime=40726ms idle=20431ms sleep=0ms cpu=47% vm=91%
+    1 kdemoproc      Running      2381
+    4 uart           Wakeme        378
+   10 dis            Wakeme         26
+```
+
+Columns: pid, name, state, CPU ms. `sleep` is the time in light sleep.
+All the Limbo programs run inside the `dis` processes; `ps` splits those
+(10 ms sampling). Time in interrupts and in the scheduler's idle loop
+between two `waiti` belongs to no process, so the lines do not add up to
+uptime − idle. The cost is two clock reads per idle wait and two per
+process switch.
 
 ## Reading
 
