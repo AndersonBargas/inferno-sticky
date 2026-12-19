@@ -76,6 +76,12 @@ static Tk *blinkw;
 static void (*blinkcb)(Tk*, int);
 static int blinkignore;
 static int blinkon;
+/*
+ * A port whose screen pays for every change (e-ink: each blink is a panel
+ * refresh, twice a second, for as long as a text widget has the focus)
+ * sets this to leave the caret shown instead of blinking.
+ */
+int tknoblink;
 
 
 ulong
@@ -2056,6 +2062,8 @@ doblink(void *v)
 	 * behind.  Leave the caret as it is (shown) there.
 	 */
 	if (blinkw->env->top->display != nil && !blinkw->env->top->display->local)
+		return;
+	if (tknoblink)
 		return;
 	blinkcb(blinkw, blinkon++ & 1);
 	tkupdate(blinkw->env->top);

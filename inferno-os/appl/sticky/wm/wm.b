@@ -247,10 +247,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			if(!touchdown)
 				sys->print("wm: touch down x=%d y=%d\n", p.xy.x, p.xy.y);
 			touchdown = 1;
-		}else if(Touchdrag && touchdown){
+		}else if(Touchdrag && touchdown)
 			touchdown = 0;
-			sys->print("wm: touch up x=%d y=%d\n", p.xy.x, p.xy.y);
-		}
 		if(wmclient->win.pointer(*p))
 			break;
 		if(p.buttons && (ptrfocus == nil || buttons == 0)){
@@ -315,10 +313,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			c.stop <-= 1;
 			break;
 		}
-		nn := len data;
-		if(nn > 32)
-			nn = 32;
-		sys->print("wm: req id=%d n=%d %s\n", c.id, len data, string data[0:nn]);
+		# no per-request print: the console is a synchronous UART, and a
+		# gesture makes several requests (raise, reshape, task...)
 		err := handlerequest(win, wmctxt, c, string data);
 		if(err != nil)
 			sys->print("wm: handlerequest error: %s\n", err);
