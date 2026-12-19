@@ -84,8 +84,14 @@ enum {
 	PBUTTON		= BOARD_PWR_BUTTON,	/* Power/AI, ativo baixo (net PWR_BUTTON) */
 	PCHGEN		= BOARD_CHG_EN,	/* EN_BAT_CHGn (boot output do solar_os) */
 
-	/* panico: Power segurado por 4 s (depois de soltar uma vez) desliga */
-	PANICMS		= 4000,
+	/*
+	 * panico: Power segurado por 10 s (depois de soltar uma vez)
+	 * desliga.  Era 4 s, o mesmo tempo do menu de energia (buttons.c
+	 * HOLDMS, /dev/powerkey): na bateria o aparelho desligava antes de
+	 * o menu chegar ao vidro, e o e-ink ficava com a tela de antes, como
+	 * se nada tivesse acontecido.
+	 */
+	PANICMS		= 10000,
 	BOOTGRACEMS	= 5000,	/* ignora o aperto que veio do boot */
 	POLLMS		= 100,
 
@@ -448,7 +454,7 @@ holdtest(void)
 }
 
 /*
- * Botao Power: panico.  Segurar 4 s desliga de verdade (o usuario pediu
+ * Botao Power: panico.  Segurar 10 s desliga de verdade (o usuario pediu
  * um caminho de emergencia caso o latch nao esteja segurando).  Duas
  * travas para nao desligar sozinho no boot:
  *
