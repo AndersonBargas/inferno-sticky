@@ -81,6 +81,10 @@ sticky/wm/wmstart.b                       rootimg/dis/wm/wmstart.dis
 sticky/wm/keyboard.b                      rootimg/dis/wm/keyboard.dis
 sticky/lib/theme.b                        rootimg/dis/lib/theme.dis
 sticky/lib/wifinet.b                      rootimg/dis/lib/wifinet.dis
+sticky/lib/wallpaper.b                    rootimg/dis/lib/wallpaper.dis
+lib/readpng.b                             rootimg/dis/lib/readpng.dis
+lib/readjpg.b                             rootimg/dis/lib/readjpg.dis
+lib/readgif.b                             rootimg/dis/lib/readgif.dis
 sticky/settings/virgil.b                  rootimg/dis/wm/virgil.dis
 sticky/wm/compras.b                       rootimg/dis/wm/compras.dis
 sticky/wm/power.b                         rootimg/dis/wm/power.dis
