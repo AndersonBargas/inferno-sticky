@@ -74,6 +74,12 @@ answers with a redirect to `release-assets.githubusercontent.com`, which
 `/data/lib/updates` (another URL for `manifest.json` and the parts) and
 `/data/lib/tls/ca.pem` (more roots, for a server with a private CA).
 
+Without an IP address the page says *No network* at once. A server that
+does not answer (DNS, connect, TLS and headers) is given up after 20 s, a
+download that sends nothing for 30 s is cut, and **Back** stops a check
+or a catalog read while it waits; an update or an app being written runs
+to its end, within those limits.
+
 Measured in QEMU (`QEMUETH=1`, a local TLS 1.3 server shaped like GitHub,
 with the redirect): checking takes a few seconds; downloading and writing
 3 MB (kernel 856 KB, root FS 2.2 MB) took 57 s, then the trial boot,

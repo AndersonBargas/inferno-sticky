@@ -296,20 +296,37 @@ sources(): list of string
 
 catalog(): (array of ref App, string)
 {
+	# every catalog at once: one that does not answer costs its
+	# timeout once, not once per catalog
+	srcs := sources();
+	rc := chan of (int, list of ref App, string);
+	n := 0;
+	for(sl := srcs; sl != nil; sl = tl sl)
+		spawn readone(n++, hd sl, rc);
+	got := array[n] of list of ref App;
+	errs := array[n] of string;
+	for(i := 0; i < n; i++){
+		(k, l, e) := <-rc;
+		got[k] = l;
+		errs[k] = e;
+	}
+	# in the order of the sources: the first catalog wins a name
 	all: list of ref App;
 	err: string;
-	for(sl := sources(); sl != nil; sl = tl sl){
-		(l, e) := readcatalog(hd sl);
-		if(e != nil){
-			if(err == nil)
-				err = e;
-			continue;
-		}
-		for(; l != nil; l = tl l)
+	for(i = 0; i < n; i++){
+		if(errs[i] != nil && err == nil)
+			err = errs[i];
+		for(l := got[i]; l != nil; l = tl l)
 			if(!have(all, (hd l).name))
 				all = hd l :: all;
 	}
 	return (sortapps(all), err);
+}
+
+readone(k: int, url: string, rc: chan of (int, list of ref App, string))
+{
+	(l, e) := readcatalog(url);
+	rc <-= (k, l, e);
 }
 
 have(l: list of ref App, name: string): int
