@@ -274,9 +274,12 @@ beatpools(ulong *kb, ulong *live)
  */
 void	(*beathook)(void);
 
+int	beatcpu = -1;	/* CPU busy % over the last beat (clock.c cpubusy) */
+
 static void
 beatprint(uvlong now, int stallms)
 {
+	static uvlong cpulast, cpuidle;
 	ulong mem, live, sused, stotal, pused, ptotal;
 	int vmidle;
 
@@ -286,6 +289,7 @@ beatprint(uvlong now, int stallms)
 	/* used/total per memory, the same numbers as /dev/memstat */
 	memstat(&sused, &stotal, &pused, &ptotal);
 	vmidle = now ? (int)(disidleus*100/now) : 0;
+	beatcpu = cpubusy(&cpulast, &cpuidle);
 	if(stallms > 0)
 		print("beat: ALERT the console loop did not run for %ds (period %ds) "
 			"ev=%lud rd=%lud poll=%lud ref=%lud draw=%lud\n",
@@ -293,13 +297,13 @@ beatprint(uvlong now, int stallms)
 			beatevents, beatreads, beatpolls, beatrefs, beatdraws);
 	print("beat: %d ev=%lud rd=%lud poll=%lud ref=%lud(+%lud) draw=%lud "
 		"flush=%lud skip=%lud/%lud/%lud mem=%ludKB/%lud ram=%lud/%ludK psram=%lud/%ludK "
-		"procs=%d/%d vm=%d%% gc=%lud/%lud/%lud idle=%ds\n",
+		"procs=%d/%d cpu=%d%% vm=%d%% gc=%lud/%lud/%lud idle=%ds\n",
 		beatseq, beatevents, beatreads, beatpolls, beatrefs,
 		beatrefs - beatrefline, beatdraws,
 		epdflushcalls, epdskiphash, epdskipaa, epdskipnofb,
 		mem, live, (sused+1023)/1024, stotal/1024,
 		(pused+1023)/1024, ptotal/1024,
-		nprocs(), conf.nproc, vmidle,
+		nprocs(), conf.nproc, beatcpu, vmidle,
 		(ulong)gcidle, gcsweeps, gcepochs, beatidlems(now)/1000);
 	beatrefline = beatrefs;
 	if(beathook != nil)

@@ -248,6 +248,7 @@ clockadvance(uvlong us)
 {
 	static uvlong rem;
 
+	cpusleepus += us;
 	us += rem;
 	m->ticks += (ulong)(us / (1000000/HZ));
 	rem = us % (1000000/HZ);
@@ -899,13 +900,73 @@ microdelay(int us)
  * waiti opens the level.  The 100 Hz SYSTIMER tick bounds the wait, so
  * only wait once clockinit() has armed it.
  */
+/*
+ * CPU accounting (/dev/kprocs, the `cpu=' of the beat, the cpu stream).
+ * Two SYSTIMER reads around each waiti give the time the core really
+ * stood still; the Dis VM idle (disidleus, dis.c) misses the kprocs (the
+ * epd sending a frame, touch, uart, Wi-Fi), which run while the VM
+ * sleeps.  The interrupt that ends a waiti is counted as idle.  The time
+ * in light sleep (sleep.c) is kept apart in cpusleepus.
+ */
+uvlong	cpuidleus;
+uvlong	cpusleepus;
+
 void
 idlehands(void)
 {
 #ifdef IDLEWAIT
-	if(clockok)
+	uvlong t0, t1;
+
+	if(clockok){
+		t0 = perfnowus();
 		__asm__ __volatile__("waiti 0" ::: "memory");
+		t1 = perfnowus();
+		if(t0 != 0 && t1 > t0)
+			cpuidleus += t1 - t0;
+	}
 #endif
+}
+
+/* sched() around every process switch: the slice a process ran */
+void
+cpuin(Proc *p)
+{
+	p->cpuin = perfnowus();
+}
+
+void
+cpuout(Proc *p)
+{
+	uvlong t;
+
+	t = perfnowus();
+	if(p->cpuin != 0 && t > p->cpuin)
+		p->cpuus += t - p->cpuin;
+	p->cpuin = 0;
+}
+
+/*
+ * CPU busy % over the window since the last call with the same state,
+ * from the real idle; -1 on the first call or without the SYSTIMER.
+ */
+int
+cpubusy(uvlong *lastus, uvlong *lastidle)
+{
+	uvlong now, dt, di;
+	int busy;
+
+	now = perfnowus();
+	busy = -1;
+	if(*lastus != 0 && now > *lastus){
+		dt = now - *lastus;
+		di = cpuidleus - *lastidle;
+		if(di > dt)
+			di = dt;
+		busy = 100 - (int)(di*100/dt);
+	}
+	*lastus = now;
+	*lastidle = cpuidleus;
+	return busy;
 }
 
 /*

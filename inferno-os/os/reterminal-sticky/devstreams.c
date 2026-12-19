@@ -8,8 +8,9 @@
  *   /mnt/streams/th        C %                    (SHT40)
  *   /mnt/streams/imu       ax ay az gx gy gz      (g, deg/s; LSM6DS3TR-C)
  *   /mnt/streams/mem       sramK psramK           (used, as /dev/memstat)
- *   /mnt/streams/cpu       busy% MHz              (Dis VM busy since the
- *                                                  last sample, CPU clock)
+ *   /mnt/streams/cpu       busy% MHz vm%          (CPU busy, clock, Dis
+ *                                                  VM busy, all since the
+ *                                                  last sample)
  *
  * Reading a stream gives the samples kept in RAM (the last Ringcap),
  * oldest first, one line per event: the time in epoch seconds, then
@@ -123,7 +124,7 @@ static Stream streams[] = {
 	{ "th", "C %", 2, {10, 10}, sth, 0 },
 	{ "imu", "ax ay az gx gy gz", 6, {1000, 1000, 1000, 1000, 1000, 1000}, simu, 0 },
 	{ "mem", "sramK psramK", 2, {1, 1}, smem, 0 },
-	{ "cpu", "busy% MHz", 2, {1, 1}, scpu, 0 },
+	{ "cpu", "busy% MHz vm%", 3, {1, 1, 1}, scpu, 0 },
 };
 
 static QLock	slock;		/* streams[], rings, buffers */
@@ -184,29 +185,35 @@ smem(int *v)
 	return 0;
 }
 
+/*
+ * busy% is the core's real use (the waiti time, clock.c cpubusy); vm%
+ * is the Dis VM's, which misses the kprocs (epd, touch, uart, Wi-Fi).
+ */
 static int
 scpu(int *v)
 {
 	static ulong lastms;
-	static uvlong lastidle;
+	static uvlong lastidle, cpulast, cpuidle;
 	ulong now, dt, idle;
-	int busy;
+	int busy, vm;
 
 	now = nowms();
 	dt = now - lastms;
 	idle = (ulong)((disidleus - lastidle) / 1000);
-	busy = -1;
+	vm = -1;
 	if(lastms != 0 && dt > 0){
 		if(idle > dt)
 			idle = dt;
-		busy = 100 - (int)(idle * 100 / dt);
+		vm = 100 - (int)(idle * 100 / dt);
 	}
 	lastms = now;
 	lastidle = disidleus;
-	if(busy < 0)
+	busy = cpubusy(&cpulast, &cpuidle);
+	if(vm < 0 || busy < 0)
 		return -1;	/* the first call only sets the base */
 	v[0] = busy;
 	v[1] = clockmhz;
+	v[2] = vm;
 	return 0;
 }
 
