@@ -190,8 +190,7 @@ Build the flash image and write it to the device:
 
 `scripts/flash.sh` writes from offset `0x0` and therefore erases `/data`.
 `KEEPDATA=1` writes everything except the `data` partition, so the files in
-`/data` survive (it is also the one-time cable step from the old one-slot
-table to the A/B table):
+`/data` survive:
 
 ```sh
 ./scripts/mkbootloader.sh     # once: the bootloader with app rollback

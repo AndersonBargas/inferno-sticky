@@ -19,9 +19,7 @@ The device is `#O` (`os/esp32s3/ota.c`), bound after `/dev` at boot.
 
 ## Flash layout
 
-Everything stays below 16 MB (the 24-bit cache window, see `flash.c`). The
-`data` partition is where it was in the one-slot table, so moving to this
-table keeps `/data`.
+Everything stays below 16 MB (the 24-bit cache window, see `flash.c`).
 
 | Partition | Offset | Size | |
 |---|---|---|---|
@@ -82,9 +80,8 @@ with the redirect): checking takes a few seconds; downloading and writing
 **Keep this version**, and a second update from that version; **Go back**
 returned to the slot before.
 
-A unit still on the one-slot flash layout shows *No updates over the air*
-and needs the one cable update below. Current kernels do not support that
-layout at all (no fallback to the `rootfs` partition).
+Only the A/B table is supported. A unit still on the old one-slot layout
+needs a full install by cable (`./scripts/flash.sh`, which erases `/data`).
 
 ## Updating by hand
 
@@ -154,11 +151,10 @@ While a trial is running the other slot is the way back, so writing
 `/dev/otakernel` or `/dev/otarootfs` and `commit` are refused until the
 trial is confirmed.
 
-## Moving a unit to the A/B table
+## Updating by cable
 
 The bootloader and the partition table are never written over the air (a bad
-write there has no way back). Moving from the one-slot table is one cable
-flash that keeps `/data`:
+write there has no way back). A cable update that keeps `/data`:
 
 ```sh
 ./scripts/mkbootloader.sh                 # the bootloader with rollback
