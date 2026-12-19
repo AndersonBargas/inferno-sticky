@@ -81,6 +81,7 @@ sticky/wm/wm.b                            rootimg/dis/wm/wm.dis
 sticky/wm/wmlog.b                         rootimg/dis/wm/wmlog.dis
 sticky/wm/wmsh.b                          rootimg/dis/wm/wmsh.dis
 sticky/wm/wmstart.b                       rootimg/dis/wm/wmstart.dis
+sticky/wm/power.b                         rootimg/dis/wm/power.dis
 # authentication, factotum and ndb (docs/auth.md)
 cmd/getauthinfo.b                         rootimg/dis/getauthinfo.dis
 cmd/listen.b                              rootimg/dis/listen.dis
