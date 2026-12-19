@@ -522,27 +522,19 @@ progfds(Osenv *o, char *va, int count, long offset)
 	return n;
 }
 
+/*
+ * The Dis instruction of a pc in compiled code.  The table is packed
+ * (libinterp/comp-xtensa.c, jitpcfind): it is not an array of offsets.
+ */
 Inst *
 pc2dispc(Inst *pc, Module *mod)
 {
-	ulong l, u, m, v;
-	ulong *tab = mod->pctab;
+	int i;
 
-	v = (ulong)pc - (ulong)mod->prog;
-	l = 0;
-	u = mod->nprog-1;
-	while(l < u){
-		m = (l+u+1)/2;
-		if(tab[m] < v)
-			l = m;
-		else if(tab[m] > v)
-			u = m-1;
-		else
-			l = u = m;
-	}
-	if(l == u && tab[u] <= v && u != mod->nprog-1 && tab[u+1] > v)
-		return &mod->prog[u];
-	return 0;
+	i = jitpcfind(mod, (ulong)pc - (ulong)mod->prog, nil);
+	if(i < 0 || i >= mod->nprog-1)
+		return 0;
+	return &mod->prog[i];
 }
 
 static int
