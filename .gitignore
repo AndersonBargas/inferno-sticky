@@ -70,3 +70,5 @@ rootimg/lib/cftunnel/test-ca.pem
 # wifi: the blob objects and the stamp of wifi/extract.py are generated
 inferno-os/os/esp32s3/wifi/.extracted
 inferno-os/os/esp32s3/wifi/obj/
+inferno-os/os/esp32s3/ble/.extracted
+inferno-os/os/esp32s3/ble/obj/

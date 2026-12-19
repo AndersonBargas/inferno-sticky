@@ -1,0 +1,39 @@
+/*
+ * The few sdkconfig values esp_bt.h reads to build
+ * BT_CONTROLLER_INIT_CONFIG_DEFAULT() for the ESP32-S3, at their Kconfig
+ * defaults (components/bt/controller/esp32c3/Kconfig.in, IDF v5.5.6),
+ * in a controller-only (VHCI) build: no Bluedroid, no NimBLE.  Used only
+ * by ble/gencfg.py; the kernel never includes it.
+ */
+#define CONFIG_IDF_TARGET_ESP32S3			1
+#define CONFIG_BT_ENABLED				1
+#define CONFIG_BT_CONTROLLER_ONLY			1
+#define CONFIG_BT_CTRL_CHECK_CONFIG_EFF			1
+#define CONFIG_BT_CTRL_MODE_EFF				1	/* BLE only */
+#define CONFIG_BT_CTRL_BLE_MAX_ACT			6
+#define CONFIG_BT_CTRL_BLE_MAX_ACT_EFF			6
+#define CONFIG_BT_CTRL_BLE_STATIC_ACL_TX_BUF_NB		0
+#define CONFIG_BT_CTRL_PINNED_TO_CORE			0
+#define CONFIG_BT_CTRL_HCI_TL_EFF			1	/* VHCI */
+#define CONFIG_BT_CTRL_ADV_DUP_FILT_MAX			30
+#define CONFIG_BT_CTRL_HW_CCA_VAL			75
+#define CONFIG_BT_CTRL_HW_CCA_EFF			0
+#define CONFIG_BT_CTRL_CE_LENGTH_TYPE_EFF		0
+#define CONFIG_BT_CTRL_TX_ANTENNA_INDEX_EFF		0
+#define CONFIG_BT_CTRL_RX_ANTENNA_INDEX_EFF		0
+#define CONFIG_BT_CTRL_DFT_TX_POWER_LEVEL_EFF		11	/* +9 dBm */
+#define CONFIG_BT_CTRL_SCAN_DUPL_TYPE			0
+#define CONFIG_BT_CTRL_SCAN_DUPL_CACHE_SIZE		100
+#define CONFIG_BT_CTRL_DUPL_SCAN_CACHE_REFRESH_PERIOD	0
+#define CONFIG_BT_CTRL_COEX_PHY_CODED_TX_RX_TLIM_EFF	0
+#define CONFIG_BT_CTRL_SLEEP_MODE_EFF			0	/* no modem sleep */
+#define CONFIG_BT_CTRL_SLEEP_CLOCK_EFF			0
+#define CONFIG_BT_CTRL_CHAN_ASS_EN			1
+#define CONFIG_BT_CTRL_LE_PING_EN			1
+#define CONFIG_BT_CTRL_BLE_ADV				1
+#define CONFIG_BT_CTRL_BLE_SCAN				1
+#define CONFIG_BT_CTRL_DTM_ENABLE			1
+#define CONFIG_BT_CTRL_BLE_MASTER			1
+#define CONFIG_BT_CTRL_BLE_SECURITY_ENABLE		1
+#define CONFIG_BT_CTRL_BLE_MIN_CONN_INTERVAL_ENABLE	1
+#define CONFIG_FREERTOS_MAX_PRIORITIES			25

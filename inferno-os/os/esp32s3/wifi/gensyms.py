@@ -58,6 +58,9 @@ def main():
     L.append(' * Um trampolim windowed->call0 por simbolo externo do blob.')
     L.append(' * Ver o cabecalho de osi_stubs.S para o porque do `entry` e da')
     L.append(' * copia dos argumentos de pilha (16 bytes).')
+    L.append(' *')
+    L.append(' * Weak: with BLE=1 the BLE baseband blob (libbtbb) defines some of')
+    L.append(' * these names for real (coex_pti_print), and its definition wins.')
     L.append(' */')
     L.append('')
     L.append('\t.section .text.wifisyms, "ax"')
@@ -70,7 +73,7 @@ def main():
     L.append('')
     for i, (name, impl, k) in enumerate(SYMS):
         L.append('\t.align 4')
-        L.append('\t.globl\t%s' % name)
+        L.append('\t.weak\t%s' % name)
         L.append('%s:' % name)
         L.append('\tentry\ta1, 16')
         L.append('\tmov\ta12, a0')

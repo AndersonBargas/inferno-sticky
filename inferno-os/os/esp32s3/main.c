@@ -623,6 +623,11 @@ kdemoproc(void *arg)
 	if(kbind("#O", "/dev", MAFTER) < 0)
 		print("bind #O /dev: %s\n", up->env->errstr);
 	otastart();
+#ifdef BLE
+	/* Bluetooth LE (#b): /dev/hci, /dev/hcictl; off until "on" */
+	if(kbind("#b", "/dev", MAFTER) < 0)
+		print("bind #b /dev: %s\n", up->env->errstr);
+#endif
 	kproc("uart", uartkproc, nil, 0);
 	/* light sleep after a while without input, when autosleep is set */
 	kproc("sleep", sleepkproc, nil, 0);
