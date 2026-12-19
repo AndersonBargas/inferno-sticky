@@ -54,6 +54,7 @@ Pool*	mainmem = &table.pool[0];
 Pool*	heapmem = &table.pool[1];
 Pool*	imagmem = &table.pool[2];
 
+extern ulong pooltrimmed;
 static void _auditmemloc(char *, void *);
 void (*auditmemloc)(char *, void *) = _auditmemloc;
 static void _poolfault(void *, char *, ulong);
@@ -616,6 +617,7 @@ poolmemtags(char *va, int count)
 		n += snprint(va+n, count-n, "%s: arenas %ludK used %ludK in %lud blocks free %ludK largest %ludK\n",
 			p->name, arena/1024, used/1024, nused, fr/1024, big/1024);
 	}
+	n += snprint(va+n, count-n, "returned to xalloc: %ludK\n", pooltrimmed/1024);
 	n += snprint(va+n, count-n, "main by malloc caller (%d callers%s):\n", ntag, lost ? ", some not counted" : "");
 	for(j = 0; j < Ntagout && j < ntag; j++){
 		best = -1;
@@ -1086,6 +1088,76 @@ poolaudit(char*(*audit)(int, Bhdr *))
 		iunlock(&p->l);
 	}
 	return r;
+}
+
+/*
+ * Give back to xalloc the arenas that have become entirely free.  A pool
+ * only ever grew: after a peak (a big image decoded, an app closed) the
+ * free arenas stayed with that pool and the others could not use them.
+ * One free arena of at most a chunk stays with each pool, so that a pool
+ * working near an arena boundary does not xalloc and zero 64 KB on every
+ * turn; anything above that is released.
+ *
+ * Called by the garbage collector when a sweep ends (rungc): between
+ * slices it keeps pointers into the heap pool's arenas, at that point it
+ * holds none.  At most once a second.
+ */
+static ulong
+pooltrim1(Pool *p)
+{
+	Bhdr *bc, *b, **l;
+	ulong got, total;
+	int keep, ldr;
+
+	got = 0;
+	keep = 1;
+	ldr = p->quanta+1;
+	ilock(&p->l);
+	l = &p->chain;
+	while((bc = *l) != nil){
+		b = B2NB(bc);
+		if(bc->magic != MAGIC_E || bc->size != ldr ||
+		   b->magic != MAGIC_F || b->size != bc->csize - ldr ||
+		   B2NB(b)->magic != MAGIC_E){
+			l = &bc->clink;
+			continue;
+		}
+		total = bc->csize + ldr;
+		if(p->chain == bc && bc->clink == nil)
+			break;		/* never the last one: rungc walks the chain */
+		if((keep && b->size <= p->chunk) || !xisalloc(bc, total)){
+			keep = 0;
+			l = &bc->clink;
+			continue;
+		}
+		pooldel(p, b);
+		*l = bc->clink;
+		p->arenasize -= total;
+		p->nbrk--;
+		bc->magic = 0;
+		b->magic = 0;
+		xfree(bc);
+		got += total;
+	}
+	iunlock(&p->l);
+	return got;
+}
+
+ulong	pooltrimmed;		/* bytes returned so far (/dev/memtags) */
+
+void
+pooltrim(void)
+{
+	static ulong last;
+	ulong now;
+	int i;
+
+	now = MACHP(0)->ticks;
+	if(TK2MS(now - last) < 1000)
+		return;
+	last = now;
+	for(i = 0; i < table.n; i++)
+		pooltrimmed += pooltrim1(&table.pool[i]);
 }
 
 void
