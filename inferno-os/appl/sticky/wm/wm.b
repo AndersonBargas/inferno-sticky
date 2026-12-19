@@ -91,6 +91,20 @@ ptrpend: list of ref Ptrpend;
 Pendmax: con 16;
 fakekbd: chan of string;
 fakekbdin: chan of string;
+
+# The start menu's "kill" (rio's Delete): the toolbar sends "kill", and
+# the next tap on a window ends the program that owns it.  A tap on the
+# desktop or on the bar gives up.  The program is found by the pid its
+# tkclient/wmclient reported ("pid n", sent as the window is made); the
+# wm writes killgrp to it, so a program stuck in a loop goes too, its
+# window with it.  Without a pid the client is asked to "exit".
+Clientpid: adt {
+	id:	int;
+	pid:	int;
+};
+clientpids: list of ref Clientpid;
+killarmed := 0;		# the next tap kills
+killeating := 0;	# the killing tap's press is down: swallow it till release
 buttons := 0;
 touchdown := 0;
 
@@ -275,6 +289,19 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			touchdown = 0;
 		if(wmclient->win.pointer(*p))
 			break;
+		if(killeating){
+			# the rest of the killing tap: nobody sees it
+			if(p.buttons == 0)
+				killeating = 0;
+			break;
+		}
+		if(killarmed && p.buttons && buttons == 0){
+			killarmed = 0;
+			killeating = 1;
+			killat(p.xy);
+			controlevent("kill 0");
+			break;
+		}
 		if(p.buttons && (ptrfocus == nil || buttons == 0)){
 			c := wmsrv->find(p.xy);
 			if(c != nil){
@@ -320,6 +347,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			c.remove();
 			ptrpenddrop(c.id);
 			forgetclient(c);
+			forgetpid(c);
 			if(c.stop == nil)
 				break;
 			if(c == ptrfocus)
@@ -495,6 +523,18 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 	"raise" =>
 		c.top();
 		keepdock(c);
+	"pid" =>
+		# pid n: the program behind this client, for "kill"
+		if(n != 2)
+			return "bad arg count";
+		forgetpid(c);
+		clientpids = ref Clientpid(c.id, int hd tl args) :: clientpids;
+	"kill" =>
+		# kill [0]: the next tap on a window ends its program
+		# ("kill 0" gives up)
+		killarmed = n == 1 || int hd tl args != 0;
+		sys->print("wm: kill %d\n", killarmed);
+		controlevent("kill " + string killarmed);
 	"dock" =>
 		# dock h: the keyboard takes the bottom h px (see dockc)
 		if(n != 2)
@@ -799,6 +839,75 @@ keepdock(c: ref Client)
 {
 	if(dockc != nil && c != dockc)
 		dockc.top();
+}
+
+forgetpid(c: ref Client)
+{
+	nl: list of ref Clientpid;
+	for(l := clientpids; l != nil; l = tl l)
+		if((hd l).id != c.id)
+			nl = hd l :: nl;
+	clientpids = nl;
+}
+
+pidof(c: ref Client): int
+{
+	for(l := clientpids; l != nil; l = tl l)
+		if((hd l).id == c.id)
+			return (hd l).pid;
+	return -1;
+}
+
+# The process group of pid, from /prog/pid/status ("pid pgrp user ..."),
+# or -1.
+pgrpof(pid: int): int
+{
+	fd := sys->open("/prog/" + string pid + "/status", Sys->OREAD);
+	if(fd == nil)
+		return -1;
+	buf := array[128] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return -1;
+	(nf, f) := sys->tokenize(string buf[0:n], " \t");
+	if(nf < 2)
+		return -1;
+	return int hd tl f;
+}
+
+# The killing tap of "kill" landed at xy.  The bar (the controller) and
+# the desktop are never killed: a tap there gives up.  Neither is a
+# program that shares the wm's or the bar's process group: killgrp
+# would take the window system with it.
+killat(xy: Point)
+{
+	c := wmsrv->find(xy);
+	if(c == nil || c == controller){
+		sys->print("wm: kill: no window there\n");
+		return;
+	}
+	pid := pidof(c);
+	g := -1;
+	if(pid > 0)
+		g = pgrpof(pid);
+	safe := g > 0 && g != pgrpof(sys->pctl(0, nil));
+	if(safe && controller != nil && (cp := pidof(controller)) > 0)
+		safe = g != pgrpof(cp);
+	if(!safe){
+		# no pid, or one we must not touch: ask the program to go
+		sys->print("wm: kill client %d: exit (pid %d, pgrp %d)\n", c.id, pid, g);
+		c.ctl <-= "exit";
+		return;
+	}
+	sys->print("wm: kill client %d: killgrp %d (pid %d)\n", c.id, g, pid);
+	if(kill(pid, "killgrp") < 0){
+		sys->print("wm: kill pid %d: %r\n", pid);
+		c.ctl <-= "exit";
+		return;
+	}
+	# its windows leave the glass now; the client's going (its channel
+	# closing) does the rest of the bookkeeping
+	offscreen(c);
 }
 
 maxof(c: ref Client, tag: string): ref Maxstate

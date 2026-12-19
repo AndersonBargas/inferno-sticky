@@ -51,15 +51,18 @@ startsh:	int;	# -S: sobe /dis/wm/sh.dis junto com a barra
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
 # `menu' inserts at the top, so the items read shell, tasks, acme, (apps,
-# put in by appsmenu), memory, virgil, log, about.  There is no Exit: the window system is
-# the Sticky's home, there is nothing under it to go back to.
+# put in by appsmenu), memory, virgil, log, about, kill.  "kill" (rio's
+# Delete) is a request to the wm: the next tap on a window ends its
+# program (see Killcmd).  There is no Exit: the window system is the
+# Sticky's home, there is nothing under it to go back to.
 defaultscript :=
-	"{menu about {wm/about-orig &}; menu log {wm-log}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu acme {acme &}; menu tasks {wm/todo &}; menu shell {wm/sh &}}";
+	"{menu kill {wm-kill}; menu about {wm/about-orig &}; menu log {wm-log}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu acme {acme &}; menu tasks {wm/todo &}; menu shell {wm/sh &}}";
 
 # requests to the toolbar itself, not shell commands (see the exec case)
 Logcmd: con "wm-log";		# show the Log window
 Kbdcmd: con "wm-kbd";		# show or hide the on-screen keyboard
-MenuItemH: con 25;	# start menu rows: a finger's height, not the font's; eight of them (200 px) fit above the 32 px bar
+Killcmd: con "wm-kill";		# the next tap on a window kills its program
+MenuItemH: con 21;	# start menu rows: as tall as fits, a finger rather than the font. Tk draws a row 2 px taller than -height, so nine rows and the border take 9*23+1 = 208 px, all of the room above the bar; a taller menu is clamped to the top and covers the start button, and the finger lifting off the button lands on the last item
 Virgilcmd: con "{wm/virgil &}";	# the control panel, from the tray (a block, as the menu sends)
 logid: string;			# the Log window's client: no task button
 drawctxt: ref Draw->Context;
@@ -215,6 +218,11 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		Kbdcmd =>
 			togglekbd(ctxt);
 			continue;
+		Killcmd =>
+			# the wm takes the next tap and says "kill 1" / "kill 0"
+			# back as a control event (wmctl below)
+			tkclient->wmctl(tbtop, "kill");
+			continue;
 		}
 		# guard against parallel access to the shctxt environment
 		if (donesetup){
@@ -283,6 +291,9 @@ wmctl(top: ref Tk->Toplevel, c: string)
 		# (the wm answered that with "no such client").
 		tk->cmd(tbtop, "destroy .toolbar." + hd tl args);
 		cmd(tbtop, "update");
+	"kill" =>
+		# kill 1|0: the wm waits for the tap of the menu's "kill"
+		killhint(top, n > 1 && int hd tl args);
 	"rect" =>
 		tkclient->wmctl(top, c);
 		layout(top);
@@ -314,6 +325,18 @@ handlerequest(clientid: string, args: list of string): string
 		return "unknown request";
 	}
 	return nil;
+}
+
+# While "kill" waits for its tap, the bar says so where the task buttons
+# are; a tap on the bar (or the desktop) gives up.
+killhint(top: ref Tk->Toplevel, on: int)
+{
+	tk->cmd(top, "destroy .toolbar.killhint");
+	if(on){
+		cmd(top, "label .toolbar.killhint -text {Tap a window to kill it} -borderwidth 0");
+		cmd(top, "pack .toolbar.killhint -side left -fill y -padx 6");
+	}
+	cmd(top, "update");
 }
 
 iconify(id, label: string)
