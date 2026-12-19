@@ -11,16 +11,16 @@
 /* 64 KB at the top of D/IRAM, below the data cache (see mem.h) */
 
 /*
- * Initial Dis module.  The default is the glass console (/dis/vt.dis): the
- * shell runs inside it, drawn on the panel, and `wm' hands the glass to
- * the window manager.  Other inits by flag:
+ * Initial Dis module.  The default is the window system (/dis/wm/wmstart.dis):
+ * it applies the screen scale and the theme kept in /data, then runs wm with
+ * the toolbar.  Other inits by flag:
  *   make image INITMOD=/dis/sh.dis       # shell on the UART only
- *   make image INITMOD=/dis/wm/wm.dis    # window manager at boot
+ *   make image INITMOD=/dis/wm/wm.dis    # bare window manager, no client
  * The console FS embedded in DRAM (the fallback when the rootfs partition
  * is refused, see rootsel.c) only has sh: then the boot uses FALLBACKMOD.
  */
 #ifndef INITMOD
-#define	INITMOD	"/dis/vt.dis"
+#define	INITMOD	"/dis/wm/wmstart.dis"
 #endif
 #define	FALLBACKMOD	"/dis/sh.dis"
 

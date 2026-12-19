@@ -5,9 +5,10 @@ Sticky**, a pocket e-paper terminal built around the **ESP32-S3**.
 
 The Inferno kernel runs **bare-metal** on the SoC: no ESP-IDF and no FreeRTOS at
 runtime. ESP-IDF supplies only the second-stage bootloader and the Xtensa
-toolchain. On top of the kernel run the Dis virtual machine, the Inferno shell,
-and a text console drawn straight on the e-ink glass (`vt`), which can hand the
-screen to the Inferno window manager (`wm`).
+toolchain. On top of the kernel run the Dis virtual machine and the Inferno
+window manager (`wm`), which is the init: the Sticky boots straight into it,
+with an on-screen keyboard, a status tray, a control panel (Virgil) and a
+1-bit theme made for e-ink ([`docs/wm-home.md`](docs/wm-home.md)).
 
 The same `kernel.bin` boots on the device and in QEMU, where the SSD1677 panel
 and the GT911 touch controller are emulated at the register/GPIO level.
@@ -102,10 +103,10 @@ It is not finished — the list below is deliberately blunt.
 | Web browser | `charon` in the wm menu: HTTPS with TLS 1.3 and Mozilla's roots, gzip/deflate and chunked bodies, HTTPS through a `CONNECT` proxy; HTML5 elements and a small CSS engine (selectors, cascade, `@media`, `display: none`, fonts, colors), no JavaScript; tested in QEMU; see [`docs/charon.md`](docs/charon.md) |
 | Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md). Light sleep (`echo sleep > /dev/power`, `autosleep N`): the buttons and the RTC timer wake it, the touch screen does not; timer and Power wake checked on silicon, current not yet measured; see [`docs/light-sleep.md`](docs/light-sleep.md) |
 | Floating point | Dis `real` (double) through libgcc's Xtensa soft-float built for call0, the `Math` module (fdlibm, dtoa, `%g` in print); awk, seq, calc, units and fc in the rootfs; `floattest` checks it; see [`docs/float.md`](docs/float.md) |
-| Settings | `wm/settings` (touch panel, in the toolbar menu) and `settings` (shell/vt): power profile, screen scale, battery. One short command per setting, saved in `/data`: `power`, `charge` (charger on/off, for a Sticky that lives on USB), `scale`, `sound` ([docs/power-profiles.md](docs/power-profiles.md)) |
+| Settings | `wm/virgil`, the control panel (toolbar menu, or a tap on the tray), with finger-sized tiles and pages: theme, screen scale, power profile, charger, sound, time zone, about. One short command per setting, saved in `/data`: `power`, `charge` (charger on/off, for a Sticky that lives on USB), `scale`, `sound` ([docs/wm-home.md](docs/wm-home.md), [docs/power-profiles.md](docs/power-profiles.md)) |
 | Updates | over the air with A/B slots (kernel + root FS as a pair) and rollback by the IDF bootloader: `/dev/ota`, `/dev/otactl`, `/dev/otakernel`, `/dev/otarootfs`; a trial boot that is not confirmed goes back to the old slot; see [`docs/ota.md`](docs/ota.md) |
 | Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
-| Console | `/dis/vt.dis`: the boot lands on a 66x17 text console drawn straight on the glass (embedded 6x13 glyphs, no font file), running the interactive shell over pipes, with a pt-BR on-screen keyboard, scrollback and `wm` handoff |
+| Home | `/dis/wm/wmstart.dis` is the init: the boot lands on the `wm` desktop. The toolbar has the start menu, an on-screen keyboard (`wm/keyboard`: letters, shell symbols, navigation and pt-BR accents, docked so maximised windows shrink above it) and a tray with the clock and status icons that only appear when relevant. Three themes: Paradiso (1 bit, the default), Purgatorio (4 tones) and Inferno (stock); see [`docs/wm-home.md`](docs/wm-home.md) |
 | QEMU | full-fidelity SSD1677 panel and GT911 touch emulation; **the same `kernel.bin`** as the hardware, plus scripted taps and screenshots |
 
 ### Not working yet
@@ -208,7 +209,7 @@ system is confirmed. See [`docs/ota.md`](docs/ota.md).
 
 ### Build flags
 
-The default image boots the glass console (`INITMOD=/dis/vt.dis`; if the
+The default image boots the window system (`INITMOD=/dis/wm/wmstart.dis`; if the
 `rootfs` partition is refused, the DRAM console FS boots `/dis/sh.dis` on the
 UART instead). The delivery image adds:
 
@@ -220,7 +221,7 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 
 | Flag | Effect |
 |---|---|
-| `INITMOD=/dis/sh.dis` | first Dis module to run (default `/dis/vt.dis`, the glass console); `sh.dis` is the UART-only shell, `/dis/wm/wm.dis` the window manager |
+| `INITMOD=/dis/sh.dis` | first Dis module to run (default `/dis/wm/wmstart.dis`, the window system); `sh.dis` is the UART-only shell, `/dis/wm/wm.dis` the bare window manager |
 | `EPDPARTIAL=1` | enable partial mono refreshes (one refresh per tap) |
 | `EPDFAST=1` | panel bring-up with the minimum waits (short reset pulses, 20-unit rail wait, real-ms BUSY window); the conservative values are the default |
 | `EPDINITSOFT=1` | also run the full vendor softinit in `epdinit()` (the old double init; the default lets the first refresh do it) |
@@ -273,11 +274,11 @@ Then boot the same flash image as the hardware:
 
 ```sh
 ./scripts/run-qemu-display.sh                                    # window + UART
-HEADLESS=1 SHOT=out/vt.png ./scripts/run-qemu-display.sh         # no window, PNG
-# the VT boot: tap the text to open the keyboard, then type (keys are 32x32)
-CLICKS="200,120;280,160;56,160;136,224;280,192;88,160;248,128;56,160;296,224" \
-  CLICKAT=13 TAPGAP=1.4 HEADLESS=1 SHOT=out/vt-ls.png \
-  ./scripts/run-qemu-display.sh out/flash-vt.bin
+HEADLESS=1 SHOT=out/wm.png ./scripts/run-qemu-display.sh         # no window, PNG
+# open a shell from the start menu, the keyboard, and type l s Enter by touch
+python3 scripts/qemu-session.py --img out/reterminal-sticky/flash.bin \
+  --clicks "28:15,224;31:30,104;45:318,224;55:340,170;58:60,170;61:370,198" \
+  --shotat 75 --shot out/wm-ls.png
 ```
 
 `CLICK=x,y` injects a tap in logical coordinates (400×240; the panel is 2×); the
@@ -296,7 +297,7 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 | `inferno-os/os/esp32s3/` | the ESP32-S3 SoC code: startup, traps, clock, UART, PSRAM/MMU, flash and `/data`, the I²C/GPIO engine, WiFi shim, and `esp32s3.mk`, the build every board includes |
 | `inferno-os/os/reterminal-sticky/` | the board, Inferno style: `board.h` (pins, buses, panel geometry), `board.c` (`boardearly`/`boardinit` hooks called by `main.c`), `conf.c` (device table), the board's drivers (SSD1677 panel, GT911 touch, sensors, fuel gauge, buttons, buzzer, power latch, microSD), the root FS tables and the `Makefile` you run; objects and `kernel.bin` land here |
 | `inferno-os/os/esp32s3-devkitc/` | a second board: the bare ESP32-S3-DevKitC-1, console only (see [`docs/boards.md`](docs/boards.md)) |
-| `inferno-os/appl/vt/` | the VT console, in Limbo (`vt.b`): the boot UI on the glass |
+| `inferno-os/appl/sticky/` | the Sticky's Limbo programs: the window system as it runs here (`wm/`: wm, toolbar, keyboard, wmstart), Virgil and the settings module (`settings/`), themes and title bars (`lib/`), the one-setting commands (`cmd/`) |
 | `inferno-os/libdraw/`, `libinterp/` | Inferno libraries patched for this target (font packs, Dis VM) |
 | `rootimg/`, `rootimg-console/` | root FS contents: full image and small console fallback |
 | `hostbuild/` | host tools: Limbo compiler, `mkroot.py`, image helpers |
@@ -350,7 +351,7 @@ Wishlist:
   not come with the build (programs over 9P, updated modules). Needs a
   relocated literal pool in RAM next to the code; see
   [`docs/dis-jit.md`](docs/dis-jit.md) §5.
-- **VT100 emulator in the vt and wm** — enough of the VT100/ANSI escapes for
+- **VT100 emulator in wm/sh** — enough of the VT100/ANSI escapes for
   TUI programs (cursor addressing, erase, reverse video), plus a small curses
   in Limbo for writing them.
 
