@@ -110,8 +110,10 @@ Notas:
   fonte) e os blobs definem **1** símbolo dessa família
   (`wpa_crypto_funcs_init`). Ou seja: **rede aberta não precisa de
   supplicant; WPA2-PSK precisa** (§6).
-- Blobs são *proprietários* (`esp-idf/components/esp_wifi/lib/LICENSE`):
-  redistribuir imagem com eles tem condições próprias.
+- Os blobs vêm sob a licença Apache-2.0
+  (`esp-idf/components/esp_wifi/lib/LICENSE` na IDF v5.5.6): uma imagem
+  que os leva tem de levar o aviso da Espressif junto (README, "Third-party
+  code and data").
 
 ## 2. Mapa de importações
 
