@@ -35,15 +35,17 @@ CFLAGS='-DROOT="/"'\
 
 KERNDATE=`{$NDATE}
 
-default:V:	libemu.a
+default:V:	emulib.a
 
-libemu.a:	$OBJ $CONF.c $CONF.root.h
+# not called libemu.a here: that would match portmkfile's lib%.a, which
+# runs mk in $ROOT/libemu
+emulib.a:	$OBJ $CONF.c $CONF.root.h
 	$CC $CFLAGS '-DKERNDATE='$KERNDATE $CONF.c
 	rm -f $target
 	$AR rcs $target $OBJ $CONF.$O
 
-install:V:	libemu.a
-	cp libemu.a $INSTALLDIR/libemu.a
+install:V:	emulib.a
+	cp emulib.a $INSTALLDIR/libemu.a
 
 <../port/portmkfile
 
