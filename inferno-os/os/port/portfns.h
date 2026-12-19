@@ -191,6 +191,8 @@ void		pgrpcpy(Pgrp*, Pgrp*);
 #define		poperror()		up->nerrlab--
 int		poolread(char*, int, ulong);
 int		poolmemtags(char*, int);
+void		pooltrim(void);
+int		xisalloc(void*, ulong);
 void		poolsize(Pool *, int, int);
 void		poolsetchunk(Pool *, int);
 int		postnote(Proc *, int, char *, int);

@@ -199,6 +199,16 @@ xalloc(ulong size)
 	return xallocz(size, 1);
 }
 
+/* is p what xalloc returned for a request of at least size bytes? */
+int
+xisalloc(void *p, ulong size)
+{
+	Xhdr *x;
+
+	x = (Xhdr*)((ulong)p - datoff);
+	return x->magix == Magichole && x->size >= size + sizeof(Xhdr);
+}
+
 void
 xfree(void *p)
 {

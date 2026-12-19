@@ -296,6 +296,8 @@ domflag(Heap *h)
 		abort();
 }
 
+extern void pooltrim(void);
+
 void
 rungc(Prog *p)
 {
@@ -371,6 +373,7 @@ rungc(Prog *p)
 
 	if(base != nil)		/* Completed this iteration ? */
 		return;
+	pooltrim();		/* no pointers into the arenas now */
 	if(nprop == 0) {	/* Completed the epoch ? */
 		gcepochs++;
 		gccolor++;
