@@ -357,11 +357,11 @@ bq27220init(void)
 	}
 	if(i == NTRY){
 		if(r == I2CTMO)
-			print("bq27220: BQ27220 0x55 timeout no i2c (segue sem bateria)\n");
+			print("bq27220: BQ27220 0x55 i2c timeout (going on without a battery)\n");
 		else if(r == I2CERR)
-			print("bq27220: BQ27220 0x55 sem ACK (segue sem bateria)\n");
+			print("bq27220: BQ27220 0x55 no ACK (going on without a battery)\n");
 		else
-			print("bq27220: BQ27220 0x55 respondeu mas os valores nao fazem sentido (I2CDATA)\n");
+			print("bq27220: BQ27220 0x55 answered but the values make no sense (I2CDATA)\n");
 		return r < 0 ? r : I2CDATA;
 	}
 	bqok = 1;
@@ -463,11 +463,11 @@ bqbeat(void)
 	}
 	for(i = 0; i < nelem(thresh); i++)
 		if(b.pct <= thresh[i] && thresh[i] < bqwarned){
-			batlog(now, "bat: ALERTA carga em %d%% (%dmV)\n", b.pct, b.mv);
+			batlog(now, "bat: ALERT charge at %d%% (%dmV)\n", b.pct, b.mv);
 			bqwarned = thresh[i];
 		}
 	if(b.ma < -CHGMA && b.mv < LOWMV && !bqlowmv){
-		batlog(now, "bat: ALERTA %dmV com o gauge dizendo %d%%\n", b.mv, b.pct);
+		batlog(now, "bat: ALERT %dmV with the gauge saying %d%%\n", b.mv, b.pct);
 		bqlowmv = 1;
 	}
 }

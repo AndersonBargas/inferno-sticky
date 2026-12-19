@@ -57,7 +57,7 @@ wintestkproc(void *arg)
 	{
 		ulong sp;
 		asm volatile("mov %0, a1" : "=r"(sp));
-		print("wintest: sp=%p alinhado=%d\n", sp, (sp & 15) == 0);
+		print("wintest: sp=%p aligned=%d\n", sp, (sp & 15) == 0);
 	}
 	nfail = 0;
 	for(i = 0; i < 200; i++){
@@ -65,14 +65,14 @@ wintestkproc(void *arg)
 		if(r != 0){
 			nfail++;
 			if(nfail <= 4)
-				print("wintest: volta %d falhou r=%d\n", i, r);
+				print("wintest: round %d failed r=%d\n", i, r);
 		}
 		delay(5);
 		sched();		/* let the tick in between rounds */
 	}
 	wintestfail = nfail;
-	print("wintest: 24 call8 x 200 voltas: %s (%d falhas)\n",
-		nfail == 0 ? "ok" : "FALHOU", nfail);
+	print("wintest: 24 call8 x 200 rounds: %s (%d failures)\n",
+		nfail == 0 ? "ok" : "FAILED", nfail);
 	for(;;){
 		delay(100);
 		sched();

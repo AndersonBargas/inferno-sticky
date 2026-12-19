@@ -163,7 +163,7 @@ rtcset(int year, int mon, int day, int hour, int min, int sec)
 	d[0] = 0;				/* CTRL1: sem TEST1/STOP/TESTC */
 	if((r = i2cwrite(I2CSENS, RTCADDR, REGCTL1, 1, d, 1)) < 0)
 		return r;
-	print("rtc: ajustado %4.4d-%2.2d-%2.2d %2.2d:%2.2d:%2.2d\n",
+	print("rtc: set to %4.4d-%2.2d-%2.2d %2.2d:%2.2d:%2.2d\n",
 		year, mon, day, hour, min, sec);
 	return 0;
 }
@@ -229,12 +229,12 @@ rtcsetclock(void)
 	if(!rtcok)
 		return -1;
 	if(rtcread(&y, &mo, &d, &h, &mi, &s, &vl) < 0 || vl != 0){
-		print("rtc: hora invalida (VL=%d); kernel fica sem relogio de parede\n", vl);
+		print("rtc: invalid time (VL=%d); the kernel stays without a wall clock\n", vl);
 		return -1;
 	}
 	t = epochof(y, mo, d, h, mi, s);
 	settod(t);
-	print("rtc: relogio do kernel = %4.4d-%2.2d-%2.2d %2.2d:%2.2d:%2.2d (%lud s)\n",
+	print("rtc: kernel clock = %4.4d-%2.2d-%2.2d %2.2d:%2.2d:%2.2d (%lud s)\n",
 		y, mo, d, h, mi, s, (ulong)t);
 	return 0;
 }
@@ -256,7 +256,7 @@ rtcinit(void)
 		delay(2);
 	}
 	if(i == NTRY){
-		print("rtc: PCF8563 0x%.2ux sem ACK (segue sem rtc)\n", RTCADDR);
+		print("rtc: PCF8563 0x%.2ux no ACK (going on without rtc)\n", RTCADDR);
 		return -1;
 	}
 	rtcok = 1;
@@ -267,7 +267,7 @@ rtcinit(void)
 	 * (nao mexemos no calendario: se a hora estiver valida, ela fica).
 	 */
 	if(i2cread(I2CSENS, RTCADDR, REGCTL1, 1, &c, 1) == 0 && (c & (CTL1TEST1|CTL1STOP|CTL1TESTC))){
-		print("rtc: control_status_1=%2.2ux (parado); limpando\n", c);
+		print("rtc: control_status_1=%2.2ux (stopped); clearing\n", c);
 		c = 0;
 		i2cwrite(I2CSENS, RTCADDR, REGCTL1, 1, &c, 1);
 	}
@@ -275,17 +275,17 @@ rtcinit(void)
 	if(rtcread(&y, &mo, &d, &h, &mi, &s, &vl) < 0){
 		uchar raw[NREG];
 
-		print("rtc: PCF8563 0x%.2ux responde, mas a hora nao foi ajustada (VL=%d);\n",
+		print("rtc: PCF8563 0x%.2ux answers, but the time was never set (VL=%d);\n",
 			RTCADDR, vl);
 		/* bruto ajuda a distinguir "hora perdida" de "outro chip em 0x51"
 		 * (PCF85063/DS1307 usam outro mapa de registradores) */
 		if(i2cread(I2CSENS, RTCADDR, REGSTART, 1, raw, sizeof raw) == 0)
-			print("rtc: bruto 0x02..0x08: %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux\n",
+			print("rtc: raw 0x02..0x08: %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux\n",
 				raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6]);
-		print("rtc: ajuste com \"echo AAAA-MM-DD HH:MM:SS > /dev/rtc\"\n");
+		print("rtc: set it with \"echo YYYY-MM-DD HH:MM:SS > /dev/rtc\"\n");
 		return 0;
 	}
 	print("rtc: PCF8563 0x%.2ux, %4.4d-%2.2d-%2.2d %2.2d:%2.2d:%2.2d%s\n",
-		RTCADDR, y, mo, d, h, mi, s, vl ? " (VL: hora invalida)" : "");
+		RTCADDR, y, mo, d, h, mi, s, vl ? " (VL: invalid time)" : "");
 	return 0;
 }

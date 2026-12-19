@@ -13,5 +13,5 @@ Hello: module
 init(nil: ref Draw->Context, nil: list of string)
 {
 	sys := load Sys Sys->PATH;
-	sys->print("Ola do Dis no ESP32\n");
+	sys->print("Hello from Dis on the ESP32\n");
 }

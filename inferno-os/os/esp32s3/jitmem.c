@@ -205,7 +205,7 @@ jittest(void)
 	f = jitexec(b, 6);
 	r2 = f(1);
 	print("jittest: code at %#p runs at %#p: f(1)=%d (want 43), after rewrite %d (want 8): %s\n",
-		b, f, r1, r2, r1 == 43 && r2 == 8 ? "ok" : "FALHOU");
+		b, f, r1, r2, r1 == 43 && r2 == 8 ? "ok" : "FAILED");
 	free(b);
 }
 #endif

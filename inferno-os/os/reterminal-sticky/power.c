@@ -346,7 +346,7 @@ powerdown(void)
 		return -1;
 	powerdowning = 1;
 	keeper = 0;			/* para o re-arme periodico */
-	print("power: desligando (PWR_HOLD=0, PWR_LOCK 0->1 -> Q=0)\n");
+	print("power: powering off (PWR_HOLD=0, PWR_LOCK 0->1 -> Q=0)\n");
 
 	padout(PHOLD, 0);		/* D = 0 */
 	spin(20);
@@ -369,7 +369,7 @@ powerdown(void)
 	 * esta' mais segurando.  Rearma, senao o aparelho morreria no
 	 * instante em que o cabo fosse removido.
 	 */
-	print("power: o trilho nao caiu (USB plugado?); rearmando o latch\n");
+	print("power: the rail did not drop (USB plugged in?); rearming the latch\n");
 	powerarm(latchmode);
 	powerdowning = 0;
 	return -1;
@@ -386,7 +386,7 @@ powerdump(void)
 {
 	int p;
 
-	print("power: modo=%d latch=%s\n", latchmode, latchdone ? "assumido" : "NAO");
+	print("power: mode=%d latch=%s\n", latchmode, latchdone ? "taken" : "NO");
 	print("power: gpio out1=%8.8ux en1=%8.8ux in1=%8.8ux strap=%8.8ux\n",
 		(ulong)RG(GOUT1), (ulong)RG(0x2C), (ulong)RG(GIN1), (ulong)RG(GSTRAP));
 	for(p = 0; p < 2; p++){
@@ -412,7 +412,7 @@ padtest(void)
 {
 	int i, lo, hi;
 
-	print("power: padtest (o IN tem que seguir o OUT)\n");
+	print("power: padtest (IN must follow OUT)\n");
 	for(i = 0; i < 2; i++){
 		int pin = i ? PLOCK : PHOLD;
 
@@ -426,10 +426,10 @@ padtest(void)
 		hi = (RG(GINOF(pin)) >> (pin & 31)) & 1;
 		print("power: gpio%d out=0 -> in=%d ; out=1 -> in=%d %s\n",
 			pin, lo, hi,
-			(lo == 0 && hi == 1) ? "DIRIGE" : "NAO DIRIGE (pad solto!)");
+			(lo == 0 && hi == 1) ? "DRIVES" : "DOES NOT DRIVE (pad floating!)");
 	}
 	powerarm(latchmode);
-	print("power: padtest fim; latch rearmado no modo %d\n", latchmode);
+	print("power: padtest done; latch rearmed in mode %d\n", latchmode);
 }
 
 /*
@@ -441,13 +441,13 @@ padtest(void)
 int
 holdtest(void)
 {
-	print("power: holdtest: soltando GPIO45/46 (fica so' o U3)\n");
+	print("power: holdtest: releasing GPIO45/46 (only U3 is left)\n");
 	padin(PHOLD);
 	padin(PLOCK);
 	/* se chegar aqui depois de 2 s, o U3 esta' segurando */
 	delay(2000);
 	sched();
-	print("power: holdtest: sobreviveu 2 s sem os pads -> o U3 SEGURA (Q=1)\n");
+	print("power: holdtest: survived 2 s without the pads -> U3 HOLDS (Q=1)\n");
 	/* devolve os pads ao estado armado */
 	powerarm(latchmode);
 	return 0;
@@ -502,7 +502,7 @@ powerkproc(void *arg)
 		}
 		if(i2cpinread(PBUTTON)){
 			if(n >= PANICMS/POLLMS)
-				print("power: Power segurado %d ms, solto (sem desligar)\n",
+				print("power: Power held %d ms, released (not powering off)\n",
 					n*POLLMS);
 			n = 0;
 			released = 1;
@@ -512,7 +512,7 @@ powerkproc(void *arg)
 			continue;	/* aperto que veio do boot */
 		if(++n < PANICMS/POLLMS)
 			continue;
-		print("power: Power segurado %d ms: desligando (panico)\n", PANICMS);
+		print("power: Power held %d ms: powering off (panic)\n", PANICMS);
 		powerdown();
 		/* se nao caiu (USB), nao repete: fica quieto ate' o proximo boot */
 		for(;;){
@@ -525,7 +525,7 @@ void
 powerbeep(int on)
 {
 	beepbeat = on;
-	print("power: beepbeat %s (tique de 2 s no buzzer)\n", on ? "ligado" : "desligado");
+	print("power: beepbeat %s (2 s tick on the buzzer)\n", on ? "on" : "off");
 }
 
 /*
@@ -535,8 +535,8 @@ powerbeep(int on)
 void
 powerstatus(void)
 {
-	print("power: latch=%s modo=%d keeper=%d PWR_HOLD(gpio%d)=%d PWR_LOCK(gpio%d)=%d Power(gpio%d)=%d charge=%s EN_BAT_CHGn(gpio%d)=%d\n",
-		latchdone ? "assumido" : "NAO", latchmode, keeper,
+	print("power: latch=%s mode=%d keeper=%d PWR_HOLD(gpio%d)=%d PWR_LOCK(gpio%d)=%d Power(gpio%d)=%d charge=%s EN_BAT_CHGn(gpio%d)=%d\n",
+		latchdone ? "taken" : "NO", latchmode, keeper,
 		PHOLD, i2cpinread(PHOLD), PLOCK, i2cpinread(PLOCK),
 		PBUTTON, i2cpinread(PBUTTON),
 		chargeon ? "on" : "off", PCHGEN, i2cpinread(PCHGEN));

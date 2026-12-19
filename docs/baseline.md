@@ -327,10 +327,10 @@ cap could expire in silence, and the only symptom was the delay.
 
 | line | wait | cap |
 |---|---|---|
-| `timeout: epdrefdone apos 45000 ms (esperas=1)` | `lateinit` waits for the first panel refresh (`main.c`) | 45 s |
-| `timeout: cfgproc apos N ms (esperas=N)` | `cfgproc` sleeps 3 s before the `/data` write (`mesa.b`); a longer sleep is a stall | 3 s + 2 s slack |
-| `timeout: touchwake apos 5000 ms (esperas=N)` | idle wake (5 s in the balanced profile, 1 s/10 s in the others) could not read the GT911 | the wake threshold |
-| `timeout: flashwip apos N us (esperas=N)` | WIP poll after PP/SE in `l.s` (`flashwr.c` logs it, with the command duration) | 400,000 RDSR ≈ 0.5 s |
+| `timeout: epdrefdone after 45000 ms (waits=1)` | `lateinit` waits for the first panel refresh (`main.c`) | 45 s |
+| `timeout: cfgproc after N ms (waits=N)` | `cfgproc` sleeps 3 s before the `/data` write (`mesa.b`); a longer sleep is a stall | 3 s + 2 s slack |
+| `timeout: touchwake after 5000 ms (waits=N)` | idle wake (5 s in the balanced profile, 1 s/10 s in the others) could not read the GT911 | the wake threshold |
+| `timeout: flashwip after N us (waits=N)` | WIP poll after PP/SE in `l.s` (`flashwr.c` logs it, with the command duration) | 400,000 RDSR ≈ 0.5 s |
 
 The pre-existing `epd: timeout no BUSY ...` and `i2c: ... timeout ...`
 lines already named their waits and stay as they are.  No `timeout:` line

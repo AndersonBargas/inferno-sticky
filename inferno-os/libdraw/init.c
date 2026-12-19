@@ -154,7 +154,7 @@ initdisplay(char *dev, char *win, void(*error)(Display*, char*))
 	disp->refchan = libfdtochan(reffd, OREAD);
 	disp->ctlchan = libfdtochan(ctlfd, ORDWR);
 	if(disp->datachan == nil || disp->refchan == nil || disp->ctlchan == nil){
-		kwerrstr("draw: fdtochan falhou");
+		kwerrstr("draw: fdtochan failed");
 		goto Error4;
 	}
 	disp->bufsize = Displaybufsize;	/* TO DO: iounit(datafd) */
@@ -185,7 +185,7 @@ initdisplay(char *dev, char *win, void(*error)(Display*, char*))
 	disp->opaque = allocimage(disp, Rect(0, 0, 1, 1), GREY1, 1, DWhite);
 	disp->transparent = allocimage(disp, Rect(0, 0, 1, 1), GREY1, 1, DBlack);
 	if(disp->white == nil || disp->black == nil || disp->opaque == nil || disp->transparent == nil){
-		kwerrstr("draw: allocimage 1x1 falhou");
+		kwerrstr("draw: allocimage 1x1 failed");
 		free(image);
 		free(disp->devdir);
 		free(disp->white);

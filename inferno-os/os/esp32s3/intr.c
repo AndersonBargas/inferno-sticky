@@ -202,7 +202,7 @@ void
 intrsethandler(int irq, void (*f)(Ureg*, void*), void *arg)
 {
 	if(irq < 0 || irq >= NINTR){
-		print("intrsethandler: irq %d fora da tabela\n", irq);
+		print("intrsethandler: irq %d outside the table\n", irq);
 		return;
 	}
 	lock(&intrlock);
@@ -220,7 +220,7 @@ void
 intrenable(int irq, void (*f)(Ureg*, void*), void *arg, int name)
 {
 	if(irq < 0 || irq >= NINTR){
-		print("intrenable: irq %d fora da tabela\n", irq);
+		print("intrenable: irq %d outside the table\n", irq);
 		return;
 	}
 	lock(&intrlock);
@@ -609,7 +609,7 @@ fatalfault(int code, ulong epc, ulong vaddr, ulong depc)
 		intrputs("double exception depc=");
 		intrhexputs(depc);
 	}else{
-		intrputs("nivel ");
+		intrputs("level ");
 		intrdecputs(code);
 		if(code == 0x40){
 			intrputs(" (window spill table: count/base, current base, pc ");

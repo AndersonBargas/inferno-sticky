@@ -17,5 +17,5 @@ boardearly(void)
 void
 boardinit(void)
 {
-	print("board: %s (sem tela, sem sensores)\n", BOARDNAME);
+	print("board: %s (no display, no sensors)\n", BOARDNAME);
 }
