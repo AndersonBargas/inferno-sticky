@@ -155,6 +155,16 @@
 #ifndef EPDPARTTEXT
 #define EPDPARTTEXT	5	/* parciais pequenos (texto) antes de limpar */
 #endif
+/*
+ * The clean that is due waits for the screen to go quiet, but a page
+ * that redraws every second (Virgil's Board, with the microphone's
+ * level) never goes quiet: 88 partials in a row on the Sticky, the
+ * screen fading until the page closed.  Past this many partials the
+ * clean goes now, in place of the next partial.
+ */
+#ifndef EPDPARTCAP
+#define EPDPARTCAP	20
+#endif
 #ifndef EPDPARTEXTPX
 #define EPDPARTEXTPX	6000	/* ate' este numero de pixels mudados = texto */
 #endif
@@ -1691,7 +1701,7 @@ dorefresh(void)
 			else
 				npartrun++;
 			if((nparttext >= EPDPARTTEXT || npartrun >= EPDPARTMAX) &&
-			   !epdforceclean){
+			   !epdforceclean && nparttext + npartrun < EPDPARTCAP){
 				/* due, but not now: the kproc cleans when the
 				 * screen goes quiet (EPDIDLEMS) */
 				cleandue = 1;
