@@ -82,6 +82,9 @@ window(ctxt: ref Draw->Context, title: string, buts: int): ref Window
 	w.display = ctxt.display;
 	w.ctl = chan of string;
 	readscreenrect(w);
+	# who we are, for the start menu's "kill" (appl/sticky/wm/wm.b)
+	if(w.ctxt.connfd != nil)
+		w.wmctl("pid " + string sys->pctl(0, nil));
 
 	if(buts & Plain)
 		return w;
