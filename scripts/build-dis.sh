@@ -40,6 +40,8 @@ cmd/unmount.b                             rootimg/dis/unmount.dis
 cmd/wc.b                                  rootimg/dis/wc.dis
 cmd/wifi.b                                rootimg/dis/wifi.dis
 cmd/mic.b                                 rootimg/dis/mic.dis
+cmd/blefs.b                               rootimg/dis/blefs.dis
+cmd/blesim.b                              rootimg/dis/blesim.dis
 bench/bench.b                             rootimg/dis/bench.dis
 bench/jitcheck.b                          rootimg/dis/jitcheck.dis
 bench/jitload.b                           rootimg/dis/jitload.dis
@@ -83,6 +85,7 @@ sticky/lib/theme.b                        rootimg/dis/lib/theme.dis
 sticky/lib/wifinet.b                      rootimg/dis/lib/wifinet.dis
 sticky/lib/https.b                        rootimg/dis/lib/https.dis
 sticky/lib/sysupdate.b                    rootimg/dis/lib/sysupdate.dis
+sticky/lib/sdcard.b                       rootimg/dis/lib/sdcard.dis
 sticky/lib/wallpaper.b                    rootimg/dis/lib/wallpaper.dis
 lib/readpng.b                             rootimg/dis/lib/readpng.dis
 lib/readjpg.b                             rootimg/dis/lib/readjpg.dis

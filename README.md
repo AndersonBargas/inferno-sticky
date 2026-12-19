@@ -114,7 +114,7 @@ It is not finished — the list below is deliberately blunt.
 | Area | State |
 |---|---|
 | WiFi | the RTOS shim is complete enough to run the blob: 120-slot OS vtable, minimum blob link, PHY/clock path, a real `ppTask`/ets-timer kproc and genuinely blocking slots (`WIFI=3`). The radio still does not associate: on silicon `start` reaches the PHY and stops after `_event_post`/`chm_init`, so there is no scan and no connect. |
-| BLE | not started (same blob family, no controller integration yet) |
+| BLE | controller shim (`BLE=1`): Espressif's LE controller as `#b/hci`, plain HCI; `blefs` in Limbo serves scan, connect and GATT (read, write, notify) under `/n/ble`; tested end to end in QEMU against the `blesim` fake controller, not yet on the board. No A2DP: the S3 has no Bluetooth Classic. See [`docs/ble.md`](docs/ble.md) |
 | Rotation / scale | fixed 800×480; DPI scale and runtime rotation are not implemented |
 | Power robustness | no brownout detector or safe-shutdown path; light sleep is new and still has to be checked on silicon ([`docs/light-sleep.md`](docs/light-sleep.md)) |
 
@@ -381,6 +381,23 @@ This is a **derived work**, not an official Inferno or Seeed product.
 - **QEMU** — the Espressif fork
   ([espressif/qemu](https://github.com/espressif/qemu)), patched here to model
   the panel and touch controller.
+
+### Third-party code and data in this tree and in the images
+
+| what | where | from | licence |
+|---|---|---|---|
+| Inferno OS 4e | `inferno-os/` | Bell Labs, Lucent, Vita Nuova | MIT ([`inferno-os/NOTICE`](inferno-os/NOTICE)); libmp/libsec: Lucent Public Licence; FreeType: FreeType licence |
+| Lucida fonts | `inferno-os/fonts/`, `rootimg/fonts/` | Bigelow & Holmes, via Inferno | redistributable only as part of Inferno or Plan 9 ([`inferno-os/fonts/LICENCE`](inferno-os/fonts/LICENCE)) |
+| `cut`, `edit`, `getline`, `esort`, `pipefile`, `localcron`, `newuser`, `history`, `awk`, `seq`; AES-GCM, X25519, P-256/384 in `libinterp/keyring.c`; the shape of `wifi` | `inferno-os/appl/cmd/`, `inferno-os/libinterp/` | [InferNode](https://github.com/infernode-os/infernode) (10dfe7a), Copyright © 2026 NERV Systems | MIT |
+| TinyPawn chess engine, ported to Limbo, and its `david.bin` weights (downloaded by the Chess app) | `inferno-os/appl/sticky/chess/` | [Xtardy/tinypawn](https://github.com/Xtardy/tinypawn), Copyright © 2026 Xavier Tardy; model from Deven Joshi's [pawn](https://github.com/d3xvn/pawn) | MIT ([`NOTICE`](inferno-os/appl/sticky/chess/NOTICE)) |
+| Second-stage bootloader, WiFi and PHY libraries (`libnet80211`, `libpp`, `libphy`, `libcore`, `libwapi`), PHY init and register data | built and linked from ESP-IDF v5.5.6 (`scripts/mkbootloader.sh`, `os/esp32s3/wifi/`) | [Espressif ESP-IDF](https://github.com/espressif/esp-idf), Copyright Espressif Systems | Apache-2.0 (`esp-idf/LICENSE`, `components/esp_wifi/lib/LICENSE`) |
+| Soft-float routines (`ieee754-df.S`, `ieee754-sf.S`, `lib1funcs.S`) | `inferno-os/os/esp32s3/softfp/` | GCC libgcc (Espressif's GCC, tag `esp-14.2.0_20260121`), Copyright Free Software Foundation | GPL-3.0 with the GCC Runtime Library Exception ([`docs/float.md`](docs/float.md)) |
+| Web PKI roots | `rootimg/lib/tls/ca.pem` | Mozilla's CA list as shipped by [certifi](https://github.com/certifi/python-certifi) 2026.11.20 | MPL-2.0 |
+| Cloudflare roots, and the tunnel protocol (Cap'n Proto interface ids, frames) cftunnel speaks | `rootimg/lib/cftunnel/ca.pem`, `inferno-os/appl/cmd/cftunnel/` | [cloudflared](https://github.com/cloudflare/cloudflared) (`tlsconfig/cloudflare_ca.go`, `tunnelrpc`), Copyright Cloudflare | Apache-2.0; cftunnel is a new implementation, no cloudflared code is copied |
+| Time zones | `rootimg/locale/` | generated from the [IANA tz database](https://www.iana.org/time-zones) (`scripts/mkzones.py`) | public domain |
+| WPA2/WPA3 supplicant | `inferno-os/os/esp32s3/wifi/wpa.c`, `sae.c` | written for this port after ESP-IDF's `esp_supplicant` and [hostap](https://w1.fi/hostap/)'s wpa_supplicant (behaviour, test vectors) | references only (BSD, Apache-2.0) |
+| Panel bring-up | `inferno-os/os/reterminal-sticky/epd.c` | after the [MicroPython driver for the Sticky](https://github.com/carlosperate/micropython-reterminal-sticky) | reference (MIT) |
+| `dtoa` | `hostbuild/dtoa-local.c`, `inferno-os/libmath/dtoa.c` | David M. Gay's netlib `dtoa.c`, via Inferno | netlib's permissive terms, as in upstream Inferno |
 - The ESP32-S3 port, the console, the drivers and these documents are original work for
   this project. They are released under the same MIT terms as Inferno unless a
   file says otherwise.

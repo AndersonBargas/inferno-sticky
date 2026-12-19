@@ -12,7 +12,8 @@ implement Wifi;
 #	wifi known
 #	wifi forget
 #
-# After InferNode's wifi (appl/cmd/wifi.b there), cut down to this
+# After InferNode's wifi (appl/cmd/wifi.b there; MIT, InferNode
+# Copyright © 2026 NERV Systems), cut down to this
 # port's driver: the radio's state and the last scan are lines in
 # /net/ether0/ifstats, and its ctl takes scan, join and leave
 # (os/esp32s3/wifi/wifi.c, wifi_ctl).  The one network the Sticky

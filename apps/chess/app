@@ -1,0 +1,12 @@
+# Chess against the Sticky: TinyPawn, a small chess transformer by
+# Xavier Tardy (MIT), ported to Limbo.  The weights are 955 KB, more
+# than /data takes in one file: it installs on a microSD card formatted
+# for apps (Virgil, Apps, microSD card).  See docs/chess.md.
+version 1.0
+run wm/chess
+title Chess
+desc Play the Sticky: a small neural net, about 1700 blitz
+dis appl/sticky/chess/chess.b wm/chess.dis
+dis appl/sticky/chess/tinypawn.b lib/tinypawn.dis
+fetch https://github.com/Xtardy/tinypawn/releases/download/v1/david.bin 06b2283e65685de669eacff19967eadf9f04c2625e374a9853a2760072e46017 david.bin
+file ../../inferno-os/appl/sticky/chess/NOTICE NOTICE

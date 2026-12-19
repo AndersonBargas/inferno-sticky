@@ -27,7 +27,9 @@ dis appl/lib/scoretable.b lib/scoretable.dis
 
 A source that starts with `appl/` is under `inferno-os/appl`; any other is
 in the app's own folder. Data files go at the top of the package, beside
-`dis/`, and end up in `/data/apps/<name>/`:
+`dis/`, and end up in the app's folder (`/n/sd/apps/<name>/` or
+`/data/apps/<name>/`, below), which is the app's current directory when it
+runs:
 
 ```
 file board.txt board.txt             # from the app's folder
@@ -70,16 +72,22 @@ newest **system** release, which the updater reads.
 ## On the Sticky
 
 * **Install**: Virgil downloads the package over HTTPS, checks its SHA-256
-  against the catalog *before* writing anything, and unpacks it into
-  `/data/apps/<name>/` (`dis/` and an `app` file with what it installed).
-  `/data` is small: it is mirrored in RAM (`os/esp32s3/ramfs.c`), with at
-  most 256 KB per file, 1 MB of data and 128 files and folders in all,
-  shared with the Wi-Fi, keys and settings. Keep packages to tens of KB;
-  Virgil refuses a package over 1 MB or a file over 256 KB.
+  against the catalog *before* writing anything, and unpacks it into the
+  app's folder (`dis/` and an `app` file with what it installed):
+  * `/n/sd/apps/<name>/` when a microSD card formatted for apps is in the
+    slot (Virgil → Apps → microSD card formats one: an Inferno kfs, see
+    [`docs/sd-buzzer.md`](../docs/sd-buzzer.md)). Packages up to 2 MB.
+    A copy of the app left in `/data` is removed.
+  * `/data/apps/<name>/` otherwise. `/data` is small: it is mirrored in
+    RAM (`os/esp32s3/ramfs.c`), with at most 256 KB per file, 1 MB of data
+    and 128 files and folders in all, shared with the Wi-Fi, keys and
+    settings. Virgil refuses a package over 1 MB or a file over 256 KB
+    there, and says the app needs a card. Keep small apps to tens of KB.
 * **Open**: from the app's page in Virgil. The app runs in a namespace of
   its own, with its `dis/` bound **after** the system's `/dis`, directory
-  by directory: it can add modules, never replace one.
-* **Remove**: deletes `/data/apps/<name>`.
+  by directory: it can add modules, never replace one. Its folder is the
+  current directory, so it opens its data files by plain name.
+* **Remove**: deletes the app's folder.
 * An app runs with the same rights as everything else on the Sticky. Get
   apps only from catalogs you trust.
 
@@ -102,3 +110,7 @@ A catalog on a server with a private certificate needs its root in
 Programs of Inferno's own `appl/wm` that were not in the image:
 Minesweeper, Reversi, Connect Four, Snake, Blocks (`wm/tetris`), Clock and
 Stopwatch.
+
+Written for the Sticky: Music ([`music/`](music/README.md)), an MP3
+player that plays through the computer's speakers when the Sticky runs
+under `cpu`.
