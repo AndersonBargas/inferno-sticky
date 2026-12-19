@@ -117,11 +117,6 @@
 #ifndef EPDFAST
 #define	EPDFAST	0
 #endif
-/* the first refresh already runs the full vendor softinit; doing it again
- * in epdinit() doubled the reset + SW reset + two FILLs at boot */
-#ifndef EPDINITSOFT
-#define	EPDINITSOFT	0
-#endif
 
 /*
  * EPDDITHER=1 (with EPDPARTIAL): a change that sends pixels to grey no
@@ -2537,17 +2532,8 @@ epdinit(void)
 	/*
 	 * The panel is brought up by the first refresh, which runs the full
 	 * vendor softinit (reset + SW reset + the two FILLs) with the frame
-	 * already drawn -- the same sequence epdinit used to run here and the
-	 * refresh ran again 100 ms later.  EPDINITSOFT=1 restores the double
-	 * init (and its cost) for an A/B on the glass.
+	 * already drawn; epdinit does not run it again.
 	 */
-#if EPDINITSOFT
-	if(softinit(1) < 0){
-		print("epd: probe REV(0x70)=%2.2ux busy_idle=%d\n", rev, idle);
-		print("epd: init do SSD1677 falhou; segue sem e-ink\n");
-		return -1;
-	}
-#endif
 	tprobe = nowus();
 	epdok = 1;
 	/*

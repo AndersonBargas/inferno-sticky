@@ -542,8 +542,7 @@ ctlint(char *s, int *v)
 }
 
 /*
- * "on"/"off" para o sound e o tick, com "0"/"1" aceitos (compatibilidade
- * com o `tick 0|1` que o /dev/buttonsctl ja' aceitava).  O write chega
+ * "on"/"off" para o sound e o tick.  O write chega
  * do echo com \n no fim; espaco e \r tambem sao ignorados.
  */
 static int
@@ -564,8 +563,6 @@ ctlonoff(char *s, int *v)
 		*v = 1;
 	else if(n == 3 && strncmp(s, "off", 3) == 0)
 		*v = 0;
-	else if(n == 1 && (s[0] == '0' || s[0] == '1'))
-		*v = s[0] == '1';
 	else
 		return -1;
 	return 0;

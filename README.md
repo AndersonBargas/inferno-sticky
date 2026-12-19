@@ -190,8 +190,7 @@ Build the flash image and write it to the device:
 
 `scripts/flash.sh` writes from offset `0x0` and therefore erases `/data`.
 `KEEPDATA=1` writes everything except the `data` partition, so the files in
-`/data` survive (it is also the one-time cable step from the old one-slot
-table to the A/B table):
+`/data` survive:
 
 ```sh
 ./scripts/mkbootloader.sh     # once: the bootloader with app rollback
@@ -224,14 +223,12 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `INITMOD=/dis/sh.dis` | first Dis module to run (default `/dis/wm/wmstart.dis`, the window system); `sh.dis` is the UART-only shell, `/dis/wm/wm.dis` the bare window manager |
 | `EPDPARTIAL=1` | enable partial mono refreshes (one refresh per tap) |
 | `EPDFAST=1` | panel bring-up with the minimum waits (short reset pulses, 20-unit rail wait, real-ms BUSY window); the conservative values are the default |
-| `EPDINITSOFT=1` | also run the full vendor softinit in `epdinit()` (the old double init; the default lets the first refresh do it) |
 | `WIFI=1` / `WIFI=2` / `WIFI=3` | link the WiFi shim and run its boot test / also call `esp_wifi_init_internal` / also run the Phase C `ppTask`, blocking self-test and scan (with `WIFIPHY=1` on silicon) |
 | `WIFIPHY=0/1/2` | no PHY (QEMU) / real `register_chipv7_phy` (silicon) / fake `g_phyFuns` (QEMU) |
 | `DISPROF=1` | Dis interpreter profiling: instruction rate and opcode mix (`DISPAIR` adds pairs) |
 | `BEAT=1` | kernel heartbeat and stall warnings on the console |
 | `KEYRING=0` | leave out `Keyring`/`IPints`/`Crypt`, `devssl`, libsec and libmp (about 71 KB of flash and 33 KB of DRAM); the default is `KEYRING=1` |
 | `LATEINIT=1` | initialise touch and sensors after the first frame, off the pixel-critical path |
-| `CPUMHZ=160` | CPU clock override (the default profile is already 160 MHz) |
 | `BATGUARD=1` / `BATLOW=n` | low-battery guard: below `n`% (default 15) keep the mono partial and defer the periodic grey full refresh; the state of charge comes from the BQ27220 cache, never from I2C in the refresh path |
 | `IDLEGC=1` | idle GC only when the heap changed and at most once a minute (G3 of [`docs/gc-options.md`](docs/gc-options.md)); on in the delivery image |
 | `JIT=0` | boot interpreted. The JIT (Dis modules compiled to Xtensa when they load, `libinterp/comp-xtensa.c`, code in executable PSRAM) is on by default; `echo 0 > /dev/jit` / `echo 1 > /dev/jit` switch it at run time, `2` also logs each module; see [`docs/dis-jit.md`](docs/dis-jit.md) |
@@ -248,7 +245,7 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 
 The Makefile also has knobs for display tuning (`EPDSPI`, `EPDUS`,
 `EPDQUIET`, `EPDPARTMAX`), sensors and power (`BQTEST`, `TODTEST`,
-`POWERMODE`, `PROFILE`), flash (`FLASHSAFE`, `FLASHWRTEST`), touch
+`POWERMODE`, `PROFILE`), flash (`FLASHWRTEST`), touch
 (`TOUCHTEST`, `TOUCHDIAG`), buttons (`BUTTONSTEST`), interrupt and register
 window tests (`IRQTEST`, `WINTEST`). Each one is documented next to its definition in
 [`inferno-os/os/esp32s3/esp32s3.mk`](inferno-os/os/esp32s3/esp32s3.mk).
@@ -304,7 +301,7 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 | `qemu/` | SSD1677/GT911 device patches and the QEMU build script |
 | `scripts/` | environment, flash, QEMU launcher, image checker |
 | `docs/` | engineering log, design documents, QEMU notes (see below) |
-| `partitions.csv` | flash partition table (`nvs`, `phy_init`, `factory`, `rootfs`, `data`) |
+| `partitions.csv` | flash partition table (`nvs`, `otadata`, `phy_init`, `ota_0`/`ota_1`, `rootfs0`/`rootfs1`, `data`) |
 | `out/` | build artifacts (git-ignored) |
 
 ## Documentation

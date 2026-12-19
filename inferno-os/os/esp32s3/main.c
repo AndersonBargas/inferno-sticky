@@ -409,11 +409,6 @@ main(void)
 	 * shorter).
 	 */
 	profinit();
-#ifdef CPUMHZ
-	/* old knob, kept for comparison: CPUMHZ=1 changes nothing
-	 * (cpuset only accepts 80/160/240) -- it was the old .imgconf bug. */
-	cpuset(CPUMHZ);
-#endif
 	print("cpu: %d MHz (flash 80 / psram 40 intocados)\n", clockmhz);
 	uartputc('6'); uartputc('\n');
 	perfmark("clock");
@@ -466,7 +461,7 @@ main(void)
 	print("drom: version=\"%s\" base=%p\n", (char*)(DROM_BASE + 16), DROM_BASE);
 	/* Mount the root FS from the `rootfs' partition (cache-MMU window,
 	 * flash.c) and validate the 'RFS1' header + data sum; if the partition
-	 * is not there (old image/table) it falls back to the console FS that
+	 * is not there it falls back to the console FS that
 	 * lives in DRAM.  See rootsel.c and docs/port-plan.md §67. */
 	rootfsinit();
 	perfmark("rootfs");

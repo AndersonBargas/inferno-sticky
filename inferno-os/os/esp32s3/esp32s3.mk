@@ -117,23 +117,15 @@ CFLAGS += -DEPDAREAPCT=$(EPDAREAPCT)
 endif
 # Panel boot init (epd.c): EPDFAST=1 keeps only the waits the SSD1677
 # datasheet asks for (short reset pulses, 20 ms rail, real-ms BUSY window);
-# the conservative values stay the default.  EPDINITSOFT=1 runs the full
-# vendor softinit in epdinit() as well as in the first refresh (the old
-# double init, kept for an A/B on the glass).
+# the conservative values stay the default.
 ifdef EPDFAST
 CFLAGS += -DEPDFAST=$(EPDFAST)
-endif
-ifdef EPDINITSOFT
-CFLAGS += -DEPDINITSOFT=$(EPDINITSOFT)
 endif
 ifdef EPDSKIPFILL
 CFLAGS += -DEPDSKIPFILL=$(EPDSKIPFILL)
 endif
 ifdef EPDNOSKIP
 CFLAGS += -DEPDNOSKIP=$(EPDNOSKIP)
-endif
-ifdef CPUMHZ
-CFLAGS += -DCPUMHZ=$(CPUMHZ)
 endif
 # CPU240FORCE=1: accept 240 MHz without checking SYSTEM_PLL_FREQ_SEL.  Only
 # for QEMU, which does not model the bit (it reads 0 = PLL at 320 MHz), to
@@ -198,13 +190,6 @@ endif
 #                  caminho que escreve no flash sem ser por um arquivo
 ifdef FLASHWRTEST
 CFLAGS += -DFLASHWRTEST=$(FLASHWRTEST)
-endif
-
-# Caminho seguro de escrita (round 81): FLASHSAFE=1 (default) suspende os
-# caches e usa a pilha de DRAM em volta do comando da ROM; FLASHSAFE=0
-# volta ao psram_romcall antigo (util para comparar no QEMU).
-ifdef FLASHSAFE
-CFLAGS += -DFLASHSAFE=$(FLASHSAFE)
 endif
 
 # DATARO=1 (round 84.12): mount the `data' partition read-only at runtime.
@@ -628,7 +613,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDDITHER)|$(EPDAREAPCT)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(BLE)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(JIT)|$(JITPROF)|$(MATH)
+IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDDITHER)|$(EPDAREAPCT)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(BLE)|$(POWERMODE)|$(FLASHWRTEST)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(JIT)|$(JITPROF)|$(MATH)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -668,11 +653,6 @@ main.o: main.c $(REVSTAMP)
 # Header dependencies (-MMD -MP in CFLAGS): a change to dat.h, fns.h,
 # portdat.h, interp.h and the rest now rebuilds the objects that include it.
 -include $(wildcard $(ALLOBJ:.o=.d) wtest.d wintest.d wifi/blocktest.d)
-# A source that moved between the SoC and the board directory is still
-# named at its old path by a .d from an earlier build: the empty rule keeps
-# that from stopping the build (the object is rebuilt from the new path).
-$(SOC)/%.c: ;
-$(SOC)/%.h: ;
 
 # Regenera as tabelas do devroot e a imagem do FS a partir dos diretorios:
 #   make rootfs && make image [INITMOD=...]

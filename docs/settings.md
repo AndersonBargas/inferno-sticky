@@ -101,7 +101,7 @@ See [network.md](network.md).
 
 ## What stays a file of its own
 
-Data, not settings: the shopping list (`/data/compras`), pictures
+Data, not settings: the to-do list (`/data/todo`), pictures
 (`/data/wallpapers`), installed apps (`/data/apps`), logs (`/data/batlog`,
 `/data/sleeplog`) and the recorded history of the streams
 (`/data/streams/<name>`). Credentials the user supplies (`/data/cftunnel.token`)
