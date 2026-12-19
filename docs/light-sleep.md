@@ -95,6 +95,23 @@ program reads `/dev/buttons`: a program that reads the buttons (the old
 `vt` used Power for its keyboard) owns them. `powerkey off` turns it off;
 it can go in `/data/sleep`.
 
+Held for 4 s, Power opens the power menu (`wm/power`, started by the
+toolbar as `wm/power -d`): Sleep now, Sleep in (5, 15, 30, 60 min), Wake in
+(30 min, 1, 2, 8 h) and Restart. The schedules are kernel commands, so they
+hold with the menu closed:
+
+```sh
+echo 'sleepin 900' > /dev/power    # go to sleep in 15 min (once); off cancels
+echo 'wakein 7200' > /dev/power    # wake up in 2 h, whatever sleeps come between
+```
+
+With `wm/power -d` running, the kernel does not sleep by itself on a short
+press, an autosleep or a `sleepin`: it says `sleep` on `/dev/powerkey`,
+and wm/power covers the screen with Brasa, the little flame, asleep, in the
+theme's colours (`/icons/brasa-<theme>-<scale>.bit`, drawn by
+`scripts/brasa.py`), waits for the panel to show it and writes `sleep` to
+`/dev/power`. The e-ink keeps Brasa on the glass while the device sleeps.
+
 ### Autosleep
 
 `autosleep N` puts the device to sleep after N seconds (at least 10)

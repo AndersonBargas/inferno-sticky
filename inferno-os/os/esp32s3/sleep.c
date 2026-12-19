@@ -286,6 +286,8 @@ extern ulong	consrxchars;
 static int	sleepmode = SlpXtal;
 static int	sleepio = IoGpio;
 static ulong	autosleepms;		/* 0 = off */
+static ulong	sleepatms;		/* uptime to go to sleep at (sleepin), 0 = none */
+static ulong	wakeatms;		/* uptime to wake at (wakein), 0 = none */
 
 /* state and statistics (sleepstr) */
 static QLock	sleeplk;
@@ -752,6 +754,14 @@ lightsleep(int secs, char *who)
 
 	if(secs < 0)
 		return "sleep: negative time";
+	/* a wake scheduled with wakein bounds every sleep until it passes */
+	if(wakeatms != 0){
+		ulong now = nowms();
+		if((long)(wakeatms - now) <= 1000)
+			wakeatms = 0;
+		else if(secs == 0 || (wakeatms - now)/1000 < (ulong)secs)
+			secs = (wakeatms - now + 999)/1000;
+	}
 	qlock(&sleeplk);
 	if(waserror()){
 		qunlock(&sleeplk);
@@ -878,8 +888,11 @@ lightsleep(int secs, char *who)
 		if(slp.cause & GPIO_TRIG_EN){
 			setwhy(boardpinname(pins));
 			lastinputms = lastwakems;	/* a button is input */
-		}else if(slp.cause & TIMER_TRIG_EN)
+		}else if(slp.cause & TIMER_TRIG_EN){
 			setwhy("timer");
+			if(wakeatms != 0 && (long)(wakeatms - nowms()) <= 1000)
+				wakeatms = 0;	/* the scheduled wake: done */
+		}
 		else{
 			snprint(lastwhybuf, sizeof lastwhybuf, "cause(0x%lux)", slp.cause);
 			lastwhy = lastwhybuf;
@@ -952,6 +965,16 @@ sleepkproc(void *arg)
 			continue;
 		}
 		now = nowms();
+		if(sleepatms != 0 && (long)(now - sleepatms) >= 0 && !sleeping){
+			sleepatms = 0;
+			if(boardsleepdelegate("scheduled"))
+				continue;
+			if(!waserror()){
+				lightsleep(0, "scheduled");
+				poperror();
+			}
+			continue;
+		}
 		n = inputs();
 		if(n != lastinputs){
 			lastinputs = n;
@@ -985,7 +1008,8 @@ issleepcmd(char *s)
 {
 	return strcmp(s, "sleep") == 0 || strcmp(s, "autosleep") == 0 ||
 		strcmp(s, "sleepmode") == 0 || strcmp(s, "sleepio") == 0 ||
-		strcmp(s, "powerkey") == 0;
+		strcmp(s, "powerkey") == 0 || strcmp(s, "sleepin") == 0 ||
+		strcmp(s, "wakein") == 0;
 }
 
 /*
@@ -994,6 +1018,9 @@ issleepcmd(char *s)
  *   sleepmode xtal|pll|full       see the header
  *   sleepio gpio|rtc|both|none  which pad side arms the button wake
  *   powerkey sleep|off       a short Power press puts it to sleep
+ *   sleepin <seconds>|off    go to sleep that long from now (once)
+ *   wakein <seconds>|off     wake up that long from now, whatever the
+ *                            sleeps in between (once)
  */
 char*
 sleepctl(int nf, char **f)
@@ -1031,6 +1058,24 @@ sleepctl(int nf, char **f)
 			}
 		return "sleepmode: use sleepmode xtal|pll|full";
 	}
+	if(strcmp(f[0], "sleepin") == 0 || strcmp(f[0], "wakein") == 0){
+		ulong *at;
+
+		at = f[0][0] == 's' ? &sleepatms : &wakeatms;
+		if(nf != 2)
+			return f[0][0] == 's' ? "sleepin: use sleepin <seconds>|off" : "wakein: use wakein <seconds>|off";
+		if(strcmp(f[1], "off") == 0 || strcmp(f[1], "0") == 0){
+			*at = 0;
+			return nil;
+		}
+		n = strtol(f[1], nil, 0);
+		if(n < 10 || n > 7*24*3600)
+			return "sleepin/wakein: 10 s to 7 days (or off)";
+		*at = nowms() + (ulong)n*1000;
+		if(*at == 0)
+			*at = 1;
+		return nil;
+	}
 	if(strcmp(f[0], "powerkey") == 0){
 		if(nf == 2 && strcmp(f[1], "sleep") == 0)
 			powerkey = 1;
@@ -1056,11 +1101,23 @@ sleepctl(int nf, char **f)
  *
  *   autosleep=300 sleepmode=xtal sleepio=gpio sleeps=4 rejects=0 slept=812s lastwake=power
  */
+/* seconds until an uptime deadline, 0 if none or past */
+static ulong
+left(ulong at)
+{
+	ulong now;
+
+	now = nowms();
+	if(at == 0 || (long)(at - now) <= 0)
+		return 0;
+	return (at - now + 999)/1000;
+}
+
 char*
 sleepstr(char *buf, int n)
 {
-	snprint(buf, n, "autosleep=%lud powerkey=%s sleepmode=%s sleepio=%s sleeps=%lud rejects=%lud slept=%luds lastwake=%s",
-		autosleepms/1000, powerkey ? "sleep" : "off", modenames[sleepmode], ionames[sleepio],
+	snprint(buf, n, "autosleep=%lud sleepin=%lud wakein=%lud powerkey=%s sleepmode=%s sleepio=%s sleeps=%lud rejects=%lud slept=%luds lastwake=%s",
+		autosleepms/1000, left(sleepatms), left(wakeatms), powerkey ? "sleep" : "off", modenames[sleepmode], ionames[sleepio],
 		nsleeps, nrejects, (ulong)(sleptus/1000000), lastwhy);
 	return buf;
 }
@@ -1099,7 +1156,8 @@ sleepload(void)
 		if(strchr(p, '#') != nil)
 			*strchr(p, '#') = 0;
 		nf = tokenize(p, f, nelem(f));
-		if(nf == 0 || strcmp(f[0], "sleep") == 0)
+		if(nf == 0 || strcmp(f[0], "sleep") == 0 ||
+		   strcmp(f[0], "sleepin") == 0 || strcmp(f[0], "wakein") == 0)
 			continue;
 		if(!issleepcmd(f[0]) || (err = sleepctl(nf, f)) != nil)
 			print("sleep: /data/sleep: bad line '%s'\n", f[0]);
