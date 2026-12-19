@@ -82,6 +82,7 @@ sticky/wm/keyboard.b                      rootimg/dis/wm/keyboard.dis
 sticky/lib/theme.b                        rootimg/dis/lib/theme.dis
 sticky/lib/wifinet.b                      rootimg/dis/lib/wifinet.dis
 sticky/settings/virgil.b                  rootimg/dis/wm/virgil.dis
+sticky/wm/power.b                         rootimg/dis/wm/power.dis
 # authentication, factotum and ndb (docs/auth.md)
 cmd/getauthinfo.b                         rootimg/dis/getauthinfo.dis
 cmd/listen.b                              rootimg/dis/listen.dis

@@ -25,8 +25,11 @@ done from the shell with `cat` and `echo`.
   it refreshes. Longer means fewer refreshes, so less energy and more delay.
 * **Console beat**: the period of the `beat:` diagnostic line.
 
-There is no light sleep: the idle loop already stops the core with `waiti`
-between interrupts (`IDLEWAIT=1`, the default), and the 100 Hz tick wakes it.
+The profiles only change how the device works while it is awake. The idle
+loop stops the core with `waiti` between interrupts (`IDLEWAIT=1`, the
+default); stopping the whole chip is the light sleep, in
+[`light-sleep.md`](light-sleep.md) (`sleep`, `autosleep` and `sleepmode` in
+`/dev/power`).
 
 The old names still work: `eco`/`econômico`, `equilibrado`/`bal`,
 `desempenho`/`perf`.
@@ -60,8 +63,9 @@ retries cover that.
 
 | File | Read | Write |
 |---|---|---|
-| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240` |
-| `/data/power` | the profile applied at boot | the same commands, one per line (`#` comments) |
+| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms autosleep=0 sleepmode=xtal sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240`; `sleep [s]`, `autosleep <s>\|off`, `sleepmode xtal\|pll\|full`, `sleepio gpio\|rtc\|both\|none` ([light-sleep.md](light-sleep.md)) |
+| `/data/power` | the profile applied at boot | the same commands, one per line (`#` comments); a `sleep` line is ignored |
+| `/data/sleep` | `autosleep` and `sleepmode` applied at boot | the same lines |
 | `/dev/epdctl` | `scale N` | `reboot` restarts the device |
 | `/data/scale` | the scale `wm/wmstart` applies at boot | `1` or `2` |
 | `/dev/battery` | fuel gauge, `percent=… status=…`; the kernel also reads it once a minute and logs `bat: 63% 3871mV -182mA 472/750mAh discharging` on the console at every percent step (at least every 10 min), with a `bat: ALERTA` at 15%, 5%, 2% and under 3400 mV while discharging. The same lines, prefixed with the uptime in minutes (`t=123`) and a `boot` line per start, go to `/data/batlog` (32 KB, then it starts over), so a run on battery can be read after the cell dies: `cat /data/batlog`. The same reading feeds the `battery` stream (`/mnt/streams/battery`, one event a minute for graphs, [streams.md](streams.md)) | |

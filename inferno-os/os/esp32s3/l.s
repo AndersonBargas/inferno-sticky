@@ -800,6 +800,51 @@ flashwr_safe:
 	ret
 
 /*
+ * ulong sleep_romcall(void *fn, ulong *args)
+ *
+ * psram_romcall for code that runs with the caches suspended (sleep.c,
+ * sleepcore): the same windowed call (.Lcallrom), but from IRAM and with
+ * a0 saved on the caller's stack, which there is the DRAM slpstack.
+ */
+	.globl	sleep_romcall
+	.type	sleep_romcall, @function
+	.align	4
+sleep_romcall:
+	addi	a1, a1, -16
+	s32i	a0, a1, 0
+	call0	.Lcallrom		/* a2 = fn, a3 = args */
+	l32i	a0, a1, 0
+	addi	a1, a1, 16
+	ret
+	.size	sleep_romcall, . - sleep_romcall
+
+/*
+ * void sleep_onstack(void (*fn)(void*), void *arg, void *top)
+ *
+ * Call fn(arg) with the stack pointer at top (16-byte aligned), and come
+ * back to the caller's stack.  sleep.c runs the light sleep on a DRAM
+ * stack because the caller's may be in PSRAM, which the suspended caches
+ * cannot reach.  call0 ABI: fn keeps a12..a15.
+ */
+	.globl	sleep_onstack
+	.type	sleep_onstack, @function
+	.align	4
+sleep_onstack:
+	mov	a8, a1
+	mov	a1, a4
+	addi	a1, a1, -16
+	s32i	a0, a1, 0
+	s32i	a8, a1, 4
+	mov	a8, a2
+	mov	a2, a3
+	callx0	a8
+	l32i	a0, a1, 0
+	l32i	a8, a1, 4
+	mov	a1, a8
+	ret
+	.size	sleep_onstack, . - sleep_onstack
+
+/*
  * putchar sem cache: escreve no USB (o console do Sticky) e no UART0.
  * Usa so' registradores (sem pilha), porque roda com a DCache suspensa.
  */
