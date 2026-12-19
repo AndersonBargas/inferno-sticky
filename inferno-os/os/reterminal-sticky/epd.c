@@ -152,8 +152,17 @@
  * minute) flashed an idle Sticky every ~5 minutes.  No ghost on the glass
  * in any of them (owner: "full refreshes even standing still").
  *
- * Now the driver keeps, per framebuffer pixel, how many partials drove it
- * since the last grey full (`wearfb').  The clean is due when
+ * 63.3 then counted only per-pixel wear, and the same evening the whole
+ * screen washed out to grey after 40 partials of typing in the Shell
+ * (photo, 2026-12-19 23:23): the fade is global, it comes from the number
+ * of partials the panel ran, not only from the pixels they drove.  But a
+ * partial of a few dozen pixels (the tray clock: 29-63 px) does not fade
+ * it in practice: the old 5-minute idle cleans had nothing to clean.
+ *
+ * So the clean is due when
+ *   - EPDPARTMAX partials of at least EPDFADEPX changed pixels ran since
+ *     the last grey full (the fade; tiny ones such as the clock do not
+ *     count), or
  *   - EPDWEARPM per mille of the frame has been driven EPDWEARK times or
  *     more (a real area of worn pixels), or
  *   - one pixel has been driven EPDWEARCAP times (a small spot that keeps
@@ -161,6 +170,12 @@
  * The due clean still waits for the screen to go quiet (EPDIDLEMS); a page
  * that never goes quiet gets it after EPDPARTCAP more partials.
  */
+#ifndef EPDPARTMAX
+#define EPDPARTMAX	10	/* real partials (>= EPDFADEPX px) before a clean */
+#endif
+#ifndef EPDFADEPX
+#define EPDFADEPX	200	/* smaller partials do not count for EPDPARTMAX */
+#endif
 #ifndef EPDWEARK
 #define EPDWEARK	10	/* partials on one pixel before it counts as worn */
 #endif
@@ -178,10 +193,10 @@
  * the clean became due, it goes now, in place of the next partial.
  */
 #ifndef EPDPARTCAP
-#define EPDPARTCAP	15
+#define EPDPARTCAP	10
 #endif
 
-#define	EPDVER	"63.3"		/* marca no log: qual build esta' no silicio */
+#define	EPDVER	"63.4"		/* marca no log: qual build esta' no silicio */
 
 /* SPI2 = FSPI (host 1 do IDF), na base dos perifericos do S3 */
 enum {
@@ -454,6 +469,7 @@ static int nworn;		/* pixels with wearfb >= EPDWEARK */
 static int wearhot;		/* some pixel reached EPDWEARCAP */
 static int npartdue;		/* partials since the clean became due (EPDPARTCAP) */
 static int npartrun;		/* partials since the last grey full (log only) */
+static int npartfade;		/* partials >= EPDFADEPX since the last grey full */
 static ulong epdcleans;		/* limpezas de vidro forcadas (diagnostico) */
 static ulong epdskipempty;	/* refresh avoided: 2-bit diff of 0 pixels */
 static ulong lastoffus;		/* custo do power-off do partial */
@@ -1728,7 +1744,10 @@ dorefresh(void)
 			memset(wearfb, 0, w*h);
 		if(part && wearfb != nil){
 			nworn += wearadd(fb + fy0*w, prevfb + fy0*w, wearfb + fy0*w, (fy1-fy0)*w);
-			if(!cleandue && (nworn >= (w*h/1000)*EPDWEARPM || wearhot)){
+			if(nchg >= EPDFADEPX)
+				npartfade++;
+			if(!cleandue && (npartfade >= EPDPARTMAX ||
+			    nworn >= (w*h/1000)*EPDWEARPM || wearhot)){
 				cleandue = 1;
 				npartdue = 0;
 			}
@@ -1753,8 +1772,8 @@ dorefresh(void)
 					goto nolowclean;
 				}
 #endif
-				print("epd: cleaning the glass (%d partials, %d worn px%s, nchg=%d)\n",
-					npartrun, nworn, wearhot ? ", hot spot" : "", nchg);
+				print("epd: cleaning the glass (%d partials, %d real, %d worn px%s, nchg=%d)\n",
+					npartrun, npartfade, nworn, wearhot ? ", hot spot" : "", nchg);
 				epdcleans++;
 				why = "clean";
 				part = 0;
@@ -1773,6 +1792,7 @@ nolowclean:
 				memset(wearfb, 0, w*h);
 			nworn = 0;
 			wearhot = 0;
+			npartfade = 0;
 			npartdue = 0;
 			npartrun = 0;
 			cleandue = 0;
