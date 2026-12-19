@@ -581,6 +581,8 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		 *   dither on|off  grey drawn as a dither pattern in the fast
 		 *               partial refresh (~0.5 s), or true grey, which
 		 *               costs the 1.4 s flashing grey refresh
+		 *   clean       the next refresh is the flashing grey full,
+		 *               whatever it changes (the sleep screen)
 		 */
 		if(n >= (long)sizeof buf)
 			n = sizeof buf - 1;
@@ -605,6 +607,10 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			}
 			break;
 		}
+		if(strncmp(p, "clean", 5) == 0){
+			epdcleansoon();
+			break;
+		}
 		if(strncmp(p, "dither", 6) == 0){
 			p += 6;
 			while(*p == ' ' || *p == '\t')
@@ -617,7 +623,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 				error("dither: use on or off");
 			break;
 		}
-		error("epdctl: use scale 1|2, dither on|off or reboot");
+		error("epdctl: use scale 1|2, dither on|off, clean or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)

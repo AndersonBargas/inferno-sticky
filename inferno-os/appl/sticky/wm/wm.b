@@ -386,6 +386,8 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		if(n > 1)
 			path = hd tl args;
 		setwallpaper(path);
+	"key" =>
+		# key rune: wm/keyboard's keys, to the window with the focus
 		# XXX should we restrict this capability to certain clients only?
 		if(n != 2)
 			return "bad arg count";

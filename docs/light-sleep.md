@@ -97,8 +97,10 @@ program reads `/dev/buttons`: a program that reads the buttons (the old
 
 Held for 4 s, Power opens the power menu (`wm/power`, started by the
 toolbar as `wm/power -d`): Sleep now, Sleep in (5, 15, 30, 60 min), Wake in
-(30 min, 1, 2, 8 h) and Restart. The schedules are kernel commands, so they
-hold with the menu closed:
+(30 min, 1, 2, 8 h) and Restart. Held for 10 s, Power cuts the power (the
+emergency path of `power.c`; it used to be 4 s too, and on battery it switched
+the device off before the menu reached the glass). The schedules are kernel
+commands, so they hold with the menu closed:
 
 ```sh
 echo 'sleepin 900' > /dev/power    # go to sleep in 15 min (once); off cancels

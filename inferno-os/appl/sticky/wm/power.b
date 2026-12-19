@@ -121,6 +121,7 @@ sleepnow(ctxt: ref Draw->Context)
 	if(asleep)
 		return;
 	asleep = 1;
+	hidekbd();
 	(t, nil) := tkclient->toplevel(ctxt, "", "Sleep", Tkclient->Plain);
 	r := t.screenr;
 	k := 1;
@@ -141,6 +142,9 @@ sleepnow(ctxt: ref Draw->Context)
 		tkcmd(t, "label .l -borderwidth 0 -text zZz");
 	tkcmd(t, "pack .l -expand 1 -fill both");
 	tkcmd(t, "update");
+	# a flashing full refresh for the mascot, as e-readers do: the
+	# partials' residue does not stay on the glass while it sleeps
+	ctl("/dev/epdctl", "clean");
 	tkclient->onscreen(t, "exact");
 	tkclient->startinput(t, "ptr"::nil);
 	stop := chan of int;
@@ -155,6 +159,26 @@ sleepnow(ctxt: ref Draw->Context)
 	tkcmd(t, "destroy .");
 	t = nil;
 	asleep = 0;
+}
+
+# The wm keeps the docked on-screen keyboard above every window, the
+# sleep screen too: close it first.  wm/keyboard serves /chan/keyboard
+# while it runs (the toolbar starts both it and this daemon, so the
+# file is in our namespace); "hide" there ends it and the wm takes the
+# dock back.  Not running: nothing to do.
+hidekbd()
+{
+	fd := sys->open("/chan/keyboard", Sys->OWRITE);
+	if(fd == nil)
+		return;
+	sys->fprint(fd, "hide");
+	fd = nil;
+	for(i := 0; i < 20; i++){	# up to 1 s for it to go
+		(ok, nil) := sys->stat("/chan/keyboard");
+		if(ok < 0)
+			break;
+		sys->sleep(50);
+	}
 }
 
 # the theme's mascot painted with its colours; nil if the file is missing

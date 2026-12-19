@@ -418,6 +418,12 @@ static int epdwarm;
 static int hvon;
 static int cleandue;
 static int epdforceclean;
+/*
+ * /dev/epdctl "clean": the next refresh is a grey full whatever it
+ * changes.  wm/power asks for it before the sleep screen, so the mascot
+ * goes on clean glass instead of over the partials' residue.
+ */
+static int epdcleannext;
 ulong	epdidleoffs, epdidlecleans;
 ulong	epdwinrefs, epdwinrows;		/* windowed partials, rows sent */
 static int lastpart;		/* o ultimo refresh foi partial */
@@ -1232,6 +1238,12 @@ buildmonorow(uchar *src, uchar *prev, int plane, uchar *row)
  * true greys.
  */
 void
+epdcleansoon(void)
+{
+	epdcleannext = 1;
+}
+
+void
 epdsetdither(int on)
 {
 #if EPDPARTIAL
@@ -1713,6 +1725,11 @@ dorefresh(void)
 nolowclean:
 			;
 		}
+		if(part && epdcleannext){
+			part = 0;
+			why = "clean";
+		}
+		epdcleannext = 0;
 		if(!part){
 			/* um grey full tambem limpa: zera as duas corridas */
 			nparttext = 0;
