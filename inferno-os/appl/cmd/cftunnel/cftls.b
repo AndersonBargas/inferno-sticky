@@ -1069,7 +1069,7 @@ verifychain(ders: list of array of byte, name: string): string
 		if(!parent.isca)
 			return "tls: an intermediate certificate is not a CA";
 	}
-	return "tls: the chain does not end at a Cloudflare root";
+	return "tls: the certificate chain does not end at a trusted root";
 }
 
 loadroots(f: string): (list of ref Cert, string)

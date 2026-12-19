@@ -18,6 +18,16 @@ include "cftls.m";
 include "https.m";
 
 MAXREDIR: con 6;
+CONNTIME: con 20*1000;	# dial, TLS handshake and headers: no answer by then, give up
+STALLTIME: con 30*1000;	# a body that sends nothing for this long is cut
+
+# a body being read: the pump that copies it and when it last moved
+Watch: adt {
+	cfd:	ref Sys->FD;	# the connection's ctl: "hangup" ends it
+	last:	int;		# sys->millisec() of the last data
+	done:	int;
+	pid:	int;		# the pump
+};
 MAXHDR: con 16*1024;	# a GitHub redirect carries a long signed URL
 
 inited := 0;
@@ -59,17 +69,93 @@ joinroots(): string
 	return tmp;
 }
 
+# an address on some interface: without one there is no network to try
+online(): int
+{
+	for(i := 0; i < 4; i++){
+		fd := sys->open(sys->sprint("/net/ipifc/%d/status", i), Sys->OREAD);
+		if(fd == nil)
+			continue;
+		buf := array[512] of byte;
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0)
+			continue;
+		(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+		for(; lines != nil; lines = tl lines){
+			(nf, f) := sys->tokenize(hd lines, " \t");
+			if(nf >= 2 && hd f != "device" && hd f != "0.0.0.0" && hd f != "::")
+				return 1;
+		}
+	}
+	return 0;
+}
+
+Reply: adt {
+	fd:	ref Sys->FD;
+	cfd:	ref Sys->FD;
+	status:	int;
+	hdrs:	list of (string, string);
+	rest:	array of byte;
+	err:	string;
+};
+
+# request() with a deadline: DNS, the dial and a silent server can each
+# block for minutes, and the caller (Virgil) waits with its header saying so
+timedrequest(scheme, host, port, path: string): ref Reply
+{
+	rc := chan[1] of ref Reply;
+	pidc := chan of int;
+	spawn reqproc(scheme, host, port, path, rc, pidc);
+	pid := <-pidc;
+	tc := chan[1] of int;
+	spawn timer(tc, CONNTIME);
+	tpid := <-tc;
+	alt {
+	r := <-rc =>
+		kill(tpid);
+		return r;
+	<-tc =>
+		kill(pid);
+		return ref Reply(nil, nil, 0, nil, nil, "no answer from "+host);
+	}
+}
+
+reqproc(scheme, host, port, path: string, rc: chan of ref Reply, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	(fd, cfd, status, hdrs, rest, e) := request(scheme, host, port, path);
+	rc <-= ref Reply(fd, cfd, status, hdrs, rest, e);
+}
+
+timer(c: chan of int, ms: int)
+{
+	c <-= sys->pctl(0, nil);
+	sys->sleep(ms);
+	c <-= 1;
+}
+
+kill(pid: int)
+{
+	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+}
+
 get(url: string): (ref Sys->FD, int, string)
 {
 	if(!inited && (e := init()) != nil)
 		return (nil, -1, e);
+	if(!online())
+		return (nil, -1, "No network: join a Wi-Fi network first");
 	for(n := 0; n < MAXREDIR; n++){
 		(scheme, host, port, path, err) := parseurl(url);
 		if(err != nil)
 			return (nil, -1, err);
-		(fd, status, hdrs, rest, re) := request(scheme, host, port, path);
-		if(re != nil)
-			return (nil, -1, re);
+		r := timedrequest(scheme, host, port, path);
+		if(r.err != nil)
+			return (nil, -1, r.err);
+		(fd, status, hdrs, rest) := (r.fd, r.status, r.hdrs, r.rest);
+		w := ref Watch(r.cfd, sys->millisec(), 0, 0);
 		case status {
 		301 or 302 or 303 or 307 or 308 =>
 			loc := header(hdrs, "location");
@@ -91,11 +177,9 @@ get(url: string): (ref Sys->FD, int, string)
 		if(te != nil && te != "identity"){
 			if(!contains(te, "chunked"))
 				return (nil, -1, "unknown transfer encoding "+te);
-			return (dechunk(fd, rest), -1, nil);
+			return (dechunk(fd, rest, w), -1, nil);
 		}
-		if(rest != nil && len rest > 0)
-			return (prefixed(fd, rest, length), length, nil);
-		return (fd, length, nil);
+		return (prefixed(fd, rest, w), length, nil);
 	}
 	return (nil, -1, "too many redirects");
 }
@@ -146,17 +230,17 @@ parseurl(url: string): (string, string, string, string, string)
 
 # connect, send the GET, read the status line and the headers; rest is
 # what came after the headers in the last read
-request(scheme, host, port, path: string): (ref Sys->FD, int, list of (string, string), array of byte, string)
+request(scheme, host, port, path: string): (ref Sys->FD, ref Sys->FD, int, list of (string, string), array of byte, string)
 {
 	(ok, c) := sys->dial("tcp!"+host+"!"+port, nil);
 	if(ok < 0)
-		return (nil, 0, nil, nil, sys->sprint("cannot reach %s: %r", host));
+		return (nil, nil, 0, nil, nil, sys->sprint("cannot reach %s: %r", host));
 	fd := c.dfd;
 	if(scheme == "https"){
 		e: string;
 		(fd, e) = tls->client(c.dfd, host, "http/1.1" :: nil);
 		if(fd == nil)
-			return (nil, 0, nil, nil, host+": "+e);
+			return (nil, nil, 0, nil, nil, host+": "+e);
 	}
 	req := "GET "+path+" HTTP/1.1\r\n"+
 		"Host: "+host+"\r\n"+
@@ -166,17 +250,17 @@ request(scheme, host, port, path: string): (ref Sys->FD, int, list of (string, s
 		"Connection: close\r\n\r\n";
 	b := array of byte req;
 	if(sys->write(fd, b, len b) != len b)
-		return (nil, 0, nil, nil, sys->sprint("%s: write: %r", host));
+		return (nil, nil, 0, nil, nil, sys->sprint("%s: write: %r", host));
 
 	buf := array[MAXHDR] of byte;
 	n := 0;
 	end := -1;
 	while(end < 0){
 		if(n == len buf)
-			return (nil, 0, nil, nil, host+": header too long");
+			return (nil, nil, 0, nil, nil, host+": header too long");
 		m := sys->read(fd, buf[n:], len buf - n);
 		if(m <= 0)
-			return (nil, 0, nil, nil, sys->sprint("%s: connection closed before the reply", host));
+			return (nil, nil, 0, nil, nil, sys->sprint("%s: connection closed before the reply", host));
 		for(i := n-3; i < n+m-3; i++)
 			if(i >= 0 && buf[i] == byte '\r' && buf[i+1] == byte '\n' && buf[i+2] == byte '\r' && buf[i+3] == byte '\n'){
 				end = i;
@@ -186,10 +270,10 @@ request(scheme, host, port, path: string): (ref Sys->FD, int, list of (string, s
 	}
 	(nil, lines) := sys->tokenize(string buf[0:end], "\r\n");
 	if(lines == nil)
-		return (nil, 0, nil, nil, host+": empty reply");
+		return (nil, nil, 0, nil, nil, host+": empty reply");
 	(nf, f) := sys->tokenize(hd lines, " ");
 	if(nf < 2 || len hd f < 5 || (hd f)[0:5] != "HTTP/")
-		return (nil, 0, nil, nil, host+": not an HTTP reply");
+		return (nil, nil, 0, nil, nil, host+": not an HTTP reply");
 	status := int hd tl f;
 	hdrs: list of (string, string);
 	for(lines = tl lines; lines != nil; lines = tl lines){
@@ -200,7 +284,7 @@ request(scheme, host, port, path: string): (ref Sys->FD, int, list of (string, s
 		if(i < len l)
 			hdrs = (lower(l[0:i]), trim(l[i+1:])) :: hdrs;
 	}
-	return (fd, status, hdrs, buf[end+4:n], nil);
+	return (fd, c.cfd, status, hdrs, buf[end+4:n], nil);
 }
 
 header(h: list of (string, string), name: string): string
@@ -213,29 +297,56 @@ header(h: list of (string, string), name: string): string
 	return nil;
 }
 
+# The body goes through a pump into a pipe, watched: when nothing comes
+# for STALLTIME (the network dropped mid-download), the connection is
+# hung up and the pump killed, so the reader sees the end of the file
+# (and the caller a body cut short) instead of waiting forever.
+watchdog(w: ref Watch)
+{
+	while(!w.done){
+		sys->sleep(5*1000);
+		if(!w.done && sys->millisec() - w.last > STALLTIME){
+			if(w.cfd != nil)
+				sys->fprint(w.cfd, "hangup");
+			kill(w.pid);
+			break;
+		}
+	}
+}
+
 # the bytes read with the headers, then the rest of the connection
-prefixed(fd: ref Sys->FD, first: array of byte, nil: int): ref Sys->FD
+prefixed(fd: ref Sys->FD, first: array of byte, w: ref Watch): ref Sys->FD
 {
 	p := array[2] of ref Sys->FD;
 	if(sys->pipe(p) < 0)
 		return nil;
-	spawn copier(fd, first, p[1]);
+	pidc := chan of int;
+	spawn copier(fd, first, p[1], w, pidc);
+	w.pid = <-pidc;
+	spawn watchdog(w);
 	return p[0];
 }
 
-copier(fd: ref Sys->FD, first: array of byte, out: ref Sys->FD)
+copier(fd: ref Sys->FD, first: array of byte, out: ref Sys->FD, w: ref Watch, pidc: chan of int)
 {
-	if(sys->write(out, first, len first) != len first)
+	pidc <-= sys->pctl(0, nil);
+	if(first != nil && len first > 0 && sys->write(out, first, len first) != len first){
+		w.done = 1;
 		return;
+	}
 	buf := array[Sys->ATOMICIO] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
+	while((n := sys->read(fd, buf, len buf)) > 0){
+		w.last = sys->millisec();
 		if(sys->write(out, buf, n) != n)
 			break;
+	}
+	w.done = 1;
 }
 
 # Transfer-Encoding: chunked, decoded into a pipe
 Rd: adt {
 	fd:	ref Sys->FD;
+	w:	ref Watch;
 	buf:	array of byte;
 	p, n:	int;
 
@@ -246,6 +357,7 @@ Rd.getc(r: self ref Rd): int
 {
 	if(r.p == r.n){
 		r.n = sys->read(r.fd, r.buf, len r.buf);
+		r.w.last = sys->millisec();
 		r.p = 0;
 		if(r.n <= 0){
 			r.n = 0;
@@ -255,7 +367,7 @@ Rd.getc(r: self ref Rd): int
 	return int r.buf[r.p++];
 }
 
-dechunk(fd: ref Sys->FD, first: array of byte): ref Sys->FD
+dechunk(fd: ref Sys->FD, first: array of byte, w: ref Watch): ref Sys->FD
 {
 	p := array[2] of ref Sys->FD;
 	if(sys->pipe(p) < 0)
@@ -263,14 +375,24 @@ dechunk(fd: ref Sys->FD, first: array of byte): ref Sys->FD
 	n := Sys->ATOMICIO;
 	if(len first > n)
 		n = len first;
-	r := ref Rd(fd, array[n] of byte, 0, 0);
+	r := ref Rd(fd, w, array[n] of byte, 0, 0);
 	r.buf[0:] = first;
 	r.n = len first;
-	spawn chunker(r, p[1]);
+	pidc := chan of int;
+	spawn chunker(r, p[1], pidc);
+	w.pid = <-pidc;
+	spawn watchdog(w);
 	return p[0];
 }
 
-chunker(r: ref Rd, out: ref Sys->FD)
+chunker(r: ref Rd, out: ref Sys->FD, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	chunks(r, out);
+	r.w.done = 1;
+}
+
+chunks(r: ref Rd, out: ref Sys->FD)
 {
 	out1 := array[Sys->ATOMICIO] of byte;
 	for(;;){
