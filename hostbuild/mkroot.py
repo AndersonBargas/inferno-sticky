@@ -31,11 +31,12 @@ Duas saidas, dois modos:
                   E' isso que scripts/mkflash.sh grava na particao
                   `rootfs' (a mesma que o kernel mapeia na janela de
                   0x3D000000 -- ver os/esp32s3/flash.c).
-     <saida.c>    as tabelas do devroot SEM os bytes dos arquivos:
-                  <p>roottab[] (Dirtab), <p>off[] (offset de cada arquivo
-                  na imagem), <p>child[]/<p>nchild[]/<p>dotdot[] (a
-                  arvore) e <p>hdr[4] (magic, nqid, nbytes, soma da area
-                  de dados, com o preenchimento de alinhamento).
+                  A area de dados comeca pela tabela do devroot (um
+                  registro de 56 B por qid: nome, tipo, tamanho, offset,
+                  primeiro filho, numero de filhos, dotdot).
+     <saida.c>    so' <p>hdr[4] (magic, nqid, nbytes, soma da area de
+                  dados): o kernel so' monta a imagem com que foi
+                  compilado.
 
    O kernel monta `rootdata[]' no boot (os/esp32s3/rootsel.c) apontando
    para a janela da flash; o devroot nao muda (le' byte a byte, como
@@ -53,7 +54,12 @@ SUM_MUL = 31
 
 # binario: u32 LE, 64 bytes
 #   0 magic, 4 version, 8 nqid, 12 nfiles, 16 nbytes, 20 sum,
-#   24 dataoff, 28 imgsize, 32 datasize, 36..63 reservado
+#   24 dataoff, 28 imgsize, 32 datasize, 36 taboff, 40 tabsize,
+#   44..63 reservado
+#
+# taboff/tabsize were reserved (zero) before the tables moved into the
+# image.  The version stays 2: an installed kernel checks it before it
+# accepts an update (ota.c) and ignores the reserved words.
 #
 # `sum' e' o acumulador (s = s*31 + byte, 32 bits) de TODOS os bytes da
 # area de dados (dataoff..imgsize), incluindo o preenchimento de
@@ -61,7 +67,12 @@ SUM_MUL = 31
 # boot, byte a byte, pelo mesmo caminho de leitura do devroot.
 FMT_VERSION = 2
 HDRSIZE = 64
-FHDR = '<9I'
+FHDR = '<11I'
+# the table of the partition image (header words 9 and 10: offset, size):
+# name[28], isdir, length, offset of the bytes in the image, first child,
+# number of children, dotdot, reserved -- u32 LE
+FTAB = '<28s6I4x'
+TABREC = 56
 
 
 def parse_args(argv):
@@ -280,7 +291,14 @@ def image(src, opts):
     pos = {q: i for i, q in enumerate(order)}
     total = sum(len(v) for v in data.values())
 
+    # The devroot tables go in the image too, at the start of the data
+    # area (so the data sum covers them): one TABREC-byte record per qid,
+    # in qid order.  The kernel builds roottab[]/rootdata[] from them at
+    # boot (rootsel.c) instead of carrying ~80 bytes of DRAM per qid.
     blob = bytearray(HDRSIZE)
+    taboff = len(blob)
+    tabsize = N * TABREC
+    blob += bytes(tabsize)
     off = {}
     for q in order:
         if q not in data:
@@ -291,12 +309,23 @@ def image(src, opts):
         blob += data[q]
     while len(blob) & 15:
         blob.append(0)
+    for i, q in enumerate(order):
+        d = isdir[q]
+        struct.pack_into(FTAB, blob, taboff + i*TABREC,
+                         name[q].encode(),
+                         1 if d else 0,
+                         len(data[q]) if q in data else 0,
+                         off.get(q, 0),
+                         pos[children[q][0]] if (d and children[q]) else 0,
+                         len(children[q]) if d else 0,
+                         pos[dotdot[q]])
     datasize = len(blob) - HDRSIZE
     csum = 0
     for b in blob[HDRSIZE:]:
         csum = (csum * SUM_MUL + b) & 0xFFFFFFFF
     struct.pack_into(FHDR, blob, 0, MAGIC, FMT_VERSION, N, len(data),
-                     total, csum, HDRSIZE, len(blob), datasize)
+                     total, csum, HDRSIZE, len(blob), datasize,
+                     taboff, tabsize)
     if opts["max"] is not None and len(blob) > opts["max"]:
         raise SystemExit("mkroot: %s tem %d bytes, a particao rootfs tem %d"
                          % (opts["image"], len(blob), opts["max"]))
@@ -305,33 +334,8 @@ def image(src, opts):
     # ---- saida .c: tabelas (sem bytes) --------------------------------
     attr = '__attribute__((section("%s")))' % sec
     l = common_header(src, p, sec, N, len(data), total)
-    l.append('/* tabelas do FS da particao: os bytes ficam em %s */'
+    l.append('/* as tabelas e os bytes do FS da particao ficam em %s */'
              % os.path.basename(opts["image"]))
-    l.append('%s Dirtab %sroottab[%d] = {' % (attr, p, N))
-    for q in order:
-        t = 'QTDIR' if isdir[q] else 'QTFILE'
-        perm = '0555' if isdir[q] else '0444'
-        length = len(data[q]) if q in data else 0
-        l.append('\t"%s",\t{%d, 0, %s},\t%d,\t%s,'
-                 % (cname(name[q]), pos[q], t, length, perm))
-    l.append('};')
-    l.append('%s ulong %soff[%d] = {' % (attr, p, N))
-    for q in order:
-        l.append('\t%d,' % off.get(q, 0))
-    l.append('};')
-    l.append('%s int %schild[%d] = {' % (attr, p, N))
-    for q in order:
-        l.append('\t%d,' % (pos[children[q][0]] if (isdir[q] and children[q]) else -1))
-    l.append('};')
-    l.append('%s int %snchild[%d] = {' % (attr, p, N))
-    for q in order:
-        l.append('\t%d,' % (len(children[q]) if isdir[q] else 0))
-    l.append('};')
-    l.append('%s int %sdotdot[%d] = {' % (attr, p, N))
-    for q in order:
-        l.append('\t%d,' % pos[dotdot[q]])
-    l.append('};')
-    l.append('')
     l.append('/* magic, nqid, nbytes, soma (area de dados); rootsel.c confere */')
     l.append('%s ulong %shdr[4] = {0x%x, %d, %d, 0x%x};'
              % (attr, p, MAGIC, N, total, csum))
@@ -343,9 +347,10 @@ def image(src, opts):
     d = open(opts["image"], "rb").read()
     if len(d) != len(blob):
         raise SystemExit("mkroot: imagem com tamanho errado")
-    magic, ver, nq, nf, nb, s, doff, isz, dsz = struct.unpack_from(FHDR, d, 0)
-    if (magic, ver, nq, nf, nb, s, doff, isz, dsz) != \
-       (MAGIC, FMT_VERSION, N, len(data), total, csum, HDRSIZE, len(blob), datasize):
+    magic, ver, nq, nf, nb, s, doff, isz, dsz, toff, tsz = struct.unpack_from(FHDR, d, 0)
+    if (magic, ver, nq, nf, nb, s, doff, isz, dsz, toff, tsz) != \
+       (MAGIC, FMT_VERSION, N, len(data), total, csum, HDRSIZE, len(blob), datasize,
+        taboff, tabsize):
         raise SystemExit("mkroot: cabecalho da imagem nao confere")
     for q, o in off.items():
         if o < doff or o + len(data[q]) > isz:
