@@ -102,3 +102,24 @@ Installed, the app lives in `/data/apps/chess/`: `dis/wm/chess.dis`,
 `dis/lib/tinypawn.dis`, `david.bin` and `game`. `wm/chess <file>` takes
 the weights from another file; without the app folder it looks in
 `/lib/chess/david.bin`.
+
+## Open issues
+
+* **Where the weights live.** `/data` is the persistent ramfs
+  (`os/esp32s3/ramfs.c`): at most 256 KB a file and 1 MB in all, so the
+  955 KB `david.bin` does not fit there, and the catalog cannot carry it
+  as it is. The candidates: the root FS (`/lib/chess/david.bin`, 0.9 MB of
+  the 4 MB slot, the app itself still from the catalog), the microSD, or
+  a `/data` that reads big files straight from flash (kernel work).
+* **The JIT stalls the VM.** With the JIT on, a forward pass that runs
+  while another process is busy (the window drawing, or a second
+  `tpcheck`) can freeze every Dis process: two `tpcheck` started together
+  in QEMU print nothing more after the first position, and the second one
+  takes seconds to even load, as if the compiled loop were not giving the
+  processor back. Alone, `tpcheck` runs 150 positions without a hitch;
+  with `echo 0 > /dev/jit` the app always works, eight times slower
+  (about 40 s a move in QEMU instead of 5). It does not come from the
+  engine's allocations (a pass now allocates only the logits). This is a
+  bug in `libinterp/comp-xtensa.c` or the scheduler, to be found before
+  the app is published.
+
