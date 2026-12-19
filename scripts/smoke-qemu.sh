@@ -68,7 +68,8 @@ esp32s3-devkitc)
 		sleep 4
 		sleep 7
 	) | "$ROOT/scripts/runqemu.sh" "$IMG" 55 2>&1 | tr -d '\r' >"$LOG" || true
-	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/sh.dis"'
+	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/sysinit.dis"'
+	expect "sysinit applies the settings" 'sysinit: /data/config applied'
 	expect "shell runs echo"             '^smoke-ok$'
 	expect "ls through a pipe"           '^ +[0-9]+$'
 	expect "OTRUNC shortens a file"      '^trunc-new$'
@@ -90,7 +91,8 @@ reterminal-sticky)
 		--sendat 40 'power -t balanced; charge -t off; charge -t on; sound -t on; sound -t off' \
 		--shotat 78 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true
-	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/wm/wmstart.dis"'
+	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/sysinit.dis"'
+	expect "sysinit applies the settings" 'sysinit: /data/config applied'
 	expect "theme applied"               '^wmstart: theme paradiso'
 	expect "panel refreshed"             "^($STAMP)?epd: r#1 "
 	expect "wm starts the toolbar"       'command: calling /dis/wm/toolbar.dis'

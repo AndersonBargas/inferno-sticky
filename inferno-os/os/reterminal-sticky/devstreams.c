@@ -32,10 +32,11 @@
  *   clear th         empty the RAM history
  *   sync             write the pending samples to /data now
  *
- * Period and rec are saved in /data/streams/ctl and applied at boot,
- * and a recorded stream starts the boot with its /data history in RAM,
- * so a graph survives a reboot (or a dead battery).  With no saved
- * config only battery runs, every 60 s, in RAM only.
+ * The kernel saves nothing of this: period and rec are settings kept
+ * by user space (stream= entries in /data/config, attrdb) and written
+ * here by sysinit at boot.  "rec <stream> on" loads the stream's /data
+ * history into RAM, so a graph survives a reboot (or a dead battery).
+ * With nothing written only battery runs, every 60 s, in RAM only.
  *
  * Why it is cheap: there is no kproc.  Sampling rides on the kernel's
  * beat (beat.c, beathook; every 5 s in balanced, 10 s in saver), the
@@ -126,7 +127,6 @@ static Stream streams[] = {
 };
 
 static QLock	slock;		/* streams[], rings, buffers */
-static int	sloading;	/* applying the saved config: do not save it */
 static int	slow;		/* battery under Lowpct, discharging */
 
 static ulong
@@ -442,55 +442,6 @@ loadhistory(Stream *s)
 /* ------------------------------------------------------------------ */
 /* config                                                              */
 
-static void
-mkstreamsdir(void)
-{
-	int fd;
-
-	if(waserror())
-		return;		/* exists, or no /data */
-	fd = kcreate("/data/streams", OREAD, DMDIR|0775);
-	if(fd >= 0)
-		kclose(fd);
-	poperror();
-}
-
-/* /data/streams/ctl: the commands that rebuild the config (slock held) */
-static void
-savecfg(void)
-{
-	char buf[256], *p, *e;
-	Stream *s;
-	int fd, i;
-
-	if(sloading)
-		return;
-	p = buf;
-	e = buf + sizeof buf;
-	for(i = 0; i < nelem(streams); i++){
-		s = &streams[i];
-		p = seprint(p, e, "%s %d\n", s->name, s->period);
-		if(s->rec)
-			p = seprint(p, e, "rec %s on\n", s->name);
-	}
-	mkstreamsdir();
-	fd = -1;
-	if(waserror()){
-		if(fd >= 0)
-			kclose(fd);
-		print("streams: /data/streams/ctl not saved: %s\n", up->env->errstr);
-		return;
-	}
-	fd = kopen("/data/streams/ctl", OWRITE|OTRUNC);
-	if(fd < 0)
-		fd = kcreate("/data/streams/ctl", OWRITE, 0664);
-	if(fd < 0)
-		error(up->env->errstr);
-	kwrite(fd, buf, p - buf);
-	poperror();
-	kclose(fd);
-}
-
 static Stream*
 lookup(char *name)
 {
@@ -538,12 +489,11 @@ ctlcmd(char *line)
 {
 	char *f[4];
 	Stream *s;
-	int nf, p, i, save;
+	int nf, p, i;
 
 	nf = tokenize(line, f, nelem(f));
 	if(nf == 0)
 		return;
-	save = 0;
 	if(strcmp(f[0], "sync") == 0 && nf == 1){
 		for(i = 0; i < nelem(streams); i++)
 			recflush(&streams[i]);
@@ -552,14 +502,16 @@ ctlcmd(char *line)
 	if(strcmp(f[0], "rec") == 0 && nf == 3){
 		if((s = lookup(f[1])) == nil)
 			error("streams: no such stream");
-		if(strcmp(f[2], "on") == 0)
+		if(strcmp(f[2], "on") == 0){
+			/* a recorded stream starts with its /data history */
+			if(!s->rec && s->seq == 0)
+				loadhistory(s);
 			s->rec = 1;
-		else if(strcmp(f[2], "off") == 0){
+		}else if(strcmp(f[2], "off") == 0){
 			recflush(s);
 			s->rec = 0;
 		}else
 			error(Eusage);
-		save = 1;
 	}else if(strcmp(f[0], "clear") == 0 && nf == 2){
 		if((s = lookup(f[1])) == nil)
 			error("streams: no such stream");
@@ -569,11 +521,8 @@ ctlcmd(char *line)
 			error("streams: period is seconds (or 5m, 1h), 0 stops");
 		s->period = p;
 		s->lastms = 0;		/* the first sample comes at the next beat */
-		save = 1;
 	}else
 		error(Eusage);
-	if(save)
-		savecfg();
 }
 
 static void
@@ -613,41 +562,18 @@ ctlread(char *a, long n, vlong off)
 }
 
 /*
- * Called once from boardinit, after /data is mounted: the defaults,
- * the saved config, the recorded history, and the bind on /mnt.
+ * Called once from boardinit: the defaults and the bind on /mnt.  The
+ * saved periods and rec flags are settings (stream= in /data/config):
+ * sysinit writes them to /mnt/streams/ctl, and "rec <stream> on" loads
+ * that stream's recorded history.
  */
 void
 streamsinit(void)
 {
-	char buf[256];
-	Stream *s;
-	int fd, n, i;
+	int i;
 
 	for(i = 0; i < nelem(streams); i++)
 		streams[i].period = streams[i].defperiod;
-	qlock(&slock);
-	sloading = 1;
-	fd = -1;
-	if(!waserror()){
-		if((fd = kopen("/data/streams/ctl", OREAD)) >= 0){
-			n = kread(fd, buf, sizeof buf - 1);
-			if(n > 0){
-				buf[n] = 0;
-				ctlwrite(buf);
-			}
-		}
-		poperror();
-	}else
-		print("streams: /data/streams/ctl: %s\n", up->env->errstr);
-	if(fd >= 0)
-		kclose(fd);
-	sloading = 0;
-	for(i = 0; i < nelem(streams); i++){
-		s = &streams[i];
-		if(s->rec)
-			loadhistory(s);
-	}
-	qunlock(&slock);
 	if(kbind("#Y", "/mnt", MAFTER) < 0)
 		print("streams: bind #Y /mnt: %s\n", up->env->errstr);
 }

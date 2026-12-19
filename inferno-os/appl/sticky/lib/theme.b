@@ -1,12 +1,16 @@
 implement Theme;
 
 #
-# The Sticky's themes (see module/theme.m).  Nothing but tables and two
-# files: /data/theme holds the name, /dev/theme takes the Tk colours.
+# The Sticky's themes (see module/theme.m).  Nothing but tables, the
+# setting theme= in /data/config (lib/sysset) and /dev/theme, which
+# takes the Tk colours.
 #
 
 include "sys.m";
 	sys: Sys;
+
+include "sysset.m";
+	sysset: Sysset;
 
 include "theme.m";
 
@@ -15,6 +19,11 @@ themes: array of ref Colors;
 init()
 {
 	sys = load Sys Sys->PATH;
+	if(sysset == nil){
+		sysset = load Sysset Sysset->PATH;
+		if(sysset != nil)
+			sysset->init();
+	}
 	if(themes != nil)
 		return;
 	themes = array[] of {
@@ -71,18 +80,9 @@ get(name: string): ref Colors
 
 saved(): string
 {
-	fd := sys->open(File, Sys->OREAD);
-	if(fd == nil)
+	if(sysset == nil)
 		return nil;
-	buf := array[64] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
-		return nil;
-	s := string buf[0:n];
-	for(i := 0; i < len s; i++)
-		if(s[i] == '\n' || s[i] == ' ' || s[i] == '\t')
-			return s[0:i];
-	return s;
+	return sysset->get("theme");
 }
 
 current(): ref Colors
@@ -96,12 +96,9 @@ save(name: string): string
 {
 	if(get(name) == nil)
 		return "no theme " + name;
-	fd := sys->create(File, Sys->OWRITE, 8r666);
-	if(fd == nil)
-		return sys->sprint("cannot write %s: %r", File);
-	if(sys->fprint(fd, "%s\n", name) < 0)
-		return sys->sprint("cannot write %s: %r", File);
-	return nil;
+	if(sysset == nil)
+		return "cannot load "+Sysset->PATH;
+	return sysset->set("theme", name);
 }
 
 apply(c: ref Colors): string

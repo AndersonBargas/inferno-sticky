@@ -499,26 +499,6 @@ i2cctl(char *cmd)
 	error("i2cctl: use stats, probe [bus] 0xNN, rescan, stretch us, touch, touchwake [on|off], touchrearm, touchstats, lowpwr N, power, poweroff, pads, padtest, holdtest, beepbeat on|off, arm N ou irq on|off|stats");
 }
 
-/*
- * Save the "uart on|off" choice in /data/uartlog (board.c reads it at
- * boot).  /data does not truncate, so both words are 4 bytes.  A missing
- * /data only loses the saving, not the switch.
- */
-static void
-uartlogsave(char *w)
-{
-	int fd;
-
-	if(waserror())
-		return;
-	fd = kcreate("/data/uartlog", OWRITE, 0664);
-	if(fd >= 0){
-		kwrite(fd, w, strlen(w));
-		kclose(fd);
-	}
-	poperror();
-}
-
 static long
 sensorswrite(Chan *c, void *va, long n, vlong off)
 {
@@ -700,7 +680,8 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			break;
 		}
 		if(strncmp(buf, "uart", 4) == 0){
-			/* "uart off" / "uart on": the kernel log on the UART, saved */
+			/* "uart off" / "uart on": the kernel log on the UART (sysinit
+			 * writes the saved choice, uartlog= in /data/config) */
 			p = buf+4;
 			while(*p == ' ' || *p == '\t')
 				p++;
@@ -710,7 +691,6 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 				uartquiet = 0;
 			else
 				error("logctl: uart on|off");
-			uartlogsave(uartquiet ? "off\n" : "on \n");
 			print("uart: log %s\n", uartquiet ? "off" : "on");
 			break;
 		}

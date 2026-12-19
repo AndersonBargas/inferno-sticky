@@ -8,8 +8,8 @@
 
 BOARD := esp32s3-devkitc
 
-# no display: the shell on the console is the init (UART0 / USB)
-INITMOD ?= /dis/sh.dis
+# no display: sysinit (the default init) applies /data/config and then
+# runs the shell on the console (UART0 / USB), as there is no /dis/wm
 # no display either for the wm, acme, charon and the fonts: they stay out
 # of the root FS, which has 1.5 MB here (docs/utilitarios.md)
 ROOTEXCLUDE = dis/acme dis/acme.dis dis/wm fonts icons \

@@ -42,11 +42,10 @@
  *   sleep [s], autosleep <s>|off,       light sleep (sleep.c)
  *   sleepmode pll|full
  *
- * The kernel keeps no state across a reboot.  Persistence lives in a
- * file, /data/power, that whoever wants it writes (the settings program
- * does): one or more of the lines above.  profload() runs it once at
- * boot, after /data is mounted -- unless the last reset was a watchdog,
- * a brownout or a clock/power glitch, in which case the boot stays on
+ * The kernel keeps no state across a reboot and reads no file.  The
+ * saved profile is a setting in /data/config (attrdb) that sysinit writes
+ * here at boot -- unless /dev/power says resetok=0 (the last reset was a
+ * watchdog, a brownout or a clock/power glitch): then the boot stays on
  * balanced so a profile that does not hold on this unit cannot put it in
  * a reset loop.
  */
@@ -99,7 +98,6 @@ static struct {
 	"desempenho",	ProfPerf,
 };
 
-static char	*loadmsg = "none";	/* what profload() did (shown in /dev/power) */
 
 char*
 profnth(int n)
@@ -204,8 +202,10 @@ profinit(void)
 
 /*
  * Reset cause of the PRO CPU (RTC_CNTL_RESET_STATE_REG [5:0]); see
- * soc/reset_reasons.h in IDF.  The saved profile is only trusted after a
- * normal start: power on, software reset (reboot), USB reset (esptool).
+ * soc/reset_reasons.h in IDF.  /dev/power shows it as reset= and
+ * resetok=: sysinit applies the saved profile only after a normal start
+ * (power on, software reset, USB reset), so a profile that does not hold
+ * on a unit cannot put it in a reset loop.
  */
 enum {
 	RTC_RESET_STATE	= 0x60008038,
@@ -232,74 +232,16 @@ resetnormal(int c)
 }
 
 /*
- * Apply /data/power, once, from the init kproc after /data is bound.
- * Each line is a profctl() command; # starts a comment.
- */
-void
-profload(void)
-{
-	static char buf[128];
-	static char msg[64];
-	char *p, *e, *err;
-	int fd, n, c;
-
-	if(waserror()){
-		loadmsg = "none";
-		return;
-	}
-	fd = kopen("/data/power", OREAD);
-	if(fd < 0){
-		poperror();
-		return;
-	}
-	n = kread(fd, buf, sizeof buf - 1);
-	kclose(fd);
-	poperror();
-	if(n <= 0)
-		return;
-	buf[n] = 0;
-	c = resetcause();
-	if(!resetnormal(c)){
-		snprint(msg, sizeof msg, "skipped(reset=0x%x)", c);
-		loadmsg = msg;
-		print("power: last reset was 0x%x (watchdog/brownout?); /data/power ignored, staying on %s\n",
-			c, profnames[powprofile]);
-		return;
-	}
-	err = nil;
-	for(p = buf; *p; p = e){
-		e = strchr(p, '\n');
-		if(e == nil)
-			e = p + strlen(p);
-		else
-			*e++ = 0;
-		if(strchr(p, '#') != nil)
-			*strchr(p, '#') = 0;
-		while(*p == ' ' || *p == '\t')
-			p++;
-		if(*p == 0)
-			continue;
-		/* never sleep at boot: `sleep' belongs to /dev/power only */
-		if(strncmp(p, "sleep", 5) == 0 && (p[5] == 0 || p[5] == ' ' || p[5] == '\t'))
-			continue;
-		if((err = profctl(p)) != nil)
-			print("power: /data/power: %s\n", err);
-	}
-	loadmsg = err == nil ? "ok" : "error";
-	print("power: /data/power applied: profile=%s cpu=%d\n", profnames[powprofile], clockmhz);
-}
-
-/*
  * Text of /dev/power.  One key=value line, no commas, so the shell and
  * any program can read it with the same simple parser as /dev/battery:
  *
- *   profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms
+ *   profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 reset=0x1 resetok=1 uptime=123456ms
  *     autosleep=0 sleepmode=pll sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none
  *
  * (one line; the second half comes from sleep.c, sleepstr).
  * `cpu' is the real frequency (it differs from the profile's after a
- * `cpu N' command).  `saved' says what happened to /data/power at boot:
- * none (no file), ok, error, or skipped(reset=0xNN).  `uptime' comes
+ * `cpu N' command).  `reset' is the cause of the last reset and
+ * `resetok' whether it was a normal one (see resetnormal).  `uptime' comes
  * from the kernel clock (clockuptimems), not from the RTC.
  */
 char*
@@ -307,9 +249,9 @@ profstr(char *buf, int n)
 {
 	char sb[192];
 
-	snprint(buf, n, "profile=%s cpu=%d beat=%d wake=%d quiet=%d maxcpu=%d saved=%s uptime=%ludms %s\n",
+	snprint(buf, n, "profile=%s cpu=%d beat=%d wake=%d quiet=%d maxcpu=%d reset=0x%x resetok=%d uptime=%ludms %s\n",
 		profnames[powprofile], clockmhz, proftab[powprofile].beatms,
 		proftab[powprofile].wakems, proftab[powprofile].quietms,
-		cpumaxmhz(), loadmsg, clockuptimems(), sleepstr(sb, sizeof sb));
+		cpumaxmhz(), resetcause(), resetnormal(resetcause()), clockuptimems(), sleepstr(sb, sizeof sb));
 	return buf;
 }

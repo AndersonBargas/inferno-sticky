@@ -10,7 +10,7 @@ include "titlebar.m";
 include "theme.m";
 	theme: Theme;
 
-# Colours of the title bar: the theme in /data/theme (module/theme.m),
+# Colours of the title bar: the theme (theme= in /data/config, module/theme.m),
 # read once per process.  IDLEBG/IDLEFG without the focus, FOCUSBG/
 # FOCUSFG with it; the stock Inferno ones (#aaaaaa, white, blue) are the
 # "inferno" theme.

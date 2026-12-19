@@ -98,74 +98,11 @@ touchtestkproc(void *arg)
 static void	lateinitkproc(void*);
 #endif
 
-/*
- * The board's settings saved in /data, applied once at boot (main.c
- * mounts /data before boardinit).  Each file holds one word, written by
- * the `charge' and `sound' commands (appl/sticky/cmd); /data does not
- * truncate, so trailing blanks are ignored.
- *
- *   /data/charge   off: the charger stays off (powerhold turned it on),
- *                  for a Sticky that lives on USB.  /dev/charge reads it.
- *   /data/sound    on: the release tick of the buttons (buttons.c `sound',
- *                  off at boot).  /dev/buttonsctl "sound on|off".
- *   /data/uartlog  off: the kernel's print stays off the UART (uart.c
- *                  `uartquiet'; still in /dev/log).  /dev/logctl
- *                  "uart on|off" sets it and saves this file.
- *
- * A missing file, or any other word, keeps the boot default.
- */
-void	chargeenable(int);	/* power.c */
-extern int	sound;		/* buttons.c */
-
-static int
-dataword(char *name, char *w, int n)
-{
-	int fd, r, i;
-
-	if(waserror())
-		return -1;
-	fd = kopen(name, OREAD);
-	if(fd < 0){
-		poperror();
-		return -1;
-	}
-	r = kread(fd, w, n - 1);
-	kclose(fd);
-	poperror();
-	if(r <= 0)
-		return -1;
-	w[r] = 0;
-	for(i = 0; i < r && w[i] != ' ' && w[i] != '\t' && w[i] != '\n' && w[i] != '\r'; i++)
-		;
-	w[i] = 0;
-	return i;
-}
-
-static void
-boardload(void)
-{
-	char w[16];
-
-	if(dataword("/data/charge", w, sizeof w) > 0 && strcmp(w, "off") == 0){
-		chargeenable(0);
-		print("charge: off (/data/charge)\n");
-	}
-	if(dataword("/data/sound", w, sizeof w) > 0 && strcmp(w, "on") == 0){
-		sound = 1;
-		print("sound: on (/data/sound)\n");
-	}
-	if(dataword("/data/uartlog", w, sizeof w) > 0 && strcmp(w, "off") == 0){
-		print("uart: log off (/data/uartlog); echo uart on > /dev/logctl\n");
-		uartquiet = 1;
-	}
-}
-
 void	streamsinit(void);	/* devstreams.c */
 
 void
 boardinit(void)
 {
-	boardload();
 	/* /mnt/streams: saved config and recorded history from /data; the
 	 * samples start with the beat, after the sensors are probed */
 	streamsinit();

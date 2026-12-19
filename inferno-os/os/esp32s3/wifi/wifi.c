@@ -434,10 +434,17 @@ static char	curssid[33];	/* the network of the last connect */
 static QLock	wifictl;	/* scan/join/leave from /net/ether0 (etherwifi.c) */
 
 /*
- * Connect test: /data/wifi holds two lines, SSID and passphrase.  The
- * credentials live only on the device (never in the repository); no
- * file, no connect.
+ * The network to join comes through the ctl file (wifi_ctl below):
+ * `essid', `key' and `wpa3' set it, `join' joins it.  The kernel keeps
+ * it in memory only and never reads a file for it: where the
+ * credentials are kept is the business of user space (lib/wifinet,
+ * /data/wifinets), and a machine that imports /net can join a network
+ * with the same messages.
  */
+static char	wessid[33];	/* the network `join' joins */
+static char	wkey[64];	/* its passphrase; empty: an open network */
+static int	wwpa3;		/* ask for SAE (WPA3) */
+
 typedef struct Stacfg Stacfg;
 struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
 	uchar	ssid[32];
@@ -467,59 +474,40 @@ struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
 extern int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
 extern void	wpa_report(void);
 extern void	etherwifi_up(void);	/* etherwifi.c */
+
 int	wifi_inited;		/* esp_wifi_init_internal returned 0 */
 
 static int
 wifi_never(void *a);
 
 static int
-wificonnect_test(void)
+wificonnect(void)
 {
 	static union { Stacfg sta; uchar pad[256]; } cfg;
-	char buf[160], *f[3];
 	ulong a[6];
 	Rendez rz;
-	int fd, n, nf, r, t, c0, d0;
+	int r, t, c0, d0;
 
 	c0 = wifi_ev_connected;
 	d0 = wifi_ev_disconnected;
-	if(waserror()){
-		print("wifi: connect: no /data/wifi (%s)\n", up->env->errstr);
-		return 0;
-	}
-	fd = kopen("/data/wifi", OREAD);
-	if(fd < 0){
-		poperror();
-		print("wifi: connect: no /data/wifi; skipped\n");
-		return 0;
-	}
-	n = kread(fd, buf, sizeof buf - 1);
-	kclose(fd);
-	poperror();
-	if(n <= 0)
-		return 0;
-	buf[n] = 0;
-	nf = getfields(buf, f, nelem(f), 0, "\r\n");
-	if(nf < 2 || strlen(f[0]) > 32 || strlen(f[1]) > 63){
-		print("wifi: connect: /data/wifi wants two lines, SSID and passphrase\n");
-		return 0;
-	}
+	if(wessid[0] == 0)
+		error("wifi: no network: write essid (and key) first");
 	memset(&cfg, 0, sizeof cfg);
-	strncpy((char*)cfg.sta.ssid, f[0], 32);
-	strncpy((char*)cfg.sta.password, f[1], 64);
+	strncpy((char*)cfg.sta.ssid, wessid, 32);
+	strncpy((char*)cfg.sta.password, wkey, 64);
 	cfg.sta.threshold.authmode = 3;		/* WIFI_AUTH_WPA2_PSK */
-	if(f[1][0] == 0)
+	if(wkey[0] == 0)
 		cfg.sta.threshold.authmode = 0;	/* an empty passphrase: an open network */
 	/*
-	 * An optional third line "wpa3" asks for SAE: the blob only picks it
+	 * `wpa3 on' asks for SAE: the blob only picks it
 	 * on a WPA2/WPA3 transition AP when the threshold rules WPA2 out
 	 * (round 40b: with the SAE hooks in, it still joined with PSK).
 	 */
-	if(nf >= 3 && strcmp(f[2], "wpa3") == 0){
+	if(wwpa3){
 #if defined(WIFISAE) && WIFISAE
 		cfg.sta.threshold.authmode = 6;	/* WIFI_AUTH_WPA3_PSK */
 #else
-		print("wifi: connect: /data/wifi asks for wpa3, but this image has no WIFISAE\n");
+		print("wifi: connect: wpa3 asked, but this image has no WIFISAE\n");
 #endif
 	}
 	cfg.sta.pmf.capable = 1;		/* IDF 5 always sets it (the field is deprecated) */
@@ -532,7 +520,6 @@ wificonnect_test(void)
 	 */
 	cfg.sta.scan_method = 1;		/* WIFI_ALL_CHANNEL_SCAN */
 	cfg.sta.sort_method = 0;		/* WIFI_CONNECT_AP_BY_SIGNAL */
-	memset(buf, 0, sizeof buf);
 	print("wifi: --- connect to \"%s\" ---\n", (char*)cfg.sta.ssid);
 	memset(a, 0, sizeof a);
 	a[0] = 0;			/* WIFI_IF_STA */
@@ -694,50 +681,90 @@ wifiscan_test(void)
 	 * banner names the PC */
 	wdtarm();
 	print("wifi: watchdog TIMG0 armado (2 s sem tick -> reset)\n");
-	if(scanrun(1) > 0)
-		wificonnect_test();
-	else
+	/* the scan only: joining is user space's call (wmstart's autojoin
+	 * writes essid/key/join to /net/ether0/clone) */
+	if(scanrun(1) <= 0)
 		print("wifi: 0 APs (ppTask/timers rodando; ver o roteiro de "
 			"silencio no MERGE)\n");
 }
 
 /*
- * The `wifi' command's side (appl/cmd/wifi.b), through /net/ether0:
- *   echo scan > /net/ether0/clone	a new scan (about 3 s)
- *   echo join > /net/ether0/clone	(re)connect with /data/wifi
- *   echo leave > /net/ether0/clone	disconnect
- * and ifstats lists the state and the last scan (wifi_status).
+ * The ctl side of /net/ether0 (etherwifi.c), in Plan 9's style: the
+ * messages go to /net/ether0/clone and ifstats lists the state and the
+ * last scan (wifi_status).  Quotes as in tokenize(2).
+ *   scan			a new scan (about 3 s)
+ *   essid name		the network to join
+ *   key passphrase	its passphrase (key with no argument: open network)
+ *   wpa3 on|off		ask for SAE
+ *   join [essid [key [wpa3]]]	set the above and (re)connect
+ *   leave			disconnect
  */
+static void
+wifisetnet(int nf, char **f)
+{
+	if(nf >= 1){
+		if(strlen(f[0]) < 1 || strlen(f[0]) > 32)
+			error("wifi: an essid is 1 to 32 bytes");
+		strecpy(wessid, wessid+sizeof wessid, f[0]);
+		wkey[0] = 0;
+		wwpa3 = 0;
+	}
+	if(nf >= 2){
+		if(strlen(f[1]) > 63)
+			error("wifi: a key is at most 63 bytes");
+		strecpy(wkey, wkey+sizeof wkey, f[1]);
+	}
+	if(nf >= 3)
+		wwpa3 = strcmp(f[2], "wpa3") == 0 || strcmp(f[2], "on") == 0;
+}
+
 long
 wifi_ctl(char *cmd)
 {
 	extern int esp_wifi_disconnect_internal(void);
 	ulong a[6];
-	int r;
+	char *f[5];
+	int r, nf;
 
 	if(!wifi_inited)
 		error("wifi: radio not started");
+	nf = tokenize(cmd, f, nelem(f));
+	if(nf < 1)
+		error("wifi: empty ctl message");
 	qlock(&wifictl);
 	if(waserror()){
 		qunlock(&wifictl);
 		nexterror();
 	}
-	if(strcmp(cmd, "scan") == 0){
+	if(strcmp(f[0], "scan") == 0){
 		if(scanrun(0) <= 0)
 			error("wifi: scan found nothing");
-	}else if(strcmp(cmd, "join") == 0){
+	}else if(strcmp(f[0], "essid") == 0 && nf == 2){
+		wifisetnet(1, f+1);
+	}else if(strcmp(f[0], "key") == 0 && nf <= 2){
+		if(nf == 1)
+			wkey[0] = 0;
+		else{
+			if(strlen(f[1]) > 63)
+				error("wifi: a key is at most 63 bytes");
+			strecpy(wkey, wkey+sizeof wkey, f[1]);
+		}
+	}else if(strcmp(f[0], "wpa3") == 0 && nf == 2){
+		wwpa3 = strcmp(f[1], "on") == 0;
+	}else if(strcmp(f[0], "join") == 0 && nf <= 4){
+		wifisetnet(nf-1, f+1);
 		memset(a, 0, sizeof a);
 		wifi_callw((void*)esp_wifi_disconnect_internal, a);
-		if(!wificonnect_test())
+		if(!wificonnect())
 			error("wifi: join failed (see the console)");
-	}else if(strcmp(cmd, "leave") == 0){
+	}else if(strcmp(f[0], "leave") == 0 && nf == 1){
 		memset(a, 0, sizeof a);
 		r = (int)wifi_callw((void*)esp_wifi_disconnect_internal, a);
 		if(r != 0)
 			error("wifi: disconnect failed");
 		curssid[0] = 0;
 	}else
-		error("wifi: ctl is scan, join or leave");
+		error("wifi: ctl is scan, essid, key, wpa3, join or leave");
 	poperror();
 	qunlock(&wifictl);
 	return 0;

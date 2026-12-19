@@ -2,9 +2,10 @@ implement Wifinet;
 
 #
 # The Sticky's WiFi as files: see module/wifinet.m.  The radio side is
-# the kernel's (os/esp32s3/wifi/wifi.c: scan, join with /data/wifi,
-# leave, and the state in ifstats); here are the known networks, picking
-# one, and the address after a join.
+# the kernel's (os/esp32s3/wifi/wifi.c: scan, join with the essid and
+# key written to the ctl, leave, and the state in ifstats); here are the
+# known networks (/data/wifinets, attrdb), picking one, and the address
+# after a join.
 #
 
 include "sys.m";
@@ -14,10 +15,12 @@ include "draw.m";
 
 include "sh.m";
 
+include "sysset.m";
+	sysset: Sysset;
+
 include "wifinet.m";
 
 Ether: con "/net/ether0";
-Wififile: con "/data/wifi";
 Netsfile: con "/data/wifinets";
 Pidfile: con "/tmp/dhcp.pid";
 Offfile: con "/tmp/wifi.off";	# a Disconnect: no autojoin until a join
@@ -30,6 +33,9 @@ authnames := array[] of {
 init()
 {
 	sys = load Sys Sys->PATH;
+	sysset = load Sysset Sysset->PATH;
+	if(sysset != nil)
+		sysset->init();
 }
 
 # the lines of ifstats as (first word, rest of the line)
@@ -163,51 +169,27 @@ authname(auth: int): string
 # Known networks
 #
 
+# /data/wifinets, attrdb(6), one entry per network, the most recent first:
+#	essid='Casa' psk='the passphrase'
+#	essid='Cafe' psk=''		an open network
+#	essid=Lab psk=... auth=wpa3
 known(): list of ref Net
 {
-	s := readfile(Netsfile, 8192);
-	l: list of ref Net;
-	n: ref Net;
-	for(;;){
-		line: string;
-		(line, s) = splitline(s);
-		if(line == nil && s == nil)
-			break;
-		(k, v) := word(line);
-		case k {
-		"ssid" =>
-			if(n != nil)
-				l = n :: l;
-			n = ref Net(v, "", 0);
-		"psk" =>
-			if(n != nil)
-				n.psk = v;
-		"wpa3" =>
-			if(n != nil)
-				n.wpa3 = 1;
-		}
-		if(s == nil)
-			break;
-	}
-	if(n != nil)
-		l = n :: l;
-	# the network of /data/wifi is known even when the file predates
-	# /data/wifinets (it was joined with the wifi command)
-	cur := current();
-	if(cur != nil && find(cur.essid, l) == nil)
-		l = cur :: l;
-	return revn(l);
-}
-
-current(): ref Net
-{
-	s := readfile(Wififile, 256);
-	(essid, r) := splitline(s);
-	if(essid == nil)
+	if(sysset == nil)
 		return nil;
-	(psk, r2) := splitline(r);
-	(w, nil) := splitline(r2);
-	return ref Net(essid, psk, w == "wpa3");
+	l: list of ref Net;
+	for(el := sysset->dbentries(Netsfile, "essid"); el != nil; el = tl el){
+		n := ref Net("", "", 0);
+		for(p := hd el; p != nil; p = tl p)
+			case (hd p).t0 {
+			"essid" =>	if(n.essid == "") n.essid = (hd p).t1;
+			"psk" =>	n.psk = (hd p).t1;
+			"auth" =>	n.wpa3 = (hd p).t1 == "wpa3";
+			}
+		if(n.essid != "")
+			l = n :: l;
+	}
+	return revn(l);
 }
 
 lookup(essid: string): ref Net
@@ -241,22 +223,20 @@ forget(essid: string): string
 	for(k := known(); k != nil; k = tl k)
 		if((hd k).essid != essid)
 			l = hd k :: l;
-	cur := current();
-	if(cur != nil && cur.essid == essid)
-		sys->remove(Wififile);
 	return save(revn(l));
 }
 
 save(l: list of ref Net): string
 {
-	s := "";
+	if(sysset == nil)
+		return "cannot load "+Sysset->PATH;
+	s := "# /data/wifinets: known WiFi networks, attrdb(6), the most recent first\n";
 	for(; l != nil; l = tl l){
 		n := hd l;
-		if(s != "")
-			s += "\n";
-		s += "ssid "+n.essid+"\npsk "+n.psk+"\n";
+		p := ("essid", n.essid) :: ("psk", n.psk) :: nil;
 		if(n.wpa3)
-			s += "wpa3\n";
+			p = ("essid", n.essid) :: ("psk", n.psk) :: ("auth", "wpa3") :: nil;
+		s += sysset->attrline(p)+"\n";
 	}
 	return writesecret(Netsfile, s);
 }
@@ -284,25 +264,20 @@ check(n: ref Net): string
 # Joining
 #
 
+# the network goes to the kernel through the ctl (wifi.c, wifi_ctl):
+# join 'essid' 'key' [wpa3]; only a join that works is remembered
 join(n: ref Net): string
 {
 	if((e := check(n)) != nil)
 		return e;
-	s := n.essid+"\n"+n.psk+"\n";
+	msg := "join "+tkquote(n.essid)+" "+tkquote(n.psk);
 	if(n.wpa3)
-		s += "wpa3\n";
-	old := readfile(Wififile, 256);
-	if((e = writesecret(Wififile, s)) != nil)
-		return e;
+		msg += " wpa3";
 	sys->remove(Offfile);
-	e = ctl("join");
+	e = ctl(msg);
+	msg = nil;
 	(up, nil, nil) := status();
 	if(e != nil || !up){
-		# a wrong password must not become the network of the next boot
-		if(old != nil)
-			writesecret(Wififile, old);
-		else
-			sys->remove(Wififile);
 		if(e == nil)
 			e = "could not join "+n.essid;
 		return e;
@@ -440,6 +415,18 @@ writesecret(f, s: string): string
 	if(r != len b)
 		return sys->sprint("cannot write %s: %r", f);
 	return nil;
+}
+
+# quoted for the kernel's tokenize(2): '...' with '' for a quote
+tkquote(s: string): string
+{
+	q := "'";
+	for(i := 0; i < len s; i++){
+		if(s[i] == '\'')
+			q += "'";
+		q[len q] = s[i];
+	}
+	return q+"'";
 }
 
 splitline(s: string): (string, string)

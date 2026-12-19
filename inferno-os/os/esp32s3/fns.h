@@ -65,7 +65,6 @@ void	wdtresume(int);
 /* sleep.c: light sleep */
 char*	lightsleep(int, char*);
 void	sleepkproc(void*);
-void	sleepload(void);
 int	issleepcmd(char*);
 char*	sleepctl(int, char**);
 char*	sleepstr(char*, int);
@@ -362,8 +361,8 @@ extern int	bqpct;		/* last state of charge (%, -1 = unknown) */
  * profile.c: energy profile (saver / balanced / performance) and the
  * knobs it really changes -- CPU (80/160/240 MHz), beat period, touch
  * wake interval and epd silence window.  /dev/power (devsensors.c) reads
- * profstr() and passes writes to profctl(); profload() applies
- * /data/power at boot.  See docs/power-profiles.md.
+ * profstr() and passes writes to profctl(); sysinit writes the saved
+ * profile (/data/config) at boot.  See docs/power-profiles.md.
  */
 enum {
 	ProfEco,	/* saver */
@@ -372,7 +371,6 @@ enum {
 	Nprof,
 };
 int	profinit(void);			/* apply the default profile (ProfBal) */
-void	profload(void);			/* apply /data/power (init kproc, after the binds) */
 int	profset(char*);			/* "saver" | "balanced" | "performance" (and the old names) */
 char*	profctl(char*);			/* one /dev/power command; nil or the error */
 char*	profnth(int);			/* name of profile n */
