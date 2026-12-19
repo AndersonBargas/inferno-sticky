@@ -85,7 +85,7 @@ enum {
  * varredura dos pools, e num aparelho a bateria isso conta.  O
  * `Stallms' (buraco no laco do console) NAO muda com o perfil.
  */
-static int beatperiodms = Beatms;
+int	beatperiodms = Beatms;	/* also read by the Sticky's streams (devstreams.c) */
 
 void
 beatset(int ms)

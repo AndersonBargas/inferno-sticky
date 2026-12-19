@@ -1024,14 +1024,17 @@ rwrite(Chan *c, void *va, long n, vlong off)
 
 /* ------------------------------------------------------------------ */
 /*
- * Kernel-side append to a file at the root of /data, for logs that must
+ * Kernel-side append to a file of /data, for logs that must
  * survive a power loss (the battery log: with the battery dead and the
  * USB unplugged there is no console to read).  Creates the file on the
  * first call.  When the file would pass max bytes it is cut back to
  * zero and starts over, so the log never grows without bound.  Returns
  * 0, or -1 when /data is missing, read-only or full (the caller only
  * loses this line).  Each call costs one log record (Rechdr + n bytes
- * of flash), so keep it to a few lines an hour.
+ * of flash), so keep it to a few lines an hour, or batch them.
+ *
+ * The name is at the root ("batlog") or one directory down
+ * ("streams/battery", devstreams.c); the directory is created too.
  */
 int
 datalog(char *name, char *s, int n, ulong max)
@@ -1039,6 +1042,7 @@ datalog(char *name, char *s, int n, ulong max)
 	Rfs *fs;
 	Rnode *root, *node;
 	ulong id;
+	char dname[KNAMELEN], *p;
 
 	fs = &datafs;
 	if(n <= 0 || n > Recmaxpay || max > Maxfile || !fs->node[0].used)
@@ -1051,6 +1055,25 @@ datalog(char *name, char *s, int n, ulong max)
 	if(fs->readonly)
 		error("readonly");
 	root = &fs->node[0];
+	if((p = strchr(name, '/')) != nil){
+		if(p - name >= KNAMELEN)
+			error("name");
+		memmove(dname, name, p - name);
+		dname[p - name] = 0;
+		name = p + 1;
+		node = findchild(fs, root, dname);
+		if(node == nil){
+			if(countnodes(fs) >= Maxnodes)
+				error("nodes");
+			id = fs->nextid + 1;
+			if(logappend(fs, Logcreate, id, root->id, DMDIR|0777, 0, dname, nil, 0) != 0)
+				error("log");
+			node = newnode(fs, root, dname, 1, 0777, id);
+		}
+		if(!node->isdir)
+			error(Enotdir);
+		root = node;
+	}
 	node = findchild(fs, root, name);
 	if(node == nil){
 		if(countnodes(fs) >= Maxnodes)

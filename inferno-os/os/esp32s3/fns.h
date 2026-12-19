@@ -169,7 +169,8 @@ void	boardearly(void);	/* os/<board>/board.c: first thing in main() */
 void	boardinit(void);	/* os/<board>/board.c: the board's devices */
 extern int	beatquiet;
 void	beatcheck(void);
-extern void	(*beathook)(void);	/* board work on every beat line (bq27220.c) */
+extern void	(*beathook)(void);
+extern int	beatperiodms;	/* the beat period now (beat.c, beatset) */	/* board work on every beat line (bq27220.c) */
 void	beattouch(int);
 void	beatset(int);		/* period of the beat line (energy profile) */
 void	beatrefresh(void);
@@ -320,6 +321,7 @@ struct Bq27220 {
 };
 int	bq27220init(void);
 int	bq27220read(Bq27220*);
+int	bq27220last(Bq27220*, ulong);
 char*	bqchargestr(Bq27220*);
 char*	bq27220str(char*, int);
 void	bqbeat(void);
