@@ -95,6 +95,16 @@ kbh := 0;		# height of the window
 downkey: ref Key;
 downpt: Point;
 
+# The key just typed shows in reverse video (white on black) for Flashms,
+# so the finger sees what it hit.  Long enough for the e-ink to show it:
+# the panel waits ~150 ms of quiet and a partial takes ~0.45 s, so a
+# shorter flash would merge with its own undo and never reach the glass.
+# Typing is never held back: the next key undoes the last flash at once.
+Flashms: con 700;
+flashkey: ref Key;
+flashgen := 0;
+flashc: chan of int;
+
 init(ctxt: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -147,7 +157,14 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	win.wmctl("dock " + string kbh);
 	redraw();
 
+	flashc = chan of int;
 	for(;;) alt {
+	g := <-flashc =>
+		if(g == flashgen && flashkey != nil){
+			k := flashkey;
+			flashkey = nil;
+			drawone(k);
+		}
 	p := <-win.ctxt.ptr =>
 		pointer(p);
 	s := <-win.ctl or
@@ -330,7 +347,7 @@ drawkey(img: ref Image, key: ref Key, r: Rect)
 	if(r.min.y == img.r.min.y + u)
 		r.min.y += u;		# clear of the rule
 	fg := ink;
-	if(latched(key)){
+	if(latched(key) || key == flashkey){
 		img.draw(r, ink, nil, (0, 0));
 		fg = paper;
 		if(key.code == Kshift && shift == 2)	# Caps Lock: a bar under the arrow
@@ -438,6 +455,7 @@ press(key: ref Key)
 				c -= '@';
 		}
 		send(c);
+		flash(key);
 		changed := ctrl || shift == 1;
 		ctrl = 0;
 		if(shift == 1)
@@ -447,8 +465,51 @@ press(key: ref Key)
 	}
 }
 
+# Show key in reverse video now and undo it after Flashms (or when the
+# next key flashes).
+flash(key: ref Key)
+{
+	if((old := flashkey) != nil){
+		flashkey = nil;
+		if(old != key)
+			drawone(old);
+	}
+	flashkey = key;
+	drawone(key);
+	flashgen++;
+	spawn unflash(flashc, flashgen);
+}
+
+unflash(c: chan of int, g: int)
+{
+	sys->sleep(Flashms);
+	c <-= g;
+}
+
+# redraw one key of the current page in place
+drawone(key: ref Key)
+{
+	img := win.image;
+	if(img == nil)
+		return;
+	keys := pages[page];
+	for(r := 0; r < Rows; r++)
+		for(c := 0; c < len keys[r]; c++)
+			if(keys[r][c] == key){
+				kr := keyrect(r, c);
+				cr := kr.inset(u);
+				if(cr.min.y == img.r.min.y + u)
+					cr.min.y += u;
+				img.draw(cr, paper, nil, (0, 0));
+				drawkey(img, key, kr);
+				img.flush(Draw->Flushnow);
+				return;
+			}
+}
+
 setpage(p: int)
 {
+	flashkey = nil;
 	page = p;
 	if(shift == 1)
 		shift = 0;

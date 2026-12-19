@@ -643,7 +643,14 @@ consoleproc(ctxt: ref Draw->Context, sync: chan of string)
 	}
 	sync <-= nil;
 
+	# The kernel console too: the same lines as the UART, with their
+	# timestamps (/dev/log, a 16 KB ring; see os/esp32s3/klog.c).
+	klogc := chan of string;
+	spawn klogreader(klogc);
+
 	for(;;) alt {
+	s := <-klogc =>
+		logappend(top, s);
 	c := <-titlectl or
 	c = <-top.wreq or
 	c = <-top.ctxt.ctl =>
@@ -673,13 +680,30 @@ conout(top: ref Tk->Toplevel, data: array of byte, wc: Sys->Rwrite)
 {
 	if(wc == nil)
 		return;
-
-	s := string data;
-	tk->cmd(top, ".cons.t insert end '"+ s);
 	alt{
 	wc <-= (len data, nil) =>;
 	* =>;
 	}
+	logappend(top, string data);
+}
+
+# /dev/log from the oldest line still in the ring, then each new one: the
+# read blocks in the kernel until something is printed.  The ring already
+# leaves out the lines the Log's own drawing would cause (the epd refresh
+# report), so showing it cannot feed back.
+klogreader(c: chan of string)
+{
+	fd := sys->open("/dev/log", Sys->OREAD);
+	if(fd == nil)
+		return;
+	buf := array[Sys->ATOMICIO] of byte;
+	while((n := sys->read(fd, buf, len buf)) > 0)
+		c <-= string buf[0:n];
+}
+
+logappend(top: ref Tk->Toplevel, s: string)
+{
+	tk->cmd(top, ".cons.t insert end '"+ s);
 
 	for(i := 0; i < len s; i++)
 		if(s[i] == '\n')

@@ -48,7 +48,11 @@ start                                        keyboard  tray
 
 * **Start menu**: shell, acme, charon, memory, virgil, log, about, in
   26 px rows (a finger's height rather than the font's). The Log
-  window (what programs print on `/chan/wmstdout`) no longer takes a task
+  window shows what programs print on `/chan/wmstdout` and
+  `/chan/wmstderr` and, since this round, the kernel console too: the
+  same lines as the UART with their timestamps, read from `/dev/log`
+  (the 16 KB ring of `os/esp32s3/klog.c`, which already leaves out the
+  epd refresh reports so the Log cannot feed itself). It takes no task
   button; it opens from the menu and hides again with its close button.
 * **Keyboard button** (⌨): shows or hides the on-screen keyboard. A target of its own, 48 px wide and the bar's full height, ruled off on both sides, and run on the finger's release: a Tk button fires only when press and release both land on it, and the panel's release drifts.
 * **Tray**: the clock and the battery always; the other icons only when
@@ -82,6 +86,11 @@ status inside the bar (`docs/ux-design.md` §3.2).
   every maximised window to the space above it and keeps the keyboard on
   top of whatever comes to the front; when the keyboard leaves (`dock 0`,
   or the program ends) the windows grow back;
+* when any program ends, the wm moves its windows off the screen at once.
+  Its images are only freed when the collector sweeps them (a toplevel is
+  a cycle), which with the idle GC can take a minute; until then the
+  keyboard's window stayed on top, a white band over the bar and over the
+  window that had grown;
 * a tap on it never takes the keyboard focus: the key goes, through the
   wm's `key` request, to the window you were typing into;
 * the ⌨↓ key, the toolbar button, or `echo toggle > /chan/keyboard` hides
@@ -164,6 +173,45 @@ when the grid is full.
 
 The one-setting shell commands `power`, `charge`, `scale` and `sound` stay
 (`docs/power-profiles.md`).
+
+## The house style: build like Virgil
+
+Virgil is the model for every app of the window system. A new app, or an old one being redone, follows
+these rules:
+
+* **A header that tells what is going on.** One bold line at the top:
+  Back (or ×) on the left, the page's name after it, and that line is
+  also the status. While the app works it says so there, in words, at
+  once: *Scanning...*, *Joining casa...*, *Restarting...*. An error goes
+  there too, shown once. No dialogs or spinners: on e-ink a word in the
+  header is one quick update, and the person always knows why they are
+  waiting.
+* **Big targets, one per thing.** A row or tile is at least 40 logical px
+  tall (43 at 2x) and as wide as it can be; the whole row is the target,
+  not a little button inside it. The touch panel's release drifts, so act
+  on the release of a press that started on the same target.
+* **Pages, not cramming.** When there is more than fits, add a page. A
+  vertical swipe turns a whole page (24 px or more, mostly vertical), the
+  header's arrows do the same and say where you are (`2/5`). Never smooth
+  scrolling: each turn is one clean e-ink update.
+* **Each row says what it is and what it is now.** A bold name, a small
+  line under it with the current value or what the choice is for; a radio
+  mark on the choice in use, a chevron on a row that opens a page.
+* **Ink on paper.** Black on white, 1px rules, no shadows, no grey fills,
+  so it is the same in the 1-bit Paradiso theme. Reverse video (white on
+  black) only for the one thing that needs doing now, such as *Restart
+  now* or *Join*.
+* **Drawn marks, not glyphs.** Arrows, chevrons, radio marks and the
+  close cross are small images drawn for the scale, so they are crisp and
+  big at 1x and 2x alike. At scale 1 everything, fonts included, doubles.
+* **Quiet when nothing changes.** Redraw after a tap; on a timer only if
+  something shown changed (Virgil's `statekey`). Every redraw is a panel
+  refresh and costs battery.
+* **Fonts**: `lucidasans/boldlatin1.8` for names and the header,
+  `lucidasans/latin1.7` for the small lines (13 and 10 at scale 1).
+
+`appl/sticky/settings/virgil.b` is the reference code: `header()`,
+`touch()`, the page list with `first`, and the glyph images.
 
 ## Wi-Fi
 

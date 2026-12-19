@@ -292,6 +292,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	(c, data, rc) := <-req =>
 		# if client leaving
 		if(rc == nil){
+			offscreen(c);
 			c.remove();
 			ptrpenddrop(c.id);
 			forgetclient(c);
@@ -712,6 +713,21 @@ setdock(c: ref Client, h: int)
 	}
 	if(c != nil)
 		c.top();
+}
+
+# A client that leaves takes its windows off the screen at once.  Its
+# images are only freed when the collector sweeps them (a Tk or wmclient
+# toplevel is a cycle), which with the idle GC can be a minute away; till
+# then the window stayed on top of whatever it covered -- the keyboard
+# left a white band over the toolbar and over the window that had just
+# grown.  An origin off the screen repaints what it uncovers and marks
+# the panel dirty in the same step.
+offscreen(c: ref Client)
+{
+	x := screen.image.r.max.x + 16;
+	for(l := c.wins; l != nil; l = tl l)
+		if((i := (hd l).img) != nil)
+			i.origin(i.r.min, (x, i.r.min.y));
 }
 
 # Whatever comes to the front, the docked keyboard stays above it.
