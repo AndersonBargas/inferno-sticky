@@ -153,6 +153,29 @@ wdtfeed(void)
 	TG(WDTFEED) = 1;
 	TG(WDTWPROTECT) = 0;
 }
+
+/*
+ * Light sleep (sleep.c): the hang finder must not reset the chip while
+ * the CPU is stopped on purpose.  wdtpause returns whether it was on.
+ */
+int
+wdtpause(void)
+{
+	if(!wdton)
+		return 0;
+	TG(WDTWPROTECT) = WDTKEY;
+	TG(WDTCONFIG0) = 0;
+	TG(WDTWPROTECT) = 0;
+	wdton = 0;
+	return 1;
+}
+
+void
+wdtresume(int on)
+{
+	if(on)
+		wdtarm();
+}
 ulong	clocklost;		/* ticks that arrived late (accumulated pending) */
 ulong	clockps0;		/* PS at first initialisation (WOE/INTLEVEL) */
 int	clockok;		/* alarme armado */
@@ -203,6 +226,32 @@ ulong
 clockus(void)
 {
 	return stread() / STTICKUS;
+}
+
+/* the raw SYSTIMER UNIT0 count, 16 MHz (sleep.c calibrates against it) */
+uvlong
+clockst(void)
+{
+	return stread();
+}
+
+/*
+ * After a light sleep (sleep.c): the tick did not run while the CPU was
+ * stopped, so add the time slept to m->ticks -- the base of
+ * Sys->millisec, /dev/time and every tsleep -- and take the SYSTIMER as
+ * the new reference of the loss counter, which would otherwise count the
+ * sleep as lost ticks.  Called at splhi.  The remainder below one tick
+ * is kept for the next sleep.
+ */
+void
+clockadvance(uvlong us)
+{
+	static uvlong rem;
+
+	us += rem;
+	m->ticks += (ulong)(us / (1000000/HZ));
+	rem = us % (1000000/HZ);
+	clocklastcount = stread() / (STTICKHZ/HZ);
 }
 
 /* ------------------------------------------------------------------ */
