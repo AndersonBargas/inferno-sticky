@@ -11,7 +11,7 @@ implement Neofetch;
 # '#' names first (#c, #S, #O, #p), so under cpu, where the caller's /dev
 # sits in front of ours, the numbers are still the Sticky's; /dev/draw is
 # the screen being looked at, the panel or the remote one.  A file that is
-# missing (another board, an old kernel) only drops its line.
+# missing (another board) only drops its line.
 #
 # No `real' anywhere: the kernel has no floating point (soft-float panic).
 #
@@ -159,7 +159,7 @@ osversion(): string
 }
 
 # "kernel: inferno 52ef8c68" on the first line of #O/ota (the git commit
-# the kernel was built from; older kernels have no such line)
+# the kernel was built from)
 kernel(): string
 {
 	s := first(readf2("#O/ota", "/dev/ota"));

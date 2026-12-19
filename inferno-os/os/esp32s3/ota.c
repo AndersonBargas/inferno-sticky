@@ -386,12 +386,9 @@ otainit(void)
 	int sub, i;
 	Otasel *s;
 
+	/* flashok implies a kernel running from ota_0/ota_1 (flash.c) */
 	if(!flashok){
-		snprint(ota.why, sizeof ota.why, "sem a tabela de particoes");
-		return;
-	}
-	if(flashappsub < 0x10 || flashappsub > 0x11){
-		snprint(ota.why, sizeof ota.why, "o kernel nao roda de um slot ota_0/ota_1 (tabela antiga?)");
+		snprint(ota.why, sizeof ota.why, "sem a tabela A/B ou fora de um slot ota_0/ota_1");
 		print("ota: desligada: %s\n", ota.why);
 		return;
 	}

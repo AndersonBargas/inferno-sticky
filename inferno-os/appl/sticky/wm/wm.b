@@ -471,13 +471,6 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 				r = newrect(r, maxrect());
 			"exact" =>
 				;
-			"max" =>
-				# compatibilidade: o pedido antigo do Tk trazia o
-				# retangulo junto; aqui ele e' ignorado e o rect
-				# anterior fica salvo para o unmax.
-				r = maximizerect(c, tag);
-			"unmax" =>
-				r = unmaximizerect(c, tag);
 			* =>
 				return "unkown placement method";
 			}
@@ -833,7 +826,7 @@ forgetclient(c: ref Client)
 }
 
 # Coloca o tag no estado maximizado, guardando o rect atual.  Usado pelo
-# "!reshape ... max" (compatibilidade) e pelo "!max".
+# "!max".
 maximizerect(c: ref Client, tag: string): Rect
 {
 	if(maxof(c, tag) == nil){

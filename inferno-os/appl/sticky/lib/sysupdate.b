@@ -189,7 +189,7 @@ install(r: ref Release, progress: chan of string): string
 {
 	o := ota();
 	if(!o.ok)
-		return "this unit has the old flash layout: update it once by cable";
+		return "no over-the-air updates on this unit: update it by cable";
 	if(o.trial)
 		return "confirm this version first";
 	if(o.staged)

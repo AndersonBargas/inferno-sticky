@@ -83,7 +83,8 @@ with the redirect): checking takes a few seconds; downloading and writing
 returned to the slot before.
 
 A unit still on the one-slot flash layout shows *No updates over the air*
-and needs the one cable update below.
+and needs the one cable update below. Current kernels do not support that
+layout at all (no fallback to the `rootfs` partition).
 
 ## Updating by hand
 
