@@ -7,11 +7,12 @@ accepts any more. This round puts it in the image and gives it a modern
 transport, HTML5 tolerance and a small CSS engine modelled on
 [Dillo](https://dillo-browser.org/) (a browser without JavaScript).
 
-Open it from the toolbar menu (**charon**) or from a shell in `wm`:
+It is an app: install it from Virgil (Apps → Get apps → Charon), then
+open it from the toolbar menu (**apps ▸ Charon**) or from a shell in `wm`:
 
 ```
-; charon https://example.org/
-; charon -httpproxy http://proxy:3128 -noproxy intranet https://example.org/
+; app charon https://example.org/
+; app charon -httpproxy http://proxy:3128 -noproxy intranet https://example.org/
 ```
 
 ## What changed
@@ -24,7 +25,7 @@ Open it from the toolbar menu (**charon**) or from a shell in `wm`:
 | response bodies | `Content-Encoding` forced a "save as" dialog; `Transfer-Encoding: chunked` was shown raw | gzip and deflate are inflated, chunked is decoded (`Accept-Encoding: gzip, deflate` is sent) |
 | JavaScript | on by default | off by default (`doscripts=1` turns it on; the engine is not in the image) |
 | User-Agent | `Mozilla/4.08 (Charon; Inferno)` | `Mozilla/5.0 (Inferno) Charon/2.0` |
-| in the image | no | `/dis/charon.dis`, `/dis/charon/`, fonts in `/fonts/charon` (on the lucidasans subfonts already there), `convcs` for the charsets, the start page in `/services/webget` |
+| in the image | no | not any more: an app from Virgil's catalog (`apps/charon/app`: `charon.dis`, `charon/`, `convcs`, `cfg`, `dialog`, `strinttab`); the plain files stay in the image: fonts in `/fonts/charon` (on the lucidasans subfonts already there), the charset tables in `/lib/convcs`, the start page in `/services/webget` |
 
 The TLS client is TLS 1.3 only, with `TLS_AES_128_GCM_SHA256` (the suite
 every TLS 1.3 server must offer) over P-256 or X25519; servers that only

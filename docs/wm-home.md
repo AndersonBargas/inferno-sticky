@@ -47,15 +47,19 @@ dns and cs bind into `/net` reach a shell or Charon opened from the menu.
 start                                        keyboard  tray
 ```
 
-* **Start menu**: shell, tasks, acme, charon, memory, virgil, log, about,
+* **Start menu**: shell, tasks, acme, apps ▸, memory, virgil, log, about,
   kill, in 23 px rows (a finger's height rather than the font's; the nine
   rows fill the 208 px above the bar exactly, so the menu never covers the
-  start button). **kill** works like rio's Delete: the bar says *Tap a
-  window to kill it*, and the next tap on a window ends the program that
-  owns it, even one stuck in a loop (the wm writes `killgrp` to the pid its
-  tkclient/wmclient reported). A tap on the desktop or on the bar gives up.
-  The bar itself, and anything in the wm's or the bar's process group, is
-  never killed; such a window is only asked to `exit`. The Log
+  start button). **apps ▸** opens a second list beside it with
+  the apps installed from Virgil's catalog (`apps/README.md`) and *Get
+  apps...*; the toolbar remakes it when `/data/apps` or `/n/sd/apps`
+  changed, checked at each press on the bar. **kill** works like rio's
+  Delete: the bar says *Tap a window to kill it*, and the next tap on a
+  window ends the program that owns it, even one stuck in a loop (the wm
+  writes `killgrp` to the pid its tkclient/wmclient reported). A tap on
+  the desktop or on the bar gives up. The bar itself, and anything in the
+  wm's or the bar's process group, is never killed; such a window is only
+  asked to `exit`. The Log
   window shows what programs print on `/chan/wmstdout` and
   `/chan/wmstderr` and, since this round, the kernel console too: the
   same lines as the UART with their timestamps, read from `/dev/log`
