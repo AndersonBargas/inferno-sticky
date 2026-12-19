@@ -70,6 +70,26 @@ jobs:
           STEPS=kernel ./scripts/build-all.sh > /tmp/second.log 2>&1 || { tail -50 /tmp/second.log; exit 1; }
           sha256sum -c /tmp/first.sha
 
+      # The release workflow builds with the radio (DEFAULT_FLAGS of
+      # release.yml), which the build above does not link: the blob's data
+      # once pushed .bss into the boot stack and only the release saw it.
+      - name: Release flags link (Wi-Fi blob, DRAM headroom)
+        run: |
+          . ./scripts/env.sh
+          flags=$(sed -n 's/^  DEFAULT_FLAGS: *//p' .github/workflows/release.yml)
+          [ -n "$flags" ] || { echo "no DEFAULT_FLAGS in release.yml"; exit 1; }
+          echo "flags: $flags"
+          K=inferno-os/os/reterminal-sticky
+          env $flags make -C $K -j"$(nproc)" kernel.elf > /tmp/release-link.log 2>&1 ||
+            { grep -v 'ABI does not match' /tmp/release-link.log | tail -30 | cut -c1-2000; exit 1; }
+          end=$(awk '$2 == "_bss_end" {print $1}' $K/kernel.map | head -1)
+          # linker.ld: dram ends at 0x3FCEF000, the boot stack is its last 16 KB
+          free=$(( 0x3FCEB000 - end ))
+          echo "DRAM free under the boot stack: $free bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          # fail before the linker would: leave room for the next features
+          [ "$free" -ge 8192 ] || { echo "less than 8 KB of DRAM left with the release flags"; exit 1; }
+          git status --short
+
       - name: Summary
         if: always()
         run: |
