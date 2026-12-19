@@ -1881,6 +1881,42 @@ static int	phycal;			/* the first enable (calibration) ran */
 static int	phyregsaved;
 ulong	phywakes;		/* PHY wakes from modem sleep (ifstats) */
 static ulong	phydigregs[21];
+
+/*
+ * PLL tracking.  IDF (esp_phy/src/phy_common.c, phy_track_pll) runs
+ * phy_param_track_tot(wifi, ble) from a 1 s esp_timer while the PHY is
+ * on, and right away on each enable when a second has passed.  Without
+ * it the RF PLL drifts as the chip warms up: on the Sticky, beacon
+ * timeouts started ~18 min after boot with power save off (one every
+ * 14-37 s, 49 in total), and with modem sleep after ~4 min, with pings
+ * at 150 ms that only a reboot fixed.  wifi_phy_track() is called from
+ * the wifi timer kproc every tick and from osi_phy_enable.
+ */
+extern void	phy_param_track_tot(int, int);	/* libphy/phy_track.o */
+extern int	wifi_phy;
+static int	phyup;
+static ulong	phytrackms;
+ulong	phytracks;		/* tracking runs (ifstats) */
+
+void
+wifi_phy_track(void)
+{
+#if WIFI >= 3
+	ulong a[6], now;
+
+	if(!phyup || !phycal || wifi_phy != 1)
+		return;
+	now = TK2MS(MACHP(0)->ticks);
+	if(phytracks != 0 && now - phytrackms < 1000)
+		return;
+	phytrackms = now;
+	memset(a, 0, sizeof a);
+	a[0] = 1;	/* wifi */
+	a[1] = 0;	/* ble / 802.15.4 */
+	wifi_callw((void*)phy_param_track_tot, a);
+	phytracks++;
+#endif
+}
 static int	phyup;
 
 /*
@@ -1981,6 +2017,7 @@ osi_phy_enable(void)
 		wifi_callw((void*)phy_wifi_enable_set, a);
 		phywakes++;
 		phyup = 1;
+		wifi_phy_track();
 		return;
 	}
 	/* 1) dominio de energia do WiFi (esp_wifi_bt_power_domain_on) */

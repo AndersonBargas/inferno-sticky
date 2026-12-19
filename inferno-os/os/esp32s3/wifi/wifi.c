@@ -467,6 +467,7 @@ struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
 extern int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
 extern int	wifi_ev_beaconlost;
 extern ulong	phywakes;		/* osi.c: PHY wakes from modem sleep */
+extern ulong	phytracks;		/* osi.c: PLL tracking runs */
 
 /*
  * Modem sleep lost every beacon in round 25 (STA_BEACON_TIMEOUT about
@@ -822,7 +823,8 @@ wifi_status(char *p, char *e, int up)
 	p = seprint(p, e, "ssid %s\n", up ? curssid : "");
 	p = seprint(p, e, "rssi %d\n", rssi);
 	p = seprint(p, e, "reason %d\n", wifi_ev_reason);
-	p = seprint(p, e, "ps %s phywakes %lud beaconlost %d\n", wifi_ps ? "modem" : "none", phywakes, wifi_ev_beaconlost);
+	p = seprint(p, e, "ps %s phywakes %lud phytracks %lud beaconlost %d\n",
+		wifi_ps ? "modem" : "none", phywakes, phytracks, wifi_ev_beaconlost);
 	for(i = 0; i < napr; i++){
 		rec = aprec + i*APRECSZ;
 		p = seprint(p, e, "ap %d %d %d %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux %.32s\n",
