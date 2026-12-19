@@ -16,6 +16,7 @@ include "cookiesrv.m";
 include "chutils.m";
 include "lex.m";
 include "script.m";
+include "css.m";
 include "build.m";
 include "layout.m";
 include "img.m";

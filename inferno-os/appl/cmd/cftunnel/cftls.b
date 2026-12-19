@@ -1077,26 +1077,37 @@ loadroots(f: string): (list of ref Cert, string)
 	fd := sys->open(f, Sys->OREAD);
 	if(fd == nil)
 		return (nil, sys->sprint("cftls: %s: %r", f));
+	# the whole file: a browser's set of roots is a few hundred KB
 	b := array[65536] of byte;
 	n := 0;
-	while(n < len b && (k := sys->read(fd, b[n:], len b - n)) > 0)
+	while((k := sys->read(fd, b[n:], len b - n)) > 0){
 		n += k;
-	s := string b[0:n];
+		if(n == len b){
+			nb := array[2*len b] of byte;
+			nb[0:] = b;
+			b = nb;
+		}
+	}
+	# PEM blocks, found in the bytes (no string of the whole file)
 	r: list of ref Cert;
+	BEGIN: con "-----BEGIN CERTIFICATE-----";
+	END: con "-----END CERTIFICATE-----";
+	o := 0;
 	for(;;){
-		(nil, rest) := splitstr(s, "-----BEGIN CERTIFICATE-----");
-		if(rest == nil)
+		s := find(b, n, o, BEGIN);
+		if(s < 0)
 			break;
-		rest = rest[len "-----BEGIN CERTIFICATE-----":];
-		(body, tail) := splitstr(rest, "-----END CERTIFICATE-----");
-		if(tail == nil)
+		s += len BEGIN;
+		e := find(b, n, s, END);
+		if(e < 0)
 			break;
-		s = tail;
-		b64 := "";
-		for(i := 0; i < len body; i++)
-			if(body[i] != '\n' && body[i] != '\r' && body[i] != ' ')
-				b64[len b64] = body[i];
-		d := base64->dec(b64);
+		o = e + len END;
+		b64 := array[e-s] of byte;
+		m := 0;
+		for(i := s; i < e; i++)
+			if(b[i] != byte '\n' && b[i] != byte '\r' && b[i] != byte ' ')
+				b64[m++] = b[i];
+		d := base64->dec(string b64[0:m]);
 		(c, err) := parsecert(d);
 		if(c == nil)
 			return (nil, f + ": " + err);
@@ -1107,12 +1118,20 @@ loadroots(f: string): (list of ref Cert, string)
 	return (r, nil);
 }
 
-splitstr(s, sep: string): (string, string)
+# offset of the first sep in b[o:n], -1 if none
+find(b: array of byte, n, o: int, sep: string): int
 {
-	for(i := 0; i + len sep <= len s; i++)
-		if(s[i:i+len sep] == sep)
-			return (s[0:i], s[i:]);
-	return (s, nil);
+	c := byte sep[0];
+	for(i := o; i + len sep <= n; i++){
+		if(b[i] != c)
+			continue;
+		for(j := 1; j < len sep; j++)
+			if(b[i+j] != byte sep[j])
+				break;
+		if(j == len sep)
+			return i;
+	}
+	return -1;
 }
 
 #

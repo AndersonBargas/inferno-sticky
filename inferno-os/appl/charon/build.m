@@ -438,6 +438,7 @@ Pstate: adt {
 	listcntstk: list of int;		# list counter stack
 	juststk: list of byte;		# justification stack
 	hangstk: list of int;		# hanging stack
+	hidden: int;			# inside display:none (CSS) or hidden=
 
 	new: fn() : ref Pstate;
 };
@@ -450,6 +451,24 @@ Pstate: adt {
 #	EXInternal		(start, getitems)
 #	exGeterror	(getitems)
 #	exAbort		(getitems)
+# an open element: what selectors see, and Pstate as it was before its
+# style was applied (put back at its end tag)
+Estate: adt {
+	e: ref CSS->Elem;
+	tok: ref Lex->Token;
+	ps: ref Pstate;		# nil: no style applied
+	fntstylestk: list of int;
+	fntsizestk: list of int;
+	fgstk: list of int;
+	ulstk: list of byte;
+	juststk: list of byte;
+	curfg: int;
+	curul: byte;
+	literal: int;
+	wrap: int;
+	hidden: int;
+};
+
 ItemSource: adt
 {
 	ts: ref Lex->TokenSource;	# source of tokens
@@ -468,6 +487,12 @@ ItemSource: adt
 	reqdurl: ref Url->Parsedurl;
 	reqddata: array of byte;
 	toks: array of ref Lex->Token;
+	sheet: ref CSS->Sheet;		# the document's style sheets
+	estk: list of ref Estate;	# open elements, for selectors and to undo styles
+	pend: ref Estate;		# start tag whose style is applied at the next token
+	cssq: list of ref Url->Parsedurl;	# style sheets to fetch
+	cssurl: ref Url->Parsedurl;	# the sheet being fetched (into reqddata)
+	nsheets: int;
 
 	new: fn(bs: ref CharonUtils->ByteSource, f: ref Layout->Frame, mtype: int) : ref ItemSource;
 	getitems: fn(is: self ref ItemSource) : ref Item;

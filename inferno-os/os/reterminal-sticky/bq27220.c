@@ -100,9 +100,8 @@ int	bqok;				/* o gauge respondeu e faz sentido */
 
 /*
  * Last STATE_OF_CHARGE read (percent, -1 = unknown).  It is a cache, not a
- * second I2C path: every bq27220read() updates it, so the consumers that
- * matter (devsensors' /dev/battery read by Mesa's contentproc) refresh it
- * every data batch.  The epd low-battery guard (BATGUARD) reads this cache
+ * second I2C path: every bq27220read() updates it, and bqbeat() reads
+ * the gauge once a minute, so it is never older than that.  The epd low-battery guard (BATGUARD) reads this cache
  * and therefore never touches I2C on the refresh/UI path.
  */
 int	bqpct = -1;
@@ -355,4 +354,106 @@ bq27220init(void)
 	bq27220fullstr(msg, sizeof msg);
 	print("bq27220: %s", msg);
 	return 0;
+}
+
+/*
+ * Once a minute, from the beat (beathook): read the gauge in the kernel.
+ *
+ * Before this the gauge was read only when a program opened
+ * /dev/battery -- the Mesa's contentproc used to, the vt ruler does every
+ * 60 s while it is on screen, the wm does not -- so bqpct (the epd's
+ * low-battery guard) could stay at the boot value for hours, and the
+ * UART log had one battery line per boot: the night the Sticky ran out
+ * (2026-12-18, 100% at boot, dead ~4 h later) left nothing to tell a
+ * gauge that was wrong from a battery that was simply empty.
+ *
+ * Now every percent step, and at least one line every 10 min, goes to
+ * the console:
+ *
+ *   bat: 63% 3871mV -182mA 472/750mAh discharging
+ *
+ * plus one warning when the charge crosses 15%, 5% and 2% going down
+ * (or the voltage drops under 3400 mV while discharging, whatever the
+ * percent says -- that is the gauge disagreeing with the cell).
+ *
+ * The same lines, with the uptime in minutes in front, are appended to
+ * /data/batlog, because the console is the USB port: on battery, with
+ * the cable out, nothing reads it, and the interesting part is right
+ * before the cell dies.  A "boot" line marks each start, so after a
+ * power loss `cat /data/batlog' shows where the last run stopped.
+ * About 100 lines a discharge, 32 KB cap (then it starts over).
+ */
+enum {
+	BEATMS		= 60*1000,	/* one gauge read a minute */
+	LOGMS		= 10*60*1000,	/* a line at least every 10 min */
+	LOWMV		= 3400,
+	BATLOGMAX	= 32*1024,
+};
+
+static ulong	bqbeatms;
+static ulong	bqlogms;
+static int	bqlogpct = -1;
+static int	bqwarned = 101;		/* lowest threshold already announced */
+static int	bqlowmv;
+static int	bqbooted;
+
+/* console line, and the same line with the uptime into /data/batlog */
+static void
+batlog(ulong now, char *fmt, ...)
+{
+	char buf[128], *msg;
+	va_list arg;
+	int n;
+
+	msg = buf + snprint(buf, sizeof buf, "t=%lud ", now/60000);
+	va_start(arg, fmt);
+	n = vseprint(msg, buf + sizeof buf, fmt, arg) - buf;
+	va_end(arg);
+	print("%s", msg);
+	if(!bqbooted){
+		bqbooted = 1;
+		datalog("batlog", "boot\n", 5, BATLOGMAX);
+	}
+	datalog("batlog", buf, n, BATLOGMAX);
+}
+
+void
+bqbeat(void)
+{
+	static int thresh[] = { 15, 5, 2 };
+	Bq27220 b;
+	ulong now;
+	int i;
+
+	if(!bqok)
+		return;
+	now = bqnow();
+	if(bqbeatms != 0 && now - bqbeatms < BEATMS)
+		return;
+	bqbeatms = now;
+	if(bqbeatms == 0)
+		bqbeatms = 1;
+	if(bq27220read(&b) < 0)
+		return;
+	if(b.pct != bqlogpct || now - bqlogms >= LOGMS){
+		batlog(now, "bat: %d%% %dmV %dmA %d/%dmAh %s\n",
+			b.pct, b.mv, b.ma, b.remmah, b.fullmah, b.charge);
+		bqlogpct = b.pct;
+		bqlogms = now;
+	}
+	if(b.ma > CHGMA){
+		/* charging again: re-arm the warnings */
+		bqwarned = 101;
+		bqlowmv = 0;
+		return;
+	}
+	for(i = 0; i < nelem(thresh); i++)
+		if(b.pct <= thresh[i] && thresh[i] < bqwarned){
+			batlog(now, "bat: ALERTA carga em %d%% (%dmV)\n", b.pct, b.mv);
+			bqwarned = thresh[i];
+		}
+	if(b.ma < -CHGMA && b.mv < LOWMV && !bqlowmv){
+		batlog(now, "bat: ALERTA %dmV com o gauge dizendo %d%%\n", b.mv, b.pct);
+		bqlowmv = 1;
+	}
 }
