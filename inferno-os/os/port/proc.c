@@ -118,6 +118,7 @@ sched(void)
 #endif
 	if(up) {
 		splhi();
+		cpuout(up);	/* charge the slice it ran (clock.c) */
 		procsave(up);
 		if(setlabel(&up->sched)) {
 			/* procrestore(up); */
@@ -137,6 +138,7 @@ sched(void)
 	}
 #endif
 	up->state = Running;
+	cpuin(up);
 	up->mach = MACHP(m->machno);	/* m might be a fixed address; use MACHP */
 	m->proc = up;
 	gotolabel(&up->sched);
@@ -299,6 +301,8 @@ newproc(void)
 	p->qnext = 0;
 	p->fpstate = FPINIT;
 	p->kp = 0;
+	p->cpuus = 0;
+	p->cpuin = 0;
 	p->killed = 0;
 	p->swipend = 0;
 	p->mp = 0;
@@ -559,6 +563,32 @@ nprocs(void)
 		if(procalloc.arena[i].state != Dead)
 			n++;
 	return n;
+}
+
+/*
+ * One line per live process for /dev/kprocs: pid, name, state and the
+ * CPU time it has run, in ms, measured at every switch (cpuin/cpuout,
+ * clock.c).  The process reading gets its running slice too.
+ */
+char*
+procstat(char *s, char *e)
+{
+	Proc *p;
+	uvlong us, now;
+	int i;
+
+	now = perfnowus();
+	for(i=0; i<conf.nproc; i++) {
+		p = &procalloc.arena[i];
+		if(p->state == Dead)
+			continue;
+		us = p->cpuus;
+		if(p->cpuin != 0 && now > p->cpuin)
+			us += now - p->cpuin;
+		s = seprint(s, e, "%5lud %-14s %-8s %8lud\n", p->pid, p->text,
+			statename[p->state], (ulong)(us/1000));
+	}
+	return s;
 }
 
 void
