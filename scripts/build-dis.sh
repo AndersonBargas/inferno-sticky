@@ -40,6 +40,8 @@ cmd/unmount.b                             rootimg/dis/unmount.dis
 cmd/wc.b                                  rootimg/dis/wc.dis
 cmd/wifi.b                                rootimg/dis/wifi.dis
 cmd/mic.b                                 rootimg/dis/mic.dis
+cmd/blefs.b                               rootimg/dis/blefs.dis
+cmd/blesim.b                              rootimg/dis/blesim.dis
 bench/bench.b                             rootimg/dis/bench.dis
 bench/jitcheck.b                          rootimg/dis/jitcheck.dis
 bench/jitload.b                           rootimg/dis/jitload.dis
