@@ -6,7 +6,7 @@ docs/power-profiles.md).
 			settings in attrdb, applied at boot by sysinit;
 			interface in module/sysset.m (docs/settings.md)
 	virgil.b	wm/virgil, the control panel: theme, power, scale,
-			sound, charger
+			sound, charger, Wi-Fi, Bluetooth
 
 The one-setting commands power, charge, scale and sound
 (../cmd/*.b) use the same module.
