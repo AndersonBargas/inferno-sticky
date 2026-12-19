@@ -121,7 +121,8 @@ R=$WORK/root
 rm -rf "$R"
 mkdir -p "$R"
 for d in dis fonts lib module icons locale usr Apps services man; do
-	[ -d "$H/$d" ] && rsync -a --exclude '*.b' --exclude mkfile "$H/$d" "$R/"
+	# never ship keys: $H may be a tree that has been used
+	[ -d "$H/$d" ] && rsync -a --exclude '*.b' --exclude mkfile --exclude '/usr/*/keyring' "$H/$d" "$R/"
 done
 (cd "$R" && grep -v '^\(Inferno\|Linux\)/' "$H/lib/emptydirs" | xargs mkdir -p)
 rsync -a "$HERE/root/" "$R/"
