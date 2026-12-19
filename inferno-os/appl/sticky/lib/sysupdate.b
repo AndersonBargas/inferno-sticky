@@ -109,7 +109,13 @@ prefixcut(s, p: string): string
 
 latest(): (ref Release, string)
 {
-	(fd, n, e) := https->get(LATEST+"manifest.json");
+	src := LATEST;
+	if((u := trim(readfile(UPDATESRC))) != nil){
+		src = u;
+		if(src[len src-1] != '/')
+			src += "/";
+	}
+	(fd, n, e) := https->get(src+"manifest.json");
 	if(e != nil)
 		return (nil, e);
 	if(n > MAXMANIFEST)
@@ -123,6 +129,8 @@ latest(): (ref Release, string)
 	# the parts are named releases/download/<tag>/<file>: pin the tag,
 	# so a release cut mid-download cannot mix two versions
 	r.base = "https://github.com/"+REPO+"/releases/download/"+r.version+"/";
+	if(src != LATEST)
+		r.base = src;
 	parts := v.get("parts");
 	if(parts != nil && parts.isarray()){
 		pick a := parts {

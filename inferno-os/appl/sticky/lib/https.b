@@ -30,11 +30,33 @@ init(): string
 	tls = load Cftls Cftls->PATH;
 	if(tls == nil)
 		return sys->sprint("cannot load %s: %r", Cftls->PATH);
-	e := tls->init(CAFILE);
+	ca := CAFILE;
+	if(sys->stat(LOCALCA).t0 >= 0)
+		ca = joinroots();
+	e := tls->init(ca);
 	if(e != nil)
 		return e;
 	inited = 1;
 	return nil;
+}
+
+# the Mozilla roots and the unit's own, as one file for cftls
+joinroots(): string
+{
+	tmp := "/tmp/https-ca.pem";
+	out := sys->create(tmp, Sys->OWRITE, 8r644);
+	if(out == nil)
+		return CAFILE;
+	buf := array[Sys->ATOMICIO] of byte;
+	for(l := CAFILE :: LOCALCA :: nil; l != nil; l = tl l){
+		in := sys->open(hd l, Sys->OREAD);
+		if(in == nil)
+			continue;
+		while((n := sys->read(in, buf, len buf)) > 0)
+			sys->write(out, buf, n);
+		sys->write(out, array of byte "\n", 1);
+	}
+	return tmp;
 }
 
 get(url: string): (ref Sys->FD, int, string)

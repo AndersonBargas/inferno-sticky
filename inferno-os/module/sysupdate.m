@@ -35,6 +35,7 @@ Sysupdate: module
 	APPDIR:	con "/data/apps";
 	SOURCES:	con "/data/apps/sources";
 	RELEASE:	con "/data/release";	# "version commit" of the last release written
+	UPDATESRC:	con "/data/lib/updates";	# another URL for manifest.json and the parts (a mirror, a fork), optional
 
 	Part: adt {
 		file:	string;
