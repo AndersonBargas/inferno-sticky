@@ -613,6 +613,19 @@ btlinks(): int
 	return n;
 }
 
+# what the controller could not take from the internal RAM (/dev/hcictl,
+# "sram 11750/17 pmem 14970/14"): its radio cannot write there
+btshort(): int
+{
+	(nil, ll) := sys->tokenize(readfile("/dev/hcictl"), "\n");
+	for(; ll != nil; ll = tl ll){
+		(n, f) := sys->tokenize(hd ll, " ");
+		if(n >= 4 && hd f == "sram" && hd tl tl f == "pmem")
+			return int hd tl tl tl f;
+	}
+	return 0;
+}
+
 btvalue(): string
 {
 	if(!btpresent())
@@ -642,6 +655,8 @@ btitems(): array of ref Item
 	else if((e := btfield("error")) != nil)
 		sub = e;
 	l = ref Item("On", sub, nil, None, 0) :: l;
+	if((n := btshort()) > 0)
+		l = ref Item("Radio memory is short", sys->sprint("%d bytes fell out of the internal RAM: scans will fail. Restart and turn on again", n), nil, None, 1) :: l;
 	l = ref Item("Devices in range", "Scan, then tap one to connect", "go bscan", More, 0) :: l;
 	for(i := 0; i < len bdevs; i++)
 		if((st := btlink(bdevs[i].addr)) != nil)

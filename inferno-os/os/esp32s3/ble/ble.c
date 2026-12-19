@@ -129,7 +129,7 @@ enum {
 	TXMAX		= 1024+4,	/* the largest ACL packet we send */
 	NTXQ		= 8,
 	IMAGIC		= 0x42544d49,	/* 'BTMI': internal allocation header */
-	INTRES		= 8*1024,	/* SRAM kept free for kernel stacks */
+	INTRES		= 2*1024,	/* SRAM kept free; mem.h holds the stacks back for us */
 };
 
 #define SYSCON(r)	(*(volatile ulong*)(SYSCON_BASE + (r)))
@@ -306,8 +306,11 @@ bt_queue_recv_from_isr(void *q, void *item, void *hptw)
  * _malloc_internal: IDF gives the controller internal, DMA-capable RAM
  * (BLE_CONTROLLER_MALLOC_CAPS); the baseband reaches its exchange memory
  * by DMA, and PSRAM is not on that bus.  Take it from SRAM (xalloc bank
- * 0) and fall back to PSRAM with a count, so a shortfall shows up in
- * #b/hcictl instead of as a silent fault.
+ * 0; KSTACKDRAMRES in mem.h keeps the kernel stacks from using it up)
+ * and fall back to PSRAM with a count, so a shortfall shows up in
+ * #b/hcictl instead of as a silent fault.  It is not harmless: on the
+ * board, with the exchange memory in PSRAM, every advertising report
+ * arrived with a zero address and no data.
  */
 void*
 bt_malloc_internal(ulong n)
