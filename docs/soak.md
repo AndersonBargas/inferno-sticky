@@ -98,7 +98,8 @@ parts of `virgil`, each with its own open and close (`nothing` is a pause).
 
 `.github/workflows/soak.yml`, not part of `ci`: it does not run on pull
 requests. It runs every night on master (02:23 in Brasília, 120 minutes),
-and by hand on any branch: Actions, soak, Run workflow, with the minutes
+but only when master has a commit that an earlier nightly run did not
+test: otherwise the run ends in seconds, skipped. It also runs by hand on any branch: Actions, soak, Run workflow, with the minutes
 and the growth limit. It builds nothing: it takes the `images` artifact of
 the newest green `ci` run of the branch and the QEMU from the cache.
 GitHub mails a failed nightly run to whoever last changed the workflow.

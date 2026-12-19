@@ -4,7 +4,8 @@
 # left running, or when the system stops.
 #
 # Not on every pull request: it takes hours.  It runs every night on
-# master, and by hand on any branch (Actions > soak > Run workflow, with
+# master (only when master has commits since the last nightly run), and
+# by hand on any branch (Actions > soak > Run workflow, with
 # the number of minutes).  It builds nothing: the images come from the
 # newest green `ci' run of the branch, and QEMU from the cache that run
 # left (rebuilt here if the cache is gone).
@@ -31,7 +32,32 @@ permissions:
   actions: read
 
 jobs:
+  # The nightly run is skipped when master has no commit that an earlier
+  # nightly run did not already test.  A run by hand always goes ahead.
+  fresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.fresh.outputs.go }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: fresh
+        run: |
+          go=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            seen=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/soak.yml/runs?event=schedule&status=completed&head_sha=$GITHUB_SHA&per_page=20" \
+              --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID) | select(.conclusion == \"success\" or .conclusion == \"failure\")] | length")
+            if [ "${seen:-0}" -gt 0 ]; then
+              go=false
+              echo "No commit on master since the last nightly run ($GITHUB_SHA): skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
   soak:
+    needs: fresh
+    if: needs.fresh.outputs.go == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
