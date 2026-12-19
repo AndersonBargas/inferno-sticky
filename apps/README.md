@@ -102,3 +102,7 @@ A catalog on a server with a private certificate needs its root in
 Programs of Inferno's own `appl/wm` that were not in the image:
 Minesweeper, Reversi, Connect Four, Snake, Blocks (`wm/tetris`), Clock and
 Stopwatch.
+
+Written for the Sticky: Music ([`music/`](music/README.md)), an MP3
+player that plays through the computer's speakers when the Sticky runs
+under `cpu`.

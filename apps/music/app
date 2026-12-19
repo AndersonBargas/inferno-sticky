@@ -1,0 +1,8 @@
+# music for the Virgil catalog (apps/README.md)
+version 1.0
+run wm/music
+title Music
+desc MP3 player: plays through the computer's speakers under cpu
+dis music.b wm/music.dis
+dis play.b lib/musicplay.dis
+dis appl/lib/mp3.b lib/mp3.dis

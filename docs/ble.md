@@ -4,6 +4,8 @@ The ESP32-S3 radio does Bluetooth LE 5.0 only. It has no Bluetooth
 Classic, so there is no A2DP: ordinary Bluetooth headphones and speakers
 cannot play from the Sticky. LE Audio (LC3, isochronous channels) is not
 available on the S3 either; Espressif ships it only for newer chips.
+To hear MP3s, the Music app ([`apps/music`](../apps/music/README.md))
+plays them through the computer's speakers over `cpu`.
 
 What the port has is the LE controller and a host in Limbo:
 
