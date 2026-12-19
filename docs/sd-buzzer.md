@@ -16,7 +16,26 @@ can wait for the end of a refresh. The card is probed on the first open, not
 at boot. Without a card, opening `sd0data` fails with
 `sem resposta ao CMD0 (sem cartao?)`.
 
-File systems on the card:
+### The card for apps
+
+A card formatted for apps holds an Inferno kfs over the whole card
+(`module/sdcard.m`, `appl/sticky/lib/sdcard.b`). Virgil → Apps → microSD
+card formats one (`disk/kfs -r -b 8192 -A`: 8 KB blocks, so reaming a
+32 GB card writes ~16 MB of free list instead of 128 MB), then restarts.
+At boot `wm/wmstart` mounts it on `/n/sd` (`disk/kfs -A -c -n sd`) before
+wm starts: wm and its clients fork the namespace, so that is the one place
+a mount reaches every window, and a second kfs on the same card would
+corrupt it. `-c` skips kfs's check at mount: the Sticky has no clean
+shutdown, so the file system is never marked clean and the check would
+walk the whole card on every boot; kfs does not buffer writes (`sync` is
+a no-op), so a power cut can only leave an operation caught halfway.
+Apps then install in `/n/sd/apps/<name>/` (`apps/README.md`).
+
+Tested in QEMU with a memfs file bound over `/dev/sd0data`: format, mount,
+an app installed on it and started from there (Chess, with its 955 KB
+weights). Not yet on a real card.
+
+File systems on the card, by hand:
 
 ```
 # Inferno-native (formats the card: everything on it is lost)

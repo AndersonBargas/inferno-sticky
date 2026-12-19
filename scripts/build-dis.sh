@@ -85,6 +85,7 @@ sticky/lib/theme.b                        rootimg/dis/lib/theme.dis
 sticky/lib/wifinet.b                      rootimg/dis/lib/wifinet.dis
 sticky/lib/https.b                        rootimg/dis/lib/https.dis
 sticky/lib/sysupdate.b                    rootimg/dis/lib/sysupdate.dis
+sticky/lib/sdcard.b                       rootimg/dis/lib/sdcard.dis
 sticky/lib/wallpaper.b                    rootimg/dis/lib/wallpaper.dis
 lib/readpng.b                             rootimg/dis/lib/readpng.dis
 lib/readjpg.b                             rootimg/dis/lib/readjpg.dis

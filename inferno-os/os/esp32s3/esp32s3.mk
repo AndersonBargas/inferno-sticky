@@ -443,6 +443,7 @@ LI += keyring ipint crypt
 CFLAGS += -DKEYRING=1
 endif
 LI += comp-xtensa
+LI += qmat
 
 # Floating point (docs/float.md).  The core has a single-precision FPU
 # that the kernel leaves off (CPENABLE 0, no FP context switch), and Dis
@@ -703,10 +704,10 @@ rootfs:
 	# serve on /mnt/factotum and /mnt/keys, keys live under /usr and
 	# /keydb (bound to /data or /tmp at run time), /n for mounts
 	# (and /mnt/registry for ndb/registry, which ndb/mdns -r feeds: docs/mdns.md)
-	# (/n/temp: pipefile binds its pipe there)
+	# (/n/temp: pipefile binds its pipe there; /n/sd: the microSD card, module/sdcard.m)
 	# (/n/ble: blefs, docs/ble.md)
 	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys $(WS)/rootimg/mnt/registry \
-		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/n/temp $(WS)/rootimg/n/ble $(WS)/rootimg/usr \
+		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/n/temp $(WS)/rootimg/n/sd $(WS)/rootimg/n/ble $(WS)/rootimg/usr \
 		$(WS)/rootimg/keydb $(WS)/rootimg/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
