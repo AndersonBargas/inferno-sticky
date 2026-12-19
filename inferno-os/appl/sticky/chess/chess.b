@@ -33,7 +33,9 @@ implement Chess;
 # move, so closing the window and coming back picks it up again.
 #
 # The weights (david.bin, 955 KB) come with the app: wm/chess [weights]
-# looks in the app's folder (/data/apps/chess), then /lib/chess.
+# looks in the current directory (Virgil starts an app in its folder,
+# /n/sd/apps/chess on a microSD card), the app folders, then /lib/chess.
+# The game is saved beside the weights, unless they are in /lib.
 #
 # Credits: TinyPawn by Xavier Tardy, from pawn by Deven Joshi (MIT);
 # see NOTICE beside this file.
@@ -61,9 +63,9 @@ Chess: module
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
-APPDIR:	con "/data/apps/chess";
-WEIGHTS := array[] of {APPDIR+"/david.bin", "/lib/chess/david.bin"};
-SAVE:	con APPDIR+"/game";
+WEIGHTS := array[] of {"david.bin", "/n/sd/apps/chess/david.bin",
+	"/data/apps/chess/david.bin", "/lib/chess/david.bin"};
+SAVE := "";	# the saved game, beside the weights
 
 t: ref Tk->Toplevel;
 display: ref Display;
@@ -150,6 +152,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		for(i := 0; i < len files; i++)
 			if(sys->stat(files[i]).t0 >= 0){
 				werr = tp->loadweights(files[i]);
+				SAVE = savefile(files[i]);
 				break;
 			}
 	}
@@ -388,7 +391,7 @@ status(): string
 
 save()
 {
-	if(sys->stat(APPDIR).t0 < 0)
+	if(SAVE == nil)
 		return;
 	s := "human "+"wb"[human:human+1]+"\n";
 	for(l := revi(moves); l != nil; l = tl l)
@@ -398,6 +401,19 @@ save()
 		b := array of byte s;
 		sys->write(fd, b, len b);
 	}
+}
+
+savefile(weights: string): string
+{
+	for(i := len weights-1; i >= 0; i--)
+		if(weights[i] == '/')
+			break;
+	if(i < 0)
+		return "game";
+	dir := weights[0:i];
+	if(len dir >= 4 && dir[0:4] == "/lib")
+		return nil;
+	return dir+"/game";
 }
 
 restore()

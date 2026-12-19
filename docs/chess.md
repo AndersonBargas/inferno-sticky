@@ -98,19 +98,22 @@ and bare kings (or one minor piece).
 | `inferno-os/appl/sticky/chess/NOTICE` | TinyPawn's licence |
 | `tools/tinypawn/ref.c` | the C side of the check |
 
-Installed, the app lives in `/data/apps/chess/`: `dis/wm/chess.dis`,
-`dis/lib/tinypawn.dis`, `david.bin` and `game`. `wm/chess <file>` takes
-the weights from another file; without the app folder it looks in
+Installed, the app lives in `/n/sd/apps/chess/`: `dis/wm/chess.dis`,
+`dis/lib/tinypawn.dis`, `david.bin`, `NOTICE` and `game` (the saved game).
+Virgil starts it with that folder as the current directory. `wm/chess
+<file>` takes the weights from another file; otherwise it tries
+`david.bin` in the current directory, the app folders, then
 `/lib/chess/david.bin`.
 
-## Open issues
+## Where the weights live
 
-* **Where the weights live.** `/data` is the persistent ramfs
-  (`os/esp32s3/ramfs.c`): at most 256 KB a file and 1 MB in all, so the
-  955 KB `david.bin` does not fit there, and the catalog cannot carry it
-  as it is. The candidates: the root FS (`/lib/chess/david.bin`, 0.9 MB of
-  the 4 MB slot, the app itself still from the catalog), the microSD, or
-  a `/data` that reads big files straight from flash (kernel work).
+`/data` is the persistent ramfs (`os/esp32s3/ramfs.c`): at most 256 KB a
+file and 1 MB in all, so the 955 KB `david.bin` does not fit there. The
+app (`apps/chess/app`) carries the weights in its package (`fetch` from
+the TinyPawn release, checked by SHA-256 when the catalog is built) and
+installs on a microSD card formatted for apps, in `/n/sd/apps/chess/`
+(`apps/README.md`, `docs/sd-buzzer.md`). Without a card Virgil says the app
+needs one.
 
 ## The JIT and QEMU
 

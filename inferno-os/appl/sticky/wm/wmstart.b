@@ -17,7 +17,10 @@ implement Wmstart;
 #      background (it retries until the link answers, and renews); a
 #      WiFi radio that is not joined tries the known networks
 #      (lib/wifinet, /data/wifinets);
-#   5. runs wm with the toolbar as its first client (wm.b only starts a
+#   5. mounts a microSD card formatted for apps (kfs) on /n/sd
+#      (module/sdcard.m): here, because wm and its clients fork the
+#      namespace, so only a mount made before wm reaches every window;
+#   6. runs wm with the toolbar as its first client (wm.b only starts a
 #      client when it gets an argv, which the kernel does not give).
 #
 # Everything before wm runs in the namespace wm and its clients inherit:
@@ -44,6 +47,8 @@ include "theme.m";
 include "wifinet.m";
 	wifinet: Wifinet;
 
+include "sdcard.m";
+
 Wmstart: module
 {
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
@@ -66,6 +71,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	settheme();
 	settimezone();
 	netstart();
+	sdmount();
 
 	wm = load Wm "/dis/wm/wm.dis";
 	if(wm == nil) {
@@ -147,6 +153,24 @@ netstart()
 	wifinet->dhcp();
 	if(wifinet->present())
 		spawn autojoin();
+}
+
+sdmount()
+{
+	sd := load Sdcard Sdcard->PATH;
+	if(sd == nil)
+		return;
+	sd->init();
+	(st, info) := sd->state();
+	case st {
+	Sdcard->Unmounted =>
+		if((e := sd->mount()) != nil)
+			sys->print("wmstart: microSD: %s\n", e);
+		else
+			sys->print("wmstart: microSD (%s) on %s\n", info, Sdcard->MNT);
+	Sdcard->Foreign =>
+		sys->print("wmstart: microSD (%s) is not kfs: not mounted\n", info);
+	}
 }
 
 run(path: string, argv: list of string)
