@@ -40,6 +40,8 @@ cmd/unmount.b                             rootimg/dis/unmount.dis
 cmd/wc.b                                  rootimg/dis/wc.dis
 cmd/wifi.b                                rootimg/dis/wifi.dis
 cmd/mic.b                                 rootimg/dis/mic.dis
+cmd/blefs.b                               rootimg/dis/blefs.dis
+cmd/blesim.b                              rootimg/dis/blesim.dis
 bench/bench.b                             rootimg/dis/bench.dis
 bench/jitcheck.b                          rootimg/dis/jitcheck.dis
 bench/jitload.b                           rootimg/dis/jitload.dis
@@ -74,6 +76,8 @@ sticky/cmd/power.b                        rootimg/dis/power.dis
 sticky/cmd/charge.b                       rootimg/dis/charge.dis
 sticky/cmd/scale.b                        rootimg/dis/scale.dis
 sticky/cmd/sound.b                        rootimg/dis/sound.dis
+sticky/cmd/sysinit.b                      rootimg/dis/sysinit.dis
+sticky/cmd/app.b                          rootimg/dis/app.dis
 sticky/wm/wm.b                            rootimg/dis/wm/wm.dis
 sticky/wm/wmlog.b                         rootimg/dis/wm/wmlog.dis
 sticky/wm/wmsh.b                          rootimg/dis/wm/wmsh.dis
@@ -81,7 +85,15 @@ sticky/wm/wmstart.b                       rootimg/dis/wm/wmstart.dis
 sticky/wm/keyboard.b                      rootimg/dis/wm/keyboard.dis
 sticky/lib/theme.b                        rootimg/dis/lib/theme.dis
 sticky/lib/wifinet.b                      rootimg/dis/lib/wifinet.dis
+sticky/lib/https.b                        rootimg/dis/lib/https.dis
+sticky/lib/sysupdate.b                    rootimg/dis/lib/sysupdate.dis
+sticky/lib/sdcard.b                       rootimg/dis/lib/sdcard.dis
+sticky/lib/wallpaper.b                    rootimg/dis/lib/wallpaper.dis
+lib/readpng.b                             rootimg/dis/lib/readpng.dis
+lib/readjpg.b                             rootimg/dis/lib/readjpg.dis
+lib/readgif.b                             rootimg/dis/lib/readgif.dis
 sticky/settings/virgil.b                  rootimg/dis/wm/virgil.dis
+sticky/wm/todo.b                          rootimg/dis/wm/todo.dis
 sticky/wm/power.b                         rootimg/dis/wm/power.dis
 # authentication, factotum and ndb (docs/auth.md)
 cmd/getauthinfo.b                         rootimg/dis/getauthinfo.dis
@@ -185,38 +197,10 @@ lib/ipattr.b                              rootimg/dis/lib/ipattr.dis
 cmd/cftunnel/cftunnel.b                   rootimg/dis/cftunnel.dis
 cmd/cftunnel/h2.b                         rootimg/dis/cftunnel/h2.dis
 cmd/cftunnel/hpack.b                      rootimg/dis/cftunnel/hpack.dis
-cmd/cftunnel/cftls.b                      rootimg/dis/cftunnel/cftls.dis
+cmd/cftunnel/cftls.b                      rootimg/dis/lib/cftls.dis
 cmd/cftunnel/quic.b                       rootimg/dis/cftunnel/quic.dis
 lib/capnp.b                               rootimg/dis/lib/capnp.dis
 lib/json.b                                rootimg/dis/lib/json.dis
-# charon, the web browser (docs/charon.md)
-charon/charon.b                           rootimg/dis/charon.dis
-charon/build.b                            rootimg/dis/charon/build.dis
-charon/chutils.b                          rootimg/dis/charon/chutils.dis
-charon/cookiesrv.b                        rootimg/dis/charon/cookiesrv.dis
-charon/css.b                              rootimg/dis/charon/css.dis
-charon/ctype.b                            rootimg/dis/charon/ctype.dis
-charon/date.b                             rootimg/dis/charon/date.dis
-charon/event.b                            rootimg/dis/charon/event.dis
-charon/file.b                             rootimg/dis/charon/file.dis
-charon/ftp.b                              rootimg/dis/charon/ftp.dis
-charon/gui.b                              rootimg/dis/charon/gui.dis
-charon/http.b                             rootimg/dis/charon/http.dis
-charon/img.b                              rootimg/dis/charon/img.dis
-charon/layout.b                           rootimg/dis/charon/layout.dis
-charon/lex.b                              rootimg/dis/charon/lex.dis
-charon/url.b                              rootimg/dis/charon/url.dis
-lib/strinttab.b                           rootimg/dis/lib/strinttab.dis
-lib/dialog.b                              rootimg/dis/lib/dialog.dis
-lib/cfg.b                                 rootimg/dis/lib/cfg.dis
-lib/convcs/convcs.b                       rootimg/dis/lib/convcs/convcs.dis
-lib/convcs/8bit_stob.b                    rootimg/dis/lib/convcs/8bit_stob.dis
-lib/convcs/cp_btos.b                      rootimg/dis/lib/convcs/cp_btos.dis
-lib/convcs/cp_stob.b                      rootimg/dis/lib/convcs/cp_stob.dis
-lib/convcs/utf8_btos.b                    rootimg/dis/lib/convcs/utf8_btos.dis
-lib/convcs/utf8_stob.b                    rootimg/dis/lib/convcs/utf8_stob.dis
-lib/convcs/utf16_btos.b                   rootimg/dis/lib/convcs/utf16_btos.dis
-lib/convcs/utf16_stob.b                   rootimg/dis/lib/convcs/utf16_stob.dis
 # neofetch: the Inferno flame and the state of the device
 sticky/neofetch/neofetch.b                rootimg/dis/neofetch.dis
 # wm and libraries

@@ -11,16 +11,18 @@
 /* 64 KB at the top of D/IRAM, below the data cache (see mem.h) */
 
 /*
- * Initial Dis module.  The default is the window system (/dis/wm/wmstart.dis):
- * it applies the screen scale and the theme kept in /data, then runs wm with
- * the toolbar.  Other inits by flag:
+ * Initial Dis module.  The default is /dis/sysinit.dis: it applies the
+ * settings in /data/config (attrdb) by writing the ctl files, then runs the
+ * window system (/dis/wm/wmstart.dis), or sh where there is none.  The
+ * kernel itself reads no configuration.  Other inits by flag:
  *   make image INITMOD=/dis/sh.dis       # shell on the UART only
  *   make image INITMOD=/dis/wm/wm.dis    # bare window manager, no client
  * The console FS embedded in DRAM (the fallback when the rootfs partition
  * is refused, see rootsel.c) only has sh: then the boot uses FALLBACKMOD.
  */
+#define	DEFAULTINIT	"/dis/sysinit.dis"
 #ifndef INITMOD
-#define	INITMOD	"/dis/wm/wmstart.dis"
+#define	INITMOD	DEFAULTINIT
 #endif
 #define	FALLBACKMOD	"/dis/sh.dis"
 
@@ -350,7 +352,7 @@ main(void)
 	print("stack_top=%p sp~%p\n", _stack_top, &conf);
 	print("ps: %p (INTLEVEL=%lud EXCM=%d WOE=%d UM=%d)%s\n",
 		bootps, bootps&0xf, (bootps>>4)&1, (bootps>>18)&1, (bootps>>5)&1,
-		((bootps>>18)&1) ? "" : " -- WOE=0! forca em _startup");
+		((bootps>>18)&1) ? "" : " -- WOE=0! force it in _startup");
 
 	/* Exception vectors BEFORE touching PSRAM: if init (or the test)
 	 * faults, our handler prints cause/epc/vaddr instead of letting the
@@ -407,11 +409,6 @@ main(void)
 	 * shorter).
 	 */
 	profinit();
-#ifdef CPUMHZ
-	/* old knob, kept for comparison: CPUMHZ=1 changes nothing
-	 * (cpuset only accepts 80/160/240) -- it was the old .imgconf bug. */
-	cpuset(CPUMHZ);
-#endif
 	print("cpu: %d MHz (flash 80 / psram 40 intocados)\n", clockmhz);
 	uartputc('6'); uartputc('\n');
 	perfmark("clock");
@@ -425,7 +422,7 @@ main(void)
 #if WINTEST != 2
 	{
 		int r = wintestrun();
-		print("wintest: boot %s (24 call8, r=%d)\n", r == 0 ? "ok" : "FALHOU", r);
+		print("wintest: boot %s (24 call8, r=%d)\n", r == 0 ? "ok" : "FAILED", r);
 	}
 #endif
 #endif
@@ -444,31 +441,31 @@ main(void)
 
 	print("\nInferno\n");
 	if(psramok)
-		print("esp32s3: %lud KB livres (%lud KB DRAM + %lud KB PSRAM), %d paginas\n",
+		print("esp32s3: %lud KB free (%lud KB DRAM + %lud KB PSRAM), %d pages\n",
 			conf.npage*BY2PG/1024, bank0bytes/1024, bank1bytes/1024, conf.npage);
 	else
-		print("esp32s3: %lud KB livres (%lud KB DRAM, sem PSRAM), %d paginas\n",
+		print("esp32s3: %lud KB free (%lud KB DRAM, no PSRAM), %d pages\n",
 			conf.npage*BY2PG/1024, bank1bytes/1024, conf.npage);
 	print("psram: %s %s\n", psramstatus, psramdetail);
 	print("psram: clk core=%d flash=%d psram=%d init=%d mr0=%2.2ux mr1=%2.2ux mr2=%2.2ux mr8=%2.2ux\n",
 		psramclkcore, psramclkflash, psramclkpsram, psramclkinit,
 		psrammr0, psrammr1, psrammr2, psrammr8);
 	if(!psramok && psramnbad){
-		print("psram: %d erros, 1o em %p (esperado %p, lido %p)\n",
+		print("psram: %d errors, first at %p (expected %p, read %p)\n",
 			psramnbad, psrambadaddr, psrambadexp, psrambadgot);
 	}
-	print("drom[%p]=%p (esperado ABCD5432)\n", DROM_BASE, *(volatile ulong*)DROM_BASE);
+	print("drom[%p]=%p (expected ABCD5432)\n", DROM_BASE, *(volatile ulong*)DROM_BASE);
 	/* read the app_desc version[] string BYTE by byte: it is the same kind
 	 * of access devroot does on root FS files (now in the flash window,
 	 * 0x3D000000 -- see flash.c). */
 	print("drom: version=\"%s\" base=%p\n", (char*)(DROM_BASE + 16), DROM_BASE);
 	/* Mount the root FS from the `rootfs' partition (cache-MMU window,
 	 * flash.c) and validate the 'RFS1' header + data sum; if the partition
-	 * is not there (old image/table) it falls back to the console FS that
+	 * is not there it falls back to the console FS that
 	 * lives in DRAM.  See rootsel.c and docs/port-plan.md §67. */
 	rootfsinit();
 	perfmark("rootfs");
-	print("hello %s %d %c\n", "mundo", 42, 'x');
+	print("hello %s %d %c\n", "world", 42, 'x');
 
 	/*
 	 * Writes to the `data' partition (round 78): flashwr.c finds the
@@ -492,14 +489,14 @@ main(void)
 	 * at the point where it ends.  `islo()' reads INTLEVEL from PS: 1 =
 	 * interrupts open (the normal state from here on).
 	 */
-	print("boot: apos flashwr (int=%d ok=%d)\n", islo(), flashwrok);
+	print("boot: after flashwr (int=%d ok=%d)\n", islo(), flashwrok);
 
 	uartputc('7'); uartputc('\n');
 	links();
 	procinit();
 	uartputc('8'); uartputc('\n');
 	perfmark("proc");
-	print("proc: criando processo\n");
+	print("proc: creating process\n");
 	userinit();
 	print("proc: schedinit\n");
 	schedinit();
@@ -577,9 +574,9 @@ kdemoproc(void *arg)
 	 * works the same).
 	 */
 	ramfsinit();
-	print("boot: apos ramfs\n");
+	print("boot: after ramfs\n");
 	datafsinit();
-	print("boot: apos datafs\n");
+	print("boot: after datafs\n");
 	/* MCREATE: without that flag mount forbids creating inside the
 	 * mounted directory ("mounted directory forbids creation") -- which
 	 * is what the writable FS needs. */
@@ -589,23 +586,13 @@ kdemoproc(void *arg)
 	if(kbind("#d", "/fd", MREPL) < 0)
 		print("bind #d /fd: %s\n", up->env->errstr);
 	/*
-	 * The screen scale (/data/scale: 1 = 800x480, 2 = 400x240) must be
-	 * set before devdraw attaches the screen, and binding #i attaches
-	 * it.  So #i goes on /dev only here, after /data is up.
+	 * #i (draw): binding it attaches the screen, and the screen scale
+	 * (/dev/epdctl `scale N') can only change before that.  The scale is
+	 * a setting, so the default init binds #i itself after writing it
+	 * (appl/sticky/cmd/sysinit.b); any other init gets it here.
 	 */
-	{
-		int fd, n;
-		char sb[8];
-
-		fd = kopen("/data/scale", OREAD);
-		if(fd >= 0){
-			n = kread(fd, sb, sizeof sb - 1);
-			kclose(fd);
-			if(n > 0 && (sb[0] == '1' || sb[0] == '2'))
-				screensetscale(sb[0] - '0');
-		}
+	if(!rootfsfull || strcmp(INITMOD, DEFAULTINIT) != 0)
 		print("bind i=%d\n", kbind("#i", "/dev", MAFTER));
-	}
 	/*
 	 * BUGFIX round 81: `int=` is the interrupt check after flashwr in a
 	 * normal kproc context (the `boot: apos flashwr' still runs with the
@@ -614,15 +601,15 @@ kdemoproc(void *arg)
 	 */
 	print("fs: /tmp=%d /data=%d int=%d fw=%d %s\n", fsr, fsd, islo(),
 		flashwrok, (fsr < 0 || fsd < 0) ? up->env->errstr : "");
-	/* the energy profile saved by the settings program (profile.c) */
-	if(fsd >= 0){
-		profload();
-		sleepload();	/* autosleep and sleepmode (sleep.c) */
-	}
 	/* OTA (#O): /dev/ota, /dev/otactl, /dev/otakernel, /dev/otarootfs */
 	if(kbind("#O", "/dev", MAFTER) < 0)
 		print("bind #O /dev: %s\n", up->env->errstr);
 	otastart();
+#ifdef BLE
+	/* Bluetooth LE (#b): /dev/hci, /dev/hcictl; off until "on" */
+	if(kbind("#b", "/dev", MAFTER) < 0)
+		print("bind #b /dev: %s\n", up->env->errstr);
+#endif
 	kproc("uart", uartkproc, nil, 0);
 	/* light sleep after a while without input, when autosleep is set */
 	kproc("sleep", sleepkproc, nil, 0);
@@ -666,11 +653,11 @@ void
 kprocreturn(void *fn)
 {
 	if(up == nil){
-		print("kproc: funcao %p retornou sem up; parado\n", fn);
+		print("kproc: function %p returned with no up; halted\n", fn);
 		for(;;)
 			delay(100);
 	}
-	print("kproc: %s retornou (fn=%p); parado (bug: kproc nao pode retornar)\n",
+	print("kproc: %s returned (fn=%p); halted (bug: a kproc must not return)\n",
 		up->text, fn);
 	for(;;)
 		sleep(&up->sleep, return0, nil);

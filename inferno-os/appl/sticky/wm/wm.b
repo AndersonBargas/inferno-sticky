@@ -17,6 +17,8 @@ include "winplace.m";
 	winplace: Winplace;
 include "theme.m";
 	theme: Theme;
+include "wallpaper.m";
+	wallpaper: Wallpaper;
 
 Wm: module {
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
@@ -38,6 +40,14 @@ background := Background;
 
 screen: ref Screen;
 display: ref Display;
+
+# The desktop's picture (module/wallpaper.m).  The screen's fill is an
+# image as big as the screen, so a new picture is drawn into it in place:
+# what a window uncovers from then on shows it.  Decoding takes seconds,
+# so it runs in a process of its own and hands the image to the loop.
+wallc: chan of (ref Image, string, string);	# image, path, error
+wallpath := "";
+
 ptrfocus: ref Client;
 kbdfocus: ref Client;
 controller: ref Client;
@@ -222,8 +232,22 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			fatal("cannot run command: " + e);
 	}
 
+	wallc = chan of (ref Image, string, string);
+	if((wallpaper = load Wallpaper Wallpaper->PATH) != nil){
+		wallpaper->init();
+		setwallpaper(wallpaper->saved());
+	}
+
 	fakekbd = chan of string;
 	for(;;) alt {
+	(img, path, err) := <-wallc =>
+		if(path != wallpath)
+			break;		# an older request
+		if(err != nil){
+			sys->print("wm: wallpaper %s: %s\n", path, err);
+			break;
+		}
+		paintwall(img);
 	c := <-win.ctl or
 	c = <-wmctxt.ctl =>
 		# XXX could implement "pleaseexit" in order that
@@ -356,7 +380,14 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 	if(req[0] == '!' && n < 3)
 		return "bad arg count";
 	case hd args {
+	"wallpaper" =>
+		# wallpaper [path]: show it now (nil: the plain colour)
+		path := "";
+		if(n > 1)
+			path = hd tl args;
+		setwallpaper(path);
 	"key" =>
+		# key rune: wm/keyboard's keys, to the window with the focus
 		# XXX should we restrict this capability to certain clients only?
 		if(n != 2)
 			return "bad arg count";
@@ -442,13 +473,6 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 				r = newrect(r, maxrect());
 			"exact" =>
 				;
-			"max" =>
-				# compatibilidade: o pedido antigo do Tk trazia o
-				# retangulo junto; aqui ele e' ignorado e o rect
-				# anterior fica salvo para o unmax.
-				r = maximizerect(c, tag);
-			"unmax" =>
-				r = unmaximizerect(c, tag);
 			* =>
 				return "unkown placement method";
 			}
@@ -715,6 +739,46 @@ setdock(c: ref Client, h: int)
 		c.top();
 }
 
+# Ask for the picture at path ("" or nil: the plain colour).
+setwallpaper(path: string)
+{
+	wallpath = path;
+	if(path == nil){
+		paintwall(nil);
+		return;
+	}
+	spawn wallproc(path, screen.image.r);
+}
+
+wallproc(path: string, r: Rect)
+{
+	(img, err) := wallpaper->read(display, path, r);
+	wallc <-= (img, path, err);
+}
+
+# Draw img (nil: the plain colour) into the screen's fill and repaint the
+# desktop where no window covers it: a mask with a hole for every window.
+paintwall(img: ref Image)
+{
+	fill := screen.fill;
+	if(fill.r.dx() <= 1)
+		return;		# a one-pixel colour: no room for a picture
+	if(img == nil)
+		fill.draw(fill.r, display.color(background), nil, (0, 0));
+	else
+		fill.draw(fill.r, img, nil, img.r.min);
+	r := screen.image.r;
+	mask := display.newimage(r, Draw->GREY1, 0, Draw->White);
+	if(mask == nil)
+		return;
+	for(z := wmsrv->top(); z != nil; z = z.znext)
+		for(wl := z.wins; wl != nil; wl = tl wl)
+			if((hd wl).img != nil)		# r: on the screen (img.r is the client's)
+				mask.draw((hd wl).r, display.black, nil, (0, 0));
+	screen.image.draw(r, fill, mask, r.min);
+	screen.image.flush(Draw->Flushnow);
+}
+
 # A client that leaves takes its windows off the screen at once.  Its
 # images are only freed when the collector sweeps them (a Tk or wmclient
 # toplevel is a cycle), which with the idle GC can be a minute away; till
@@ -764,7 +828,7 @@ forgetclient(c: ref Client)
 }
 
 # Coloca o tag no estado maximizado, guardando o rect atual.  Usado pelo
-# "!reshape ... max" (compatibilidade) e pelo "!max".
+# "!max".
 maximizerect(c: ref Client, tag: string): Rect
 {
 	if(maxof(c, tag) == nil){
@@ -980,9 +1044,16 @@ setfocus(win: ref Wmclient->Window, new: ref Client)
 makescreen(img: ref Image): ref Screen
 {
 	sys->print("wm: allocate...\n");
-	screen = Screen.allocate(img, img.display.color(background), 0);
+	# a fill the size of the screen, for the
+	# picture; the plain colour if that cannot be had
+	fill := img.display.newimage(img.r, img.chans, 0, background);
+	if(fill == nil)
+		fill = img.display.color(background);
+	screen = Screen.allocate(img, fill, 0);
 	sys->print("wm: allocate ok\n");
 	img.draw(img.r, screen.fill, nil, screen.fill.r.min);
+	if(wallpath != nil)
+		setwallpaper(wallpath);	# again, for the new size
 	sys->print("wm: draw ok\n");
 	return screen;
 }

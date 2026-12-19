@@ -3093,6 +3093,8 @@ Keyring_IPint_random(void *fp)
 /*
  * AES-GCM, X25519, P-256 and P-384: from InferNode (MIT),
  * libinterp/keyring.c, for cftunnel's TLS 1.3 and QUIC.
+ * InferNode Copyright © 2026 NERV Systems
+ * (https://github.com/infernode-os/infernode, LICENSE).
  */
 
 void

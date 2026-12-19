@@ -295,8 +295,8 @@ int	uartstamp = 1;
 /*
  * Quiet mode: the kernel's print stops going to the UART (it still goes to
  * the /dev/log ring, so `cat /dev/log' shows what was missed).  The shell
- * and the echo on /dev/cons keep working.  "uart off|on" in /dev/logctl,
- * saved in /data/uartlog (board.c applies it at boot).  A panic or an
+ * and the echo on /dev/cons keep working.  "uart off|on" in /dev/logctl;
+ * sysinit writes the saved choice (uartlog= in /data/config) at boot.  A panic or an
  * exception turns the log back on (setpanic, trap.c), and the fatal path
  * (consslow) always prints.
  */
@@ -515,7 +515,7 @@ uartintrinit(void)
 	splx(s);
 	if(intrroute(Uart0Src, Uart0Line) < 0){
 		INTENA &= ~IRx;
-		print("uart: intrroute falhou, RX por polling\n");
+		print("uart: intrroute failed, RX by polling\n");
 		return;
 	}
 	intrenable(Uart0Line, uartintr, nil, 0);

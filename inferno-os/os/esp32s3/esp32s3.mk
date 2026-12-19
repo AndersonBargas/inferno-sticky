@@ -117,23 +117,15 @@ CFLAGS += -DEPDAREAPCT=$(EPDAREAPCT)
 endif
 # Panel boot init (epd.c): EPDFAST=1 keeps only the waits the SSD1677
 # datasheet asks for (short reset pulses, 20 ms rail, real-ms BUSY window);
-# the conservative values stay the default.  EPDINITSOFT=1 runs the full
-# vendor softinit in epdinit() as well as in the first refresh (the old
-# double init, kept for an A/B on the glass).
+# the conservative values stay the default.
 ifdef EPDFAST
 CFLAGS += -DEPDFAST=$(EPDFAST)
-endif
-ifdef EPDINITSOFT
-CFLAGS += -DEPDINITSOFT=$(EPDINITSOFT)
 endif
 ifdef EPDSKIPFILL
 CFLAGS += -DEPDSKIPFILL=$(EPDSKIPFILL)
 endif
 ifdef EPDNOSKIP
 CFLAGS += -DEPDNOSKIP=$(EPDNOSKIP)
-endif
-ifdef CPUMHZ
-CFLAGS += -DCPUMHZ=$(CPUMHZ)
 endif
 # CPU240FORCE=1: accept 240 MHz without checking SYSTEM_PLL_FREQ_SEL.  Only
 # for QEMU, which does not model the bit (it reads 0 = PLL at 320 MHz), to
@@ -198,13 +190,6 @@ endif
 #                  caminho que escreve no flash sem ser por um arquivo
 ifdef FLASHWRTEST
 CFLAGS += -DFLASHWRTEST=$(FLASHWRTEST)
-endif
-
-# Caminho seguro de escrita (round 81): FLASHSAFE=1 (default) suspende os
-# caches e usa a pilha de DRAM em volta do comando da ROM; FLASHSAFE=0
-# volta ao psram_romcall antigo (util para comparar no QEMU).
-ifdef FLASHSAFE
-CFLAGS += -DFLASHSAFE=$(FLASHSAFE)
 endif
 
 # DATARO=1 (round 84.12): mount the `data' partition read-only at runtime.
@@ -371,6 +356,23 @@ WIFI_OBJ = wifi/osi.o wifi/osi_stubs.o wifi/osi_vtable.o wifi/syms.o \
 WIFI_EXTRACT = $(SOC)/wifi/.extracted
 endif
 
+# Bluetooth LE (docs/ble.md): BLE=1 links the controller blob
+# (libbtdm_app.a + libbtbb.a, extracted by ble/extract.py), its OS table
+# (ble/gen.py) and #b (/dev/hci, /dev/hcictl).  It shares the WiFi shim
+# and the PHY, so it needs WIFI=3.  The controller stays off until
+# `echo on >/dev/hcictl`.
+ifdef BLE
+ifneq ($(WIFI),3)
+$(error BLE=1 needs WIFI=3 (the controller shares the WiFi shim and PHY))
+endif
+CFLAGS += -DBLE=$(BLE)
+-include $(SOC)/ble/obj.mk
+BLEOBJS := $(addprefix $(SOC)/,$(BLEOBJS))
+BLE_OBJ = ble/ble.o ble/btosi_stubs.o ble/btosi_vtable.o ble/btcfg.o ble/vhcicb.o
+BLE_EXTRACT = $(SOC)/ble/.extracted
+BLE_LD = $(SOC)/ble/romble.ld
+endif
+
 # Relogio (round 69, ver docs/port-plan.md §69):
 #   IRQTEST=1      imprime `irq: N' no console uma vez por segundo, de
 #                  dentro do ISR (sem lock/fmt: so' uartputc)
@@ -426,6 +428,7 @@ LI += keyring ipint crypt
 CFLAGS += -DKEYRING=1
 endif
 LI += comp-xtensa
+LI += qmat
 
 # Floating point (docs/float.md).  The core has a single-precision FPU
 # that the kernel leaves off (CPENABLE 0, no FP context switch), and Dis
@@ -527,9 +530,9 @@ AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 iramhot.ld: .imgconf
 	@if [ "$(IRAMHOT)" != "0" ]; then cp $(SOC)/iramhot.in $@; else echo '/* IRAMHOT=0 */' > $@; fi
 
-kernel.elf: $(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(SECLIBS) $(MATHLIB) libsoftfp.a $(LIBKERN_OBJ) $(SOC)/linker.ld iramhot.ld $(SOC)/iramhot.in $(ROM_LD) .imgconf | $(WIFI_EXTRACT)
-	$(CC) $(CFLAGS) $(CACHE_LD) -T $(SOC)/linker.ld $(if $(ROM_LD),-T $(ROM_LD)) -Wl,--gc-sections -Wl,-Map=kernel.map -nostdlib -o $@ \
-		$(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) \
+kernel.elf: $(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(BLE_OBJ) $(BLEOBJS) $(BLE_LD) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(SECLIBS) $(MATHLIB) libsoftfp.a $(LIBKERN_OBJ) $(SOC)/linker.ld iramhot.ld $(SOC)/iramhot.in $(ROM_LD) .imgconf | $(WIFI_EXTRACT) $(BLE_EXTRACT)
+	$(CC) $(CFLAGS) $(CACHE_LD) -T $(SOC)/linker.ld $(if $(BLE_LD),-T $(BLE_LD)) $(if $(ROM_LD),-T $(ROM_LD)) -Wl,--gc-sections -Wl,-Map=kernel.map -nostdlib -o $@ \
+		$(AOBJ) $(WIFI_OBJ) $(WIFIOBJS) $(BLE_OBJ) $(BLEOBJS) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) \
 		$(SECLINK) \
 
 # --- WiFi: shim e objetos dos blobs ------------------------------------
@@ -558,6 +561,28 @@ $(SOC)/wifi/.extracted: $(SOC)/wifi/extract.py
 # cai no `%.o: %.c' (o .c nao existe) e falha num checkout limpo, onde
 # wifi/obj/ ainda nao existe.
 $(WIFIOBJS): | $(WIFI_EXTRACT) ;
+
+# --- BLE: controller shim and blob objects (docs/ble.md) ---------------
+ble/%.o: $(SOC)/ble/%.S
+	@mkdir -p ble
+	$(CC) $(CFLAGS) -c $< -o $@
+
+ble/%.o: $(SOC)/ble/%.c
+	@mkdir -p ble
+	$(CC) $(CFLAGS) -I$(SOC)/ble -c $< -o $@
+
+$(SOC)/ble/.extracted: $(SOC)/ble/extract.py
+	python3 $(SOC)/ble/extract.py
+	touch $@
+
+$(BLEOBJS): | $(BLE_EXTRACT) ;
+
+ble-gen:
+	python3 $(SOC)/ble/gen.py
+	python3 $(SOC)/ble/gencfg.py
+	python3 $(SOC)/ble/genrom.py
+	python3 $(SOC)/ble/extract.py
+	rm -f $(BLE_EXTRACT)
 
 wifi-gen:
 	python3 $(SOC)/wifi/gen.py
@@ -588,7 +613,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDDITHER)|$(EPDAREAPCT)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(EPDINITSOFT)|$(CPUMHZ)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(POWERMODE)|$(FLASHWRTEST)|$(FLASHSAFE)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(JIT)|$(JITPROF)|$(MATH)
+IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDDITHER)|$(EPDAREAPCT)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(BLE)|$(POWERMODE)|$(FLASHWRTEST)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(JIT)|$(JITPROF)|$(MATH)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -607,7 +632,7 @@ FORCE:
 # missing entry produced an image mixing objects built with different
 # flags.  Rebuilding everything when the configuration changes is slower,
 # but the image is always built from one configuration.
-ALLOBJ = $(AOBJ) $(WIFI_OBJ) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) $(SEC_OBJ) $(MP_OBJ) $(KR_OBJ) $(MATH_OBJ) fpcontrol.o fdlibmw.o $(SOFTFP_OBJ)
+ALLOBJ = $(AOBJ) $(WIFI_OBJ) $(BLE_OBJ) $(PORT_OBJ) $(DR_OBJ) $(ML_OBJ) $(TK_OBJ) $(LI_OBJ) $(LIBKERN_OBJ) $(SEC_OBJ) $(MP_OBJ) $(KR_OBJ) $(MATH_OBJ) fpcontrol.o fdlibmw.o $(SOFTFP_OBJ)
 $(ALLOBJ) wtest.o wintest.o wifi/blocktest.o: $(IMGSTAMP)
 
 # The git commit the kernel was built from goes into esp_app_desc_t's
@@ -628,11 +653,6 @@ main.o: main.c $(REVSTAMP)
 # Header dependencies (-MMD -MP in CFLAGS): a change to dat.h, fns.h,
 # portdat.h, interp.h and the rest now rebuilds the objects that include it.
 -include $(wildcard $(ALLOBJ:.o=.d) wtest.d wintest.d wifi/blocktest.d)
-# A source that moved between the SoC and the board directory is still
-# named at its old path by a .d from an earlier build: the empty rule keeps
-# that from stopping the build (the object is rebuilt from the new path).
-$(SOC)/%.c: ;
-$(SOC)/%.h: ;
 
 # Regenera as tabelas do devroot e a imagem do FS a partir dos diretorios:
 #   make rootfs && make image [INITMOD=...]
@@ -664,9 +684,10 @@ rootfs:
 	# serve on /mnt/factotum and /mnt/keys, keys live under /usr and
 	# /keydb (bound to /data or /tmp at run time), /n for mounts
 	# (and /mnt/registry for ndb/registry, which ndb/mdns -r feeds: docs/mdns.md)
-	# (/n/temp: pipefile binds its pipe there)
+	# (/n/temp: pipefile binds its pipe there; /n/sd: the microSD card, module/sdcard.m)
+	# (/n/ble: blefs, docs/ble.md)
 	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys $(WS)/rootimg/mnt/registry \
-		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/n/temp $(WS)/rootimg/usr \
+		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/n/temp $(WS)/rootimg/n/sd $(WS)/rootimg/n/ble $(WS)/rootimg/usr \
 		$(WS)/rootimg/keydb $(WS)/rootimg/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
@@ -755,7 +776,7 @@ image: kernel.bin
 # imagem nao deve ser gravada.
 kernel.bin: kernel.elf $(IMGSTAMP)
 	$(ESPTOOL) --chip esp32s3 elf2image --flash_mode dio --flash_size $(FLASHSIZE) -o $@ $<
-	@$(PYTHON) $(WS)/scripts/ckimage.py $@ $< || { rm -f $@; echo "kernel.bin apagado"; exit 1; }
+	@$(PYTHON) $(WS)/scripts/ckimage.py $@ $< || { rm -f $@; echo "kernel.bin removed"; exit 1; }
 
 clean:
 	rm -f $(IMGSTAMP) $(REVSTAMP) $(WIFI_EXTRACT) $(AOBJ) iramhot.ld wtest.o wintest.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img

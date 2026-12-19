@@ -18,6 +18,9 @@ extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab,
 #ifdef KEYRING
 extern Dev ssldevtab;
 #endif
+#ifdef BLE
+extern Dev btdevtab;
+#endif
 
 Dev *devtab[] =
 {
@@ -43,6 +46,9 @@ Dev *devtab[] =
 	&dupdevtab,	/* #d: /fd, the process's open files (/fd/0, /fd/1, ...) */
 #ifdef KEYRING
 	&ssldevtab,	/* #D: SSL record layer; encrypts and signs an authenticated channel */
+#endif
+#ifdef BLE
+	&btdevtab,	/* #b: Bluetooth LE controller, raw HCI (/dev/hci, /dev/hcictl) */
 #endif
 	&pipedevtab,	/* #|: pipes; the shell uses them in `{cmd}' and `cmd | cmd'
 			 * (without it: `panic: devno | 0x7c') */

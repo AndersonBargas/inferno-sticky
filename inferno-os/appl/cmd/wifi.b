@@ -10,19 +10,18 @@ implement Wifi;
 #	wifi [-i ether] -n join essid		an open network: no passphrase
 #	wifi [-i ether] leave
 #	wifi known
-#	wifi forget
+#	wifi forget essid
 #
-# After InferNode's wifi (appl/cmd/wifi.b there), cut down to this
+# After InferNode's wifi (appl/cmd/wifi.b there; MIT, InferNode
+# Copyright © 2026 NERV Systems), cut down to this
 # port's driver: the radio's state and the last scan are lines in
-# /net/ether0/ifstats, and its ctl takes scan, join and leave
-# (os/esp32s3/wifi/wifi.c, wifi_ctl).  The one network the Sticky
-# joins at boot is /data/wifi: the essid, the passphrase (an empty line
-# for an open network) and, to ask for WPA3-SAE, a third line "wpa3"
-# (images built with WIFISAE=1).  join writes that file and then joins,
-# so the network is also the one of the next boot.  The passphrase
-# comes from standard input, never from an argument (arguments are
-# readable in /prog).  The address is not this command's business:
-# ip/dhcp after a join to a new network.
+# /net/ether0/ifstats, and its ctl takes scan, join 'essid' 'key'
+# [wpa3] and leave (os/esp32s3/wifi/wifi.c, wifi_ctl).  join goes
+# through lib/wifinet, as Virgil does: a network that joins is
+# remembered in /data/wifinets (attrdb), which wmstart's autojoin tries
+# at boot, and ip/dhcp starts on it.  WPA3-SAE (-3) needs an image built
+# with WIFISAE=1.  The passphrase comes from standard input, never from
+# an argument (arguments are readable in /prog).
 #
 
 include "sys.m";
@@ -31,6 +30,8 @@ include "draw.m";
 include "arg.m";
 include "string.m";
 	str: String;
+include "wifinet.m";
+	wifinet: Wifinet;
 
 Wifi: module
 {
@@ -38,7 +39,6 @@ Wifi: module
 };
 
 ether := "/net/ether0";
-Wififile: con "/data/wifi";
 
 Ap: adt {
 	rssi:	int;
@@ -59,7 +59,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	str = load String String->PATH;
 	arg := load Arg Arg->PATH;
 	arg->init(argv);
-	arg->setusage("wifi [-i ether] [status | scan | [-3|-n] join essid | leave | known | forget]");
+	arg->setusage("wifi [-i ether] [status | scan | [-3|-n] join essid | leave | known | forget essid]");
 	wpa3 := 0;
 	open := 0;
 	while((c := arg->opt()) != 0)
@@ -90,11 +90,22 @@ init(nil: ref Draw->Context, argv: list of string)
 	"known" =>
 		known();
 	"forget" =>
-		if(sys->remove(Wififile) < 0)
-			fail(sys->sprint("forget: %r"));
+		if(len argv != 1)
+			arg->usage();
+		lib();
+		if((e := wifinet->forget(hd argv)) != nil)
+			fail(e);
 	* =>
 		arg->usage();
 	}
+}
+
+lib()
+{
+	wifinet = load Wifinet Wifinet->PATH;
+	if(wifinet == nil)
+		fail(sys->sprint("cannot load %s: %r", Wifinet->PATH));
+	wifinet->init();
 }
 
 fail(s: string)
@@ -209,19 +220,10 @@ join(essid: string, wpa3, open: int)
 		if(n < 8 || n > 63)
 			fail("a passphrase is 8 to 63 bytes (use -n for an open network)");
 	}
-	s := essid+"\n"+pass+"\n";
-	if(wpa3)
-		s += "wpa3\n";
-	fd := sys->create(Wififile, Sys->OWRITE, 8r600);
-	if(fd == nil)
-		fail(sys->sprint("%s: %r", Wififile));
-	b := array of byte s;
-	if(sys->write(fd, b, len b) != len b)
-		fail(sys->sprint("%s: %r", Wififile));
-	fd = nil;
-	for(i = 0; i < len b; i++)
-		b[i] = byte 0;
-	ctl("join");
+	lib();
+	if((e := wifinet->join(ref Wifinet->Net(essid, pass, wpa3))) != nil)
+		fail(e);
+	pass = nil;
 	status();
 }
 
@@ -246,31 +248,21 @@ readpass(): string
 
 known()
 {
-	fd := sys->open(Wififile, Sys->OREAD);
-	if(fd == nil){
+	lib();
+	k := wifinet->known();
+	if(k == nil){
 		sys->print("none\n");
 		return;
 	}
-	buf := array[160] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0){
-		sys->print("none\n");
-		return;
+	for(; k != nil; k = tl k){
+		n := hd k;
+		kind := "wpa2";
+		if(n.psk == "")
+			kind = "open";
+		if(n.wpa3)
+			kind = "wpa3";
+		sys->print("%s\t%s\n", n.essid, kind);
 	}
-	l := lines(string buf[0:n]);
-	for(i := 0; i < len buf; i++)
-		buf[i] = byte 0;
-	if(l == nil){
-		sys->print("none\n");
-		return;
-	}
-	essid := hd l;
-	kind := "wpa2";
-	if(tl l != nil && hd tl l == "")
-		kind = "open";
-	if(tl l != nil && tl tl l != nil && hd tl tl l == "wpa3")
-		kind = "wpa3";
-	sys->print("%s\t%s\n", essid, kind);
 }
 
 lines(s: string): list of string

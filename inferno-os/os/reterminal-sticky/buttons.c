@@ -156,7 +156,7 @@ static int	pressed[Nbtn];	/* ja' emitimos o down */
 static int	longdone[Nbtn];	/* o long desta pressao ja' saiu */
 static ulong	presstime[Nbtn];
 static ulong	nextrep[Nbtn];
-static ulong	nowms;		/* tempo do driver em ms (contado por amostra) */
+static ulong	nowms;		/* tempo do driver em ms (relogio do kernel) */
 
 static ulong	nevents;	/* eventos enfileirados desde o boot */
 static int	evreaders;	/* opens of /dev/buttons */
@@ -347,6 +347,12 @@ buttonssample(void)
 	for(i = 0; i < Nbtn; i++)
 		v[i] = (simmask >> i) & 1;
 #else
+	/*
+	 * The real clock, not SAMPLE_MS per sample: tsleep(10 ms) wakes on
+	 * the next tick after at least 10 ms, so a sample took 10-20 ms
+	 * and the 4 s hold of the power menu took 6-8 s on the glass.
+	 */
+	nowms = TK2MS(MACHP(0)->ticks);
 	for(i = 0; i < Nbtn; i++)
 		v[i] = i2cpinread(btns[i].gpio);
 #endif
@@ -410,7 +416,9 @@ buttonssample(void)
 		}
 	}
 
+#if BUTTONSTEST
 	nowms += SAMPLE_MS;
+#endif
 }
 
 /*
@@ -446,11 +454,11 @@ buttonsinit(void)
 	for(i = 0; i < Nbtn; i++)
 		stable[i] = v[i];
 
-	print("buttons: gpio 4(power) 5(up) 6(down), pull-up interno, nivel inicial %d %d %d\n",
+	print("buttons: gpio 4(power) 5(up) 6(down), internal pull-up, initial level %d %d %d\n",
 		v[0], v[1], v[2]);
 	/* o global nasce em 0: a botoeira nao apita sozinha no boot, a nao
 	 * ser que /data/sound diga on (board.c, boardload, roda antes) */
-	print("buttons: som %s\n", sound ? "ligado (/data/sound)" : "desligado (padrao)");
+	print("buttons: sound %s\n", sound ? "on (/data/sound)" : "off (default)");
 #if BUTTONSTEST
 	buttonsok = 1;
 	debug = 1;
@@ -462,12 +470,12 @@ buttonsinit(void)
 #else
 	if(all0){
 		buttonsok = 0;
-		print("buttons: os tres gpios em 0 -- sem botoeira (QEMU nao emula "
-			"o pull-up) ou placa sem pull-up; driver desligado\n");
+		print("buttons: all three gpios at 0 -- no buttons (QEMU does not emulate "
+			"the pull-up) or a board with no pull-up; driver off\n");
 		return -1;
 	}
 	buttonsok = 1;
-	print("buttons: debounce %d ms (%d amostras de %d ms), long %d ms, repeat %d ms, tick %d Hz/%d ms\n",
+	print("buttons: debounce %d ms (%d samples of %d ms), long %d ms, repeat %d ms, tick %d Hz/%d ms\n",
 		debms, nstable(), SAMPLE_MS, longms, rptms, TICKFREQ, TICKMS);
 	return 0;
 #endif
@@ -542,8 +550,7 @@ ctlint(char *s, int *v)
 }
 
 /*
- * "on"/"off" para o sound e o tick, com "0"/"1" aceitos (compatibilidade
- * com o `tick 0|1` que o /dev/buttonsctl ja' aceitava).  O write chega
+ * "on"/"off" para o sound e o tick.  O write chega
  * do echo com \n no fim; espaco e \r tambem sao ignorados.
  */
 static int
@@ -564,8 +571,6 @@ ctlonoff(char *s, int *v)
 		*v = 1;
 	else if(n == 3 && strncmp(s, "off", 3) == 0)
 		*v = 0;
-	else if(n == 1 && (s[0] == '0' || s[0] == '1'))
-		*v = s[0] == '1';
 	else
 		return -1;
 	return 0;
@@ -646,12 +651,12 @@ buttonsread(Chan *c, void *a, long n, vlong off)
 	}
 
 	if(!buttonsok)
-		error("buttons ausente");
+		error("buttons absent");
 	if(n <= 0)
 		return 0;
 	/* a maior linha e' "6 repeat\n" (9 bytes): abaixo disso nada cabe */
 	if(n < 9)
-		error("buttons: buffer pequeno (minimo 9 bytes)");
+		error("buttons: buffer too small (at least 9 bytes)");
 
 	/*
 	 * Bloqueia ate' haver evento, como /dev/cons.  O sleep() recheca o
@@ -715,7 +720,7 @@ buttonswrite(Chan *c, void *va, long n, vlong off)
 			error("buttonsctl: sound on|off");
 		if(sound != v){
 			sound = v;
-			print("buttons: som %s\n", v ? "ligado" : "desligado");
+			print("buttons: sound %s\n", v ? "on" : "off");
 		}
 	}else if(strncmp(s, "tick", 4) == 0){
 		if(ctlonoff(s + 4, &v) < 0)

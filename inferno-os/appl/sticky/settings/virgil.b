@@ -23,16 +23,24 @@ implement Virgil;
 #
 # Settings, and the files under them (module/sysset.m, module/theme.m):
 #
-#   Theme      Paradiso, Purgatorio, Inferno  /data/theme, at the restart
-#   Scale      2x large, 1x small            /data/scale, at the restart
-#   Power      Saver, Balanced, Performance  /dev/power and /data/power
-#   Charger    On, Off                       /dev/charge, /data/charge
-#   Sound      On, Off (the tick)            /dev/buttonsctl, /data/sound
-#   Time zone  by region, then place         /data/timezone (a zone file
-#              path; wmstart binds it over /locale/timezone, so the clock
-#              follows at once)
+#   Theme      Paradiso, Purgatorio, Inferno  theme=, at the restart
+#   Scale      2x large, 1x small            scale=, at the restart
+#   Power      Saver, Balanced, Performance  /dev/power and power=
+#   Charger    On, Off                       /dev/charge and charge=
+#   Sound      On, Off (the tick)            /dev/buttonsctl and sound=
+#   Time zone  by region, then place         timezone= (a zone file path;
+#              sysinit binds /tmp/timezone over /locale/timezone, so the
+#              clock follows at once)
+#   Wallpaper  none, or a picture (PNG, JPEG, GIF, .bit)  wallpaper=;
+#              the wm shows it at once (module/wallpaper.m)
+#   (the settings are attrdb pairs in /data/config, through lib/sysset)
 #   Board      sensors live (battery, current, climate, motion, sound),
 #              processor, memory, system, network, screen
+#   Updates    the system over the air: the newest GitHub release into
+#              the other A/B slot, then a trial boot to keep or undo
+#              (module/sysupdate.m, docs/ota.md)
+#   Apps       installed apps (open, remove) and the catalog to get
+#              more from (/data/apps)
 #
 # The theme and the scale are taken when the screen is set up, so they
 # wait for "Restart now", which then shows as a tile of its own.  The
@@ -70,8 +78,19 @@ include "wifinet.m";
 	wifi: Wifinet;
 	Ap, Net: import wifi;
 
+include "sysupdate.m";
+	upd: Sysupdate;
+	Release, App: import upd;
+
 include "math.m";
 	math: Math;
+
+include "sdcard.m";
+	sd: Sdcard;
+
+include "wallpaper.m";
+	wp: Wallpaper;
+	Pic: import wp;
 
 Virgil: module
 {
@@ -101,6 +120,18 @@ aps: array of ref Ap;		# the last scan, as shown
 nets: array of ref Net;		# the known networks, as shown
 passfor: ref Ap;		# the network the password page is for
 showpass := 0;
+
+# updates and apps: the network work runs in a worker, the header says
+# what it is doing
+busy := "";			# what the worker does, or ""
+workpid := 0;			# the worker
+workgen := 0;			# bumped by each start and cancel: a late answer is dropped
+progc: chan of string;		# its steps, for the header
+donec: chan of (string, string);	# (what, error) when it ends
+rel: ref Release;		# the newest release, once checked
+relerr := "";			# why the check failed
+cat: array of ref App;		# the catalog, as shown
+caterr := "";
 
 # wm/keyboard, started for the password
 Kbd: module
@@ -134,6 +165,7 @@ Sens: adt {
 	mem:	string;		# /dev/memstat
 };
 sens: ref Sens;
+pics: array of ref Pic;		# the pictures, as shown
 micdb := "";			# "42 dB below full scale", "" before the first reading
 micrun := 0;			# micproc is running
 
@@ -143,21 +175,28 @@ paper := "white";
 ink := "black";
 TITLE, SMALL: string;	# fonts
 
-ZoneFile: con "/data/timezone";
 ZoneList: con "/locale/zones";
 ClockMin: con 1577836800;	# below 2020-01-01 there is no wall time
 Bar: con 32;			# wm's toolbar
 
-init(ctxt: ref Draw->Context, nil: list of string)
+init(ctxt: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
 	if(ctxt == nil){
 		sys->fprint(sys->fildes(2), "virgil: no window context\n");
 		raise "fail:bad context";
 	}
+	# "wm/virgil trial" (lib/wmsetup, at every boot): only when this
+	# boot is a trial after an update, to keep or undo it
+	trial := argv != nil && tl argv != nil && hd tl argv == "trial";
+	if(trial && !ontrial())
+		return;
 	# one Virgil: a second start brings the first to the front
 	if((fd := sys->open("/chan/virgil", Sys->OWRITE)) != nil){
-		sys->fprint(fd, "raise");
+		if(argv != nil && tl argv != nil && hd tl argv == "apps")
+			sys->fprint(fd, "apps");
+		else
+			sys->fprint(fd, "raise");
 		return;
 	}
 	draw = load Draw Draw->PATH;
@@ -169,6 +208,17 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	wifi = load Wifinet Wifinet->PATH;
 	if(wifi != nil)
 		wifi->init();
+	upd = load Sysupdate Sysupdate->PATH;
+	if(upd != nil && upd->init() != nil)
+		upd = nil;
+	progc = chan of string;
+	donec = chan of (string, string);
+	wp = load Wallpaper Wallpaper->PATH;
+	if(wp != nil)
+		wp->init();
+	sd = load Sdcard Sdcard->PATH;
+	if(sd != nil)
+		sd->init();
 	drawctxt = ctxt;
 	if(tk == nil || tkclient == nil || ss == nil || theme == nil){
 		sys->fprint(sys->fildes(2), "virgil: cannot load modules: %r\n");
@@ -212,10 +262,16 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	tkcmd("destroy .probe");
 	glyphs(t.display);
 
+	# "wm/virgil update" opens on that page, and so does a trial boot
+	if(argv != nil && tl argv != nil && (hd tl argv == "update" || trial) && upd != nil)
+		page = "update";
 	render();
 	tkclient->onscreen(t, "exact");
 	tkclient->startinput(t, "kbd"::"ptr"::nil);
 	sys->print("virgil: %dx%d u=%d\n", W, H, u);
+	# "wm/virgil apps" (the start menu's Apps > Get apps...) opens the catalog
+	if(argv != nil && tl argv != nil && hd tl argv == "apps" && upd != nil)
+		docmd("go appcat");
 
 	tick := chan of int;
 	spawn ticker(tick, 60*1000);
@@ -241,9 +297,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		tkclient->wmctl(t, "untask");
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
+		if(string data == "apps" && busy == "" && page != "wpass" && upd != nil)
+			docmd("go appcat");
 	<-tick =>
 		# never under a password being typed
-		if(page != "wpass" && statekey() != laststate)
+		if(page != "wpass" && busy == "" && statekey() != laststate)
 			render();
 	<-fast =>
 		# the Board page: the sensors, live
@@ -256,6 +314,10 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		}
 	c := <-cmd =>
 		docmd(c);
+	s := <-progc =>
+		header(s);
+	(what, e) := <-donec =>
+		workdone(what, e);
 	}
 }
 
@@ -325,6 +387,24 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		return (arg, "zone", zoneitems(arg), 0);
 	"about" =>
 		return ("Board", "home", aboutitems(), 0);
+	"update" =>
+		return ("Updates", "home", updateitems(), 0);
+	"apps" =>
+		return ("Apps", "home", appsitems(), 0);
+	"app" =>
+		return appitems(arg);
+	"appcat" =>
+		return ("Get apps", "apps", catitems(), 0);
+	"sd" =>
+		return ("microSD card", "apps", sditems(), 0);
+	"sdfmt" =>
+		return ("Format the card", "sd", array[] of {
+			ref Item("Everything on the card is erased", "It becomes an Inferno (kfs) card: a computer will not read it", nil, None, 0),
+			ref Item("Erase and format", "Can take minutes on a big card, then a restart", "sdformat", None, 1)}, 0);
+	"capp" =>
+		return capppage(int arg);
+	"wall" =>
+		return ("Wallpaper", "home", wallitems(), 0);
 	"wifi" =>
 		return ("Wi-Fi", "home", wifiitems(), 0);
 	"wscan" =>
@@ -385,7 +465,18 @@ homeitems(): array of ref Item
 		av = "Battery "+firstword(b);
 	else if(pw != nil)
 		av = "Up "+ss->uptime(pw.uptime);
+	if(wp != nil){
+		wv := "None";
+		if((sp := wp->saved()) != nil)
+			wv = wp->label(sp);
+		l = ref Item("Wallpaper", wv, "go wall", None, 0) :: l;
+	}
 	l = ref Item("Board", av, "go about", None, 0) :: l;
+	if(upd != nil){
+		(uv, inv) := updatevalue();
+		l = ref Item("Updates", uv, "go update", None, inv) :: l;
+		l = ref Item("Apps", appsvalue(), "go apps", None, 0) :: l;
+	}
 	if(pending() != "")
 		l = ref Item("Restart now", pending(), "restart", None, 1) :: l;
 	return rev(l);
@@ -659,6 +750,24 @@ zoneitems(region: string): array of ref Item
 	return rev(l);
 }
 
+wallitems(): array of ref Item
+{
+	pics = wp->pictures();
+	cur := wp->saved();
+	l := ref Item("None", "Plain paper, the theme's own colour", "wall none", mark(cur == nil), 0) :: nil;
+	for(i := 0; i < len pics; i++){
+		p := pics[i];
+		where := "Comes with the system";
+		if(len p.path > 6 && p.path[0:6] == "/n/sd/")
+			where = "On the microSD card";
+		else if(len p.path > 6 && p.path[0:6] == "/data/")
+			where = "In the device's memory";
+		l = ref Item(p.label, where, "wall "+string i, mark(p.path == cur), 0) :: l;
+	}
+	l = ref Item("Add your own", "PNG or JPEG up to 1 megapixel in wallpapers/ on the microSD card or in /data", nil, None, 0) :: l;
+	return rev(l);
+}
+
 aboutitems(): array of ref Item
 {
 	if(sens == nil)
@@ -917,9 +1026,7 @@ readzones()
 # the file name of the zone in use ("America_Sao_Paulo"), "UTC" if none
 curzone(): string
 {
-	s := trim(readfile(ZoneFile));
-	if(s == nil)
-		return "UTC";
+	s := ss->zone();
 	for(i := len s - 1; i >= 0; i--)
 		if(s[i] == '/')
 			return s[i+1:];
@@ -972,13 +1079,7 @@ utcoff(off: int): string
 
 setzone(file: string): string
 {
-	(ok, nil) := sys->stat("/locale/"+file);
-	if(ok < 0)
-		return "no zone "+file;
-	fd := sys->create(ZoneFile, Sys->OWRITE, 8r666);
-	if(fd == nil || sys->fprint(fd, "/locale/%s\n", file) < 0)
-		return sys->sprint("cannot write %s: %r", ZoneFile);
-	return nil;
+	return ss->setzone("/locale/"+file);
 }
 
 #
@@ -1020,6 +1121,15 @@ docmd(c: string)
 			return;
 		(what, arg) = split(c);
 	}
+	if(busy != ""){
+		# Back gives up a check or a catalog read; what writes to the
+		# flash (an update, an app) runs to its end, which the timeouts
+		# of lib/https bound
+		if(what == "back" && (busy == "check" || busy == "catalog"))
+			cancelwork();
+		else if(what != "close" && what != "up" && what != "down")
+			return;		# the header says what is going on
+	}
 	msg = "";
 	e: string;
 	case what {
@@ -1027,6 +1137,20 @@ docmd(c: string)
 		page = arg;
 		if(page == "wscan")
 			e = doscan();
+		if(page == "update" && rel == nil && relerr == ""){
+			o := upd->ota();
+			if(o.ok && !o.trial && !o.staged){
+				first = 0;
+				render();
+				startwork("check", "Checking GitHub...");
+				return;
+			}
+		}
+		if(page == "appcat" && len cat == 0){
+			first = 0;
+			startwork("catalog", "Loading the catalog...");
+			return;
+		}
 		first = startat(page);
 	"back" =>
 		if(page == "wpass")
@@ -1067,6 +1191,22 @@ docmd(c: string)
 		e = ss->setcharge(arg == "on", 1);
 	"tz" =>
 		e = setzone(arg);
+	"wall" =>
+		path := "";
+		if(arg != "none"){
+			i := int arg;
+			if(i < 0 || i >= len pics)
+				break;
+			path = pics[i].path;
+		}
+		if(wp == nil)
+			break;
+		e = wp->save(path);
+		if(e == nil){
+			tkclient->wmctl(t, sys->sprint("wallpaper %q", path));
+			if(path != nil)
+				e = "Close Virgil to see it";
+		}
 	"wleave" =>
 		e = wifi->leave();
 	"wrescan" =>
@@ -1106,6 +1246,51 @@ docmd(c: string)
 			msg = e;
 			page = "wpass";
 			keyboard(1);
+		}
+	"areload" =>
+		startwork("catalog", "Loading the catalog...");
+		return;
+	"ucheck" =>
+		startwork("check", "Checking GitHub...");
+		return;
+	"uinstall" =>
+		if(rel == nil)
+			break;
+		startwork("install", "Starting...");
+		return;
+	"uconfirm" =>
+		e = upd->confirm();
+	"urollback" =>
+		header("Going back...");
+		e = upd->rollback();
+		if(e == nil)
+			e = upd->reboot();
+	"ucancel" =>
+		e = upd->cancel();
+	"ureboot" =>
+		header("Restarting...");
+		e = upd->reboot();
+	"ainstall" =>
+		i := int arg;
+		if(i < 0 || i >= len cat)
+			break;
+		startwork("app "+string i, "Getting "+cat[i].title+"...");
+		return;
+	"sdrestart" =>
+		header("Restarting...");
+		e = reboot();
+	"sdformat" =>
+		if(sd == nil)
+			break;
+		startwork("sdformat", "Formatting the card...");
+		return;
+	"aopen" =>
+		e = upd->run(drawctxt, upd->lookup(arg));
+	"aremove" =>
+		e = upd->removeapp(arg);
+		if(e == nil){
+			page = "apps";
+			first = 0;
 		}
 	"wjoin" =>
 		i := int arg;
@@ -1451,6 +1636,299 @@ statekey(): string
 	}else if(len page > 3 && page[0:3] == "zr " && daytime != nil)
 		k += " "+string (daytime->now()/60);
 	return k;
+}
+
+#
+# Updates and apps (module/sysupdate.m).  What needs the network runs
+# in a worker; its steps go to the header ("Downloading system 35%"),
+# and taps wait until it ends (except close and the page turners).
+#
+
+# the boot is a trial (os/esp32s3/ota.c), read without loading Sysupdate
+ontrial(): int
+{
+	(nil, l) := sys->tokenize(readfile("/dev/ota"), "\n");
+	for(; l != nil; l = tl l)
+		if(len hd l > 11 && (hd l)[0:11] == "boot: on tr")
+			return 1;
+	return 0;
+}
+
+updatevalue(): (string, int)
+{
+	o := upd->ota();
+	if(o.trial)
+		return ("On trial: tap to keep it", 1);
+	if(o.staged)
+		return ("Ready: restart to try it", 1);
+	if(rel != nil && upd->newer(rel, o))
+		return (rel.version+" available", 0);
+	return (sysversion(o), 0);
+}
+
+sysversion(o: ref Sysupdate->Ota): string
+{
+	if(o.version != nil)
+		return o.version;
+	if(o.commit != nil)
+		return "build "+o.commit;
+	return "unknown build";
+}
+
+appsvalue(): string
+{
+	n := len upd->installed();
+	case n {
+	0 =>	return "Get apps from the catalog";
+	1 =>	return "1 installed";
+	}
+	return string n+" installed";
+}
+
+updateitems(): array of ref Item
+{
+	o := upd->ota();
+	l: list of ref Item;
+	sub := "";
+	if(o.version != nil && o.commit != nil)
+		sub = "build "+o.commit;
+	l = ref Item("This system: "+sysversion(o), sub, nil, None, 0) :: l;
+	if(!o.ok){
+		l = ref Item("No updates over the air", "Update by cable (web flasher)", nil, None, 0) :: l;
+		return rev(l);
+	}
+	if(o.trial){
+		left := "No deadline";
+		if(o.left >= 0)
+			left = sys->sprint("Goes back by itself in %d min", (o.left+59)/60);
+		l = ref Item("Keep this version", left, "uconfirm", None, 1) :: l;
+		l = ref Item("Go back", "Restart into the version before", "urollback", None, 0) :: l;
+		return rev(l);
+	}
+	if(o.staged){
+		v := "the new version";
+		if(rel != nil)
+			v = rel.version;
+		l = ref Item("Restart now", "Starts "+v+" on trial; the old one stays as the way back", "ureboot", None, 1) :: l;
+		l = ref Item("Cancel", "Stay on this version", "ucancel", None, 0) :: l;
+		return rev(l);
+	}
+	cs := "From github.com/"+Sysupdate->REPO;
+	if(relerr != "")
+		cs = relerr;
+	else if(rel != nil && !upd->newer(rel, o))
+		cs = "Up to date ("+rel.version+")";
+	else if(rel != nil)
+		cs = rel.version+" is out";
+	l = ref Item("Check for updates", cs, "ucheck", None, 0) :: l;
+	if(rel != nil && upd->newer(rel, o)){
+		mb := real (rel.kernel.size + rel.rootfs.size) / (1024.0*1024.0);
+		l = ref Item("Install "+rel.version, sys->sprint("%.1f MB, then a restart; settings in /data stay", mb),
+			"uinstall", None, 1) :: l;
+	}
+	return rev(l);
+}
+
+appsitems(): array of ref Item
+{
+	a := upd->installed();
+	l: list of ref Item;
+	for(i := 0; i < len a; i++){
+		sub := a[i].desc;
+		if(sub == nil)
+			sub = a[i].version;
+		l = ref Item(a[i].title, sub, "go app "+a[i].name, More, 0) :: l;
+	}
+	l = ref Item("Get apps", "The catalog, from GitHub", "go appcat", More, 0) :: l;
+	if(sd != nil){
+		(nil, line) := sdstate();
+		l = ref Item("microSD card", line, "go sd", More, 0) :: l;
+	}
+	return rev(l);
+}
+
+sdstate(): (int, string)
+{
+	(st, info) := sd->state();
+	size := "";
+	if(info != nil)
+		size = info+"  ·  ";
+	case st {
+	Sdcard->Mounted =>
+		return (st, size+"Apps install here");
+	Sdcard->Unmounted =>
+		return (st, size+"Ready after a restart");
+	Sdcard->Foreign =>
+		return (st, size+"Not formatted for apps");
+	}
+	return (st, "No card");
+}
+
+sditems(): array of ref Item
+{
+	(st, line) := sdstate();
+	l: list of ref Item;
+	case st {
+	Sdcard->Mounted =>
+		l = ref Item("Apps and their files", "Installed on the card, in "+Sysupdate->SDAPPDIR, nil, None, 0) ::
+			ref Item("In use", line, nil, None, 0) :: nil;
+	Sdcard->Unmounted =>
+		l = ref Item("Restart", "The card is mounted when the Sticky starts", "sdrestart", None, 1) ::
+			ref Item("Formatted for apps", line, nil, None, 0) :: nil;
+	Sdcard->Foreign =>
+		l = ref Item("Format for apps", "Erases the card", "go sdfmt", More, 0) ::
+			ref Item("Card found", line, nil, None, 0) :: nil;
+	* =>
+		l = ref Item("No card", "Put a microSD card in the slot for big apps such as Chess", nil, None, 0) :: nil;
+	}
+	return rev(l);
+}
+
+appitems(name: string): (string, string, array of ref Item, int)
+{
+	a := upd->lookup(name);
+	if(a == nil)
+		return ("Apps", "home", appsitems(), 0);
+	return (a.title, "apps", array[] of {
+		ref Item("Open", a.desc, "aopen "+name, None, 1),
+		ref Item("Version "+a.version, "Installed in "+a.dir, nil, None, 0),
+		ref Item("Remove", "Deletes the app and its files", "aremove "+name, None, 0)}, 0);
+}
+
+catitems(): array of ref Item
+{
+	l: list of ref Item;
+	for(i := 0; i < len cat; i++){
+		a := cat[i];
+		sub := sys->sprint("%d KB", (a.size+1023)/1024);
+		if((h := upd->lookup(a.name)) != nil){
+			if(h.sha256 == a.sha256)
+				sub += "  ·  installed";
+			else
+				sub += "  ·  update "+a.version;
+		}
+		if(a.desc != nil)
+			sub += "  ·  "+a.desc;
+		l = ref Item(a.title, sub, "go capp "+string i, More, 0) :: l;
+	}
+	if(len cat == 0){
+		s := "The catalog is empty";
+		if(caterr != "")
+			s = caterr;
+		l = ref Item("No apps", s, nil, None, 0) :: l;
+	}
+	l = ref Item("Reload", "Read the catalog again", "areload", None, 0) :: l;
+	return rev(l);
+}
+
+capppage(i: int): (string, string, array of ref Item, int)
+{
+	if(i < 0 || i >= len cat)
+		return ("Get apps", "apps", catitems(), 0);
+	a := cat[i];
+	act := "Install";
+	if((h := upd->lookup(a.name)) != nil){
+		if(h.sha256 == a.sha256)
+			act = "Install again";
+		else
+			act = "Update to "+a.version;
+	}
+	l: list of ref Item;
+	l = ref Item(act, sys->sprint("%d KB into %s", (a.size+1023)/1024, upd->appdir()), "ainstall "+string i, None, 1) :: l;
+	if(a.desc != nil)
+		l = ref Item(a.title+" "+a.version, a.desc, nil, None, 0) :: l;
+	l = ref Item("Full access", "It can do anything you can: get apps you trust", nil, None, 0) :: l;
+	if(h != nil)
+		l = ref Item("Open", "The installed version", "aopen "+a.name, None, 0) :: l;
+	return (a.title, "appcat", rev(l), 0);
+}
+
+startwork(what, status: string)
+{
+	busy = what;
+	workgen++;
+	if(what == "check" || what == "catalog")
+		status += "  (Back to stop)";
+	header(status);
+	pidc := chan of int;
+	spawn worker(what, workgen, pidc);
+	workpid = <-pidc;
+}
+
+cancelwork()
+{
+	fd := sys->open("/prog/"+string workpid+"/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+	workgen++;
+	busy = "";
+}
+
+worker(what: string, gen: int, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	(w, arg) := split(what);
+	e: string;
+	case w {
+	"check" =>
+		(r, re) := upd->latest();
+		if(re == nil)
+			rel = r;
+		e = re;
+	"install" =>
+		e = upd->install(rel, progc);
+	"catalog" =>
+		(c, ce) := upd->catalog();
+		cat = c;
+		caterr = "";
+		if(ce != nil)
+			caterr = ce;
+		if(len c > 0)
+			ce = nil;	# what came is shown; the rest says why in the list
+		e = ce;
+	"app" =>
+		i := int arg;
+		if(i >= 0 && i < len cat)
+			e = upd->addapp(cat[i], progc);
+	"sdformat" =>
+		e = sd->format();
+	}
+	donec <-= (string gen+" "+what, e);
+}
+
+workdone(what, e: string)
+{
+	(g, w0) := split(what);
+	if(int g != workgen)
+		return;		# given up with Back
+	what = w0;
+	busy = "";
+	(w, arg) := split(what);
+	case w {
+	"check" =>
+		relerr = "";
+		if(e != nil)
+			relerr = e;
+	"install" =>
+		if(e == nil)
+			first = 0;
+	"app" =>
+		i := int arg;
+		if(e == nil && i >= 0 && i < len cat){
+			page = "app "+cat[i].name;
+			first = 0;
+		}
+	"sdformat" =>
+		# only the boot mounts the card (sdcard.m)
+		if(e == nil){
+			header("Restarting...");
+			e = reboot();
+		}
+	}
+	if(e != nil)
+		msg = e;
+	sys->print("virgil: %s done: %s\n", what, e);
+	render();
 }
 
 #

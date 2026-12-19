@@ -29,8 +29,8 @@
  *
  * The partition table is read from flash (there is no build constant): the
  * kernel finds the partition by the `rootfs' label, checks 64 KB alignment
- * and maps it.  If the table does not exist (old image), the partition is
- * not found or the geometry does not fit, flashinit() returns a negative
+ * and maps it.  If the table does not exist, the partition is not found
+ * or the geometry does not fit, flashinit() returns a negative
  * code and rootsel.c falls back to the console FS embedded in DRAM.
  *
  * The window is built once at boot; flash is read-only for the kernel, so
@@ -43,7 +43,8 @@
  * mounts `rootfsN'.  The running slot is read from the cache MMU: the
  * bootloader mapped the app's DROM page (entry 64) to the partition it
  * chose, so the partition that holds that flash page is the running one.
- * An old table (one `factory' app and one `rootfs') still boots as before.
+ * Only the A/B table is supported: a kernel that does not run from
+ * `ota_0'/`ota_1' finds no root FS and boots the console FS.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -78,11 +79,11 @@ enum {
 int	flashok;			/* 1 = janela mapeada */
 ulong	flashrootoff;			/* offset of the rootfs partition */
 ulong	flashrootlen;			/* size of the partition */
-char	flashrootname[PARTLABEL+1];	/* its label: rootfs, rootfs0 or rootfs1 */
+char	flashrootname[PARTLABEL+1];	/* its label: rootfs0 or rootfs1 */
 
 ulong	flashappoff;			/* flash offset of the running app partition */
 ulong	flashapplen;
-int	flashappsub = -1;		/* its subtype: 0 factory, 0x10+N ota_N */
+int	flashappsub = -1;		/* its subtype: 0x10+N for ota_N */
 
 static int	flasherr;		/* first error (do not try again) */
 
@@ -180,19 +181,16 @@ flashapp(void)
 }
 
 /*
- * The root FS that goes with the running kernel: `rootfsN' for slot
- * ota_N, `rootfs' for a factory app (the old one-slot table).  A table
- * with only `rootfs' serves any slot (an image written by hand).
+ * The root FS that goes with the running kernel: `rootfsN' for slot ota_N.
  */
 static int
 flashrootpart(ulong *offp, ulong *sizep)
 {
-	if(flashappsub >= 0x10 && flashappsub < 0x20){
-		snprint(flashrootname, sizeof flashrootname, "rootfs%d", flashappsub - 0x10);
-		if(flashpart(flashrootname, offp, sizep) == 0)
-			return 0;
+	if(flashappsub < 0x10 || flashappsub > 0x11){
+		strcpy(flashrootname, "rootfs?");
+		return -2;
 	}
-	strcpy(flashrootname, "rootfs");
+	snprint(flashrootname, sizeof flashrootname, "rootfs%d", flashappsub - 0x10);
 	return flashpart(flashrootname, offp, sizep);
 }
 
@@ -218,7 +216,7 @@ flashmap(ulong off, ulong size)
  * Build the root FS window.  Returns 0 or a negative code:
  *
  *   -1  what is at 0x8000 does not look like a partition table
- *   -2  no `rootfs' partition
+ *   -2  no `rootfsN' partition for the running slot (or not an ota_N slot)
  *   -3  bad geometry (offset not on a 64 KB boundary, zero size, end > 16 MB)
  *   -4  partition larger than the window (13.875 MB)
  *
@@ -245,26 +243,25 @@ flashinit(void)
 	cacheinvalidate(PARTWIN, MMUPAGE);
 	flashapp();
 	if(flashappsub >= 0)
-		print("flash: app em 0x%lux (%lud KB, %s%d)\n", flashappoff, flashapplen/1024,
-			flashappsub == 0 ? "factory" : "ota_",
-			flashappsub == 0 ? 0 : flashappsub - 0x10);
+		print("flash: app at 0x%lux (%lud KB, sub %#ux)\n", flashappoff, flashapplen/1024,
+			flashappsub);
 	e = flashrootpart(&off, &size);
 	if(e != 0){
 		flasherr = e;
-		print("flash: particao '%s' nao encontrada na tabela em %p: %d\n",
+		print("flash: partition '%s' not found in the table at %p: %d\n",
 			flashrootname, (void*)(PARTWIN+PARTOFF), e);
 		return e;
 	}
 	if((off & (MMUPAGE-1)) != 0 || size == 0 || off > FLASHMAX ||
 	   size > FLASHMAX - off){
 		flasherr = -3;
-		print("flash: particao '%s' em 0x%ux com %lud bytes: geometria invalida\n",
+		print("flash: partition '%s' at 0x%ux with %lud bytes: invalid geometry\n",
 			flashrootname, off, size);
 		return -3;
 	}
 	if(size > FLASHWINMAX){
 		flasherr = -4;
-		print("flash: particao '%s' com %lud KB nao cabe na janela de %lud KB\n",
+		print("flash: partition '%s' with %lud KB does not fit the %lud KB window\n",
 			flashrootname, size/1024, FLASHWINMAX/1024);
 		return -4;
 	}
@@ -273,7 +270,7 @@ flashinit(void)
 	flashrootlen = size;
 	flashmap(off, size);
 	flashok = 1;
-	print("flash: root FS na particao %s 0x%ux (%lud KB, %lud paginas de 64 KB) na janela %p\n",
+	print("flash: root FS in partition %s 0x%ux (%lud KB, %lud pages of 64 KB) at window %p\n",
 		flashrootname, off, size/1024, (size + MMUPAGE-1)/MMUPAGE, (void*)FLASHWIN);
 	return 0;
 }

@@ -66,8 +66,8 @@
  *
  * Everything is a file: /dev/power takes `sleep [seconds]',
  * `autosleep <seconds>|off' and `sleepmode xtal|pll|full', and shows the
- * state in its line (profile.c, profstr).  /data/sleep holds the same
- * commands for the boot (sleepload).  See docs/light-sleep.md.
+ * state in its line (profile.c, profstr).  sysinit writes the saved
+ * values (/data/config) at boot.  See docs/light-sleep.md.
  */
 
 #include "u.h"
@@ -1122,46 +1122,3 @@ sleepstr(char *buf, int n)
 	return buf;
 }
 
-/*
- * /data/sleep at boot: autosleep and sleepmode lines (a `sleep' line is
- * ignored: the boot must not put the device to sleep).  Its own file so
- * the settings programs, which rewrite /data/power, do not lose it.
- */
-void
-sleepload(void)
-{
-	static char buf[128];
-	char *p, *e, *f[4], *err;
-	int fd, n, nf;
-
-	if(waserror())
-		return;
-	fd = kopen("/data/sleep", OREAD);
-	if(fd < 0){
-		poperror();
-		return;
-	}
-	n = kread(fd, buf, sizeof buf - 1);
-	kclose(fd);
-	poperror();
-	if(n <= 0)
-		return;
-	buf[n] = 0;
-	for(p = buf; *p; p = e){
-		e = strchr(p, '\n');
-		if(e == nil)
-			e = p + strlen(p);
-		else
-			*e++ = 0;
-		if(strchr(p, '#') != nil)
-			*strchr(p, '#') = 0;
-		nf = tokenize(p, f, nelem(f));
-		if(nf == 0 || strcmp(f[0], "sleep") == 0 ||
-		   strcmp(f[0], "sleepin") == 0 || strcmp(f[0], "wakein") == 0)
-			continue;
-		if(!issleepcmd(f[0]) || (err = sleepctl(nf, f)) != nil)
-			print("sleep: /data/sleep: bad line '%s'\n", f[0]);
-	}
-	print("sleep: /data/sleep applied: autosleep=%lud s mode=%s\n",
-		autosleepms/1000, modenames[sleepmode]);
-}

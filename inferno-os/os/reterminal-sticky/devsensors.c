@@ -231,11 +231,11 @@ i2cerror(char *who, int r)
 	char msg[96];
 
 	if(r == I2CTMO)
-		snprint(msg, sizeof msg, "%s: i2c travado (timeout); use /dev/i2cctl", who);
+		snprint(msg, sizeof msg, "%s: i2c stuck (timeout); use /dev/i2cctl", who);
 	else if(r == I2CERR)
-		snprint(msg, sizeof msg, "%s: sem resposta no i2c", who);
+		snprint(msg, sizeof msg, "%s: no answer on i2c", who);
 	else
-		snprint(msg, sizeof msg, "%s: leitura invalida (I2C/CRC)", who);
+		snprint(msg, sizeof msg, "%s: invalid reading (I2C/CRC)", who);
 	error(msg);
 }
 
@@ -251,19 +251,19 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		return devdirread(c, a, n, sensorstab, nelem(sensorstab), devgen);
 	case Qrtc:
 		if(!rtcok)
-			error("rtc ausente");
+			error("rtc absent");
 		if((r = rtcstr(buf, sizeof buf)) < 0)
 			i2cerror("rtc", r);
 		break;
 	case Qth:
 		if(!thok)
-			error("th ausente");
+			error("th absent");
 		if((r = thstr(buf, sizeof buf)) < 0)
 			i2cerror("th", r);
 		break;
 	case Qimu:
 		if(!imuok)
-			error("imu ausente");
+			error("imu absent");
 		if((r = imustr(buf, sizeof buf)) < 0)
 			i2cerror("imu", r);
 		break;
@@ -278,7 +278,7 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 		/* bq27220fullstr re-probes a gauge missing at boot (at most
 		 * every 5 s), so a gauge that was asleep or busy comes back */
 		if(bq27220fullstr(buf, sizeof buf) == nil)
-			error(bqok ? "battery: leitura invalida" : "battery ausente (BQ27220 0x55)");
+			error(bqok ? "battery: invalid reading" : "battery absent (BQ27220 0x55)");
 		break;
 	case Qpower:
 		profstr(buf, sizeof buf);
@@ -355,7 +355,7 @@ i2cctl(char *cmd)
 		return;
 	}
 	if(strncmp(cmd, "rescan", 6) == 0){
-		print("i2cctl: rescan do barramento dos sensores\n");
+		print("i2cctl: rescanning the sensor bus\n");
 		i2crevive(I2CSENS);
 		rtcok = rtcinit() == 0;
 		thok = thinit() == 0;
@@ -411,7 +411,7 @@ i2cctl(char *cmd)
 		/* desliga de verdade (latch Q=0); se o USB estiver plugado o
 		 * trilho nao cai e o comando volta com aviso */
 		if(powerdown() < 0)
-			print("i2cctl: poweroff nao cortou o trilho (USB?)\n");
+			print("i2cctl: poweroff did not cut the rail (USB?)\n");
 		return;
 	}
 	if(strncmp(cmd, "power", 5) == 0){
@@ -456,10 +456,10 @@ i2cctl(char *cmd)
 			s++;
 		r = strtol(s, &e, 0);
 		if(r < 0 || r > 5){
-			print("i2cctl: arm 0..5 (ver docs/port-plan.md §71/§72)\n");
+			print("i2cctl: arm 0..5 (see docs/port-plan.md §71/§72)\n");
 			return;
 		}
-		print("i2cctl: armando o latch no modo %d\n", r);
+		print("i2cctl: arming the latch in mode %d\n", r);
 		powerarm(r);
 		powerstatus();
 		return;
@@ -493,30 +493,10 @@ i2cctl(char *cmd)
 			error("i2cctl: use \"probe [bus] 0xNN\"");
 		r = i2cprobe(busa, addr);
 		print("i2cctl: probe bus%d 0x%.2ux: %s\n", busa, addr,
-			r == 0 ? "ack" : r == I2CTMO ? "timeout" : "sem ack");
+			r == 0 ? "ack" : r == I2CTMO ? "timeout" : "no ack");
 		return;
 	}
-	error("i2cctl: use stats, probe [bus] 0xNN, rescan, stretch us, touch, touchwake [on|off], touchrearm, touchstats, lowpwr N, power, poweroff, pads, padtest, holdtest, beepbeat on|off, arm N ou irq on|off|stats");
-}
-
-/*
- * Save the "uart on|off" choice in /data/uartlog (board.c reads it at
- * boot).  /data does not truncate, so both words are 4 bytes.  A missing
- * /data only loses the saving, not the switch.
- */
-static void
-uartlogsave(char *w)
-{
-	int fd;
-
-	if(waserror())
-		return;
-	fd = kcreate("/data/uartlog", OWRITE, 0664);
-	if(fd >= 0){
-		kwrite(fd, w, strlen(w));
-		kclose(fd);
-	}
-	poperror();
+	error("i2cctl: use stats, probe [bus] 0xNN, rescan, stretch us, touch, touchwake [on|off], touchrearm, touchstats, lowpwr N, power, poweroff, pads, padtest, holdtest, beepbeat on|off, arm N or irq on|off|stats");
 }
 
 static long
@@ -531,7 +511,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 	switch((ulong)c->qid.path){
 	case Qrtc:
 		if(!rtcok)
-			error("rtc ausente");
+			error("rtc absent");
 		if(n >= (long)sizeof buf)
 			n = sizeof buf - 1;
 		memmove(buf, va, n);
@@ -542,7 +522,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		if(nf == 5)
 			v[5] = 0;
 		if((nf = rtcset(v[0], v[1], v[2], v[3], v[4], v[5])) < 0)
-			i2cerror("rtc: ajuste", nf);
+			i2cerror("rtc: set", nf);
 		break;
 	case Qbuzzer:
 		if(n >= (long)sizeof buf)
@@ -567,10 +547,10 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		}
 		nf = getnums(p, v, 2);
 		if(nf < 1)
-			error("buzzer: use \"freq [ms]\", \"sw freq [ms]\" ou \"mode ledc|sw\"");
+			error("buzzer: use \"freq [ms]\", \"sw freq [ms]\" or \"mode ledc|sw\"");
 		ms = nf > 1 ? v[1] : 200;
 		if((sw ? beepsoft(v[0], ms) : beep(v[0], ms)) < 0)
-			error("buzzer ocupado");
+			error("buzzer busy");
 		break;
 	case Qmicctl:
 		if(n >= (long)sizeof buf)
@@ -601,6 +581,8 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		 *   dither on|off  grey drawn as a dither pattern in the fast
 		 *               partial refresh (~0.5 s), or true grey, which
 		 *               costs the 1.4 s flashing grey refresh
+		 *   clean       the next refresh is the flashing grey full,
+		 *               whatever it changes (the sleep screen)
 		 */
 		if(n >= (long)sizeof buf)
 			n = sizeof buf - 1;
@@ -625,6 +607,10 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			}
 			break;
 		}
+		if(strncmp(p, "clean", 5) == 0){
+			epdcleansoon();
+			break;
+		}
 		if(strncmp(p, "dither", 6) == 0){
 			p += 6;
 			while(*p == ' ' || *p == '\t')
@@ -637,7 +623,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 				error("dither: use on or off");
 			break;
 		}
-		error("epdctl: use scale 1|2, dither on|off or reboot");
+		error("epdctl: use scale 1|2, dither on|off, clean or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)
@@ -700,7 +686,8 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			break;
 		}
 		if(strncmp(buf, "uart", 4) == 0){
-			/* "uart off" / "uart on": the kernel log on the UART, saved */
+			/* "uart off" / "uart on": the kernel log on the UART (sysinit
+			 * writes the saved choice, uartlog= in /data/config) */
 			p = buf+4;
 			while(*p == ' ' || *p == '\t')
 				p++;
@@ -710,7 +697,6 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 				uartquiet = 0;
 			else
 				error("logctl: uart on|off");
-			uartlogsave(uartquiet ? "off\n" : "on \n");
 			print("uart: log %s\n", uartquiet ? "off" : "on");
 			break;
 		}
@@ -772,7 +758,7 @@ sensorsinit(void)
 	 * parede sem o chip.  Nao vai na imagem de uso.
 	 */
 	settod((vlong)TODTEST);
-	print("rtc: TODTEST settod(%d) -- relogio de parede sem chip\n", TODTEST);
+	print("rtc: TODTEST settod(%d) -- wall clock without the chip\n", TODTEST);
 #endif
 	thok = thinit() == 0;
 	imuok = imuinit() == 0;
@@ -789,7 +775,7 @@ sensorsinit(void)
 	beathook = streamsbeat;
 	buzzerinit();
 	n = rtcok + thok + imuok;
-	print("sensors: rtc=%d th=%d imu=%d bq=%d buzzer=1 (%d de 3 no barramento)\n",
+	print("sensors: rtc=%d th=%d imu=%d bq=%d buzzer=1 (%d of 3 on the bus)\n",
 		rtcok, thok, imuok, bqok, n);
 	return 0;
 }

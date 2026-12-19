@@ -1,4 +1,10 @@
 # Run by wm/toolbar when it starts (with sh's `menu' builtin).  With no
-# `menu' lines here the toolbar puts in its default items (shell, acme,
-# charon, memory, virgil, log, about).  Example:
+# `menu' lines here the toolbar puts in its default items (shell, tasks, acme,
+# memory, virgil, log, about); its apps ▸ list comes in either way.  Example:
 #	menu clock {wm/clock &}
+
+# A trial boot after an update over the air (docs/ota.md): Virgil opens on
+# its Updates page, where "Keep this version" confirms it; unconfirmed,
+# the unit goes back to the version before when the trial ends.  On any
+# other boot Virgil quits at once.
+wm/virgil trial &

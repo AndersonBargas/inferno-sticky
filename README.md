@@ -101,11 +101,11 @@ It is not finished — the list below is deliberately blunt.
 | Remote screen | `cpu` service (`auxi/rstyxd`, `sh /lib/cpusrv`): the Sticky's `wm` runs on the Sticky and draws on another Inferno's screen (an `emu` on a Mac in full screen), with classic certificate authentication; tested in QEMU at 1920x1080; see [`docs/cpu.md`](docs/cpu.md) |
 | Cloudflare Tunnel | `cftunnel`, a native `cloudflared`: TLS 1.3, HTTP/2 and QUIC in Limbo; serves HTTP, WebSocket (`cloudflared access tcp/ssh`) and TCP origins through the edge; tested in QEMU against a mock edge; see [`docs/cftunnel.md`](docs/cftunnel.md) |
 | Web browser | `charon` in the wm menu: HTTPS with TLS 1.3 and Mozilla's roots, gzip/deflate and chunked bodies, HTTPS through a `CONNECT` proxy; HTML5 elements and a small CSS engine (selectors, cascade, `@media`, `display: none`, fonts, colors), no JavaScript; tested in QEMU; see [`docs/charon.md`](docs/charon.md) |
-| Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept in `/data/power`; see [`docs/power-profiles.md`](docs/power-profiles.md). Light sleep (`echo sleep > /dev/power`, `autosleep N`): the buttons and the RTC timer wake it, the touch screen does not; timer and Power wake checked on silicon, current not yet measured; see [`docs/light-sleep.md`](docs/light-sleep.md) |
+| Power | U3 power latch armed on battery; three energy profiles (`saver` 80 MHz, `balanced` 160 MHz, `performance` 240 MHz) switched at runtime through `/dev/power` and kept as `power=` in `/data/config`; see [`docs/power-profiles.md`](docs/power-profiles.md). Light sleep (`echo sleep > /dev/power`, `autosleep N`): the buttons and the RTC timer wake it, the touch screen does not; timer and Power wake checked on silicon, current not yet measured; see [`docs/light-sleep.md`](docs/light-sleep.md) |
 | Floating point | Dis `real` (double) through libgcc's Xtensa soft-float built for call0, the `Math` module (fdlibm, dtoa, `%g` in print); awk, seq, calc, units and fc in the rootfs; `floattest` checks it; see [`docs/float.md`](docs/float.md) |
 | Settings | `wm/virgil`, the control panel (toolbar menu, or a tap on the tray), with finger-sized tiles and pages: theme, screen scale, power profile, charger, sound, time zone, about. One short command per setting, saved in `/data`: `power`, `charge` (charger on/off, for a Sticky that lives on USB), `scale`, `sound` ([docs/wm-home.md](docs/wm-home.md), [docs/power-profiles.md](docs/power-profiles.md)) |
 | Updates | over the air with A/B slots (kernel + root FS as a pair) and rollback by the IDF bootloader: `/dev/ota`, `/dev/otactl`, `/dev/otakernel`, `/dev/otarootfs`; a trial boot that is not confirmed goes back to the old slot; see [`docs/ota.md`](docs/ota.md) |
-| Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; attrdb config at `/data/lib/ndb/local` |
+| Storage | `/tmp` RAM file system; persistent `/data` log-structured FS on its own flash partition; settings in one attrdb file, `/data/config`, applied by `sysinit` at boot (the kernel reads none; [`docs/settings.md`](docs/settings.md)); per-unit network database at `/data/lib/ndb/local` |
 | Home | `/dis/wm/wmstart.dis` is the init: the boot lands on the `wm` desktop. The toolbar has the start menu, an on-screen keyboard (`wm/keyboard`: letters, shell symbols, navigation and pt-BR accents, docked so maximised windows shrink above it) and a tray with the clock and status icons that only appear when relevant. Three themes: Paradiso (1 bit, the default), Purgatorio (4 tones) and Inferno (stock); see [`docs/wm-home.md`](docs/wm-home.md) |
 | QEMU | full-fidelity SSD1677 panel and GT911 touch emulation; **the same `kernel.bin`** as the hardware, plus scripted taps and screenshots |
 
@@ -114,7 +114,7 @@ It is not finished — the list below is deliberately blunt.
 | Area | State |
 |---|---|
 | WiFi | the RTOS shim is complete enough to run the blob: 120-slot OS vtable, minimum blob link, PHY/clock path, a real `ppTask`/ets-timer kproc and genuinely blocking slots (`WIFI=3`). The radio still does not associate: on silicon `start` reaches the PHY and stops after `_event_post`/`chm_init`, so there is no scan and no connect. |
-| BLE | not started (same blob family, no controller integration yet) |
+| BLE | controller shim (`BLE=1`): Espressif's LE controller as `#b/hci`, plain HCI; `blefs` in Limbo serves scan, connect and GATT (read, write, notify) under `/n/ble`; tested end to end in QEMU against the `blesim` fake controller, not yet on the board. No A2DP: the S3 has no Bluetooth Classic. See [`docs/ble.md`](docs/ble.md) |
 | Rotation / scale | fixed 800×480; DPI scale and runtime rotation are not implemented |
 | Power robustness | no brownout detector or safe-shutdown path; light sleep is new and still has to be checked on silicon ([`docs/light-sleep.md`](docs/light-sleep.md)) |
 
@@ -190,8 +190,7 @@ Build the flash image and write it to the device:
 
 `scripts/flash.sh` writes from offset `0x0` and therefore erases `/data`.
 `KEEPDATA=1` writes everything except the `data` partition, so the files in
-`/data` survive (it is also the one-time cable step from the old one-slot
-table to the A/B table):
+`/data` survive:
 
 ```sh
 ./scripts/mkbootloader.sh     # once: the bootloader with app rollback
@@ -224,14 +223,12 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `INITMOD=/dis/sh.dis` | first Dis module to run (default `/dis/wm/wmstart.dis`, the window system); `sh.dis` is the UART-only shell, `/dis/wm/wm.dis` the bare window manager |
 | `EPDPARTIAL=1` | enable partial mono refreshes (one refresh per tap) |
 | `EPDFAST=1` | panel bring-up with the minimum waits (short reset pulses, 20-unit rail wait, real-ms BUSY window); the conservative values are the default |
-| `EPDINITSOFT=1` | also run the full vendor softinit in `epdinit()` (the old double init; the default lets the first refresh do it) |
 | `WIFI=1` / `WIFI=2` / `WIFI=3` | link the WiFi shim and run its boot test / also call `esp_wifi_init_internal` / also run the Phase C `ppTask`, blocking self-test and scan (with `WIFIPHY=1` on silicon) |
 | `WIFIPHY=0/1/2` | no PHY (QEMU) / real `register_chipv7_phy` (silicon) / fake `g_phyFuns` (QEMU) |
 | `DISPROF=1` | Dis interpreter profiling: instruction rate and opcode mix (`DISPAIR` adds pairs) |
 | `BEAT=1` | kernel heartbeat and stall warnings on the console |
 | `KEYRING=0` | leave out `Keyring`/`IPints`/`Crypt`, `devssl`, libsec and libmp (about 71 KB of flash and 33 KB of DRAM); the default is `KEYRING=1` |
 | `LATEINIT=1` | initialise touch and sensors after the first frame, off the pixel-critical path |
-| `CPUMHZ=160` | CPU clock override (the default profile is already 160 MHz) |
 | `BATGUARD=1` / `BATLOW=n` | low-battery guard: below `n`% (default 15) keep the mono partial and defer the periodic grey full refresh; the state of charge comes from the BQ27220 cache, never from I2C in the refresh path |
 | `IDLEGC=1` | idle GC only when the heap changed and at most once a minute (G3 of [`docs/gc-options.md`](docs/gc-options.md)); on in the delivery image |
 | `JIT=0` | boot interpreted. The JIT (Dis modules compiled to Xtensa when they load, `libinterp/comp-xtensa.c`, code in executable PSRAM) is on by default; `echo 0 > /dev/jit` / `echo 1 > /dev/jit` switch it at run time, `2` also logs each module; see [`docs/dis-jit.md`](docs/dis-jit.md) |
@@ -248,7 +245,7 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 
 The Makefile also has knobs for display tuning (`EPDSPI`, `EPDUS`,
 `EPDQUIET`, `EPDPARTMAX`), sensors and power (`BQTEST`, `TODTEST`,
-`POWERMODE`, `PROFILE`), flash (`FLASHSAFE`, `FLASHWRTEST`), touch
+`POWERMODE`, `PROFILE`), flash (`FLASHWRTEST`), touch
 (`TOUCHTEST`, `TOUCHDIAG`), buttons (`BUTTONSTEST`), interrupt and register
 window tests (`IRQTEST`, `WINTEST`). Each one is documented next to its definition in
 [`inferno-os/os/esp32s3/esp32s3.mk`](inferno-os/os/esp32s3/esp32s3.mk).
@@ -304,7 +301,7 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 | `qemu/` | SSD1677/GT911 device patches and the QEMU build script |
 | `scripts/` | environment, flash, QEMU launcher, image checker |
 | `docs/` | engineering log, design documents, QEMU notes (see below) |
-| `partitions.csv` | flash partition table (`nvs`, `phy_init`, `factory`, `rootfs`, `data`) |
+| `partitions.csv` | flash partition table (`nvs`, `otadata`, `phy_init`, `ota_0`/`ota_1`, `rootfs0`/`rootfs1`, `data`) |
 | `out/` | build artifacts (git-ignored) |
 
 ## Documentation
@@ -381,6 +378,23 @@ This is a **derived work**, not an official Inferno or Seeed product.
 - **QEMU** — the Espressif fork
   ([espressif/qemu](https://github.com/espressif/qemu)), patched here to model
   the panel and touch controller.
+
+### Third-party code and data in this tree and in the images
+
+| what | where | from | licence |
+|---|---|---|---|
+| Inferno OS 4e | `inferno-os/` | Bell Labs, Lucent, Vita Nuova | MIT ([`inferno-os/NOTICE`](inferno-os/NOTICE)); libmp/libsec: Lucent Public Licence; FreeType: FreeType licence |
+| Lucida fonts | `inferno-os/fonts/`, `rootimg/fonts/` | Bigelow & Holmes, via Inferno | redistributable only as part of Inferno or Plan 9 ([`inferno-os/fonts/LICENCE`](inferno-os/fonts/LICENCE)) |
+| `cut`, `edit`, `getline`, `esort`, `pipefile`, `localcron`, `newuser`, `history`, `awk`, `seq`; AES-GCM, X25519, P-256/384 in `libinterp/keyring.c`; the shape of `wifi` | `inferno-os/appl/cmd/`, `inferno-os/libinterp/` | [InferNode](https://github.com/infernode-os/infernode) (10dfe7a), Copyright © 2026 NERV Systems | MIT |
+| TinyPawn chess engine, ported to Limbo, and its `david.bin` weights (downloaded by the Chess app) | `inferno-os/appl/sticky/chess/` | [Xtardy/tinypawn](https://github.com/Xtardy/tinypawn), Copyright © 2026 Xavier Tardy; model from Deven Joshi's [pawn](https://github.com/d3xvn/pawn) | MIT ([`NOTICE`](inferno-os/appl/sticky/chess/NOTICE)) |
+| Second-stage bootloader, WiFi and PHY libraries (`libnet80211`, `libpp`, `libphy`, `libcore`, `libwapi`), PHY init and register data | built and linked from ESP-IDF v5.5.6 (`scripts/mkbootloader.sh`, `os/esp32s3/wifi/`) | [Espressif ESP-IDF](https://github.com/espressif/esp-idf), Copyright Espressif Systems | Apache-2.0 (`esp-idf/LICENSE`, `components/esp_wifi/lib/LICENSE`) |
+| Soft-float routines (`ieee754-df.S`, `ieee754-sf.S`, `lib1funcs.S`) | `inferno-os/os/esp32s3/softfp/` | GCC libgcc (Espressif's GCC, tag `esp-14.2.0_20260121`), Copyright Free Software Foundation | GPL-3.0 with the GCC Runtime Library Exception ([`docs/float.md`](docs/float.md)) |
+| Web PKI roots | `rootimg/lib/tls/ca.pem` | Mozilla's CA list as shipped by [certifi](https://github.com/certifi/python-certifi) 2026.11.20 | MPL-2.0 |
+| Cloudflare roots, and the tunnel protocol (Cap'n Proto interface ids, frames) cftunnel speaks | `rootimg/lib/cftunnel/ca.pem`, `inferno-os/appl/cmd/cftunnel/` | [cloudflared](https://github.com/cloudflare/cloudflared) (`tlsconfig/cloudflare_ca.go`, `tunnelrpc`), Copyright Cloudflare | Apache-2.0; cftunnel is a new implementation, no cloudflared code is copied |
+| Time zones | `rootimg/locale/` | generated from the [IANA tz database](https://www.iana.org/time-zones) (`scripts/mkzones.py`) | public domain |
+| WPA2/WPA3 supplicant | `inferno-os/os/esp32s3/wifi/wpa.c`, `sae.c` | written for this port after ESP-IDF's `esp_supplicant` and [hostap](https://w1.fi/hostap/)'s wpa_supplicant (behaviour, test vectors) | references only (BSD, Apache-2.0) |
+| Panel bring-up | `inferno-os/os/reterminal-sticky/epd.c` | after the [MicroPython driver for the Sticky](https://github.com/carlosperate/micropython-reterminal-sticky) | reference (MIT) |
+| `dtoa` | `hostbuild/dtoa-local.c`, `inferno-os/libmath/dtoa.c` | David M. Gay's netlib `dtoa.c`, via Inferno | netlib's permissive terms, as in upstream Inferno |
 - The ESP32-S3 port, the console, the drivers and these documents are original work for
   this project. They are released under the same MIT terms as Inferno unless a
   file says otherwise.

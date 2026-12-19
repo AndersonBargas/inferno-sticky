@@ -393,14 +393,14 @@ checklayout(void)
 	if(sizeof(wifi_osi_funcs_t) != 480 ||
 	   offsetof(wifi_osi_funcs_t, _magic) != 0x1dc ||
 	   offsetof(wifi_osi_funcs_t, _wifi_zalloc) != 0x174){
-		wifi_osi_log("LAYOUT ERRADO: sizeof=%lud magic@%d zalloc@%d",
+		wifi_osi_log("WRONG LAYOUT: sizeof=%lud magic@%d zalloc@%d",
 			(ulong)sizeof(wifi_osi_funcs_t),
 			(int)offsetof(wifi_osi_funcs_t, _magic),
 			(int)offsetof(wifi_osi_funcs_t, _wifi_zalloc));
 		return;
 	}
-	wifi_osi_log("vtable: %d slots, %lud B, versao %d, magic %08ux @+0x1dc "
-		"(_wifi_zalloc @+0x174), %d slots implementados",
+	wifi_osi_log("vtable: %d slots, %lud B, version %d, magic %08ux @+0x1dc "
+		"(_wifi_zalloc @+0x174), %d slots implemented",
 		WIFI_OSI_NSLOTS, (ulong)sizeof(wifi_osi_funcs_t),
 		WIFI_OSI_VERSION, (uint)WIFI_OSI_MAGIC, wifi_osi_implcount());
 }
@@ -434,10 +434,17 @@ static char	curssid[33];	/* the network of the last connect */
 static QLock	wifictl;	/* scan/join/leave from /net/ether0 (etherwifi.c) */
 
 /*
- * Connect test: /data/wifi holds two lines, SSID and passphrase.  The
- * credentials live only on the device (never in the repository); no
- * file, no connect.
+ * The network to join comes through the ctl file (wifi_ctl below):
+ * `essid', `key' and `wpa3' set it, `join' joins it.  The kernel keeps
+ * it in memory only and never reads a file for it: where the
+ * credentials are kept is the business of user space (lib/wifinet,
+ * /data/wifinets), and a machine that imports /net can join a network
+ * with the same messages.
  */
+static char	wessid[33];	/* the network `join' joins */
+static char	wkey[64];	/* its passphrase; empty: an open network */
+static int	wwpa3;		/* ask for SAE (WPA3) */
+
 typedef struct Stacfg Stacfg;
 struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
 	uchar	ssid[32];
@@ -490,6 +497,7 @@ wifipswant(void)
 }
 extern void	wpa_report(void);
 extern void	etherwifi_up(void);	/* etherwifi.c */
+
 int	wifi_inited;		/* esp_wifi_init_internal returned 0 */
 static void	wifipsset(int);
 
@@ -497,53 +505,33 @@ static int
 wifi_never(void *a);
 
 static int
-wificonnect_test(void)
+wificonnect(void)
 {
 	static union { Stacfg sta; uchar pad[256]; } cfg;
-	char buf[160], *f[3];
 	ulong a[6];
 	Rendez rz;
-	int fd, n, nf, r, t, c0, d0;
+	int r, t, c0, d0;
 
 	c0 = wifi_ev_connected;
 	d0 = wifi_ev_disconnected;
-	if(waserror()){
-		print("wifi: connect: no /data/wifi (%s)\n", up->env->errstr);
-		return 0;
-	}
-	fd = kopen("/data/wifi", OREAD);
-	if(fd < 0){
-		poperror();
-		print("wifi: connect: no /data/wifi; skipped\n");
-		return 0;
-	}
-	n = kread(fd, buf, sizeof buf - 1);
-	kclose(fd);
-	poperror();
-	if(n <= 0)
-		return 0;
-	buf[n] = 0;
-	nf = getfields(buf, f, nelem(f), 0, "\r\n");
-	if(nf < 2 || strlen(f[0]) > 32 || strlen(f[1]) > 63){
-		print("wifi: connect: /data/wifi wants two lines, SSID and passphrase\n");
-		return 0;
-	}
+	if(wessid[0] == 0)
+		error("wifi: no network: write essid (and key) first");
 	memset(&cfg, 0, sizeof cfg);
-	strncpy((char*)cfg.sta.ssid, f[0], 32);
-	strncpy((char*)cfg.sta.password, f[1], 64);
+	strncpy((char*)cfg.sta.ssid, wessid, 32);
+	strncpy((char*)cfg.sta.password, wkey, 64);
 	cfg.sta.threshold.authmode = 3;		/* WIFI_AUTH_WPA2_PSK */
-	if(f[1][0] == 0)
+	if(wkey[0] == 0)
 		cfg.sta.threshold.authmode = 0;	/* an empty passphrase: an open network */
 	/*
-	 * An optional third line "wpa3" asks for SAE: the blob only picks it
+	 * `wpa3 on' asks for SAE: the blob only picks it
 	 * on a WPA2/WPA3 transition AP when the threshold rules WPA2 out
 	 * (round 40b: with the SAE hooks in, it still joined with PSK).
 	 */
-	if(nf >= 3 && strcmp(f[2], "wpa3") == 0){
+	if(wwpa3){
 #if defined(WIFISAE) && WIFISAE
 		cfg.sta.threshold.authmode = 6;	/* WIFI_AUTH_WPA3_PSK */
 #else
-		print("wifi: connect: /data/wifi asks for wpa3, but this image has no WIFISAE\n");
+		print("wifi: connect: wpa3 asked, but this image has no WIFISAE\n");
 #endif
 	}
 	cfg.sta.pmf.capable = 1;		/* IDF 5 always sets it (the field is deprecated) */
@@ -556,7 +544,6 @@ wificonnect_test(void)
 	 */
 	cfg.sta.scan_method = 1;		/* WIFI_ALL_CHANNEL_SCAN */
 	cfg.sta.sort_method = 0;		/* WIFI_CONNECT_AP_BY_SIGNAL */
-	memset(buf, 0, sizeof buf);
 	print("wifi: --- connect to \"%s\" ---\n", (char*)cfg.sta.ssid);
 	memset(a, 0, sizeof a);
 	a[0] = 0;			/* WIFI_IF_STA */
@@ -688,7 +675,7 @@ scanrun(int verbose)
 	r = (int)wifi_callw((void*)esp_wifi_scan_start, a);
 	if(verbose || r != 0)
 		print("wifi: esp_wifi_scan_start(nil, 0) -> 0x%ux (%s)\n", (uint)r,
-			r == 0 ? "ok" : "FALHOU");
+			r == 0 ? "ok" : "FAILED");
 	if(r != 0)
 		return 0;
 
@@ -735,7 +722,7 @@ scanrun(int verbose)
 	print("wifi: scan_get_ap_records -> 0x%ux, %d APs\n", (uint)r, (int)num);
 	for(i = 0; i < num; i++){
 		rec = aprec + i*APRECSZ;
-		print("wifi:   %d: ssid \"%.32s\" rssi %d canal %d auth %d\n",
+		print("wifi:   %d: ssid \"%.32s\" rssi %d channel %d auth %d\n",
 			i, (char*)rec+AP_SSID, (int)(signed char)rec[AP_RSSI],
 			(int)rec[39], (int)rec[AP_AUTH]);
 	}
@@ -746,7 +733,7 @@ static void
 wifiscan_test(void)
 {
 	wifi_wsave_prepare();
-	print("wifi: --- Fase C: scan (ppTask real + timer kproc) ---\n");
+	print("wifi: --- Phase C: scan (ppTask real + timer kproc) ---\n");
 	/* round 2 froze here with no fault and no output: keep the PC
 	 * profile on through the scan, so the 5 s / 10 s dumps say where
 	 * the CPU is and whether the MAC interrupt is storming */
@@ -755,51 +742,91 @@ wifiscan_test(void)
 	 * clock tick turns a masked-interrupt hang into a reset whose ROM
 	 * banner names the PC */
 	wdtarm();
-	print("wifi: watchdog TIMG0 armado (2 s sem tick -> reset)\n");
-	if(scanrun(1) > 0)
-		wificonnect_test();
-	else
-		print("wifi: 0 APs (ppTask/timers rodando; ver o roteiro de "
-			"silencio no MERGE)\n");
+	print("wifi: watchdog TIMG0 armed (2 s without a tick -> reset)\n");
+	/* the scan only: joining is user space's call (wmstart's autojoin
+	 * writes essid/key/join to /net/ether0/clone) */
+	if(scanrun(1) <= 0)
+		print("wifi: 0 APs (ppTask/timers running; see the silence "
+			"checklist in MERGE)\n");
 }
 
 /*
- * The `wifi' command's side (appl/cmd/wifi.b), through /net/ether0:
- *   echo scan > /net/ether0/clone	a new scan (about 3 s)
- *   echo join > /net/ether0/clone	(re)connect with /data/wifi
- *   echo leave > /net/ether0/clone	disconnect
- * and ifstats lists the state and the last scan (wifi_status).
+ * The ctl side of /net/ether0 (etherwifi.c), in Plan 9's style: the
+ * messages go to /net/ether0/clone and ifstats lists the state and the
+ * last scan (wifi_status).  Quotes as in tokenize(2).
+ *   scan			a new scan (about 3 s)
+ *   essid name		the network to join
+ *   key passphrase	its passphrase (key with no argument: open network)
+ *   wpa3 on|off		ask for SAE
+ *   join [essid [key [wpa3]]]	set the above and (re)connect
+ *   leave			disconnect
  */
+static void
+wifisetnet(int nf, char **f)
+{
+	if(nf >= 1){
+		if(strlen(f[0]) < 1 || strlen(f[0]) > 32)
+			error("wifi: an essid is 1 to 32 bytes");
+		strecpy(wessid, wessid+sizeof wessid, f[0]);
+		wkey[0] = 0;
+		wwpa3 = 0;
+	}
+	if(nf >= 2){
+		if(strlen(f[1]) > 63)
+			error("wifi: a key is at most 63 bytes");
+		strecpy(wkey, wkey+sizeof wkey, f[1]);
+	}
+	if(nf >= 3)
+		wwpa3 = strcmp(f[2], "wpa3") == 0 || strcmp(f[2], "on") == 0;
+}
+
 long
 wifi_ctl(char *cmd)
 {
 	extern int esp_wifi_disconnect_internal(void);
 	ulong a[6];
-	int r;
+	char *f[5];
+	int r, nf;
 
 	if(!wifi_inited)
 		error("wifi: radio not started");
+	nf = tokenize(cmd, f, nelem(f));
+	if(nf < 1)
+		error("wifi: empty ctl message");
 	qlock(&wifictl);
 	if(waserror()){
 		qunlock(&wifictl);
 		nexterror();
 	}
-	if(strcmp(cmd, "scan") == 0){
+	if(strcmp(f[0], "scan") == 0){
 		if(scanrun(0) <= 0)
 			error("wifi: scan found nothing");
-	}else if(strcmp(cmd, "join") == 0){
+	}else if(strcmp(f[0], "essid") == 0 && nf == 2){
+		wifisetnet(1, f+1);
+	}else if(strcmp(f[0], "key") == 0 && nf <= 2){
+		if(nf == 1)
+			wkey[0] = 0;
+		else{
+			if(strlen(f[1]) > 63)
+				error("wifi: a key is at most 63 bytes");
+			strecpy(wkey, wkey+sizeof wkey, f[1]);
+		}
+	}else if(strcmp(f[0], "wpa3") == 0 && nf == 2){
+		wwpa3 = strcmp(f[1], "on") == 0;
+	}else if(strcmp(f[0], "join") == 0 && nf <= 4){
+		wifisetnet(nf-1, f+1);
 		memset(a, 0, sizeof a);
 		wifi_callw((void*)esp_wifi_disconnect_internal, a);
-		if(!wificonnect_test())
+		if(!wificonnect())
 			error("wifi: join failed (see the console)");
-	}else if(strcmp(cmd, "leave") == 0){
+	}else if(strcmp(f[0], "leave") == 0 && nf == 1){
 		memset(a, 0, sizeof a);
 		r = (int)wifi_callw((void*)esp_wifi_disconnect_internal, a);
 		if(r != 0)
 			error("wifi: disconnect failed");
 		curssid[0] = 0;
 	}else
-		error("wifi: ctl is scan, join or leave");
+		error("wifi: ctl is scan, essid, key, wpa3, join or leave");
 	poperror();
 	qunlock(&wifictl);
 	return 0;
@@ -848,10 +875,10 @@ wifibringup(void)
 	int ps;			/* PS de antes do spllo() do WIFIINT */
 #endif
 
-	print("wifi: --- Fase B: set_mode/start ---\n");
+	print("wifi: --- Phase B: set_mode/start ---\n");
 	if(wifi_phy == 0){
-		print("wifi: WIFIPHY=0 (sem PHY): start/scan pulados "
-			"(esperado no QEMU)\n");
+		print("wifi: WIFIPHY=0 (no PHY): start/scan skipped "
+			"(expected in QEMU)\n");
 		return;
 	}
 	if(wifi_phy == 2)
@@ -862,7 +889,7 @@ wifibringup(void)
 	a[0] = WIFI_MODE_STA;
 	r = (int)wifi_callw((void*)esp_wifi_set_mode, a);
 	print("wifi: esp_wifi_set_mode(STA) -> 0x%ux (%s)\n", (uint)r,
-		r == 0 ? "ok" : "FALHOU");
+		r == 0 ? "ok" : "FAILED");
 
 	/* ultimo ponto com o console vivo antes do start: e' esta' a
 	 * fotografia dos registradores do MAC/PHY que o log vai mostrar se
@@ -881,7 +908,7 @@ wifibringup(void)
 	 * traco mostra que ele nao chega la' antes do hal_init.
 	 */
 	ps = spllo();
-	print("wifi: WIFIINT: interrupcoes abertas no start (int=%d)\n",
+	print("wifi: WIFIINT: interrupts enabled at start (int=%d)\n",
 		islo());
 	memset(a, 0, sizeof a);
 	r = (int)wifi_callw((void*)esp_wifi_start, a);
@@ -891,9 +918,9 @@ wifibringup(void)
 	r = (int)wifi_callw((void*)esp_wifi_start, a);
 #endif
 	print("wifi: esp_wifi_start -> 0x%ux (%s)\n", (uint)r,
-		r == 0 ? "ok" : "FALHOU");
-	wifi_probe_dump("pos-start");
-	wifi_regdump("pos-start");
+		r == 0 ? "ok" : "FAILED");
+	wifi_probe_dump("post-start");
+	wifi_regdump("post-start");
 }
 
 
@@ -908,12 +935,12 @@ wifi_slots_report(void)
 	for(i = 0; i < WIFI_OSI_NSLOTS; i++)
 		if(wifi_osi_calls[i] != 0)
 			n++;
-	print("wifi: slots chamados = %d:", n);
+	print("wifi: slots called = %d:", n);
 	for(i = 0; i < WIFI_OSI_NSLOTS; i++)
 		if(wifi_osi_calls[i] != 0)
 			print(" %d(%lud)", i, (ulong)wifi_osi_calls[i]);
 	print("\n");
-	print("wifi: ultimo slot = %d (%s)\n", wifi_osi_lastslot,
+	print("wifi: last slot = %d (%s)\n", wifi_osi_lastslot,
 		wifi_osi_lastslot >= 0 ? wifi_osi_name[wifi_osi_lastslot] : "-");
 }
 
@@ -929,7 +956,7 @@ wifishiminit(void)
 	/* referencia real (nao USED, que neste build e' vazio) para o
 	 * --gc-sections nao descartar a tabela de roots */
 	if(wifi_roots[0] == nil)
-		wifi_osi_log("roots vazias?");
+		wifi_osi_log("roots empty?");
 	print("\nwifi: shim do WiFi -- vtable + link do blob\n");
 	checklayout();
 
@@ -939,20 +966,20 @@ wifishiminit(void)
 	memset(a, 0, sizeof a);
 	a[0] = (ulong)&bad;
 	r = (int)wifi_callw((void*)wifi_osi_funcs_register, a);
-	print("wifi: teste versao errada -> 0x%ux (%s)\n", (uint)r,
-		r == 0x102 ? "ok" : "INESPERADO");
+	print("wifi: wrong version test -> 0x%ux (%s)\n", (uint)r,
+		r == 0x102 ? "ok" : "UNEXPECTED");
 
 	/* 2) magic errado: a versao ja' passou, entao o blob reclama do magic */
 	bad = g_wifi_osi_funcs;
 	bad._magic = 0;
 	r = (int)wifi_callw((void*)wifi_osi_funcs_register, a);
-	print("wifi: teste magic errado -> 0x%ux (%s)\n", (uint)r,
-		r == 0x102 ? "ok" : "INESPERADO");
+	print("wifi: wrong magic test -> 0x%ux (%s)\n", (uint)r,
+		r == 0x102 ? "ok" : "UNEXPECTED");
 
 	/* 3) registro de verdade */
 	r = wifi_shim_register(&g_wifi_osi_funcs);
 	print("wifi: wifi_osi_funcs_register -> %d (%s)\n", r,
-		r == 0 ? "ok" : "FALHOU");
+		r == 0 ? "ok" : "FAILED");
 
 	/* 4) uma funcao pura do blob: o estado do init.  O valor inicial
 	 * e' 1 (o .data do ieee80211_api.o tem 01000000 em
@@ -961,7 +988,7 @@ wifishiminit(void)
 	memset(a, 0, sizeof a);
 	st = (int)wifi_callw((void*)wifi_get_init_state, a);
 	print("wifi: wifi_get_init_state() -> %d (%s)\n", st,
-		st == 1 ? "ok (estado inicial do blob)" : "INESPERADO");
+		st == 1 ? "ok (the blob's initial state)" : "UNEXPECTED");
 
 #ifdef WIFIKICK
 	/* Experimento: o MAC esta' "desabilitado" (0x60033c00 bits 4..7,
@@ -992,12 +1019,12 @@ wifishiminit(void)
 		extern int wifi_osi_lastslot;
 		faultslot = &wifi_osi_lastslot;
 	}
-	print("wifi: --- Fase P0: power-up do modem ---\n");
+	print("wifi: --- Phase P0: modem power-up ---\n");
 	wifi_power_domain_on();
-	wifi_probe_dump("pos-powerup");
-	wifi_regdump("pos-powerup");
+	wifi_probe_dump("post-powerup");
+	wifi_regdump("post-powerup");
 
-	wifi_osi_log("chamando esp_wifi_init_internal (config %d palavras)",
+	wifi_osi_log("calling esp_wifi_init_internal (config %d words)",
 		CFG_WORDS);
 	/*
 	 * Liga o perfil (WIFIPROF) ANTES do init: o despejo de 5 s do
@@ -1031,7 +1058,7 @@ wifishiminit(void)
 		extern int wpa_selftest(void);
 		wpa_selftest();
 	}
-	wifi_probe_dump("pos-init");
+	wifi_probe_dump("post-init");
 #if WIFI >= 3
 	/* IDF's esp_supplicant_init registers the supplicant here; the RX
 	 * path dereferences the table (wpacb.S) */
@@ -1047,14 +1074,14 @@ wifishiminit(void)
 	if(r == 0)
 		wifibringup();
 	wifi_prof_stop();
-	wifi_probe_dump("fim");
+	wifi_probe_dump("end");
 #endif
 	faultreboot = 0;
 #else
 	/* WIFI=1 is the Phase A shim only: no init call, so the link stays
 	 * at the minimum blob pull and the hardware image does not change. */
 	if(wifi_init_config[CFG_MAGIC] != WIFI_INIT_CONFIG_MAGIC)
-		wifi_osi_log("config: magic errado");
+		wifi_osi_log("config: wrong magic");
 #endif
 	wifi_slots_report();
 }
@@ -1090,25 +1117,25 @@ wifi_afterboot(void)
 	 * `hal_init` (contexto de boot) esta linha nunca sai -- a ultima
 	 * sonda do console e' a `pre-start`.
 	 */
-	wifi_probe_dump("pos-boot");
+	wifi_probe_dump("post-boot");
 	{
 		extern void wifi_spill_bootcheck(void);
 		wifi_spill_bootcheck();
 	}
 	wifi_start_tasks();
-	print("wifi: --- Fase C: ppTask/timer kprocs iniciados ---\n");
+	print("wifi: --- Phase C: ppTask/timer kprocs started ---\n");
 	wifi_blocktest();
 	if(wifi_phy == 0){
 		/* da' tempo da ppTask chegar no _queue_recv e bloquear */
 		static Rendez rz;
 
 		tsleep(&rz, wifi_never, nil, 300);
-		print("wifi: WIFIPHY=0: scan nao roda no QEMU (sem radio); "
-			"ppTask bloqueada=%d\n", wifi_block_count);
+		print("wifi: WIFIPHY=0: scan does not run in QEMU (no radio); "
+			"ppTask blocked=%d\n", wifi_block_count);
 		if(wifi_block_count > 0){
 			wifi_test_wake();
 			tsleep(&rz, wifi_never, nil, 200);
-			print("wifi: wake da ppTask: %d acordadas, %d bloqueios\n",
+			print("wifi: ppTask wake: %d woken, %d blocks\n",
 				wifi_block_wakes, wifi_block_count);
 		}
 		wifi_task_dump();
@@ -1128,8 +1155,8 @@ wifi_afterboot(void)
 			if(wifi_osi_calls[i] != 0)
 				n++;
 	}
-	print("wifi: Fase C: %d slots, %d bloqueios (%d acordadas), "
-		"%d voltas do timer, ultimo slot %d (%s)\n",
+	print("wifi: Phase C: %d slots, %d blocks (%d woken), "
+		"%d timer turns, last slot %d (%s)\n",
 		n, wifi_block_count, wifi_block_wakes, wifi_timer_ticks,
 		wifi_osi_lastslot,
 		wifi_osi_lastslot >= 0 ? wifi_osi_name[wifi_osi_lastslot] : "-");

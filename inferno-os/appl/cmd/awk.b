@@ -1,4 +1,6 @@
-# Do InferNode (github.com/infernode-os/infernode, 10dfe7a, licença MIT).
+# Do InferNode (github.com/infernode-os/infernode, 10dfe7a), licença MIT:
+# InferNode Copyright © 2026 NERV Systems; Inferno Copyright © 1996-1999
+# Lucent Technologies Inc; revisões Copyright © 1997-2015 Vita Nuova.
 implement Awk;
 
 #

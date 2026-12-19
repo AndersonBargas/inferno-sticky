@@ -34,7 +34,7 @@
  * docs/port-plan.md §77.)
  *
  * Limite: TODA operacao de escrita/erase e' conferida contra a particao
- * `data'.  O rootfs e o factory nao tem caminho de escrita aqui -- o
+ * `data'.  Os root FS e os kernels nao tem caminho de escrita aqui -- o
  * unico endereco que chega ao comando de flash e' flashwrbase + off, com
  * off dentro de flashwrlen.
  *
@@ -49,15 +49,6 @@
 #include "dat.h"
 #include "fns.h"
 #include "../port/error.h"
-
-/*
- * Caminho seguro (round 81): 1 = flashwr_safe (caches suspensos + pilha
- * de DRAM); 0 = psram_romcall antigo, so' para comparar no QEMU.  O
- * default e' o seguro; a imagem de entrega usa 1.
- */
-#ifndef FLASHSAFE
-#define FLASHSAFE 1
-#endif
 
 enum {
 	/* ROM: esp_rom_opiflash_exec_cmd (o mesmo endereco do psram.c) */
@@ -178,15 +169,11 @@ flashcmd(int mode, ulong cmd, int cmdlen, ulong addr, int addrlen,
 		uartputc(mk);
 	t0 = wr ? perfnowus() : 0;
 	ps = splhi();
-#if FLASHSAFE
 	if(wr)
 		flashwr_safe((void*)ROM_OPIFLASH_EXEC_CMD, romargs, romsave,
 			(void*)(((ulong)safestack + sizeof safestack) & ~15UL));
 	else
 		psram_romcall((void*)ROM_OPIFLASH_EXEC_CMD, romargs, romsave);
-#else
-	psram_romcall((void*)ROM_OPIFLASH_EXEC_CMD, romargs, romsave);
-#endif
 	splx(ps);
 	/*
 	 * A `5' from the WIP poll means the write/erase did not report idle
@@ -250,12 +237,12 @@ flashwrinit(void)
 	e = flashpart("data", &off, &size);
 	if(e != 0){
 		flashwrerr = -2;
-		print("flashwr: particao 'data' nao encontrada na tabela: %d\n", e);
+		print("flashwr: partition 'data' not found in the table: %d\n", e);
 		return -2;
 	}
 	if(off % SECTORSIZE || size == 0 || off + size > 0x1000000){
 		flashwrerr = -3;
-		print("flashwr: particao 'data' em 0x%ux com %lud bytes: geometria invalida\n",
+		print("flashwr: partition 'data' at 0x%ux with %lud bytes: invalid geometry\n",
 			off, size);
 		return -3;
 	}
@@ -266,12 +253,12 @@ flashwrinit(void)
 	flashwrstatus = flashrdsr();
 	flashwrok = 1;
 
-	print("flashwr: particao 'data' em 0x%ux (%lud KB, %lud setores de 4 KB)\n",
+	print("flashwr: partition 'data' at 0x%ux (%lud KB, %lud sectors of 4 KB)\n",
 		off, size/1024, size/SECTORSIZE);
 	print("flashwr: JEDEC id %06lux status 0x%02ux%s\n", flashwrid,
 		flashwrstatus < 0 ? 0 : flashwrstatus,
 		(flashwrstatus >= 0 && (flashwrstatus & 0x7c)) ?
-		" (BP!=0: protegida -- escrita vai falhar)" : "");
+		" (BP!=0: protected -- writes will fail)" : "");
 	return 0;
 }
 
@@ -485,7 +472,7 @@ flashwrprobe(void)
 	int i, e;
 
 	if(!flashwrok){
-		print("flashwr: autoteste pulado (particao indisponivel)\n");
+		print("flashwr: self-test skipped (partition unavailable)\n");
 		return -1;
 	}
 	buf = flashprobe;
@@ -494,31 +481,31 @@ flashwrprobe(void)
 		buf[i] = (uchar)(0x5a ^ i*7);
 
 	if((e = flashwrerase(0, SECTORSIZE)) != 0){
-		print("flashwr: teste: erase do setor 0 falhou (%d)\n", e);
+		print("flashwr: test: erase of sector 0 failed (%d)\n", e);
 		return e;
 	}
 	e = flashwrread(0, rd, sizeof flashproberd);
 	for(i = 0; i < sizeof flashproberd && e == 0; i++)
 		if(rd[i] != 0xff)
 			e = -1;
-	print("flashwr: teste erase: %s (1o byte 0x%02ux)\n",
-		e ? "setor NAO esta' 0xff" : "ok, setor 0xff", rd[0]);
+	print("flashwr: test erase: %s (first byte 0x%02ux)\n",
+		e ? "sector is NOT 0xff" : "ok, sector 0xff", rd[0]);
 
 	if((e = flashwrprog(0, buf, sizeof flashprobe)) != 0){
-		print("flashwr: teste: page program falhou (%d)\n", e);
+		print("flashwr: test: page program failed (%d)\n", e);
 		return e;
 	}
 	memset(rd, 0, sizeof flashproberd);
 	flashwrread(0, rd, sizeof flashproberd);
 	if(memcmp(buf, rd, sizeof flashprobe) != 0){
-		print("flashwr: teste LEITURA DIFERENTE: %02ux %02ux %02ux %02ux (esperado 5a 5d 54 4f)\n",
+		print("flashwr: test READ MISMATCH: %02ux %02ux %02ux %02ux (expected 5a 5d 54 4f)\n",
 			rd[0], rd[1], rd[2], rd[3]);
 		e = -2;
 	} else
-		print("flashwr: teste leitura de volta ok (%d bytes iguais)\n",
+		print("flashwr: test read-back ok (%d bytes match)\n",
 			(int)sizeof flashprobe);
 
 	if(flashwrerase(0, SECTORSIZE) != 0)
-		print("flashwr: teste: erase final FALHOU\n");
+		print("flashwr: test: final erase FAILED\n");
 	return e;
 }

@@ -19,9 +19,7 @@ The device is `#O` (`os/esp32s3/ota.c`), bound after `/dev` at boot.
 
 ## Flash layout
 
-Everything stays below 16 MB (the 24-bit cache window, see `flash.c`). The
-`data` partition is where it was in the one-slot table, so moving to this
-table keeps `/data`.
+Everything stays below 16 MB (the 24-bit cache window, see `flash.c`).
 
 | Partition | Offset | Size | |
 |---|---|---|---|
@@ -46,7 +44,52 @@ kernel finds its slot from the cache MMU: the bootloader mapped the DROM
 page of the app it chose, and the partition holding that page is the running
 one.
 
-## Updating
+## From Virgil
+
+**Virgil → Updates** does all of this over HTTPS, with nothing typed
+(`module/sysupdate.m`, `appl/sticky/lib/sysupdate.b`):
+
+1. opening the page reads `manifest.json` of the newest release
+   (`https://github.com/AndersonBargas/inferno-sticky/releases/latest/download/`,
+   docs/release.md) and compares its commit with the running kernel's
+   (`kernel: inferno <commit>` in `/dev/ota`);
+2. **Install** streams `kernel.bin` into `/dev/otakernel` and `rootfs.img`
+   into `/dev/otarootfs` straight from the download (the header shows
+   *Downloading system 35%*), checks both SHA-256 sums against the
+   manifest, then `commit`s; the parts are fetched from the release's own
+   tag, so a release cut mid-download cannot mix two versions;
+3. **Restart now** boots the new slot on trial. `lib/wmsetup` starts
+   `wm/virgil trial` at every boot; on a trial boot it opens the Updates
+   page with **Keep this version** (`confirm`) and **Go back**
+   (`rollback`); otherwise it quits at once. Unconfirmed, the trial ends
+   as in the table below.
+
+The release name shown (`v0.2.0`) comes from `/data/release`, written at
+the commit, and is shown only while its commit is the running one.
+
+The TLS is the system's one client (`/dis/lib/cftls.dis`, shared with
+Charon and cftunnel) with the Mozilla roots of `/lib/tls/ca.pem`; GitHub
+answers with a redirect to `release-assets.githubusercontent.com`, which
+`lib/https` follows. Two optional files serve a mirror or a fork:
+`/data/lib/updates` (another URL for `manifest.json` and the parts) and
+`/data/lib/tls/ca.pem` (more roots, for a server with a private CA).
+
+Without an IP address the page says *No network* at once. A server that
+does not answer (DNS, connect, TLS and headers) is given up after 20 s, a
+download that sends nothing for 30 s is cut, and **Back** stops a check
+or a catalog read while it waits; an update or an app being written runs
+to its end, within those limits.
+
+Measured in QEMU (`QEMUETH=1`, a local TLS 1.3 server shaped like GitHub,
+with the redirect): checking takes a few seconds; downloading and writing
+3 MB (kernel 856 KB, root FS 2.2 MB) took 57 s, then the trial boot,
+**Keep this version**, and a second update from that version; **Go back**
+returned to the slot before.
+
+Only the A/B table is supported. A unit still on the old one-slot layout
+needs a full install by cable (`./scripts/flash.sh`, which erases `/data`).
+
+## Updating by hand
 
 From any 9P server: another Inferno, the host in QEMU, or the small
 read-only server in `scripts/serve9p.py`:
@@ -114,11 +157,10 @@ While a trial is running the other slot is the way back, so writing
 `/dev/otakernel` or `/dev/otarootfs` and `commit` are refused until the
 trial is confirmed.
 
-## Moving a unit to the A/B table
+## Updating by cable
 
 The bootloader and the partition table are never written over the air (a bad
-write there has no way back). Moving from the one-slot table is one cable
-flash that keeps `/data`:
+write there has no way back). A cable update that keeps `/data`:
 
 ```sh
 ./scripts/mkbootloader.sh                 # the bootloader with rollback

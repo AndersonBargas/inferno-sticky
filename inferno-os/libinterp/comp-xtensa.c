@@ -1609,6 +1609,107 @@ comp(Inst *i)
  * comvec: the entry from xec(), generated once.
  *	[lit &R][lit exit][back][code]
  */
+/*
+ * Memory for generated code.  Code is written at a PSRAM data address
+ * and run at its instruction-bus alias (os/esp32s3/jitmem.c), so it
+ * can come from the ordinary pool; but it should not share a page with
+ * data.  On the chip a shared cache line at the edge is harmless, but
+ * QEMU treats every store to a page that holds translated code as
+ * self-modifying code and takes its slow path: the engine of wm/chess,
+ * whose prog's stack was malloc'd right after the module's code, ran
+ * ~50 times slower there.  So module code gets whole pages of its own,
+ * and the small blocks (comvec, the initialiser and destructor of each
+ * Type) are carved in 64-byte units out of pages that hold only code.
+ */
+enum
+{
+	CODEPAGE	= 4096,
+	CODEUNIT	= 64,
+	NUNIT		= CODEPAGE/CODEUNIT,	/* 64: one uvlong of bits */
+	CODEBIG		= CODEPAGE/2,
+};
+
+typedef struct Codepage Codepage;
+struct Codepage
+{
+	Codepage*	next;
+	void*	mem;		/* the malloc'd block */
+	uchar*	page;		/* CODEPAGE aligned, inside mem */
+	uvlong	used;		/* a bit per unit */
+	uchar	len[NUNIT];	/* units of the block starting at each unit */
+};
+
+static Codepage *codepages;
+
+/* n bytes of executable memory, CODEUNIT aligned, or nil */
+static void*
+codealloc(ulong n)
+{
+	Codepage *c;
+	uchar *mem, *b;
+	uvlong m;
+	int k, i;
+
+	if(n >= CODEBIG){
+		/* the pointer to free goes in the word before the code */
+		mem = malloc(n + sizeof(void*) + 2*CODEPAGE);
+		if(mem == nil || !isjitmem(mem)){
+			free(mem);
+			return nil;
+		}
+		b = (uchar*)(((ulong)mem + sizeof(void*) + CODEPAGE-1) & ~(CODEPAGE-1));
+		((void**)b)[-1] = mem;
+		return b;
+	}
+	k = (n + CODEUNIT-1)/CODEUNIT;
+	m = ((uvlong)1<<k) - 1;
+	for(c = codepages; c != nil; c = c->next)
+		for(i = 0; i+k <= NUNIT; i++)
+			if((c->used & (m<<i)) == 0)
+				goto found;
+	c = malloc(sizeof(*c));
+	mem = malloc(2*CODEPAGE);
+	if(c == nil || mem == nil || !isjitmem(mem)){
+		free(c);
+		free(mem);
+		return nil;
+	}
+	memset(c, 0, sizeof(*c));
+	c->mem = mem;
+	c->page = (uchar*)(((ulong)mem + CODEPAGE-1) & ~(CODEPAGE-1));
+	c->next = codepages;
+	codepages = c;
+	i = 0;
+found:
+	c->used |= m<<i;
+	c->len[i] = k;
+	return c->page + i*CODEUNIT;
+}
+
+static void
+codefree(void *p)
+{
+	Codepage *c, **l;
+	int i;
+
+	if(p == nil)
+		return;
+	for(l = &codepages; (c = *l) != nil; l = &c->next){
+		if(c->page != (uchar*)((ulong)p & ~(CODEPAGE-1)))
+			continue;
+		i = ((uchar*)p - c->page)/CODEUNIT;
+		c->used &= ~(((((uvlong)1<<c->len[i]) - 1))<<i);
+		c->len[i] = 0;
+		if(c->used == 0){
+			*l = c->next;
+			free(c->mem);
+			free(c);
+		}
+		return;
+	}
+	free(((void**)p)[-1]);
+}
+
 static void
 preamble(void)
 {
@@ -1618,11 +1719,9 @@ preamble(void)
 	if(comvec != nil)
 		return;
 	n = 2;
-	b = malloc(4*n + 4 + 30*3 + 8);
-	if(b == nil || !isjitmem(b)){
-		free(b);
+	b = codealloc(4*n + 4 + 30*3 + 8);
+	if(b == nil)
 		error(exNomem);
-	}
 	mod = nil;
 	litbase = b;
 	litmax = n;
@@ -2203,9 +2302,8 @@ typecom(Type *t)
 	n = pc;
 	nl = nlit;
 
-	b = malloc(4*nl + 4 + n);
-	if(b == nil || !isjitmem(b)){
-		free(b);
+	b = codealloc(4*nl + 4 + n);
+	if(b == nil){
 		mod = om;
 		error(exNomem);
 	}
@@ -2238,7 +2336,7 @@ freecode(void *p)
 	if(p == nil)
 		return;
 	d = jitdata(p);
-	free(d - ((ulong*)d)[-1]);
+	codefree(d - ((ulong*)d)[-1]);
 }
 
 static void
@@ -2336,7 +2434,7 @@ xcompilefailed(Module *m, char *why)
 {
 	jitstats[2]++;
 	print("jit: %s: not compiled: %s\n", m->name, why);
-	free(xb);
+	codefree(xb);
 	free(patch);
 	free(tinit);
 	xb = nil;
@@ -2391,9 +2489,9 @@ xcompile(Module *m, int size, Modlink *ml)
 		print("jit: %s: %lud bytes of code, left to the interpreter\n", m->name, n);
 		goto refused;
 	}
-	b = malloc(total);
+	b = codealloc(total);
 	xb = b;
-	if(b == nil || !isjitmem(b)){
+	if(b == nil){
 		why = "no executable memory";
 		goto bad;
 	}
@@ -2456,7 +2554,7 @@ bad:
 	jitstats[2]++;
 	print("jit: %s: not compiled: %s\n", m->name, why);
 refused:
-	free(b);
+	codefree(b);
 	free(patch);
 	free(tinit);
 	xb = nil;

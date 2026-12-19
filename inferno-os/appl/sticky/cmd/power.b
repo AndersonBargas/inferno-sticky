@@ -7,10 +7,10 @@ implement Power;
 #	power list		the three profiles, * on the current one
 #	power [-t] profile	switch to saver, balanced or performance
 #
-# The profile changes at once (/dev/power) and is saved in /data/power,
-# so the next boot applies it too; -t changes it only until the next
-# restart.  A boot after a watchdog or a brownout ignores /data/power
-# and stays on balanced (os/esp32s3/profile.c).  The files are those of
+# The profile changes at once (/dev/power) and is saved as power= in
+# /data/config, so the next boot applies it too; -t changes it only
+# until the next restart.  A boot after a watchdog or a brownout
+# (resetok=0 in /dev/power) ignores it and stays on balanced.  The files are those of
 # docs/power-profiles.md, through module/sysset.m.
 #
 
@@ -55,8 +55,6 @@ init(nil: ref Draw->Context, argv: list of string)
 	"list" =>
 		profiles();
 	* =>
-		if(cmd == "eco" || cmd == "bal" || cmd == "perf")
-			cmd = canon(cmd);
 		if(ss->profiledesc(cmd) == "")
 			arg->usage();
 		if((e := ss->setpower(cmd, !temp)) != nil)
@@ -71,15 +69,6 @@ fail(s: string)
 	raise "fail:error";
 }
 
-canon(s: string): string
-{
-	case s {
-	"eco" =>	return "saver";
-	"bal" =>	return "balanced";
-	}
-	return "performance";
-}
-
 now(): ref Sysset->Power
 {
 	p := ss->power();
@@ -88,7 +77,7 @@ now(): ref Sysset->Power
 	return p;
 }
 
-# balanced	160 MHz			(saved, or no /data/power and balanced)
+# balanced	160 MHz			(saved, or nothing saved and balanced)
 # saver	80 MHz	boot: balanced	(the next boot is something else)
 status()
 {

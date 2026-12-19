@@ -218,12 +218,12 @@ static char*
 selstatename(ulong st)
 {
 	switch(st){
-	case StNew:	return "novo";
-	case StPending:	return "em teste";
-	case StValid:	return "confirmado";
-	case StInvalid:	return "invalido";
-	case StAborted:	return "abortado";
-	case StUndef:	return "sem estado";
+	case StNew:	return "new";
+	case StPending:	return "on trial";
+	case StValid:	return "confirmed";
+	case StInvalid:	return "invalid";
+	case StAborted:	return "aborted";
+	case StUndef:	return "no state";
 	}
 	return "?";
 }
@@ -386,13 +386,10 @@ otainit(void)
 	int sub, i;
 	Otasel *s;
 
+	/* flashok implies a kernel running from ota_0/ota_1 (flash.c) */
 	if(!flashok){
-		snprint(ota.why, sizeof ota.why, "sem a tabela de particoes");
-		return;
-	}
-	if(flashappsub < 0x10 || flashappsub > 0x11){
-		snprint(ota.why, sizeof ota.why, "o kernel nao roda de um slot ota_0/ota_1 (tabela antiga?)");
-		print("ota: desligada: %s\n", ota.why);
+		snprint(ota.why, sizeof ota.why, "no A/B table, or not running from an ota_0/ota_1 slot");
+		print("ota: off: %s\n", ota.why);
 		return;
 	}
 	ota.run = flashappsub - 0x10;
@@ -400,29 +397,29 @@ otainit(void)
 		char name[16];
 
 		if(flashfind(0, 0x10+i, nil, &ota.appoff[i], &ota.applen[i], &sub) < 0){
-			snprint(ota.why, sizeof ota.why, "sem a particao ota_%d", i);
+			snprint(ota.why, sizeof ota.why, "no ota_%d partition", i);
 			goto Off;
 		}
 		snprint(name, sizeof name, "rootfs%d", i);
 		if(flashpart(name, &ota.rootoff[i], &ota.rootlen[i]) < 0){
-			snprint(ota.why, sizeof ota.why, "sem a particao %s", name);
+			snprint(ota.why, sizeof ota.why, "no %s partition", name);
 			goto Off;
 		}
 	}
 	if(flashfind(1, 0x00, nil, &off, &len, nil) < 0 || len < 2*SECTOR || off % SECTOR){
-		snprint(ota.why, sizeof ota.why, "sem a particao otadata");
+		snprint(ota.why, sizeof ota.why, "no otadata partition");
 		goto Off;
 	}
 	ota.seloff = off;
 	ota.sellen = 2*SECTOR;
 	if(selread() < 0){
-		snprint(ota.why, sizeof ota.why, "otadata ilegivel");
+		snprint(ota.why, sizeof ota.why, "otadata unreadable");
 		goto Off;
 	}
 	ota.ok = 1;
 	if(0){
 Off:
-		print("ota: desligada: %s\n", ota.why);
+		print("ota: off: %s\n", ota.why);
 		return;
 	}
 
@@ -438,16 +435,16 @@ Off:
 				ota.deadline = TRIALMAX;
 		}
 	}
-	print("ota: rodando o slot %d (ota_%d 0x%lux, rootfs%d 0x%lux)%s\n",
+	print("ota: running slot %d (ota_%d 0x%lux, rootfs%d 0x%lux)%s\n",
 		ota.run, ota.run, ota.appoff[ota.run], ota.run, ota.rootoff[ota.run],
-		ota.trial ? " em teste" : "");
+		ota.trial ? " on trial" : "");
 	if(ota.fallback)
-		print("ota: o otadata pede o slot %d, mas o bootloader voltou para este (imagem recusada)\n",
+		print("ota: otadata asks for slot %d, but the bootloader fell back to this one (image rejected)\n",
 			!ota.run);
 	if(!ota.trial)
 		return;
 	if(ota.nortb)
-		print("ota: o bootloader nao tem rollback (estado NEW no boot); refaca o bootloader com scripts/mkbootloader.sh\n");
+		print("ota: the bootloader has no rollback (state NEW at boot); rebuild it with scripts/mkbootloader.sh\n");
 
 	/*
 	 * Self-test of the trial boot: the root FS of this slot must be the
@@ -455,24 +452,24 @@ Off:
 	 * go back now when there is a way back.
 	 */
 	if(!rootfsfull){
-		print("ota: boot em teste com o root FS recusado\n");
+		print("ota: trial boot with the root FS rejected\n");
 		if(otherbootable()){
-			print("ota: marcando o slot %d como invalido e voltando para o slot %d\n",
+			print("ota: marking slot %d invalid and going back to slot %d\n",
 				ota.run, !ota.run);
 			if(selstate(ota.active, StInvalid) == 0){
 				delay(100);
 				reboot();
 			}
-			print("ota: falha ao gravar o otadata\n");
+			print("ota: cannot write otadata\n");
 		}
 		return;
 	}
 	if(ota.deadline){
 		rwdtarm(ota.deadline + WDTSLACK);
-		print("ota: boot em teste; confirme em %lud s (echo confirm >/dev/otactl) ou ele volta para o slot %d\n",
+		print("ota: trial boot; confirm within %lud s (echo confirm >/dev/otactl) or it goes back to slot %d\n",
 			ota.deadline, !ota.run);
 	}else
-		print("ota: boot em teste sem prazo; confirme com echo confirm >/dev/otactl\n");
+		print("ota: trial boot with no deadline; confirm with echo confirm >/dev/otactl\n");
 }
 
 static ulong
@@ -492,7 +489,7 @@ otatrialproc(void *a)
 		}
 		tsleep(&ota.r, return0, nil, 1000);
 		if(ota.trial && uptime() >= ota.deadline){
-			print("ota: boot em teste nao confirmado em %lud s; voltando para o slot %d\n",
+			print("ota: trial boot not confirmed within %lud s; going back to slot %d\n",
 				ota.deadline, !ota.run);
 			delay(100);
 			reboot();
@@ -531,17 +528,17 @@ checkkernel(int slot, ulong *lenp)
 	if(flashrgnread(base, plen, 0, h, IMGHDR) < 0)
 		goto Rd;
 	if(h[0] != IMGMAGIC){
-		snprint(ota.result, sizeof ota.result, "kernel: sem imagem (magic %02ux)", h[0]);
+		snprint(ota.result, sizeof ota.result, "kernel: no image (magic %02ux)", h[0]);
 		return -1;
 	}
 	if((h[12] | h[13]<<8) != CHIPS3){
-		snprint(ota.result, sizeof ota.result, "kernel: imagem de outro chip (%d)", h[12] | h[13]<<8);
+		snprint(ota.result, sizeof ota.result, "kernel: image for another chip (%d)", h[12] | h[13]<<8);
 		return -1;
 	}
 	nseg = h[1];
 	hashed = h[23] == 1;
 	if(nseg == 0 || nseg > 16){
-		snprint(ota.result, sizeof ota.result, "kernel: %d segmentos", nseg);
+		snprint(ota.result, sizeof ota.result, "kernel: %d segments", nseg);
 		return -1;
 	}
 #ifdef KEYRING
@@ -579,7 +576,7 @@ checkkernel(int slot, ulong *lenp)
 		off += segl;
 	}
 	if(appdesc != APPDESCMAGIC){
-		snprint(ota.result, sizeof ota.result, "kernel: sem esp_app_desc no 1o segmento");
+		snprint(ota.result, sizeof ota.result, "kernel: no esp_app_desc in the first segment");
 		goto Fail;
 	}
 	/* pad so that the checksum byte ends a 16-byte block */
@@ -587,7 +584,7 @@ checkkernel(int slot, ulong *lenp)
 	if(off + n + 1 > plen || flashrgnread(base, plen, off, b, n + 1) < 0)
 		goto Short;
 	if(b[n] != sum){
-		snprint(ota.result, sizeof ota.result, "kernel: checksum %02ux, esperado %02ux", b[n], sum);
+		snprint(ota.result, sizeof ota.result, "kernel: checksum %02ux, expected %02ux", b[n], sum);
 		goto Fail;
 	}
 #ifdef KEYRING
@@ -601,7 +598,7 @@ checkkernel(int slot, ulong *lenp)
 		sha256(nil, 0, dg, ds);
 		ds = nil;
 		if(memcmp(dg, want, SHA256dlen) != 0){
-			snprint(ota.result, sizeof ota.result, "kernel: SHA-256 nao confere");
+			snprint(ota.result, sizeof ota.result, "kernel: SHA-256 mismatch");
 			return -1;
 		}
 #endif
@@ -615,10 +612,10 @@ checkkernel(int slot, ulong *lenp)
 	return 0;
 
 Short:
-	snprint(ota.result, sizeof ota.result, "kernel: imagem incompleta ou maior que a particao");
+	snprint(ota.result, sizeof ota.result, "kernel: image incomplete or larger than the partition");
 	goto Fail;
 Rd:
-	snprint(ota.result, sizeof ota.result, "kernel: erro de leitura do flash");
+	snprint(ota.result, sizeof ota.result, "kernel: flash read error");
 Fail:
 #ifdef KEYRING
 	if(ds != nil)
@@ -638,22 +635,22 @@ checkrootfs(int slot, ulong *lenp)
 	plen = ota.rootlen[slot];
 	b = otabuf;
 	if(flashrgnread(base, plen, 0, h, RFSHDR) < 0){
-		snprint(ota.result, sizeof ota.result, "rootfs: erro de leitura do flash");
+		snprint(ota.result, sizeof ota.result, "rootfs: flash read error");
 		return -1;
 	}
 	for(i = 0; i < 9; i++)
 		w[i] = le32(h + 4*i);
 	if(w[0] != RFSMAGIC){
-		snprint(ota.result, sizeof ota.result, "rootfs: sem imagem RFS1");
+		snprint(ota.result, sizeof ota.result, "rootfs: no RFS1 image");
 		return -1;
 	}
 	if(w[1] != RFSVERSION){
-		snprint(ota.result, sizeof ota.result, "rootfs: versao %lud do formato", w[1]);
+		snprint(ota.result, sizeof ota.result, "rootfs: format version %lud", w[1]);
 		return -1;
 	}
 	/* dataoff, imgsize, datasize as rootsel.c checks them */
 	if(w[6] != RFSHDR || w[8] == 0 || w[6] + w[8] != w[7] || w[7] > plen){
-		snprint(ota.result, sizeof ota.result, "rootfs: geometria da imagem");
+		snprint(ota.result, sizeof ota.result, "rootfs: bad image geometry");
 		return -1;
 	}
 	s = 0;
@@ -662,14 +659,14 @@ checkrootfs(int slot, ulong *lenp)
 		if(n > BUFSIZE)
 			n = BUFSIZE;
 		if(flashrgnread(base, plen, RFSHDR + k, b, n) < 0){
-			snprint(ota.result, sizeof ota.result, "rootfs: erro de leitura do flash");
+			snprint(ota.result, sizeof ota.result, "rootfs: flash read error");
 			return -1;
 		}
 		for(j = 0; j < n; j++)
 			s = s*31 + b[j];
 	}
 	if(s != w[5]){
-		snprint(ota.result, sizeof ota.result, "rootfs: soma dos dados %8.8lux, esperado %8.8lux", s, w[5]);
+		snprint(ota.result, sizeof ota.result, "rootfs: data checksum %8.8lux, expected %8.8lux", s, w[5]);
 		return -1;
 	}
 	*lenp = w[7];
@@ -692,7 +689,7 @@ static void
 okerror(void)
 {
 	if(!ota.ok)
-		error(ota.why[0] ? ota.why : "ota indisponivel");
+		error(ota.why[0] ? ota.why : "ota unavailable");
 }
 
 /*
@@ -704,7 +701,7 @@ unstage(void)
 {
 	if(ota.active >= 0 && selslot(&ota.sel[ota.active]) != ota.run){
 		if(selselect(ota.run, StValid, 0) < 0)
-			error("ota: falha ao gravar o otadata");
+			error("ota: cannot write otadata");
 	}
 	ota.staged = 0;
 }
@@ -731,54 +728,54 @@ otactl(char *cmd)
 		nexterror();
 	}
 	if(selread() < 0)
-		error("ota: otadata ilegivel");
+		error("ota: otadata unreadable");
 	if(strcmp(f[0], "confirm") == 0){
 		if(ota.trial){
 			if(ota.active < 0 || selslot(&ota.sel[ota.active]) != ota.run ||
 			   selstate(ota.active, StValid) < 0)
-				error("ota: falha ao gravar o otadata");
+				error("ota: cannot write otadata");
 			ota.trial = 0;
 			rwdtoff();
-			print("ota: slot %d confirmado\n", ota.run);
+			print("ota: slot %d confirmed\n", ota.run);
 		}
 	}else if(strcmp(f[0], "commit") == 0){
 		if(ota.trial)
-			error("ota: o boot atual esta' em teste; confirme-o antes (o outro slot e' o caminho de volta)");
+			error("ota: the current boot is on trial; confirm it first (the other slot is the way back)");
 		t = TRIALDEF;
 		if(nf > 1)
 			t = strtoul(f[1], nil, 10);
 		if(t > TRIALMAX)
-			error("ota: prazo maximo de 3600 s");
+			error("ota: the deadline is at most 3600 s");
 		if(ota.w[0].open || ota.w[1].open)
-			error("ota: ainda ha' gravacao aberta");
+			error("ota: a write is still open");
 		if(checkslot(!ota.run) < 0)
 			error(ota.result);
 		if(selselect(!ota.run, StNew, t) < 0)
-			error("ota: falha ao gravar o otadata");
+			error("ota: cannot write otadata");
 		ota.staged = 1;
-		print("ota: %s; o proximo boot vai para o slot %d em teste\n", ota.result, !ota.run);
+		print("ota: %s; the next boot goes to slot %d on trial\n", ota.result, !ota.run);
 	}else if(strcmp(f[0], "cancel") == 0){
 		unstage();
 	}else if(strcmp(f[0], "rollback") == 0){
 		if(ota.trial){
 			if(!otherbootable())
-				error("ota: o outro slot nao tem uma entrada valida no otadata");
+				error("ota: the other slot has no valid otadata entry");
 			if(selstate(ota.active, StInvalid) < 0)
-				error("ota: falha ao gravar o otadata");
+				error("ota: cannot write otadata");
 		}else{
 			if(checkslot(!ota.run) < 0)
 				error(ota.result);
 			if(selselect(!ota.run, StValid, 0) < 0)
-				error("ota: falha ao gravar o otadata");
+				error("ota: cannot write otadata");
 		}
-		print("ota: voltando para o slot %d\n", !ota.run);
+		print("ota: going back to slot %d\n", !ota.run);
 		delay(100);
 		reboot();
 	}else if(strcmp(f[0], "check") == 0){
 		checkslot(!ota.run);
 		print("ota: %s\n", ota.result);
 	}else
-		error("ota: use commit [s], confirm, rollback, cancel, check ou reboot");
+		error("ota: use commit [s], confirm, rollback, cancel, check or reboot");
 	poperror();
 	qunlock(&ota);
 }
@@ -794,41 +791,41 @@ otastatus(char *buf, long len)
 	e = buf + len;
 	p = seprint(p, e, "kernel: %s\n", kernversion());
 	if(!ota.ok){
-		p = seprint(p, e, "ota: desligada: %s\n", ota.why);
+		p = seprint(p, e, "ota: off: %s\n", ota.why);
 		return p - buf;
 	}
 	for(i = 0; i < 2; i++)
 		p = seprint(p, e, "slot %d: ota_%d 0x%lux %ludK, rootfs%d 0x%lux %ludK%s\n",
 			i, i, ota.appoff[i], ota.applen[i]/1024,
 			i, ota.rootoff[i], ota.rootlen[i]/1024,
-			i == ota.run ? " (rodando)" : "");
+			i == ota.run ? " (running)" : "");
 	for(i = 0; i < 2; i++){
 		s = &ota.sel[i];
 		if(s->seq == 0xffffffff){
-			p = seprint(p, e, "otadata %d: vazio\n", i);
+			p = seprint(p, e, "otadata %d: empty\n", i);
 			continue;
 		}
 		p = seprint(p, e, "otadata %d: seq %lud -> slot %d, %s%s%s\n", i, s->seq,
 			selslot(s), selstatename(s->state),
-			s->crc != selcrc(s->seq) ? ", crc ruim" : "",
-			i == ota.active ? " (ativo)" : "");
+			s->crc != selcrc(s->seq) ? ", bad crc" : "",
+			i == ota.active ? " (active)" : "");
 	}
 	if(ota.trial){
 		if(ota.deadline)
-			p = seprint(p, e, "boot: em teste; %lud s para confirmar\n",
+			p = seprint(p, e, "boot: on trial; %lud s to confirm\n",
 				ota.deadline > uptime() ? ota.deadline - uptime() : 0);
 		else
-			p = seprint(p, e, "boot: em teste, sem prazo\n");
+			p = seprint(p, e, "boot: on trial, no deadline\n");
 	}else
-		p = seprint(p, e, "boot: confirmado\n");
+		p = seprint(p, e, "boot: confirmed\n");
 	if(ota.active >= 0 && selslot(&ota.sel[ota.active]) != ota.run)
-		p = seprint(p, e, "proximo boot: slot %d (%s)\n", selslot(&ota.sel[ota.active]),
+		p = seprint(p, e, "next boot: slot %d (%s)\n", selslot(&ota.sel[ota.active]),
 			selstatename(ota.sel[ota.active].state));
 	if(ota.w[0].written || ota.w[1].written)
-		p = seprint(p, e, "gravado no slot %d: kernel %lud, rootfs %lud bytes\n",
+		p = seprint(p, e, "written to slot %d: kernel %lud, rootfs %lud bytes\n",
 			!ota.run, ota.w[0].written, ota.w[1].written);
 	if(ota.result[0])
-		p = seprint(p, e, "ultima checagem: %s\n", ota.result);
+		p = seprint(p, e, "last check: %s\n", ota.result);
 	return p - buf;
 }
 
@@ -873,9 +870,9 @@ otaopen(Chan *c, int omode)
 		if(w->open)
 			error(Einuse);
 		if(ota.trial)
-			error("ota: o boot atual esta' em teste; confirme-o antes (o outro slot e' o caminho de volta)");
+			error("ota: the current boot is on trial; confirm it first (the other slot is the way back)");
 		if(selread() < 0)
-			error("ota: otadata ilegivel");
+			error("ota: otadata unreadable");
 		/* the other slot is about to change: it must not be the next boot */
 		unstage();
 		w->open = 1;
@@ -986,17 +983,17 @@ otawrite(Chan *c, void *va, long n, vlong off)
 		if(!w->open || ota.trial)
 			error(Ebadusefd);
 		if(off != w->written)
-			error("ota: escreva a imagem em sequencia, do inicio ao fim");
+			error("ota: write the image in order, from start to end");
 		if(n > len - w->written)
-			error("ota: a imagem nao cabe na particao");
+			error("ota: the image does not fit in the partition");
 		end = w->written + n;
 		while(w->erased < end){
 			if(flashrgnerase(base, len, w->erased, SECTOR) < 0)
-				error("ota: erase falhou");
+				error("ota: erase failed");
 			w->erased += SECTOR;
 		}
 		if(flashrgnprog(base, len, w->written, va, n) < 0)
-			error("ota: gravacao falhou");
+			error("ota: write failed");
 		w->written = end;
 		poperror();
 		qunlock(&ota);

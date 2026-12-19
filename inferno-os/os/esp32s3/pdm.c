@@ -474,11 +474,20 @@ pdmclose(void)
 long
 pdmread(void *a, long n)
 {
+	ulong t0;
+
 	n &= ~1L;
 	if(n <= 0)
 		return 0;
-	if(qlen(mic.q) == 0)
-		tsleep(&mic.rr, havedata, nil, 1000);
+	/*
+	 * A wakeup ends the tsleep whether or not the condition holds:
+	 * the kproc wakes us for each closed buffer, also the 8 of the
+	 * warm-up that it drops.  Wait the whole second, not one buffer
+	 * (the read gave up at ~50 ms, inside the warm-up, every time).
+	 */
+	t0 = TK2MS(MACHP(0)->ticks);
+	while(qlen(mic.q) == 0 && mic.run && TK2MS(MACHP(0)->ticks) - t0 < 1000)
+		tsleep(&mic.rr, havedata, nil, 1000 - (TK2MS(MACHP(0)->ticks) - t0));
 	if(qlen(mic.q) == 0)
 		error(mic.ok ? "mic: no data (stalled)" : "mic: no data from the microphone");
 	return qread(mic.q, a, n);

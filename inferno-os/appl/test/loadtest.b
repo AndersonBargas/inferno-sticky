@@ -31,18 +31,18 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	sys->print("spawned\n");
 	<-sync;
 	sys->sleep(10);
-	sys->print("fim\n");
+	sys->print("end\n");
 }
 
 runner(about: Cmd, ctxt: ref Draw->Context, sync: chan of int)
 {
-	sys->print("runner: chamando about\n");
+	sys->print("runner: calling about\n");
 	{
 		about->init(ctxt, "about" :: nil);
 	} exception {
 	* =>
 		;
 	}
-	sys->print("runner: retornou\n");
+	sys->print("runner: returned\n");
 	sync <-= 1;
 }

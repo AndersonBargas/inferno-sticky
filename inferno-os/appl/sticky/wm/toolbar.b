@@ -50,16 +50,16 @@ startsh:	int;	# -S: sobe /dis/wm/sh.dis junto com a barra
 # but the Sticky's root has no /dis/sh/std.dis: `load std' failed, the
 # background block died before wm/sh, and tapping "shell" did nothing.
 # wm/sh already does pctl(NEWPGRP) itself, so plain sh is enough.
-# `menu' inserts at the top, so the items read shell, acme, charon,
-# memory, virgil, log, about.  There is no Exit: the window system is
+# `menu' inserts at the top, so the items read shell, tasks, acme, (apps,
+# put in by appsmenu), memory, virgil, log, about.  There is no Exit: the window system is
 # the Sticky's home, there is nothing under it to go back to.
 defaultscript :=
-	"{menu about {wm/about-orig &}; menu log {wm-log}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu charon {charon &}; menu acme {acme &}; menu shell {wm/sh &}}";
+	"{menu about {wm/about-orig &}; menu log {wm-log}; menu virgil {wm/virgil &}; menu memory {wm/memory &}; menu acme {acme &}; menu tasks {wm/todo &}; menu shell {wm/sh &}}";
 
 # requests to the toolbar itself, not shell commands (see the exec case)
 Logcmd: con "wm-log";		# show the Log window
 Kbdcmd: con "wm-kbd";		# show or hide the on-screen keyboard
-MenuItemH: con 26;	# start menu rows: a finger's height, not the font's
+MenuItemH: con 25;	# start menu rows: a finger's height, not the font's; eight of them (200 px) fit above the 32 px bar
 Virgilcmd: con "{wm/virgil &}";	# the control panel, from the tray (a block, as the menu sends)
 logid: string;			# the Log window's client: no task button
 drawctxt: ref Draw->Context;
@@ -187,11 +187,16 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	spawn setup(shctxt, setupfinished);
 
 	snarf: array of byte;
+	lastbuttons := 0;
 #	write("/prog/"+string sys->pctl(0, nil)+"/ctl", "restricted"); # for testing
 	for(;;) alt{
 	k := <-tbtop.ctxt.kbd =>
 		tk->keyboard(tbtop, k);
 	m := <-tbtop.ctxt.ptr =>
+		# a press may open the start menu: bring Apps > up to date first
+		if(m.buttons != 0 && lastbuttons == 0 && donesetup)
+			appsmenu();
+		lastbuttons = m.buttons;
 		tk->pointer(tbtop, *m);
 	s := <-tbtop.ctxt.ctl or
 	s = <-tbtop.wreq =>
@@ -384,6 +389,7 @@ setup(shctxt: ref Context, finished: chan of int)
 	e := tk->cmd(tbtop, ".m type 0");
 	if (e == nil || (len e > 0 && e[0] == '!'))
 		ctxt.run(shell->stringlist2list(defaultscript::nil), 0);
+	appsmenu();
 	sys->print("toolbar: menu last index=%q\n", tk->cmd(tbtop, ".m index end"));
 	tk->cmd(tbtop, ".toolbar.start configure -menu .m");	# sem startmenu nao existe
 	cmd(tbtop, "update");
@@ -516,6 +522,151 @@ delmenu(m: string)
 		if (cmd(tbtop, m + " type " + string i) == "cascade")
 			delmenu(cmd(tbtop, m + " entrycget " + string i + " -menu"));
 	cmd(tbtop, "destroy " + m);
+}
+
+# The start menu's "apps >": the apps installed from Virgil's catalog
+# (lib/sysupdate: /n/sd/apps, then /data/apps), each started by
+# /dis/app.dis, and at the bottom "Get apps..." for the catalog.  It is
+# remade only when the folders change, checked at each press on the bar:
+# a listing of /data (RAM) and of the card, no polling.
+APPDIRS: con "/n/sd/apps /data/apps";
+Appsmenu: con ".m.apps";
+appskey := "-";
+
+appsmenu()
+{
+	(nil, dirs) := sys->tokenize(APPDIRS, " ");
+	key := "";
+	names: list of (string, string);	# (dir, name)
+	for(; dirs != nil; dirs = tl dirs){
+		fd := sys->open(hd dirs, Sys->OREAD);
+		if(fd == nil)
+			continue;
+		for(;;){
+			(n, d) := sys->dirread(fd);
+			if(n <= 0)
+				break;
+			for(i := 0; i < n; i++)
+				if(d[i].mode & Sys->DMDIR){
+					key += sys->sprint("%s/%s %ud %bud\n", hd dirs, d[i].name, d[i].mtime, d[i].qid.path);
+					names = (hd dirs, d[i].name) :: names;
+				}
+		}
+	}
+	if(key == appskey)
+		return;
+	appskey = key;
+
+	# (title, name), sorted by title; the card's copy wins a name
+	apps: list of (string, string);
+	seen: list of string;
+	for(; names != nil; names = tl names){
+		(dir, name) := hd names;
+		if(dir == "/n/sd/apps")
+			seen = name :: seen;
+	}
+	(nil, dirs) = sys->tokenize(APPDIRS, " ");
+	for(; dirs != nil; dirs = tl dirs){
+		fd := sys->open(hd dirs, Sys->OREAD);
+		if(fd == nil)
+			continue;
+		for(;;){
+			(n, d) := sys->dirread(fd);
+			if(n <= 0)
+				break;
+			for(i := 0; i < n; i++){
+				name := d[i].name;
+				if((d[i].mode & Sys->DMDIR) == 0 || !goodapp(name) ||
+				   hd dirs != "/n/sd/apps" && inlist(name, seen))
+					continue;
+				title := apptitle(hd dirs+"/"+name);
+				if(title != nil)
+					apps = inserttitle((title, name), apps);
+			}
+		}
+	}
+
+	if(tk->cmd(tbtop, Appsmenu+" cget -width")[0] == '!'){
+		cmd(tbtop, "menu "+Appsmenu);
+		at := "0";
+		for(i := int tk->cmd(tbtop, ".m index end"); i >= 0; i--)
+			if(tk->cmd(tbtop, ".m entrycget "+string i+" -label") == "acme"){
+				at = string (i+1);
+				break;
+			}
+		cmd(tbtop, ".m insert "+at+" cascade -label apps -height "+string MenuItemH+" -menu "+Appsmenu);
+	}else
+		cmd(tbtop, Appsmenu+" delete 0 end");
+	for(; apps != nil; apps = tl apps){
+		(title, name) := hd apps;
+		cmd(tbtop, Appsmenu+" add command -label "+tk->quote(title)+
+			" -height "+string MenuItemH+" -command {send exec {app "+name+" &}}");
+	}
+	cmd(tbtop, Appsmenu+" add command -label {Get apps...} -height "+string MenuItemH+
+		" -command {send exec {wm/virgil apps &}}");
+}
+
+# the title in an installed app's meta file (lib/sysupdate's readmeta):
+# the name when it has none, nil when it is not an app (no run line)
+apptitle(dir: string): string
+{
+	fd := sys->open(dir+"/app", Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[4096] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return nil;
+	run := 0;
+	title: string;
+	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+	for(; lines != nil; lines = tl lines){
+		l := hd lines;
+		if(len l > 4 && l[0:4] == "run ")
+			run = 1;
+		else if(len l > 6 && l[0:6] == "title ")
+			title = l[6:];
+	}
+	if(!run)
+		return nil;
+	if(title == nil){
+		(nil, f) := sys->tokenize(dir, "/");
+		for(; tl f != nil; f = tl f)
+			;
+		title = hd f;
+	}
+	return title;
+}
+
+goodapp(s: string): int
+{
+	if(s == nil || len s > 32)
+		return 0;
+	for(i := 0; i < len s; i++){
+		c := s[i];
+		if(!(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_'))
+			return 0;
+	}
+	return 1;
+}
+
+inlist(s: string, l: list of string): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == s)
+			return 1;
+	return 0;
+}
+
+inserttitle(a: (string, string), l: list of (string, string)): list of (string, string)
+{
+	if(l == nil)
+		return a :: nil;
+	(t, nil) := a;
+	(u, nil) := hd l;
+	if(str->tolower(t) <= str->tolower(u))
+		return a :: l;
+	return hd l :: inserttitle(a, tl l);
 }
 
 getself(): Shellbuiltin
@@ -1016,7 +1167,7 @@ tzkey := "";
 nowclock(): string
 {
 	# Daytime reads the zone once: load it again when Virgil picked
-	# another one (wmstart binds /data/timezone over /locale/timezone)
+	# another one (sysinit binds /tmp/timezone over /locale/timezone)
 	(ok, d) := sys->stat("/locale/timezone");
 	if(ok >= 0){
 		k := sys->sprint("%d.%d.%bd", d.qid.vers, d.mtime, d.length);

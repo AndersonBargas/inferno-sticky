@@ -214,6 +214,13 @@ stread(void)
 	return (hi << 32) | streg(STUNIT0_VALUE_LO);
 }
 
+/* time in microseconds since boot, 64 bits (the BLE controller's clock) */
+uvlong
+clockus64(void)
+{
+	return stread() / STTICKUS;
+}
+
 /* time in microseconds since boot (32-bit wrap ~71 min) */
 ulong
 clockus(void)
@@ -258,7 +265,7 @@ addclock0link(void (*f)(void), int ms)
 	USED(ms);			/* called on every tick, as in js/pxa */
 	lp = malloc(sizeof(Clock0link));
 	if(lp == nil){
-		print("addclock0link: sem memoria\n");
+		print("addclock0link: out of memory\n");
 		return nil;
 	}
 	lp->f = f;
@@ -392,7 +399,7 @@ clockinit(void)
 	 * comparator fixes both and is the order IDF uses.
 	 */
 	if(intrroute(ETS_SYSTIMER0, ClockCpuInt) < 0)
-		print("clock: intrroute falhou\n");
+		print("clock: intrroute failed\n");
 	intrenable(ClockCpuInt, clockintr, nil, 0);
 
 	/* 1. disarm the comparator and the SYSTIMER interrupt and clear pending */
@@ -435,7 +442,7 @@ void
 clocksettrace(int on)
 {
 	clockirqtrace = on;
-	print("clock: traco de irq %s\n", on ? "ligado" : "desligado");
+	print("clock: irq trace %s\n", on ? "on" : "off");
 }
 
 char*
@@ -462,7 +469,7 @@ clockdiag(void)
 	t0 = clockus();
 	delay(3*(1000/HZ) + 5);
 	t1 = clockus();
-	print("clockdiag: %lud us (esperado ~%lud) st_st=%p ena=%p route=%d "
+	print("clockdiag: %lud us (expected ~%lud) st_st=%p ena=%p route=%d "
 		"intr=%p intenable=%p ticks=%lud intsw=%p\n",
 		t1 - t0, 3*(1000/HZ)*1000 + 5000,
 		streg(STINT_ST), streg(STINT_ENA), intrgetroute(ETS_SYSTIMER0),
