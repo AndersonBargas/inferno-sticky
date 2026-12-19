@@ -54,9 +54,10 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QEMU = os.environ.get("QEMU", os.path.join(ROOT, "qemu/build/bin/qemu-system-xtensa"))
 
-# 400x240 logical coordinates, as in smoke-qemu.sh
+# 400x240 logical coordinates, the same as in smoke-qemu.sh: when the
+# start menu or the bar changes, both change
 START = (15, 224)       # the start menu button
-SHELL = (30, 18)        # its "shell" item
+SHELL = (30, 70)        # its "shell" item (apps, kill, shell: the third row)
 KBD = (318, 224)        # the keyboard button on the bar
 KBDHIDE = (370, 226)    # the keyboard's hide key
 TRAY = (370, 226)       # the tray (opens Virgil)
