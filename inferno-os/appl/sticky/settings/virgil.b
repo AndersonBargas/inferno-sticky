@@ -297,8 +297,13 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tkclient->wmctl(t, "untask");
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
-		if(string data == "apps" && busy == "" && page != "wpass" && upd != nil)
+		req := string data;
+		while(len req > 0 && req[len req-1] == '\n')
+			req = req[0:len req-1];
+		if(req == "apps" && busy == "" && page != "wpass" && upd != nil)
 			docmd("go appcat");
+		else if(scripted(req) && page != "wpass")
+			docmd(req);
 	<-tick =>
 		# never under a password being typed
 		if(page != "wpass" && busy == "" && statekey() != laststate)
@@ -319,6 +324,20 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	(what, e) := <-donec =>
 		workdone(what, e);
 	}
+}
+
+# What a script may ask through /chan/virgil besides "raise" and "apps":
+# the moves of a finger that change no setting but the wallpaper, so
+# that a test can walk the pages without knowing where the tiles are
+# (scripts/soak-qemu.py):  echo go about > /chan/virgil
+scripted(c: string): int
+{
+	(what, nil) := split(c);
+	case what {
+	"go" or "back" or "up" or "down" or "close" or "wall" =>
+		return 1;
+	}
+	return 0;
 }
 
 colour(s, def: string): string
