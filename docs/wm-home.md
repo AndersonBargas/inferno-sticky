@@ -163,6 +163,7 @@ made for a finger, and nothing is squeezed onto one screen:
 | Charger | On, Off (for a Sticky that lives on USB) | at once, kept (`/data/charge`) |
 | Sound | On, Off (the tick of the buttons and keys) | at once, kept (`/data/sound`) |
 | Time zone | region, then place, each with its UTC offset and time now | at once (`/data/timezone`) |
+| Wallpaper | None, or a picture: the ones that come with the system, then yours | at once (`/data/wallpaper`) |
 | Board | the sensors, live (once a second while open): battery, current in mA, climate (°C, % humidity), motion (g) and rotation (°/s) from the IMU, sound level from the microphone, the clock chip; then processor, uptime, memory, system version, network, screen, zone | (shows only) |
 | Updates | this system's version; **Check for updates** reads the newest GitHub release, **Install** writes it into the other A/B slot, **Restart now** boots it on trial, then **Keep this version** or **Go back** ([ota.md](ota.md#from-virgil)) | over the air, `/data` kept |
 | Apps | installed apps (**Open**, **Remove**) and **Get apps**, the catalog ([apps/README.md](../apps/README.md)) | `/data/apps` |
@@ -218,6 +219,30 @@ these rules:
 
 `appl/sticky/settings/virgil.b` is the reference code: `header()`,
 `touch()`, the page list with `first`, and the glyph images.
+
+## Wallpaper
+
+The desktop can show a picture instead of the theme's plain colour:
+Virgil → *Wallpaper*, then a picture. The wm shows it at once (where no
+window covers the desktop; what a window uncovers later shows it too).
+
+* **Where pictures come from**: `/lib/wallpapers` (two that come with the
+  system, *Nine circles* and *Paradiso rays*, drawn for it by
+  `scripts/mkwallpapers.py`), then `wallpapers/` on the microSD card
+  (`/n/sd/wallpapers`) and `/data/wallpapers`.
+* **Formats**: PNG, JPEG, GIF, or an Inferno image (`.bit`), up to 1
+  megapixel: decoding is plain Limbo in the Dis heap, so a phone's photo
+  has to be made smaller first. `scripts/mkwallpaper.py photo.jpg` crops
+  it to 5:3, scales it to 800×480 and turns it grey.
+* **How it is drawn**: grey, scaled to cover the screen (the middle is
+  kept), and put in the panel's 4 tones with an ordered 4×4 dither:
+  stateless, so a piece redrawn later matches its neighbours, and no
+  error-diffusion worms on the e-ink.
+* **How the wm keeps it**: the screen's fill is an image as big as the
+  screen, so a new picture is drawn into it in place; decoding runs in a
+  process of its own so the wm never waits; the desktop that is showing is
+  repainted through a mask with a hole for every window
+  (`setwallpaper`, `paintwall` in `wm.b`; `module/wallpaper.m`).
 
 ## Wi-Fi
 

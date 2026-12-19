@@ -83,6 +83,10 @@ sticky/lib/theme.b                        rootimg/dis/lib/theme.dis
 sticky/lib/wifinet.b                      rootimg/dis/lib/wifinet.dis
 sticky/lib/https.b                        rootimg/dis/lib/https.dis
 sticky/lib/sysupdate.b                    rootimg/dis/lib/sysupdate.dis
+sticky/lib/wallpaper.b                    rootimg/dis/lib/wallpaper.dis
+lib/readpng.b                             rootimg/dis/lib/readpng.dis
+lib/readjpg.b                             rootimg/dis/lib/readjpg.dis
+lib/readgif.b                             rootimg/dis/lib/readgif.dis
 sticky/settings/virgil.b                  rootimg/dis/wm/virgil.dis
 sticky/wm/compras.b                       rootimg/dis/wm/compras.dis
 sticky/wm/power.b                         rootimg/dis/wm/power.dis

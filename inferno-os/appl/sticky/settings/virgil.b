@@ -31,6 +31,8 @@ implement Virgil;
 #   Time zone  by region, then place         /data/timezone (a zone file
 #              path; wmstart binds it over /locale/timezone, so the clock
 #              follows at once)
+#   Wallpaper  none, or a picture (PNG, JPEG, GIF, .bit)  /data/wallpaper;
+#              the wm shows it at once (module/wallpaper.m)
 #   Board      sensors live (battery, current, climate, motion, sound),
 #              processor, memory, system, network, screen
 #   Updates    the system over the air: the newest GitHub release into
@@ -81,6 +83,10 @@ include "sysupdate.m";
 
 include "math.m";
 	math: Math;
+
+include "wallpaper.m";
+	wp: Wallpaper;
+	Pic: import wp;
 
 Virgil: module
 {
@@ -153,6 +159,7 @@ Sens: adt {
 	mem:	string;		# /dev/memstat
 };
 sens: ref Sens;
+pics: array of ref Pic;		# the pictures, as shown
 micdb := "";			# "42 dB below full scale", "" before the first reading
 micrun := 0;			# micproc is running
 
@@ -198,6 +205,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		upd = nil;
 	progc = chan of string;
 	donec = chan of (string, string);
+	wp = load Wallpaper Wallpaper->PATH;
+	if(wp != nil)
+		wp->init();
 	drawctxt = ctxt;
 	if(tk == nil || tkclient == nil || ss == nil || theme == nil){
 		sys->fprint(sys->fildes(2), "virgil: cannot load modules: %r\n");
@@ -371,6 +381,8 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		return ("Get apps", "apps", catitems(), 0);
 	"capp" =>
 		return capppage(int arg);
+	"wall" =>
+		return ("Wallpaper", "home", wallitems(), 0);
 	"wifi" =>
 		return ("Wi-Fi", "home", wifiitems(), 0);
 	"wscan" =>
@@ -431,6 +443,12 @@ homeitems(): array of ref Item
 		av = "Battery "+firstword(b);
 	else if(pw != nil)
 		av = "Up "+ss->uptime(pw.uptime);
+	if(wp != nil){
+		wv := "None";
+		if((sp := wp->saved()) != nil)
+			wv = wp->label(sp);
+		l = ref Item("Wallpaper", wv, "go wall", None, 0) :: l;
+	}
 	l = ref Item("Board", av, "go about", None, 0) :: l;
 	if(upd != nil){
 		(uv, inv) := updatevalue();
@@ -707,6 +725,24 @@ zoneitems(region: string): array of ref Item
 		}
 		l = ref Item(zones[i].label, sub, "tz "+zones[i].file, mark(zones[i].file == cur), 0) :: l;
 	}
+	return rev(l);
+}
+
+wallitems(): array of ref Item
+{
+	pics = wp->pictures();
+	cur := wp->saved();
+	l := ref Item("None", "Plain paper, the theme's own colour", "wall none", mark(cur == nil), 0) :: nil;
+	for(i := 0; i < len pics; i++){
+		p := pics[i];
+		where := "Comes with the system";
+		if(len p.path > 6 && p.path[0:6] == "/n/sd/")
+			where = "On the microSD card";
+		else if(len p.path > 6 && p.path[0:6] == "/data/")
+			where = "In the device's memory";
+		l = ref Item(p.label, where, "wall "+string i, mark(p.path == cur), 0) :: l;
+	}
+	l = ref Item("Add your own", "PNG or JPEG up to 1 megapixel in wallpapers/ on the microSD card or in /data", nil, None, 0) :: l;
 	return rev(l);
 }
 
@@ -1134,6 +1170,22 @@ docmd(c: string)
 		e = ss->setcharge(arg == "on", 1);
 	"tz" =>
 		e = setzone(arg);
+	"wall" =>
+		path := "";
+		if(arg != "none"){
+			i := int arg;
+			if(i < 0 || i >= len pics)
+				break;
+			path = pics[i].path;
+		}
+		if(wp == nil)
+			break;
+		e = wp->save(path);
+		if(e == nil){
+			tkclient->wmctl(t, sys->sprint("wallpaper %q", path));
+			if(path != nil)
+				e = "Close Virgil to see it";
+		}
 	"wleave" =>
 		e = wifi->leave();
 	"wrescan" =>
