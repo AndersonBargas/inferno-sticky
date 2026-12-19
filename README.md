@@ -245,7 +245,7 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `PERFDRAW=1` | time `memdraw` against the e-ink flush for every draw and string command, printed in the `perf: desenho` line (default off) |
 
 The Makefile also has knobs for display tuning (`EPDSPI`, `EPDUS`,
-`EPDQUIET`, `EPDPARTMAX`), sensors and power (`BQTEST`, `TODTEST`,
+`EPDQUIET`, `EPDAREAPCT`), sensors and power (`BQTEST`, `TODTEST`,
 `POWERMODE`, `PROFILE`), flash (`FLASHWRTEST`), touch
 (`TOUCHTEST`, `TOUCHDIAG`), buttons (`BUTTONSTEST`), interrupt and register
 window tests (`IRQTEST`, `WINTEST`). Each one is documented next to its definition in
