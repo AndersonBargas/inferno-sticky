@@ -200,7 +200,7 @@ perfdump(void)
 			n = 0;
 			b[0] = 0;
 			if(k == 0)
-				n = snprint(b, sizeof b - 1, "perf: boot(us desde o RST)");
+				n = snprint(b, sizeof b - 1, "perf: boot(us since RST)");
 			else
 				n = snprint(b, sizeof b - 1, "perf: boot/%d", k + 1);
 			for(; i < nmarks && i < (k + 1) * 5; i++){
@@ -219,10 +219,10 @@ perfdump(void)
 			print("%s", b);
 		}
 	}
-	print("perf: desenho ret=%lud(%ludus mem %ludus flush %ludpx) txt=%lud(%ludus mem %ludus flush %ludrunes) flush=%lud ref=%lud\n",
+	print("perf: draw ret=%lud(%ludus mem %ludus flush %ludpx) txt=%lud(%ludus mem %ludus flush %ludrunes) flush=%lud ref=%lud\n",
 		drawprof[0].n, drawprof[0].memus, drawprof[0].flushus, drawprof[0].npx,
 		drawprof[1].n, drawprof[1].memus, drawprof[1].flushus, drawprof[1].nch,
 		epdflushcalls, epdrefstart);
-	print("perf: gc fatias=%lud varreduras=%lud epocas=%lud\n",
+	print("perf: gc quanta=%lud sweeps=%lud epochs=%lud\n",
 		gcnruns, gcsweeps, gcepochs);
 }

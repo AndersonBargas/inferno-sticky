@@ -103,8 +103,8 @@ reterminal-sticky)
 	expect "power writes /dev/power"     'power: profile=balanced '
 	expect "charge off"                  "^($STAMP)?charge: off"
 	expect "charge on"                   "^($STAMP)?charge: on"
-	expect "sound on"                    'buttons: som ligado'
-	expect "sound off"                   'buttons: som desligado.?$'
+	expect "sound on"                    'buttons: sound on'
+	expect "sound off"                   'buttons: sound off.?$'
 	expect "keyboard docks"              '^wm: dock 112'
 	expect "keyboard hides"              '^wm: dock 0'
 	# the wm reuses the keyboard's client id: the About is the fifth join

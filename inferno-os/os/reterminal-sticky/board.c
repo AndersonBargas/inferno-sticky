@@ -77,7 +77,7 @@ touchtestkproc(void *arg)
 		delay(10);
 		sched();
 	}
-	print("touch: TESTE sintetico (TOUCHTEST) sem GT911\n");
+	print("touch: synthetic TEST (TOUCHTEST) without a GT911\n");
 	mousetrack(1, px[0], py[0], 0);
 	for(i = 1; i < nelem(px); i++){
 		delay(20);
@@ -87,7 +87,7 @@ touchtestkproc(void *arg)
 	delay(20);
 	sched();
 	mousetrack(0, px[nelem(px)-1], py[nelem(px)-1], 0);
-	print("touch: TESTE sintetico terminou\n");
+	print("touch: synthetic TEST finished\n");
 	/* kproc must not return: kproctramp does `j 1b` and the CPU stays stuck */
 	for(;;)
 		tsleep(&up->sleep, return0, nil, 60000);
@@ -116,7 +116,7 @@ boardinit(void)
 	perfmark("epd0");
 	epdinit();
 	perfmark("epd");
-	print("boot: apos epdinit (ok=%d)\n", epdok);
+	print("boot: after epdinit (ok=%d)\n", epdok);
 	if(epdok)
 		kproc("epd", epdkproc, nil, 0);
 	/*

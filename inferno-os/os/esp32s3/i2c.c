@@ -145,7 +145,7 @@ enum {
 };
 
 static char *phasename[] = {
-	"idle", "start", "endereco", "registrador", "dados", "stop",
+	"idle", "start", "address", "register", "data", "stop",
 };
 
 #define	W1TS(r, v)	(*(volatile ulong*)(GPIOBASE+(r)) = (v))
@@ -194,7 +194,7 @@ struct Bus
 };
 
 static Bus i2cbus[Ni2cbus] = {
-	{ .scl = BOARD_I2C0_SCL, .sda = BOARD_I2C0_SDA, .dly = I2CDLY_SENS, .name = "sensores",
+	{ .scl = BOARD_I2C0_SCL, .sda = BOARD_I2C0_SDA, .dly = I2CDLY_SENS, .name = "sensors",
 	  .sclwait = SCLWAIT_SENS, .tmowait = TMOWAIT_SENS, .tmotrans = TMOTRANS_SENS,
 	  .tbuf = TBUFUS },
 	{ .scl = BOARD_I2C1_SCL, .sda = BOARD_I2C1_SDA, .dly = I2CDLY_TOUCH, .name = "touch" },
@@ -757,7 +757,7 @@ i2cstatstr(char *buf, int n)
 
 	p = buf;
 	e = buf + n;
-	p = seprint(p, e, "bus0 tx=%lud tmo=%lud err=%lud skip=%lud mortos=", 
+	p = seprint(p, e, "bus0 tx=%lud tmo=%lud err=%lud skip=%lud dead=", 
 		i2cbus[0].ntx, i2cbus[0].ntmo, i2cbus[0].nerr, i2cbus[0].nskip);
 	for(i = 0, nd = 0; i < NTMO; i++)
 		if(i2cbus[0].dead[i].addr && i2cbus[0].dead[i].fails >= MAXTMO){
@@ -766,9 +766,9 @@ i2cstatstr(char *buf, int n)
 		}
 	if(nd == 0)
 		p = seprint(p, e, "-");
-	p = seprint(p, e, " stretch=%ludus tmostretch=%ludus limite=%dus",
+	p = seprint(p, e, " stretch=%ludus tmostretch=%ludus limit=%dus",
 		i2cbus[0].maxstretch, i2cbus[0].tmostretch, i2cbus[0].sclwait);
-	p = seprint(p, e, " | bus1 tx=%lud tmo=%lud err=%lud skip=%lud mortos=",
+	p = seprint(p, e, " | bus1 tx=%lud tmo=%lud err=%lud skip=%lud dead=",
 		i2cbus[1].ntx, i2cbus[1].ntmo, i2cbus[1].nerr, i2cbus[1].nskip);
 	for(i = 0, k = 0; i < NTMO; i++)
 		if(i2cbus[1].dead[i].addr && i2cbus[1].dead[i].fails >= MAXTMO){
@@ -838,15 +838,15 @@ i2cxfer(int bi, int addr, int reg, int regsz, void *buf, int n, int rd)
 		b->nlog++;
 		log = b->nlog <= NFLOG || (b->nlog % TRACELOG) == 0;
 		if(log)
-			print("i2c: %s: timeout addr=0x%.2ux fase=%s espera=%ludus total=%ludus (%d)\n",
+			print("i2c: %s: timeout addr=0x%.2ux phase=%s wait=%ludus total=%ludus (%d)\n",
 				b->name, addr, phasename[phase < nelem(phasename) ? phase : PHIDLE],
 				wus, vus, b->nlog);
 	}
 	if(killed)
-		print("i2c: %s: 0x%.2ux desativado apos %d timeouts; \"echo rescan > /dev/i2cctl\" rearma\n",
+		print("i2c: %s: 0x%.2ux disabled after %d timeouts; \"echo rescan > /dev/i2cctl\" rearms it\n",
 			b->name, addr, MAXTMO);
 	if(revived)
-		print("i2c: %s: 0x%.2ux voltou\n", b->name, addr);
+		print("i2c: %s: 0x%.2ux is back\n", b->name, addr);
 	return r;
 }
 
@@ -887,8 +887,8 @@ known(int a)
 	case 0x55: return " (BQ27220 gauge: /dev/battery)";
 	case 0x6a: return " (LSM6DS3TR-C imu)";
 	case 0x6b: return " (LSM6DS3TR-C imu, SA0=1)";
-	case 0x5d: return " (GT911 touch, barramento 1)";
-	case 0x14: return " (GT911 touch alt, barramento 1)";
+	case 0x5d: return " (GT911 touch, bus 1)";
+	case 0x14: return " (GT911 touch alt, bus 1)";
 	}
 	return "";
 }
@@ -909,12 +909,12 @@ i2cscan(void)
 	b = &i2cbus[I2CSENS];
 	e = scanbuf;
 	ee = scanbuf + sizeof scanbuf;
-	e = seprint(e, ee, "i2c: varredura do barramento dos sensores (scl=gpio%d sda=gpio%d)\n",
+	e = seprint(e, ee, "i2c: scanning the sensor bus (scl=gpio%d sda=gpio%d)\n",
 		b->scl, b->sda);
 	if(i2cpinread(b->scl) == 0 || i2cpinread(b->sda) == 0){
-		e = seprint(e, ee, "i2c: barramento ocioso em scl=%d sda=%d: varredura cancelada\n",
+		e = seprint(e, ee, "i2c: bus idles at scl=%d sda=%d: scan cancelled\n",
 			i2cpinread(b->scl), i2cpinread(b->sda));
-		print("i2c: varredura cancelada (barramento sem pull-up: scl=%d sda=%d)\n",
+		print("i2c: scan cancelled (bus has no pull-up: scl=%d sda=%d)\n",
 			i2cpinread(b->scl), i2cpinread(b->sda));
 		nscan = 0;
 		return;
@@ -926,8 +926,8 @@ i2cscan(void)
 		if(r != 0){
 			/* barramento morto: nao insiste em 112 enderecos */
 			if(r == I2CTMO && ++tmo >= 8){
-				print("i2c: varredura abortada (barramento travado em 0x%.2ux)\n", a);
-				e = seprint(e, ee, "i2c: varredura abortada (barramento travado)\n");
+				print("i2c: scan aborted (bus stuck at 0x%.2ux)\n", a);
+				e = seprint(e, ee, "i2c: scan aborted (bus stuck)\n");
 				nscan = n;
 				return;
 			}
@@ -940,8 +940,8 @@ i2cscan(void)
 		e = seprint(e, ee, "i2c: scan 0x%2.2ux ok%s\n", a, known(a));
 		print("i2c: scan 0x%2.2ux ok%s\n", a, known(a));
 	}
-	e = seprint(e, ee, "i2c: %d dispositivo(s) no barramento dos sensores\n", n);
-	print("i2c: %d dispositivo(s) no barramento dos sensores\n", n);
+	e = seprint(e, ee, "i2c: %d device(s) on the sensor bus\n", n);
+	print("i2c: %d device(s) on the sensor bus\n", n);
 	nscan = n;
 }
 
@@ -950,7 +950,7 @@ char*
 i2cscanstr(void)
 {
 	if(nscan < 0)
-		return "i2c: varredura ainda nao rodou\n";
+		return "i2c: no scan has run yet\n";
 	return scanbuf;
 }
 
@@ -977,16 +977,16 @@ i2cinit(void)
 	microdelay(10);
 	for(i = 0; i < Ni2cbus; i++)
 		i2cbus[i].nopullup = i2cpinread(i2cbus[i].scl) == 0;
-	print("i2c: sensores scl=gpio%d sda=gpio%d, touch scl=gpio%d sda=gpio%d (~%d kHz)\n",
+	print("i2c: sensors scl=gpio%d sda=gpio%d, touch scl=gpio%d sda=gpio%d (~%d kHz)\n",
 		i2cbus[I2CSENS].scl, i2cbus[I2CSENS].sda,
 		i2cbus[I2CTOUCH].scl, i2cbus[I2CTOUCH].sda,
 		500/i2cbus[I2CSENS].dly);
-	print("i2c: teto por transacao: espera %d us, total %d us (sensores: espera %d us, total %d us, stretch %d us/bit), sched a cada %d us\n",
+	print("i2c: per-transaction cap: wait %d us, total %d us (sensors: wait %d us, total %d us, stretch %d us/bit), sched every %d us\n",
 		TMOWAIT, TMOTRANS,
 		i2cbus[I2CSENS].nopullup ? TMOWAIT : TMOWAIT_SENS,
 		i2cbus[I2CSENS].nopullup ? TMOTRANS : TMOTRANS_SENS,
 		i2cbus[I2CSENS].nopullup ? SCLWAIT : SCLWAIT_SENS, YIELDUS);
-	print("i2c: ocioso scl=%d sda=%d (sensores), scl=%d sda=%d (touch)\n",
+	print("i2c: idle scl=%d sda=%d (sensors), scl=%d sda=%d (touch)\n",
 		i2cpinread(i2cbus[I2CSENS].scl), i2cpinread(i2cbus[I2CSENS].sda),
 		i2cpinread(i2cbus[I2CTOUCH].scl), i2cpinread(i2cbus[I2CTOUCH].sda));
 	i2cbusreset(I2CSENS);

@@ -454,11 +454,11 @@ buttonsinit(void)
 	for(i = 0; i < Nbtn; i++)
 		stable[i] = v[i];
 
-	print("buttons: gpio 4(power) 5(up) 6(down), pull-up interno, nivel inicial %d %d %d\n",
+	print("buttons: gpio 4(power) 5(up) 6(down), internal pull-up, initial level %d %d %d\n",
 		v[0], v[1], v[2]);
 	/* o global nasce em 0: a botoeira nao apita sozinha no boot, a nao
 	 * ser que /data/sound diga on (board.c, boardload, roda antes) */
-	print("buttons: som %s\n", sound ? "ligado (/data/sound)" : "desligado (padrao)");
+	print("buttons: sound %s\n", sound ? "on (/data/sound)" : "off (default)");
 #if BUTTONSTEST
 	buttonsok = 1;
 	debug = 1;
@@ -470,12 +470,12 @@ buttonsinit(void)
 #else
 	if(all0){
 		buttonsok = 0;
-		print("buttons: os tres gpios em 0 -- sem botoeira (QEMU nao emula "
-			"o pull-up) ou placa sem pull-up; driver desligado\n");
+		print("buttons: all three gpios at 0 -- no buttons (QEMU does not emulate "
+			"the pull-up) or a board with no pull-up; driver off\n");
 		return -1;
 	}
 	buttonsok = 1;
-	print("buttons: debounce %d ms (%d amostras de %d ms), long %d ms, repeat %d ms, tick %d Hz/%d ms\n",
+	print("buttons: debounce %d ms (%d samples of %d ms), long %d ms, repeat %d ms, tick %d Hz/%d ms\n",
 		debms, nstable(), SAMPLE_MS, longms, rptms, TICKFREQ, TICKMS);
 	return 0;
 #endif
@@ -651,12 +651,12 @@ buttonsread(Chan *c, void *a, long n, vlong off)
 	}
 
 	if(!buttonsok)
-		error("buttons ausente");
+		error("buttons absent");
 	if(n <= 0)
 		return 0;
 	/* a maior linha e' "6 repeat\n" (9 bytes): abaixo disso nada cabe */
 	if(n < 9)
-		error("buttons: buffer pequeno (minimo 9 bytes)");
+		error("buttons: buffer too small (at least 9 bytes)");
 
 	/*
 	 * Bloqueia ate' haver evento, como /dev/cons.  O sleep() recheca o
@@ -720,7 +720,7 @@ buttonswrite(Chan *c, void *va, long n, vlong off)
 			error("buttonsctl: sound on|off");
 		if(sound != v){
 			sound = v;
-			print("buttons: som %s\n", v ? "ligado" : "desligado");
+			print("buttons: sound %s\n", v ? "on" : "off");
 		}
 	}else if(strncmp(s, "tick", 4) == 0){
 		if(ctlonoff(s + 4, &v) < 0)
