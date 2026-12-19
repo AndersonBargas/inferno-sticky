@@ -103,12 +103,44 @@ daemon(ctxt: ref Draw->Context)
 		for(; words != nil; words = tl words)
 			case hd words {
 			"hold" =>
+				sys->print("power: hold (menu %d asleep %d)\n", menuopen, asleep);
 				if(!menuopen && !asleep)
-					spawn menu(ctxt);
+					spawn guardmenu(ctxt);
 			"sleep" =>
 				if(!asleep)
-					spawn sleepnow(ctxt);
+					spawn guardsleep(ctxt);
 			}
+	}
+}
+
+# A window the wm cannot make (out of memory: the Sticky's PSRAM all
+# reserved) raises in the menu or the sleep screen.  Without these the
+# flag stayed set and every later hold was ignored until a restart; and
+# a short press still sleeps, without its screen.
+guardmenu(ctxt: ref Draw->Context)
+{
+	{
+		menu(ctxt);
+	}exception e{
+	"*" =>
+		sys->print("power: menu failed: %s\n", e);
+		t = nil;
+		menuopen = 0;
+	}
+}
+
+guardsleep(ctxt: ref Draw->Context)
+{
+	{
+		sleepnow(ctxt);
+	}exception e{
+	"*" =>
+		sys->print("power: sleep screen failed: %s; sleeping without it\n", e);
+		sleeplog("sleep");
+		if((err := ctl("/dev/power", "sleep")) != nil)
+			sys->fprint(sys->fildes(2), "power: sleep: %s\n", err);
+		sleeplog("woke");
+		asleep = 0;
 	}
 }
 
@@ -384,7 +416,7 @@ docmd(ctxt: ref Draw->Context, c: string): int
 	"close" =>
 		return 0;
 	"now" =>
-		spawn sleepnow(ctxt);
+		spawn guardsleep(ctxt);
 		return 0;
 	"go" =>
 		if(tl w != nil)
