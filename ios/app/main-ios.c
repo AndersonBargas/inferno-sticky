@@ -69,6 +69,8 @@ copytree(const char *src, const char *dst)
 	while((e = readdir(d)) != NULL){
 		if(strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
 			continue;
+		if(strcmp(e->d_name, ".version") == 0)	/* main copies it last */
+			continue;
 		snprintf(s, sizeof s, "%s/%s", src, e->d_name);
 		snprintf(t, sizeof t, "%s/%s", dst, e->d_name);
 		if(lstat(s, &st) < 0)
@@ -178,7 +180,7 @@ readconfig(void)
 int
 main(int argc, char *argv[])
 {
-	char path[PATH_MAX], v1[128], v2[128], pimage[64];
+	char path[PATH_MAX], dst[PATH_MAX], v1[128], v2[128], pimage[64];
 	const char *home, *user;
 	static char *eargv[16];
 	int n;
@@ -198,7 +200,12 @@ main(int argc, char *argv[])
 	readsmall(path, v2, sizeof v2);
 	if(v1[0] == 0 || strcmp(v1, v2) != 0){
 		fprintf(stderr, "inferno: installing root %s -> %s\n", bundleroot, root);
+		mkdirp(root);
 		copytree(bundleroot, root);
+		/* only now is the copy complete; if we die before, the next launch redoes it */
+		snprintf(path, sizeof path, "%s/.version", bundleroot);
+		snprintf(dst, sizeof dst, "%s/.version", root);
+		copyfile1(path, dst, 0644);
 	}
 
 	/* the emu user is the iOS login ("mobile"); give it a home */
