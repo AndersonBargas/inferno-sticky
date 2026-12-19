@@ -35,7 +35,7 @@ chmod +x ~/sticky-wm
 
 Precisa do Homebrew e das ferramentas de linha de comando do Xcode (o
 `build.sh --deps` do inferno64sdl instala SDL3, pkg-config e bison).
-`--janela` abre numa janela 1600x1000; `--chaves-novas` refaz os
+`--window` abre numa janela 1600x1000; `--new-keys` refaz os
 certificados. Depois de um reboot do Sticky, rode `sh /lib/cpusrv &` no
 console dele (o script avisa e espera). As seções abaixo são o mesmo
 processo à mão.

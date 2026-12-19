@@ -37,7 +37,7 @@ screensetscale(int s)
 WEAK void
 fbdump(void)
 {
-	print("fbdump: placa sem tela\n");
+	print("fbdump: board has no display\n");
 }
 
 WEAK char*

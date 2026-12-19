@@ -222,7 +222,7 @@ fbdump(void)
 	char tok[32];		/* "FBSTART 400 240\n" = 16; 16 truncated and glued the 1st line */
 
 	if(framebuf == nil){
-		print("fbdump: sem framebuffer (Draw nunca foi aberto)\n");
+		print("fbdump: no framebuffer (Draw was never opened)\n");
 		return;
 	}
 	/*
@@ -244,7 +244,7 @@ fbdump(void)
 	}
 	for(distinct = 0, i = 0; i < 256; i++)
 		distinct += seen[i];
-	print("fb: %dx%d chan=GREY8 valores=%d aa=%d/%d\n",
+	print("fb: %dx%d chan=GREY8 values=%d aa=%d/%d\n",
 		W, H, distinct, aa, W*H);
 
 	/*

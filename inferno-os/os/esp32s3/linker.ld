@@ -226,7 +226,7 @@ SECTIONS
 	 * bootloader (e o ckimage.py) so' mapeiam o primeiro segmento DROM.
 	 * Hoje so' o app_desc (0x100 B) mora aqui; se um dia o rodata do
 	 * blob mudar para ca', este ASSERT e' o que avisa. */
-	ASSERT(_dromro_end - ORIGIN(drom) <= 0x10000, "DROM passou de 64 KB")
+	ASSERT(_dromro_end - ORIGIN(drom) <= 0x10000, "DROM is over 64 KB")
 
 	/DISCARD/ : { *(.comment) *(.note*) *(.xtensa.info) }
 }

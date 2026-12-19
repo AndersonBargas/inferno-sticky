@@ -21,7 +21,7 @@ init(nil: ref Draw->Context, nil: list of string)
 	nl := <-c;
 	sys->print("worker3 ok nl=%d\n", nl);
 	sys->sleep(10);
-	sys->print("fim\n");
+	sys->print("end\n");
 }
 
 worker3(c: chan of int, s: string, n: int)

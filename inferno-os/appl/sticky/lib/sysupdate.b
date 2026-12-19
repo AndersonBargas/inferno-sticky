@@ -76,17 +76,17 @@ ota(): ref Ota
 			if(nf >= 3)
 				o.commit = hd tl tl f;
 		"ota:" =>
-			if(hd tl f == "desligada:"){
+			if(hd tl f == "off:"){
 				o.ok = 0;
-				o.why = prefixcut(l, "ota: desligada: ");
+				o.why = prefixcut(l, "ota: off: ");
 			}
 		"boot:" =>
-			if(hd tl f == "em"){
+			if(hd tl f == "on"){
 				o.trial = 1;
-				if(nf >= 5 && hd tl tl tl f != "sem")
+				if(nf >= 5 && hd tl tl tl f != "no")
 					o.left = int hd tl tl tl f;
 			}
-		"proximo" =>
+		"next" =>
 			o.staged = 1;
 		}
 	}

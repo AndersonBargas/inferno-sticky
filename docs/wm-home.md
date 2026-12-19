@@ -47,7 +47,7 @@ dns and cs bind into `/net` reach a shell or Charon opened from the menu.
 start                                        keyboard  tray
 ```
 
-* **Start menu**: shell, tarefas, acme, charon, memory, virgil, log, about,
+* **Start menu**: shell, tasks, acme, charon, memory, virgil, log, about,
   kill, in 23 px rows (a finger's height rather than the font's; the nine
   rows fill the 208 px above the bar exactly, so the menu never covers the
   start button). **kill** works like rio's Delete: the bar says *Tap a
