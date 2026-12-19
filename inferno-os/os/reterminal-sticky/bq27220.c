@@ -170,6 +170,20 @@ bqnow(void)
 
 static int bq27220read0(Bq27220*);
 
+/*
+ * The last good read if it is younger than maxms (0), else -1: the
+ * battery stream (devstreams.c) takes the minute's read bqbeat just
+ * made instead of a second trip on the I2C bus.
+ */
+int
+bq27220last(Bq27220 *b, ulong maxms)
+{
+	if(!bqlastok || bqnow() - bqlastms >= maxms)
+		return -1;
+	*b = bqlast;
+	return 0;
+}
+
 int
 bq27220read(Bq27220 *b)
 {
