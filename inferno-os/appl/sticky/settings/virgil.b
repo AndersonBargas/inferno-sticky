@@ -1867,9 +1867,23 @@ worker(what: string)
 		if(i >= 0 && i < len cat)
 			e = upd->addapp(cat[i], progc);
 	"sdformat" =>
-		e = sd->format();
+		pc := chan of int;
+		spawn fmtprogress(pc);
+		e = sd->format(pc);
+		pc <-= -1;
 	}
 	donec <-= (what, e);
+}
+
+# the card's percentage, from kfs's ream, in the header
+fmtprogress(pc: chan of int)
+{
+	last := -1;
+	while((p := <-pc) >= 0)
+		if(p != last){
+			last = p;
+			progc <-= sys->sprint("Formatting the card... %d%%", p);
+		}
 }
 
 workdone(what, e: string)
