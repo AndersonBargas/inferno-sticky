@@ -328,6 +328,7 @@ dhcp()
 		if(fd != nil)
 			sys->fprint(fd, "killgrp");
 	}
+	killdhcp();
 	for(i := 0; i < 4; i++){
 		s := readfile(sys->sprint("/net/ipifc/%d/status", i), 128);
 		if(s != nil && len s > 7 && s[0:7] == "device "){
@@ -339,6 +340,37 @@ dhcp()
 	sync := chan of int;
 	spawn dhcpproc(sync);
 	<-sync;
+}
+
+# Dhcpclient runs each exchange (dhcp1) in a process group of its own,
+# so the killgrp above does not reach it: one that started at boot,
+# before any network, outlives its ip/dhcp and holds udp!*!68, and the
+# new ip/dhcp cannot announce the port.  Every process still running
+# Dhcpclient (or ip/dhcp) goes too.
+killdhcp()
+{
+	fd := sys->open("/prog", Sys->OREAD);
+	if(fd == nil)
+		return;
+	for(;;){
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++){
+			st := readfile("/prog/"+d[i].name+"/status", 256);
+			(nf, f) := sys->tokenize(st, " \t\n");
+			if(nf < 1)
+				continue;
+			for(; tl f != nil; f = tl f)
+				;
+			m := hd f;	# Module[$Sys]: the module it runs
+			if(len m >= 4 && m[0:4] == "Dhcp"){
+				cfd := sys->open("/prog/"+d[i].name+"/ctl", Sys->OWRITE);
+				if(cfd != nil)
+					sys->fprint(cfd, "killgrp");
+			}
+		}
+	}
 }
 
 dhcpproc(sync: chan of int)
