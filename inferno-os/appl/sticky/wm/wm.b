@@ -18,7 +18,6 @@ include "winplace.m";
 include "theme.m";
 	theme: Theme;
 include "wallpaper.m";
-	wallpaper: Wallpaper;
 
 Wm: module {
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
@@ -234,9 +233,14 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	}
 
 	wallc = chan of (ref Image, string, string);
-	if((wallpaper = load Wallpaper Wallpaper->PATH) != nil){
-		wallpaper->init();
-		setwallpaper(wallpaper->saved());
+	# lib/wallpaper (and the sysset, attrdb and bufio it loads) is
+	# loaded only while it is used: here for the saved path, then by
+	# each decode, so none of it stays resident in the wm.
+	if((wp := load Wallpaper Wallpaper->PATH) != nil){
+		wp->init();
+		path := wp->saved();
+		wp = nil;
+		setwallpaper(path);
 	}
 
 	fakekbd = chan of string;
@@ -764,7 +768,12 @@ setwallpaper(path: string)
 wallproc(path: string, r: Rect, pidc: chan of int)
 {
 	pidc <-= sys->pctl(Sys->NEWPGRP, nil);
-	(img, err) := wallpaper->read(display, path, r);
+	img: ref Image;
+	err := "cannot load "+Wallpaper->PATH;
+	if((wp := load Wallpaper Wallpaper->PATH) != nil){
+		wp->init();
+		(img, err) = wp->read(display, path, r);
+	}
 	wallc <-= (img, path, err);
 }
 
