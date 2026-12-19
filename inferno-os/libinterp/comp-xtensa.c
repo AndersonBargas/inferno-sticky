@@ -1651,8 +1651,14 @@ codealloc(ulong n)
 	int k, i;
 
 	if(n >= CODEBIG){
-		/* the pointer to free goes in the word before the code */
-		mem = malloc(n + sizeof(void*) + 2*CODEPAGE);
+		/*
+		 * The pointer to free goes in the word before the code.  The
+		 * code starts on a page and its last page is all ours: up to
+		 * CODEPAGE-1 bytes (and the pointer) to reach the page, and n
+		 * rounded up to pages.  (It was n + 2 pages: ~2 KB more a
+		 * module on average, ~40 KB for the wm's 20 resident ones.)
+		 */
+		mem = malloc(sizeof(void*) + CODEPAGE-1 + ((n + CODEPAGE-1) & ~(CODEPAGE-1)));
 		if(mem == nil || !isjitmem(mem)){
 			free(mem);
 			return nil;
