@@ -1,0 +1,7 @@
+# tetris for the Virgil catalog (apps/README.md)
+version 1.0
+run wm/tetris
+title Blocks
+desc Falling blocks (Inferno's wm/tetris)
+dis appl/wm/tetris.b wm/tetris.dis
+dis appl/lib/scoretable.b lib/scoretable.dis

@@ -1,0 +1,6 @@
+# minesweeper for the Virgil catalog (apps/README.md)
+version 1.0
+run wm/sweeper
+title Minesweeper
+desc Clear the field without touching a mine
+dis appl/wm/sweeper.b wm/sweeper.dis

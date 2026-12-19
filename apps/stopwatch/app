@@ -1,0 +1,6 @@
+# stopwatch for the Virgil catalog (apps/README.md)
+version 1.0
+run wm/stopwatch
+title Stopwatch
+desc Start, stop, lap
+dis appl/wm/stopwatch.b wm/stopwatch.dis
