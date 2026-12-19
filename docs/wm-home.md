@@ -49,17 +49,17 @@ start                                        keyboard  tray
 * **Start menu**: shell, acme, charon, memory, virgil, log, about. The Log
   window (what programs print on `/chan/wmstdout`) no longer takes a task
   button; it opens from the menu and hides again with its close button.
-* **Keyboard button** (⌨): shows or hides the on-screen keyboard.
+* **Keyboard button** (⌨): shows or hides the on-screen keyboard. A target of its own, 48 px wide and the bar's full height, ruled off on both sides, so a tap near it does not land on the tray.
 * **Tray**: the clock and the battery always; the other icons only when
   the thing they stand for is there or on, so the bar stays quiet:
 
   | Icon | Shown when | Read from |
   |---|---|---|
-  | Wi-Fi fan, 1–4 bars | there is a network card (empty fan: link down) | `/net/ether0/ifstats` |
+  | Wi-Fi, four rising bars, 1–4 filled | there is a network card (all hollow: link down) | `/net/ether0/ifstats` |
   | speaker | the sound tick is on | `/dev/buttonsinfo` |
   | microSD | a card is up | `/dev/sd0ctl` |
   | cloud (outline: connecting) | `cftunnel` runs | `/tmp/cftunnel` |
-  | battery gauge + %, or a plug | there is a fuel gauge (plug: charging) | `/dev/battery` |
+  | battery gauge + %, a bolt beside it | there is a fuel gauge (bolt: charging) | `/dev/battery` |
   | `14:32` | always (`--:--` before the clock is set) | `/dev/time`, in the zone picked in Virgil |
 
   A tap anywhere on the tray opens Virgil. The tray is one Tk image drawn
@@ -198,7 +198,7 @@ A theme is the Tk palette, the title bar colours and the desktop colour
 
 | Theme | Look | Why |
 |---|---|---|
-| **Paradiso** (default) | 1 bit: black on white paper, white desktop, black focused title | every Tk colour is black or white, so the panel only ever needs its fast mono update and nothing ghosts in grey |
+| **Paradiso** (default) | 1 bit: black on white paper, white desktop, windows boxed by a black line, black focused title, dotted grey idle title | every Tk colour is black or white, so the panel only ever needs its fast mono update and nothing ghosts in grey |
 | **Purgatorio** | paper widgets, grey desktop and grey idle titles | the 4-tone design of `docs/ux-design.md`: grey only where nothing changes often |
 | **Inferno** | the stock Inferno look: grey widgets, blue focus, grey desktop | the classic |
 
@@ -208,9 +208,13 @@ How it works:
   the built-in Tk colours for every toplevel made afterwards. In **mono**
   mode every colour Tk allocates is thresholded to black or white (what is
   near paper, luminance ≥ 0xC0, is white; the rest ink, the same cut the
-  panel driver makes for its top level), and the 3D reliefs are drawn white
-  above and black below instead of in shades of grey. So even an app that
-  hard-codes `#dddddd` or a grey selection comes out in two tones.
+  panel driver makes for its top level), and the 3D reliefs are flat 2D:
+  an ink line all round, no half shadow (a raised window border on white
+  paper used to show only its bottom and right side). So even an app that
+  hard-codes `#dddddd` or a grey selection comes out in two tones. The one
+  exception is `#c0c0c0`, the **dot grey**: a tiled 2×2 pattern with one
+  black dot, still pure black and white for the panel, used for the idle
+  title bars.
 * **`/dev/theme`** (`os/reterminal-sticky/devsensors.c`): one setting per
   line, `reset`, `mono 0|1`, or `fg|bg|select|selbg|selfg|activebg|
   activefg|disabled|highlight #rrggbb`; reading it shows the current ones.
@@ -218,9 +222,17 @@ How it works:
   desktop with the theme's colour; the title bars (`appl/sticky/lib/
   titlebar.b`) take the focused and idle colours from it.
 
+The title bars: a bold title a little larger than the text font, and flat
+24×20 buttons that are only a glyph in the bar's own colours (close ×,
+maximise □, to the task bar _), drawn as 1-bit images by
+`scripts/mktitlebits.py`. A window has the focus only when it takes the
+keyboard, as in stock Inferno (a shell does; Memory never does), so in
+Paradiso the focused bar is black and an idle one dotted grey with its
+title on a strip of paper. A 1-pixel rule closes the bar under the title.
+
 Open windows keep the colours they were made with, so a new theme waits
-for a restart, like the scale. Images keep their greys (the About picture,
-the title bar's button bitmaps); `wmclient` programs such as acme draw
+for a restart, like the scale. Images keep their greys (the About
+picture); `wmclient` programs such as acme draw
 their own colours.
 
 ## Files

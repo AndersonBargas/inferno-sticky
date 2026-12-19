@@ -14,14 +14,17 @@ include "theme.m";
 # read once per process.  IDLEBG/IDLEFG without the focus, FOCUSBG/
 # FOCUSFG with it; the stock Inferno ones (#aaaaaa, white, blue) are the
 # "inferno" theme.
+
+# The title is bold and a little larger than the text font; the buttons
+# are flat: a plain glyph in the title's own colours (icons/tk/*.bit,
+# 1-bit, drawn in the label's foreground), 24x20, no bevel.
+TitleFont: con "/fonts/lucidasans/boldlatin1.8.font";
+BUTTON: con " -width 24 -height 20 -relief flat -borderwidth 0 -takefocus 0"+
+	" -bg IDLEBG -fg IDLEFG -activebackground IDLEBG -activeforeground IDLEFG";
+
 title_cfg := array[] of {
-	"frame .Wm_t -bg IDLEBG -borderwidth 1",
-	"label .Wm_t.title -anchor w -bg IDLEBG -fg IDLEFG",
-	# 30x22 de conteudo + 1 de borda = alvo de 32x24 (o maximo que cabe
-	# na titlebar de 24 px; a largura de 32 ajuda o toque, ux-design §3.4).
-	"button .Wm_t.e -bitmap exit.bit -width 30 -height 22"+
-		" -command {send wm_title exit} -takefocus 0",
-	"pack .Wm_t.e -side right",
+	"frame .Wm_t -bg IDLEBG -borderwidth 0",
+	"label .Wm_t.title -anchor w -bg IDLELBG -fg IDLEFG -font "+TitleFont,
 	"bind .Wm_t <Button-1> {send wm_title move %X %Y}",
 	"bind .Wm_t <Double-Button-1> {send wm_title lower .}",
 	"bind .Wm_t <Motion-Button-1> {}",
@@ -30,11 +33,8 @@ title_cfg := array[] of {
 	"bind .Wm_t.title <Double-Button-1> {send wm_title lower .}",
 	"bind .Wm_t.title <Motion-Button-1> {}",
 	"bind .Wm_t.title <Motion> {}",
-	"bind . <FocusIn> {.Wm_t configure -bg FOCUSBG;"+
-		".Wm_t.title configure -bg FOCUSBG -fg FOCUSFG;update}",
-	"bind . <FocusOut> {.Wm_t configure -bg IDLEBG;"+
-		".Wm_t.title configure -bg IDLEBG -fg IDLEFG;update}",
 };
+
 colours: ref Theme->Colors;
 
 init()
@@ -54,10 +54,41 @@ themed(s: string): string
 	(ib, ifg, fb, ffg) := ("#aaaaaa", "white", "blue", "white");
 	if(colours != nil)
 		(ib, ifg, fb, ffg) = (colours.idlebg, colours.idlefg, colours.titlebg, colours.titlefg);
+	# a dotted idle bar (Paradiso's #c0c0c0, see libtk tkcolor) keeps
+	# its title on a strip of paper, readable over the dots
+	lb := ib;
+	if(colours != nil && colours.mono && ib == "#c0c0c0")
+		lb = "#ffffff";
+	s = subst(s, "IDLELBG", lb);
 	s = subst(s, "IDLEBG", ib);
 	s = subst(s, "IDLEFG", ifg);
 	s = subst(s, "FOCUSBG", fb);
 	return subst(s, "FOCUSFG", ffg);
+}
+
+addbut(top: ref Tk->Toplevel, name, bit, msg: string)
+{
+	cmd(top, themed("button .Wm_t."+name+" -bitmap "+bit+BUTTON+
+		" -command {send wm_title "+msg+"}"));
+	cmd(top, "pack .Wm_t."+name+" -side right");
+}
+
+focusbind(top: ref Tk->Toplevel, ev: string, ws: list of string, bg, lbg, fg: string)
+{
+	add := "";
+	for(; ws != nil; ws = tl ws){
+		w := hd ws;
+		c: string;
+		if(w == ".Wm_t")
+			c = w+" configure -bg "+bg;
+		else if(w == ".Wm_t.title")
+			c = w+" configure -bg "+lbg+" -fg "+fg;
+		else
+			c = w+" configure -bg "+bg+" -fg "+fg+" -activebackground "+bg+" -activeforeground "+fg;
+		cmd(top, themed("bind . <"+ev+"> "+add+"{"+c+"}"));
+		add = "+";
+	}
+	cmd(top, "bind . <"+ev+"> +{update}");
 }
 
 subst(s, old, new: string): string
@@ -86,40 +117,62 @@ new(top: ref Tk->Toplevel, buts: int): chan of string
 	for(i := 0; i < len title_cfg; i++)
 		cmd(top, themed(title_cfg[i]));
 
-	if(buts & OK)
-		cmd(top, "button .Wm_t.ok -bitmap ok.bit -width 30 -height 22"+
-			" -command {send wm_title ok} -takefocus 0; pack .Wm_t.ok -side right");
+	buttons := ".Wm_t" :: ".Wm_t.title" :: nil;
+	addbut(top, "e", "exit.bit", "exit");
+	buttons = ".Wm_t.e" :: buttons;
+	if(buts & OK){
+		addbut(top, "ok", "ok.bit", "ok");
+		buttons = ".Wm_t.ok" :: buttons;
+	}
+	if(buts & Hide){
+		addbut(top, "top", "task.bit", "task");
+		buttons = ".Wm_t.top" :: buttons;
+	}
+	if(buts & Resize){
+		addbut(top, "m", "maxf.bit", "max");
+		buttons = ".Wm_t.m" :: buttons;
+	}
+	if(buts & Help){
+		addbut(top, "h", "help.bit", "help");
+		buttons = ".Wm_t.h" :: buttons;
+	}
 
-	if(buts & Hide)
-		cmd(top, "button .Wm_t.top -bitmap task.bit -width 30 -height 22"+
-			" -command {send wm_title task} -takefocus 0; pack .Wm_t.top -side right");
-
-	if(buts & Resize)
-		cmd(top, "button .Wm_t.m -bitmap maxf.bit -width 30 -height 22"+
-			" -command {send wm_title max} -takefocus 0; pack .Wm_t.m -side right");
-
-	if(buts & Help)
-		cmd(top, "button .Wm_t.h -bitmap help.bit -width 30 -height 22"+
-			" -command {send wm_title help} -takefocus 0; pack .Wm_t.h -side right");
+	# the focused title is drawn reversed; everything in the bar follows
+	# one binding per widget: Tk copies a bound script into a 256-byte
+	# buffer (libtk/ebind.c tkcmdbind), too small for the whole bar
+	focusbind(top, "FocusIn", buttons, "FOCUSBG", "FOCUSBG", "FOCUSFG");
+	focusbind(top, "FocusOut", buttons, "IDLEBG", "IDLELBG", "IDLEFG");
 
 	# pack the title last so it gets clipped first
-	cmd(top, "pack .Wm_t.title -side left");
+	cmd(top, "pack .Wm_t.title -side left -padx 4");
 	cmd(top, "pack .Wm_t -fill x");
+	# a 1-bit theme closes the bar with an ink rule, so an idle (paper)
+	# title still stands apart from the window under it; the window's
+	# own border (tkclient) draws the rest of the box
+	if(colours != nil && colours.mono)
+		cmd(top, "frame .Wm_r -height 1 -bg #000000; pack .Wm_r -fill x");
+	else
+		cmd(top, ".Wm_t configure -borderwidth 1 -relief raised");
 
 	return ctl;
 }
 
 title(top: ref Tk->Toplevel): string
 {
-	if(tk->cmd(top, "winfo class .Wm_t.title")[0] != '!')
-		return cmd(top, ".Wm_t.title cget -text");
+	if(tk->cmd(top, "winfo class .Wm_t.title")[0] != '!'){
+		t := cmd(top, ".Wm_t.title cget -text");
+		# settitle pads it with a space each side
+		if(len t >= 2 && t[0] == ' ' && t[len t-1] == ' ')
+			t = t[1:len t-1];
+		return t;
+	}
 	return nil;
 }
 	
 settitle(top: ref Tk->Toplevel, t: string): string
 {
 	s := title(top);
-	tk->cmd(top, ".Wm_t.title configure -text '" + t);
+	tk->cmd(top, ".Wm_t.title configure -text '" + " "+t+" ");
 	return s;
 }
 

@@ -28,7 +28,7 @@ init()
 		"select #000000" :: "disabled #000000" ::
 		"highlight #000000" :: nil,
 		"#000000", "#ffffff",
-		"#ffffff", "#000000",
+		"#c0c0c0", "#000000",	# idle: the 1-bit dot grey (libtk)
 		int 16rFFFFFFFF, int 16rFFFFFFFF, int 16r000000FF),
 	ref Colors(
 		"purgatorio", "Purgatorio",

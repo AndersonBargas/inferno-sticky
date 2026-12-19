@@ -214,6 +214,34 @@ tkcolormix(TkCtxt *c, ulong one, ulong three)
 	return i;
 }
 
+/*
+ * In 1-bit mode #c0c0c0 is the one grey there is: a dot in every 2x2
+ * cell of paper, tiled (the idle title bars of the Paradiso theme).  It is
+ * still black and white, so the panel keeps its fast mono update.
+ */
+static Image*
+tkmonogrey(TkCtxt *c)
+{
+	Image *i;
+	Display *d;
+	Rectangle r;
+
+	i = tkfindcol(c, TkMonoGrey|0xff, DNotacolor);
+	if(i != nil)
+		return i;
+	d = c->display;
+	r = Rect(0, 0, 2, 2);
+	i = allocimage(d, r, GREY1, 1, DWhite);
+	if(i == nil)
+		return d->white;
+	draw(i, Rect(0, 0, 1, 1), d->black, nil, ZP);
+	if(!tkcachecol(c, i, TkMonoGrey|0xff, DNotacolor)){
+		freeimage(i);
+		return d->white;
+	}
+	return i;
+}
+
 Image*
 tkcolor(TkCtxt *c, ulong pix)
 {
@@ -222,8 +250,11 @@ tkcolor(TkCtxt *c, ulong pix)
 	Rectangle r;
 
 	d = c->display;
-	if(tkmono)
+	if(tkmono){
+		if((pix & ~0xff) == TkMonoGrey)
+			return tkmonogrey(c);
 		pix = tkmonorgba(pix);
+	}
 	if(pix == DWhite)
 		return d->white;
 	if(pix == DBlack)
@@ -425,8 +456,8 @@ tkrgbashade(ulong rgba, int shade)
 
 	if (shade == TkSameshade)
 		return rgba;
-	if (tkmono)	/* 1-bit reliefs: paper above, ink below */
-		return (rgba & 0xff) | (shade == TkLightshade ? 0xffffff00UL : 0);
+	if (tkmono)	/* 1-bit reliefs are flat 2D: an ink line all round, no half shadow */
+		return rgba & 0xff;
 
 	tkrgbavals(rgba, &R, &G, &B, &A);
 	h = s = v = 0;

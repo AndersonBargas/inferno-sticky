@@ -681,6 +681,7 @@ extern	void		tksetpanelimage(Tk *tk, Image*, Image*);
 extern	void		tksetenvcolours(TkEnv*);
 extern	int		tkmono;
 extern	ulong		tkmonorgba(ulong);
+#define	TkMonoGrey	0xc0c0c000UL	/* the 1-bit dot grey, see tkcolor() */
 extern	char*		tkthemectl(char*);
 extern	int		tkthemestr(char*, int);
 

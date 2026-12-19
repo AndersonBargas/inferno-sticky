@@ -789,11 +789,19 @@ trayinit(top: ref Tk->Toplevel)
 	cmd(top, "image create bitmap kbdimg");
 	(i, m) := iconimage(top.display, IcKbd, tray.u);
 	tk->putimage(top, "kbdimg", i, m);
-	cmd(top, "button .toolbar.kbd -image kbdimg -borderwidth 0 -takefocus 0 -command {send exec " + Kbdcmd + "}");
+	# the keyboard button is a finger-sized target of its own (48 wide,
+	# the bar's full height), ruled off from the tray: with only the
+	# icon to hit, a tap beside it landed on the tray and opened Virgil
+	cmd(top, "button .toolbar.kbd -image kbdimg -borderwidth 0 -relief flat -takefocus 0"+
+		" -width "+string (48*tray.u)+" -command {send exec " + Kbdcmd + "}");
+	cmd(top, "frame .toolbar.kbdrule -width 1 -bg black");
+	cmd(top, "frame .toolbar.kbdrule2 -width 1 -bg black");
 	cmd(top, "label .toolbar.tray -image trayimg -borderwidth 0");
 	cmd(top, "bind .toolbar.tray <ButtonRelease-1> {send exec " + Virgilcmd + "}");
-	cmd(top, "pack .toolbar.tray -side right -padx 4");
-	cmd(top, "pack .toolbar.kbd -side right -padx 6");
+	cmd(top, "pack .toolbar.tray -side right -fill y -padx 6");
+	cmd(top, "pack .toolbar.kbdrule -side right -fill y");
+	cmd(top, "pack .toolbar.kbd -side right -fill y");
+	cmd(top, "pack .toolbar.kbdrule2 -side right -fill y");
 	traypoll(3);
 	traydraw(top);
 }
@@ -854,19 +862,15 @@ traydraw(top: ref Tk->Toplevel)
 	if(tray.sound == 1)
 		icons = IcSpk :: icons;
 	case tray.wifi {
-	-1 =>	icons = IcWifiOff :: icons;
-	1 =>	icons = IcWifi1 :: icons;
-	2 =>	icons = IcWifi2 :: icons;
-	3 =>	icons = IcWifi3 :: icons;
-	4 =>	icons = IcWifi4 :: icons;
+	-1 =>	icons = wifiicon(0) :: icons;
+	1 to 4 =>	icons = wifiicon(tray.wifi) :: icons;
 	}
 	bpct := "";
 	if(tray.battpct >= 0){
 		bpct = string tray.battpct + "%";
 		if(tray.charging)
-			icons = IcPlug :: icons;
-		else
-			icons = batticon(tray.battpct) :: icons;
+			icons = IcBolt :: icons;
+		icons = batticon(tray.battpct) :: icons;
 	}
 	# icons is now right to left; reverse it
 	ltr: list of array of string;
@@ -1129,71 +1133,18 @@ IcKbd := array[] of {
 	"#.................#",
 	"###################",
 };
-IcWifiOff := array[] of {
-	"...#######...",
-	".##.......##.",
-	"#....#.#....#",
-	".#....#....#.",
-	"..#..#.#..#..",
-	"...#.....#...",
-	"....#...#....",
-	".....#.#.....",
-	"......#......",
-};
-IcWifi1 := array[] of {
-	"...#######...",
-	".##.......##.",
-	"#...........#",
-	".#.........#.",
-	"..#.......#..",
-	"...#.....#...",
-	"....#####....",
-	".....###.....",
-	"......#......",
-};
-IcWifi2 := array[] of {
-	"...#######...",
-	".##.......##.",
-	"#...........#",
-	".#.........#.",
-	"..#########..",
-	"...#######...",
-	"....#####....",
-	".....###.....",
-	"......#......",
-};
-IcWifi3 := array[] of {
-	"...#######...",
-	".##.......##.",
-	"#############",
-	".###########.",
-	"..#########..",
-	"...#######...",
-	"....#####....",
-	".....###.....",
-	"......#......",
-};
-IcWifi4 := array[] of {
-	"...#######...",
-	".###########.",
-	"#############",
-	".###########.",
-	"..#########..",
-	"...#######...",
-	"....#####....",
-	".....###.....",
-	"......#......",
-};
-IcPlug := array[] of {
-	"..#...#..",
-	"..#...#..",
-	"#########",
-	".#######.",
-	".#######.",
-	"..#####..",
-	"...###...",
-	"....#....",
-	"....#....",
+# The charger: a bolt, beside the battery gauge while it charges.
+IcBolt := array[] of {
+	".....##",
+	"....##.",
+	"...##..",
+	"..##...",
+	".######",
+	"######.",
+	"...##..",
+	"..##...",
+	".##....",
+	"##.....",
 };
 IcSpk := array[] of {
 	"....#......",
@@ -1235,6 +1186,31 @@ IcCloudOff := array[] of {
 	"#............#",
 	".############.",
 };
+
+# The WiFi signal: four bars rising left to right, the ones the signal
+# reaches filled, the rest hollow (all hollow: no link).
+wifiicon(n: int): array of string
+{
+	heights := array[] of {4, 6, 8, 10};
+	H := 10;
+	rows := array[H] of string;
+	for(y := 0; y < H; y++){
+		r := "";
+		for(b := 0; b < 4; b++){
+			if(b > 0)
+				r += ".";
+			top := H - heights[b];
+			if(y < top)
+				r += "...";
+			else if(b < n || y == top || y == H-1)
+				r += "###";
+			else
+				r += "#.#";
+		}
+		rows[y] = r;
+	}
+	return rows;
+}
 
 # The battery gauge: 8 columns of fill, at least one while there is charge.
 batticon(pct: int): array of string
