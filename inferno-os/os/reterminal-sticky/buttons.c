@@ -156,7 +156,7 @@ static int	pressed[Nbtn];	/* ja' emitimos o down */
 static int	longdone[Nbtn];	/* o long desta pressao ja' saiu */
 static ulong	presstime[Nbtn];
 static ulong	nextrep[Nbtn];
-static ulong	nowms;		/* tempo do driver em ms (contado por amostra) */
+static ulong	nowms;		/* tempo do driver em ms (relogio do kernel) */
 
 static ulong	nevents;	/* eventos enfileirados desde o boot */
 static int	evreaders;	/* opens of /dev/buttons */
@@ -347,6 +347,12 @@ buttonssample(void)
 	for(i = 0; i < Nbtn; i++)
 		v[i] = (simmask >> i) & 1;
 #else
+	/*
+	 * The real clock, not SAMPLE_MS per sample: tsleep(10 ms) wakes on
+	 * the next tick after at least 10 ms, so a sample took 10-20 ms
+	 * and the 4 s hold of the power menu took 6-8 s on the glass.
+	 */
+	nowms = TK2MS(MACHP(0)->ticks);
 	for(i = 0; i < Nbtn; i++)
 		v[i] = i2cpinread(btns[i].gpio);
 #endif
@@ -410,7 +416,9 @@ buttonssample(void)
 		}
 	}
 
+#if BUTTONSTEST
 	nowms += SAMPLE_MS;
+#endif
 }
 
 /*
