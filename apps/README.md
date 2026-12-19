@@ -26,7 +26,16 @@ dis appl/lib/scoretable.b lib/scoretable.dis
 ```
 
 A source that starts with `appl/` is under `inferno-os/appl`; any other is
-in the app's own folder. Carry only the modules the system does not
+in the app's own folder. Data files go at the top of the package, beside
+`dis/`, and end up in `/data/apps/<name>/`:
+
+```
+file board.txt board.txt             # from the app's folder
+fetch https://github.com/someone/thing/releases/download/v1/weights.bin <sha256> weights.bin
+```
+
+`fetch` downloads a fixed upstream asset when the package is built and
+refuses it unless its SHA-256 matches, so big binaries stay out of git. Carry only the modules the system does not
 have: Tk, Tkclient, Rand, Daytime, Bufio and the rest of `/dis/lib` are
 already there. The `run` module is started like any `wm` program, with
 `init(ctxt: ref Draw->Context, argv: list of string)`.
@@ -63,7 +72,10 @@ newest **system** release, which the updater reads.
 * **Install**: Virgil downloads the package over HTTPS, checks its SHA-256
   against the catalog *before* writing anything, and unpacks it into
   `/data/apps/<name>/` (`dis/` and an `app` file with what it installed).
-  Packages are taken up to 1 MB; `/data` has about 1.9 MB.
+  `/data` is small: it is mirrored in RAM (`os/esp32s3/ramfs.c`), with at
+  most 256 KB per file, 1 MB of data and 128 files and folders in all,
+  shared with the Wi-Fi, keys and settings. Keep packages to tens of KB;
+  Virgil refuses a package over 1 MB or a file over 256 KB.
 * **Open**: from the app's page in Virgil. The app runs in a namespace of
   its own, with its `dis/` bound **after** the system's `/dis`, directory
   by directory: it can add modules, never replace one.

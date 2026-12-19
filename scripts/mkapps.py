@@ -33,7 +33,7 @@ def parse(appsdir, only=None):
             continue
         if not re.fullmatch(r'[a-z0-9_-]{1,32}', name):
             sys.exit('%s: the folder name is the app name: a-z 0-9 - _' % path)
-        cur = {'name': name, 'version': None, 'run': None, 'title': name, 'desc': '', 'dis': []}
+        cur = {'name': name, 'version': None, 'run': None, 'title': name, 'desc': '', 'dis': [], 'data': []}
         for n, line in enumerate(open(path, encoding='utf-8'), 1):
             line = line.strip()
             if not line or line.startswith('#'):
@@ -54,6 +54,16 @@ def parse(appsdir, only=None):
                 else:
                     src = os.path.join(appsdir, name, src)
                 cur['dis'].append((src, f[1]))
+            elif k == 'file':
+                f = v.split()
+                if len(f) != 2:
+                    sys.exit('%s:%d: file <source in the app folder> <path in the package>' % (path, n))
+                cur['data'].append(('file', os.path.join(appsdir, name, f[0]), None, f[1]))
+            elif k == 'fetch':
+                f = v.split()
+                if len(f) != 3 or not f[0].startswith('https://') or not re.fullmatch(r'[0-9a-f]{64}', f[1]):
+                    sys.exit('%s:%d: fetch <https URL> <sha256> <path in the package>' % (path, n))
+                cur['data'].append(('fetch', f[0], f[1], f[2]))
             else:
                 sys.exit('%s:%d: unknown %s' % (path, n, k))
         if not cur['version'] or not cur['run'] or not cur['dis']:
@@ -67,6 +77,23 @@ def limbo(lim, src, out):
     env = dict(os.environ, ROOT=os.path.join(ROOT, 'inferno-os'))
     subprocess.run([lim, '-w', '-I' + MOD, '-I.', '-o', out, os.path.basename(src)],
                    cwd=d, env=env, check=True)
+
+
+def fetch(url, sha, cache):
+    """A data file from a fixed URL (an upstream release asset), checked
+    against its SHA-256 and kept in the build cache."""
+    os.makedirs(cache, exist_ok=True)
+    path = os.path.join(cache, sha)
+    if os.path.exists(path) and hashlib.sha256(open(path, 'rb').read()).hexdigest() == sha:
+        return open(path, 'rb').read()
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=120) as r:
+        data = r.read()
+    got = hashlib.sha256(data).hexdigest()
+    if got != sha:
+        sys.exit('mkapps: %s: sha256 %s, expected %s' % (url, got, sha))
+    open(path, 'wb').write(data)
+    return data
 
 
 def addfile(tar, name, data, mode=0o644, isdir=False):
@@ -102,6 +129,14 @@ def main():
             os.makedirs(os.path.dirname(out), exist_ok=True)
             limbo(a.limbo, src, out)
             files.append(('dis/' + dst, open(out, 'rb').read()))
+        for kind, src, sha, dst in app['data']:
+            if dst.startswith('/') or '..' in dst.split('/') or dst == 'app' or dst.startswith('dis/'):
+                sys.exit('mkapps: %s: bad package path %s' % (app['name'], dst))
+            if kind == 'file':
+                data = open(src, 'rb').read()
+            else:
+                data = fetch(src, sha, os.path.join(a.build, 'cache'))
+            files.append((dst, data))
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode='w', format=tarfile.USTAR_FORMAT) as tar:
             dirs = set()

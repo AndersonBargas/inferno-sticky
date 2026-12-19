@@ -33,7 +33,8 @@ Command: module
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
-MAXAPP: con 1024*1024;		# biggest package taken (bytes)
+MAXAPP: con 1024*1024;		# biggest package taken (bytes): it is held in memory while checked
+MAXDATAFILE: con 256*1024;	# biggest file /data takes (os/esp32s3/ramfs.c: Maxfile)
 MAXMANIFEST: con 64*1024;
 
 init(): string
@@ -509,6 +510,8 @@ untar(b: array of byte, dir: string): string
 		}
 		if(!safepath(name))
 			return "bad file name in the package: "+name;
+		if(size > MAXDATAFILE)
+			return sys->sprint("%s is %d KB; /data takes files up to %d KB", name, size/1024, MAXDATAFILE/1024);
 		case typ {
 		'5' =>
 			mkdirs(dir+"/"+name);
