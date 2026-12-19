@@ -47,6 +47,7 @@ display: ref Display;
 # so it runs in a process of its own and hands the image to the loop.
 wallc: chan of (ref Image, string, string);	# image, path, error
 wallpath := "";
+wallpid := -1;		# the decode under way, in a group of its own
 
 ptrfocus: ref Client;
 kbdfocus: ref Client;
@@ -243,6 +244,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	(img, path, err) := <-wallc =>
 		if(path != wallpath)
 			break;		# an older request
+		wallpid = -1;
 		if(err != nil){
 			sys->print("wm: wallpaper %s: %s\n", path, err);
 			break;
@@ -743,15 +745,25 @@ setdock(c: ref Client, h: int)
 setwallpaper(path: string)
 {
 	wallpath = path;
+	# One decode at a time: a newer pick stops the one under way (and
+	# its inflate) instead of running beside it, each holding its own
+	# picture -- a few taps in Virgil were a few decodes at once.
+	if(wallpid >= 0){
+		kill(wallpid, "killgrp");
+		wallpid = -1;
+	}
 	if(path == nil){
 		paintwall(nil);
 		return;
 	}
-	spawn wallproc(path, screen.image.r);
+	pidc := chan of int;
+	spawn wallproc(path, screen.image.r, pidc);
+	wallpid = <-pidc;
 }
 
-wallproc(path: string, r: Rect)
+wallproc(path: string, r: Rect, pidc: chan of int)
 {
+	pidc <-= sys->pctl(Sys->NEWPGRP, nil);
 	(img, err) := wallpaper->read(display, path, r);
 	wallc <-= (img, path, err);
 }
