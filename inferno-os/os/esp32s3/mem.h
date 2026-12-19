@@ -50,7 +50,15 @@
 #define KSTACK		8192
 /* reserve at the top of D/IRAM for the boot stack (the pool ends before it) */
 #define KSTACK_RESERVE	(16*1024)
-#define KSTACKDRAMRES	(16*1024)	/* DRAM left free by DRAMSTACK (proc.c) */
+/* DRAM left free by DRAMSTACK (proc.c).  With the Bluetooth controller
+ * linked in, what it takes when it is turned on (27 KB: its exchange
+ * memory is written by the baseband over DMA and must be internal RAM;
+ * in PSRAM every packet arrives as zeros) plus the reserve of ble/ble.c. */
+#ifdef BLE
+#define KSTACKDRAMRES	(34*1024)
+#else
+#define KSTACKDRAMRES	(16*1024)
+#endif
 
 #define IROM_BASE	0x42000020
 /* app DROM.  0x3C400020 = entry 64 of the cache MMU: entries 0..5 are

@@ -938,6 +938,16 @@ scan(on: int)
 		hcicmd(OPLESCANEN, array[] of {byte 0, byte 0});
 }
 
+nzero := 0;
+
+zeroaddr(a: array of byte): int
+{
+	for(i := 0; i < len a; i++)
+		if(a[i] != byte 0)
+			return 0;
+	return 1;
+}
+
 advreport(p: array of byte)
 {
 	if(len p < 1)
@@ -958,6 +968,13 @@ advreport(p: array of byte)
 		if(rssi > 127)
 			rssi -= 256;
 		o += 9 + dl + 1;
+		# no device has the address 0: the controller's exchange memory
+		# is not where the baseband can write it (os/esp32s3/ble/ble.c)
+		if(zeroaddr(a)){
+			if(nzero++ == 0)
+				sys->fprint(stderr, "blefs: advertising reports with a zero address: the controller is short of internal RAM (hcictl)\n");
+			continue;
+		}
 		d := devof(a);
 		if(d == nil){
 			d = ref Dev(a, atype, rssi, nil, 0);
