@@ -1649,7 +1649,7 @@ ontrial(): int
 {
 	(nil, l) := sys->tokenize(readfile("/dev/ota"), "\n");
 	for(; l != nil; l = tl l)
-		if(len hd l > 11 && (hd l)[0:11] == "boot: em te")
+		if(len hd l > 11 && (hd l)[0:11] == "boot: on tr")
 			return 1;
 	return 0;
 }

@@ -303,7 +303,7 @@ buzzerinit(void)
 		buzkproc = 1;
 		kproc("buzzer", buzzerkproc, nil, 0);
 	}
-	print("buzzer: gpio %d, LEDC (20..20000 Hz, ate' %d ms; \"mode sw\" volta ao tom por software)\n",
+	print("buzzer: gpio %d, LEDC (20..20000 Hz, up to %d ms; \"mode sw\" goes back to the software tone)\n",
 		PBUZ, MSMAX);
 	return 0;
 }

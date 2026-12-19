@@ -14,14 +14,14 @@ Spawntest: module
 init(nil: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
-	sys->print("antes do spawn\n");
+	sys->print("before spawn\n");
 	spawn thread();
-	sys->print("depois do spawn\n");
+	sys->print("after spawn\n");
 	sys->sleep(100);
-	sys->print("fim\n");
+	sys->print("end\n");
 }
 
 thread()
 {
-	sys->print("na thread\n");
+	sys->print("in the thread\n");
 }

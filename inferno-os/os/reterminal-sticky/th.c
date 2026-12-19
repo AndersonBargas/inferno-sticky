@@ -124,7 +124,7 @@ thinit(void)
 		delay(2);
 	}
 	if(i == NRESET){
-		print("th: SHT40 0x%.2ux sem ACK (segue sem temp/umid)\n", THADDR);
+		print("th: SHT40 0x%.2ux no ACK (going on without temp/humidity)\n", THADDR);
 		return -1;
 	}
 	delay(MEASMS+MEASMS);		/* reset takes ~1 ms; this leaves margin */
@@ -134,7 +134,7 @@ thinit(void)
 		delay(2);
 	}
 	if(i == NTRY){
-		print("th: SHT40 0x%.2ux responde ao reset mas a medida falhou (CRC/I2C)\n", THADDR);
+		print("th: SHT40 0x%.2ux answers the reset but the measurement failed (CRC/I2C)\n", THADDR);
 		return -1;
 	}
 	thok = 1;

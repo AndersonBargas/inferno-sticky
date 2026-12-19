@@ -776,7 +776,7 @@ image: kernel.bin
 # imagem nao deve ser gravada.
 kernel.bin: kernel.elf $(IMGSTAMP)
 	$(ESPTOOL) --chip esp32s3 elf2image --flash_mode dio --flash_size $(FLASHSIZE) -o $@ $<
-	@$(PYTHON) $(WS)/scripts/ckimage.py $@ $< || { rm -f $@; echo "kernel.bin apagado"; exit 1; }
+	@$(PYTHON) $(WS)/scripts/ckimage.py $@ $< || { rm -f $@; echo "kernel.bin removed"; exit 1; }
 
 clean:
 	rm -f $(IMGSTAMP) $(REVSTAMP) $(WIFI_EXTRACT) $(AOBJ) iramhot.ld wtest.o wintest.o $(PORT_OBJ) kernel.elf kernel.bin kernel.map rootfs.img

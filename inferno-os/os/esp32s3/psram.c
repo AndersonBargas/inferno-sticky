@@ -215,7 +215,7 @@ enum {
 /* public state (main.c prints and checks it) */
 int	psramok;
 ulong	psramsize;
-char	*psramstatus = "nao inicializada";
+char	*psramstatus = "not initialised";
 char	*psramdetail = "";
 int	psrammr0, psrammr1, psrammr2, psrammr8;
 int	psramclkcore, psramclkflash, psramclkpsram, psramclkinit;
@@ -619,7 +619,7 @@ psramprobe(int mhz, char *tag)
 		ok = 1;
 		pstr("psram: vendor ");
 		phex(mr[1] & 0x1f, 2);
-		pstr(" desconhecido, seguindo (a IDF so' avisa)\n");
+		pstr(" unknown, going on (the IDF only warns)\n");
 	}
 	return ok;
 }
@@ -663,7 +663,7 @@ initmodereg(void)
 	pstr("psram: mr0 readback=");
 	phex(mr0read, 2);
 	pstr(mr0read == (MR0_DRIVE_STR | MR0_READ_LATENCY_2 | MR0_LT_FIXED) ?
-		" ok\n" : " (escrita nao pegou)\n");
+		" ok\n" : " (the write did not take)\n");
 
 	/* vendor id 0xd (AP) or 0x1a (UnilC) = chip answered */
 	if(!vendorok(psrammr1))
@@ -695,7 +695,7 @@ synccheck(void)
 	phex(ref, 8);
 	pstr(" r=");
 	phex(got, 8);
-	pstr(got == ref ? " ok\n" : " FALHOU\n");
+	pstr(got == ref ? " ok\n" : " FAILED\n");
 }
 
 /*
@@ -861,7 +861,7 @@ psraminit(void)
 	psramok = 0;
 	psramsize = 0;
 	psramnbad = 0;
-	psramstatus = "falhou";
+	psramstatus = "failed";
 	psramdetail = "";
 	psrammr0 = psrammr1 = psrammr2 = psrammr8 = 0;
 	psramclkinit = 0;
@@ -917,22 +917,22 @@ psraminit(void)
 		}
 	}
 	if(!ok){
-		psramdetail = "sem resposta nos registradores de modo";
+		psramdetail = "no answer from the mode registers";
 		put(1, R_CLOCK, s1clk);
 		put(0, R_SRAMCLK, s0sclk);
 		dumpsiomux("failio");
 		dumpspi1("fail1");
 		if(get(1, R_DINMODE) != 0 || get(1, R_DINNUM) != 0)
-			pstr("psram: ATENCAO din_mode/num != 0 no SPI1: a IDF zera\n"
-			     "       isso na fase lenta, mas so' da' para fazer da\n"
-			     "       IRAM com o cache desligado (ver port-plan 51.3)\n");
+			pstr("psram: WARNING din_mode/num != 0 on SPI1: the IDF clears\n"
+			     "       it in the slow phase, but that only works from\n"
+			     "       IRAM with the cache off (see port-plan 51.3)\n");
 		return -1;
 	}
 
 	/* 5. mode registers at the clock that answered */
 	uartputc('e');
 	if(initmodereg() != 0){
-		psramdetail = "MR0/MR8 nao aceitos";
+		psramdetail = "MR0/MR8 not accepted";
 		put(1, R_CLOCK, s1clk);
 		put(0, R_SRAMCLK, s0sclk);
 		return -1;
@@ -969,11 +969,11 @@ psraminit(void)
 		mmumap();
 		if(psramtest() == 0)
 			break;
-		pstr("psram: teste do cache a ");
+		pstr("psram: cache test at ");
 		phex(cacheclk, 2);
-		pstr(" MHz falhou: nbad=");
+		pstr(" MHz failed: nbad=");
 		phex(psramnbad, 8);
-		pstr(" 1o=");
+		pstr(" first=");
 		phex(psrambadaddr, 8);
 		pstr(" exp=");
 		phex(psrambadexp, 8);
@@ -982,8 +982,8 @@ psraminit(void)
 		pstr("\n");
 		mmuunmap();
 		if(cacheclk <= clk){
-			psramdetail = "teste de escrita/leitura falhou";
-			psramstatus = "falhou";
+			psramdetail = "write/read test failed";
+			psramstatus = "failed";
 			return -1;
 		}
 		cacheinval();
@@ -995,6 +995,6 @@ psraminit(void)
 	psramok = 1;
 	psramsize = PSRAM_MAP_SIZE;
 	psramstatus = "ok";
-	psramdetail = "8 MB mapeados em 0x3C800000";
+	psramdetail = "8 MB mapped at 0x3C800000";
 	return 0;
 }

@@ -515,7 +515,7 @@ uartintrinit(void)
 	splx(s);
 	if(intrroute(Uart0Src, Uart0Line) < 0){
 		INTENA &= ~IRx;
-		print("uart: intrroute falhou, RX por polling\n");
+		print("uart: intrroute failed, RX by polling\n");
 		return;
 	}
 	intrenable(Uart0Line, uartintr, nil, 0);

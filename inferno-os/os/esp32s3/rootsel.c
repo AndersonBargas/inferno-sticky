@@ -86,17 +86,17 @@ static char*
 hdrerrstr(int e)
 {
 	switch(e){
-	case -1: return "sem a particao (ver a linha do flash)";
-	case -2: return "leitura do cabecalho falhou";
+	case -1: return "no partition (see the flash line)";
+	case -2: return "header read failed";
 	case -3: return "magic != RFS1";
-	case -4: return "versao do formato";
-	case -5: return "nqid diferente deste kernel";
-	case -6: return "nbytes/soma de outro build";
-	case -7: return "geometria da imagem";
-	case -8: return "soma dos dados nao confere";
-	case -9: return "sem memoria para as tabelas";
+	case -4: return "format version";
+	case -5: return "nqid differs from this kernel";
+	case -6: return "nbytes/checksum from another build";
+	case -7: return "image geometry";
+	case -8: return "data checksum mismatch";
+	case -9: return "no memory for the tables";
 	}
-	return "erro desconhecido";
+	return "unknown error";
 }
 
 static ulong
@@ -166,8 +166,8 @@ flashcheck(void)
 	if(s != sum)
 		return -8;
 
-	print("rootfs: particao 0x%ux (%lud KB): %lud qids, %lud arquivos, "
-		"%lud bytes (imagem %lud), soma %8.8ux ok\n",
+	print("rootfs: partition 0x%ux (%lud KB): %lud qids, %lud files, "
+		"%lud bytes (image %lud), checksum %8.8ux ok\n",
 		flashrootoff, flashrootlen/1024, nqid, nfiles, nbytes,
 		imgsize, sum);
 	return 0;
@@ -227,7 +227,7 @@ rootfsinit(void)
 	e = flashcheck();
 	rootfsfull = (e == 0);
 	if(rootfsfull && !roottabs(FULLNQID)){
-		print("rootfs: sem memoria para as tabelas de %d qids\n", FULLNQID);
+		print("rootfs: no memory for the tables of %d qids\n", FULLNQID);
 		rootfsfull = 0;
 		e = -9;
 	}
@@ -235,9 +235,9 @@ rootfsinit(void)
 		flashmount();
 	}else{
 		if(!roottabs(CONSOLENQID))
-			panic("rootfs: sem memoria para as tabelas do console");
+			panic("rootfs: no memory for the console tables");
 		consolemount();
-		print("rootfs: console na DRAM (%d qids); FS da particao recusado: %d (%s)\n",
+		print("rootfs: console in DRAM (%d qids); partition FS rejected: %d (%s)\n",
 			rootmaxq, e, hdrerrstr(e));
 	}
 }

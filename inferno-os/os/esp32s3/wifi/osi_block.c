@@ -303,8 +303,8 @@ wifi_block(Rendez *r, int (*pred)(void*), void *arg, uint ticks)
 		ms = (int)ticks * 10;	/* HZ=100: 1 tick = 10 ms */
 	if(!wifi_block_logged){
 		wifi_block_logged = 1;
-		wifi_osi_log("block: primeiro bloqueio real (up %p, wb=%d, %s)",
-			up, getwb(), ms < 0 ? "sem timeout" : "com timeout");
+		wifi_osi_log("block: first real block (up %p, wb=%d, %s)",
+			up, getwb(), ms < 0 ? "no timeout" : "with timeout");
 	}
 	wifi_block_count++;
 	if(ms < 0)
@@ -616,8 +616,8 @@ wifi_blocktest(void)
 	kproc("wbtwake", wbtwake, nil, 0);
 	for(i = 0; i < 1000 && !wbt_done; i++)
 		tsleep(&wbtdone, wbt_isdone, nil, 10);
-	print("wifi: blocktest %s (wb 0->8->4, com tick: %d->%d, r=0x%x)\n",
-		wbt_result == 0x5a ? "ok" : "FALHOU",
+	print("wifi: blocktest %s (wb 0->8->4, with tick: %d->%d, r=0x%x)\n",
+		wbt_result == 0x5a ? "ok" : "FAILED",
 		wbt_wbpre, wbt_wbpost, wbt_result);
 }
 

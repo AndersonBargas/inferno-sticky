@@ -24,7 +24,7 @@ init(nil: ref Draw->Context, nil: list of string)
 {
 	sys = load Sys Sys->PATH;
 
-	sys->print("sleeptest: millisec inicial %d\n", sys->millisec());
+	sys->print("sleeptest: initial millisec %d\n", sys->millisec());
 
 	t0 := sys->millisec();
 	sys->sleep(1000);

@@ -155,6 +155,16 @@
 #ifndef EPDPARTTEXT
 #define EPDPARTTEXT	5	/* parciais pequenos (texto) antes de limpar */
 #endif
+/*
+ * The clean that is due waits for the screen to go quiet, but a page
+ * that redraws every second (Virgil's Board, with the microphone's
+ * level) never goes quiet: 88 partials in a row on the Sticky, the
+ * screen fading until the page closed.  Past this many partials the
+ * clean goes now, in place of the next partial.
+ */
+#ifndef EPDPARTCAP
+#define EPDPARTCAP	20
+#endif
 #ifndef EPDPARTEXTPX
 #define EPDPARTEXTPX	6000	/* ate' este numero de pixels mudados = texto */
 #endif
@@ -790,7 +800,7 @@ static void
 spifail(char *why)
 {
 	if(spihw)
-		print("epd: SPI2 falhou (%s) depois de %lud B; volta ao bit-bang\n",
+		print("epd: SPI2 failed (%s) after %lud B; back to bit-bang\n",
 			why, spibytes);
 	spihw = 0;
 	spifallback = 1;
@@ -802,18 +812,18 @@ static void
 spiprobe(void)
 {
 	if(spihwsetup() < 0){
-		print("epd: SPI2 nao completou transferencia; fica no bit-bang\n");
+		print("epd: SPI2 did not finish a transfer; staying on bit-bang\n");
 		spipins(0);
 		spihw = 0;
 		return;
 	}
 #if EPDSPI
 	spihw = 1;
-	print("epd: SPI2 ligado nos refreshes (10 MHz, FIFO da CPU, sem DMA)\n");
+	print("epd: SPI2 on for refreshes (10 MHz, CPU FIFO, no DMA)\n");
 #else
 	spihw = 0;
 	spipins(0);
-	print("epd: SPI2 so' no autoteste; refreshes no bit-bang (EPDSPI=0)\n");
+	print("epd: SPI2 only in the self-test; refreshes on bit-bang (EPDSPI=0)\n");
 #endif
 }
 
@@ -916,7 +926,7 @@ waitidle(int ms, char *what)
 		delay(1);
 	}
 	lwus = usince(t);
-	print("epd: timeout no BUSY (%s, %d ms); painel desligado\n", what, ms);
+	print("epd: BUSY timeout (%s, %d ms); panel off\n", what, ms);
 	return -1;
 }
 
@@ -937,18 +947,18 @@ waitidleus(ulong usmax, char *what)
 		lwwakes++;
 		if(epdabort){
 			lwus = usince(t);
-			print("epd: refresh abortado na espera de BUSY (%s)\n", what);
+			print("epd: refresh aborted while waiting for BUSY (%s)\n", what);
 			return -1;
 		}
 		if(epdclockok && usince(t) > (int)usmax){
 			lwus = usince(t);
-			print("epd: timeout no BUSY (%s, %lud us); painel desligado\n",
+			print("epd: BUSY timeout (%s, %lud us); panel off\n",
 				what, usmax);
 			return -1;
 		}
 		if(lwwakes > 5000000UL){	/* ~15 s mesmo com o relogio morto */
 			lwus = usince(t);
-			print("epd: timeout no BUSY (%s, sem relogio); painel desligado\n",
+			print("epd: BUSY timeout (%s, no clock); panel off\n",
 				what);
 			return -1;
 		}
@@ -1561,13 +1571,13 @@ dorefresh(void)
 	fb = screenfb(&w, &h);
 	if(fb == nil || w <= 0 || h <= 0){
 		if(epdskipnofb++ < 3)
-			print("epd: sem framebuffer (Draw nunca foi aberto)\n");
+			print("epd: no framebuffer (Draw was never opened)\n");
 		epdinrefresh = 0;
 		return 0;
 	}
 	if(epdn == 0 && allaa(fb, w*h)){
 		if(epdskipaa++ < 3)
-			print("epd: framebuffer ainda e' a marca 0xAA (nada desenhado); refresh adiado\n");
+			print("epd: framebuffer is still the 0xAA mark (nothing drawn); refresh postponed\n");
 		epdinrefresh = 0;
 		return 0;
 	}
@@ -1578,7 +1588,7 @@ dorefresh(void)
 	if(hadfb && fbhash == lastfbfnv && !epdforceclean){
 		epdskiphash++;
 		if(epdskiphash <= 3 || epdskiphash % 100 == 0)
-			print("epd: framebuffer identico ao ultimo refresh; nada a enviar (skip=%lud gen=%d dirty=%d)\n",
+			print("epd: framebuffer same as the last refresh; nothing to send (skip=%lud gen=%d dirty=%d)\n",
 				epdskiphash, gen, dcount);
 		epdinrefresh = 0;
 		return 0;
@@ -1648,7 +1658,7 @@ dorefresh(void)
 #else
 			epdskipempty++;
 			if(epdskipempty <= 3 || (epdskipempty % 100) == 0)
-				print("epd: sem mudanca (nchg=0), refresh evitado (motivo=diff; gen=%d dirty=%d skip=%lud)\n",
+				print("epd: no change (nchg=0), refresh skipped (reason=diff; gen=%d dirty=%d skip=%lud)\n",
 					gen, dcount, epdskipempty);
 			epdinrefresh = 0;
 			phase(PH_IDLE);
@@ -1691,7 +1701,7 @@ dorefresh(void)
 			else
 				npartrun++;
 			if((nparttext >= EPDPARTTEXT || npartrun >= EPDPARTMAX) &&
-			   !epdforceclean){
+			   !epdforceclean && nparttext + npartrun < EPDPARTCAP){
 				/* due, but not now: the kproc cleans when the
 				 * screen goes quiet (EPDIDLEMS) */
 				cleandue = 1;
@@ -1704,17 +1714,17 @@ dorefresh(void)
 					 * grey will clean the glass anyway.
 					 */
 					if(batlowrun < 3 || (batlowrun % 16) == 0)
-						print("power: bateria baixa (%d%%) -> parcial (limpeza adiada)\n",
+						print("power: low battery (%d%%) -> partial (cleaning postponed)\n",
 							bqpct);
 					batlowrun++;
 					goto nolowclean;
 				}
 #endif
 				if(nparttext >= EPDPARTTEXT)
-					print("epd: limpando o vidro (%d parciais de texto, nchg=%d)\n",
+					print("epd: cleaning the glass (%d text partials, nchg=%d)\n",
 						nparttext, nchg);
 				else
-					print("epd: limpando o vidro (%d parciais, nchg=%d)\n",
+					print("epd: cleaning the glass (%d partials, nchg=%d)\n",
 						npartrun, nchg);
 				epdcleans++;
 				why = "clean";
@@ -1738,7 +1748,7 @@ nolowclean:
 #if BATGUARD
 			if(hadfb && bqpct >= 0 && bqpct < BATLOW){
 				if(batlowfull < 3 || (batlowfull % 32) == 0)
-					print("power: bateria baixa (%d%%) -> full inevitavel (cinza)\n",
+					print("power: low battery (%d%%) -> full refresh unavoidable (grey)\n",
 						bqpct);
 				batlowfull++;
 			}
@@ -1787,7 +1797,7 @@ nolowclean:
 	 */
 	epdrefstart++;
 	if(epdn < 3 || (epdn % 32) == 0)
-		print("epd: r#%d inicio gen=%d dirty=%d+%d part=%d nchg=%d grey=%d why=%s [%d %d %d %d] flush=%lud\n",
+		print("epd: r#%d start gen=%d dirty=%d+%d part=%d nchg=%d grey=%d why=%s [%d %d %d %d] flush=%lud\n",
 			epdn + 1, gen, dcount, dinref, part, nchg, ngrey, why,
 			dr[0], dr[1], dr[2], dr[3], epdflushcalls);
 	tprep = usince(t0);
@@ -1802,10 +1812,10 @@ nolowclean:
 	}else if(hvoff(), softinit(fills) < 0){
 		epdinrefresh = 0;
 		if(spihw){
-			spifail("softinit sem BUSY");
+			spifail("softinit without BUSY");
 			return -1;
 		}
-		print("epd: softinit falhou no refresh#%d\n", epdn + 1);
+		print("epd: softinit failed at refresh#%d\n", epdn + 1);
 		epdok = 0;
 		return 0;
 	}
@@ -1914,14 +1924,14 @@ nolowclean:
 	 */
 	if(spihw && riseus >= 20000){
 		epdinrefresh = 0;
-		spifail("BUSY nao subiu no 0x20");
+		spifail("BUSY did not rise at 0x20");
 		return -1;
 	}
 	phase(PH_WAVE);
 	if(waitidleus(BUSYMAX*1000UL, "grey refresh") < 0){
 		epdinrefresh = 0;
 		if(spihw){
-			spifail("waveform sem fim");
+			spifail("waveform never ends");
 			return -1;
 		}
 		epdok = 0;
@@ -2016,7 +2026,7 @@ nolowclean:
 		updus, riseus, twave, tsync, tprep, tend,
 		nlev[0], nlev[1], nlev[2], nlev[3]);
 	print("epd: r#%d hi=%8.8ux lo=%8.8ux%s%s\n", epdn, hi, lo,
-		fills ? "" : " (sem fills)", spihw ? " spi=hw" : "");
+		fills ? "" : " (no fills)", spihw ? " spi=hw" : "");
 	lastfbfnv = fbhash;
 	hadfb = 1;
 #if EPDPARTIAL
@@ -2125,7 +2135,7 @@ refresh(void)
 	 * wm/touch/shell continuam).  Um reboot rearma (o probe do boot).
 	 */
 	if(++epdnabort >= 2){
-		print("epd: painel desligado depois de %d refreshes abortados\n",
+		print("epd: panel off after %d aborted refreshes\n",
 			epdnabort);
 		epdok = 0;
 	}
@@ -2165,7 +2175,7 @@ epdwatch(void)
 		   (int)(nowus() - tlastdirty) > 3000000){
 			if(!laststale || usince(laststale) > 5000000){
 				laststale = nowus();
-				print("epd: %d flush(es) ha' %d ms sem refresh; reacordando o kproc (%d) fase=%s gen=%d last=%d quiet=%d refend=%dms\n",
+				print("epd: %d flush(es) for %d ms without a refresh; waking the kproc again (%d) phase=%s gen=%d last=%d quiet=%d refend=%dms\n",
 					ndirty, (int)(nowus() - tlastdirty)/1000, ++nstale,
 					phasename[epdphase], epdgen, epdlast, epdquiet,
 					lastrefend ? (int)(nowus() - lastrefend)/1000 : -1);
@@ -2182,7 +2192,7 @@ epdwatch(void)
 		return phasename[epdphase];	/* no maximo 1 linha a cada 5 s */
 	lastwarn = nowus();
 	t = epdn + 1;
-	print("epd: WATCHDOG fase=%s ha %lud ms; abortando o refresh #%d (%d)\n",
+	print("epd: WATCHDOG phase=%s for %lud ms; aborting refresh #%d (%d)\n",
 		phasename[epdphase], age, t, ++nwarn);
 	return phasename[epdphase];
 }
@@ -2210,7 +2220,7 @@ epdmarkdirty(int x0, int y0, int x1, int y1)
 		return;			/* vazio: o wm manda isso no flush dele */
 	if(x0 < 0 || y0 < 0 || x1 > EPDFBW || y1 > EPDFBH){
 		if(nbadr++ < 5)
-			print("epd: dirty rect fora da tela (%d %d %d %d), clamp\n",
+			print("epd: dirty rect off the screen (%d %d %d %d), clamp\n",
 				x0, y0, x1, y1);
 		if(x0 < 0)
 			x0 = 0;
@@ -2453,8 +2463,8 @@ clockprobe(void)
 	b = stsamp() == 0 ? *(volatile ulong*)(SYSTIMER+STUNIT0_VALUE_LO) : 0;
 	epdclockok = a != b;
 	if(!epdclockok){
-		print("epd: systimer nao conta (conf=%8.8ux->%8.8ux lo=%lud/%lud); "
-			"tempos ficam em 0\n", conf0, *conf, a, b);
+		print("epd: systimer does not count (conf=%8.8ux->%8.8ux lo=%lud/%lud); "
+			"times stay at 0\n", conf0, *conf, a, b);
 		spius = 0;
 		return;
 	}
@@ -2471,7 +2481,7 @@ clockprobe(void)
 	delay(1);
 	delay1us = usince(t);
 	epdclockus = delay1us;
-	print("epd: clock ok: systimer conf=%8.8ux->%8.8ux; delay(1)=%ludus (~%ludus/unidade)\n",
+	print("epd: clock ok: systimer conf=%8.8ux->%8.8ux; delay(1)=%ludus (~%ludus/unit)\n",
 		conf0, *conf, delay1us, delay1us);
 }
 
@@ -2543,7 +2553,7 @@ epdinit(void)
 
 	if(rev == REV_SSD2677 || ((rev == 0x00 || rev == 0xff) && idle == 1)){
 		print("epd: probe REV(0x70)=%2.2ux busy_idle=%d\n", rev, idle);
-		print("epd: controlador SSD2677 (sem driver) ou painel sem resposta; segue sem e-ink\n");
+		print("epd: SSD2677 controller (no driver) or the panel does not answer; going on without e-ink\n");
 		return -1;
 	}
 	/*
@@ -2571,9 +2581,9 @@ epdinit(void)
 			epdclockus, tc-t0, tt-tc, tp-tt, tpin-tp, tsoft-tpin, tspi-tsoft,
 			tspi-t0, delay1us);
 	else
-		print("epd: init (sem relogio: estagios em 0)\n");
+		print("epd: init (no clock: stages at 0)\n");
 
-	print("epd: pinos sck=%d mosi=%d cs=%d dc=%d rst=%d busy=%d en=%d sd_en=%d sd_cs=%d\n",
+	print("epd: pins sck=%d mosi=%d cs=%d dc=%d rst=%d busy=%d en=%d sd_en=%d sd_cs=%d\n",
 		PSCK, PMOSI, PCS, PDC, PRST, PBUSY, PEPD_EN, PSD_EN, PSD_CS);
 	print("epd: probe REV(0x70)=%2.2ux busy_idle=%d\n", rev, idle);
 	print("epd: SSD1677 800x480 4 tons, init ok (perf %s)\n", EPDVER);
