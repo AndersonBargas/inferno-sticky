@@ -1138,12 +1138,20 @@ iconw(ic: array of string): int
 	return w;
 }
 
-# set the mask bits of icon ic at (x0, y0), each pixel u x u
+# set the mask bits of icon ic at (x0, y0), each pixel u x u.
+# writepixels lays the data out on the image's own bytes: the first byte
+# of a row is the one holding pixel x0, so the icon starts off = x0&7
+# bits into it, and a row is as many bytes as the rectangle touches.
+# With bpl = (w+7)/8 and the icon at bit 0, an icon at an x0 that is not
+# a multiple of 8 came out shifted, and when it crossed one byte more
+# the buffer was short and nothing was drawn (the Wi-Fi fan vanished
+# beside the microSD icon).
 putimgicon(m: ref Draw->Image, ic: array of string, x0, y0, u: int)
 {
 	w := iconw(ic) * u;
 	h := len ic * u;
-	bpl := (w + 7) / 8;
+	off := x0 & 7;
+	bpl := (off + w + 7) / 8;
 	buf := array[bpl * h] of { * => byte 0 };
 	for(r := 0; r < len ic; r++){
 		row := ic[r];
@@ -1152,7 +1160,7 @@ putimgicon(m: ref Draw->Image, ic: array of string, x0, y0, u: int)
 				continue;
 			for(dy := 0; dy < u; dy++)
 				for(dx := 0; dx < u; dx++){
-					px := c*u + dx;
+					px := off + c*u + dx;
 					o := (r*u + dy) * bpl + px/8;
 					buf[o] |= byte (16r80 >> (px & 7));
 				}
