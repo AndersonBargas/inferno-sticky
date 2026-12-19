@@ -32,6 +32,11 @@ implement Virgil;
 #              path; wmstart binds it over /locale/timezone, so the clock
 #              follows at once)
 #   About      battery, uptime, processor, network, screen
+#   Updates    the system over the air: the newest GitHub release into
+#              the other A/B slot, then a trial boot to keep or undo
+#              (module/sysupdate.m, docs/ota.md)
+#   Apps       installed apps (open, remove) and the catalog to get
+#              more from (/data/apps)
 #
 # The theme and the scale are taken when the screen is set up, so they
 # wait for "Restart now", which then shows as a tile of its own.  The
@@ -68,6 +73,10 @@ include "wifinet.m";
 	wifi: Wifinet;
 	Ap, Net: import wifi;
 
+include "sysupdate.m";
+	upd: Sysupdate;
+	Release, App: import upd;
+
 Virgil: module
 {
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
@@ -96,6 +105,16 @@ aps: array of ref Ap;		# the last scan, as shown
 nets: array of ref Net;		# the known networks, as shown
 passfor: ref Ap;		# the network the password page is for
 showpass := 0;
+
+# updates and apps: the network work runs in a worker, the header says
+# what it is doing
+busy := "";			# what the worker does, or ""
+progc: chan of string;		# its steps, for the header
+donec: chan of (string, string);	# (what, error) when it ends
+rel: ref Release;		# the newest release, once checked
+relerr := "";			# why the check failed
+cat: array of ref App;		# the catalog, as shown
+caterr := "";
 
 # wm/keyboard, started for the password
 Kbd: module
@@ -129,7 +148,7 @@ ZoneList: con "/locale/zones";
 ClockMin: con 1577836800;	# below 2020-01-01 there is no wall time
 Bar: con 32;			# wm's toolbar
 
-init(ctxt: ref Draw->Context, nil: list of string)
+init(ctxt: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
 	if(ctxt == nil){
@@ -150,6 +169,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	wifi = load Wifinet Wifinet->PATH;
 	if(wifi != nil)
 		wifi->init();
+	upd = load Sysupdate Sysupdate->PATH;
+	if(upd != nil && upd->init() != nil)
+		upd = nil;
+	progc = chan of string;
+	donec = chan of (string, string);
 	drawctxt = ctxt;
 	if(tk == nil || tkclient == nil || ss == nil || theme == nil){
 		sys->fprint(sys->fildes(2), "virgil: cannot load modules: %r\n");
@@ -193,6 +217,9 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	tkcmd("destroy .probe");
 	glyphs(t.display);
 
+	# "wm/virgil update" opens on that page (wmstart, on a trial boot)
+	if(argv != nil && tl argv != nil && hd tl argv == "update" && upd != nil)
+		page = "update";
 	render();
 	tkclient->onscreen(t, "exact");
 	tkclient->startinput(t, "kbd"::"ptr"::nil);
@@ -222,10 +249,14 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		tkclient->wmctl(t, "kbdfocus 1");
 	<-tick =>
 		# never under a password being typed
-		if(page != "wpass" && statekey() != laststate)
+		if(page != "wpass" && busy == "" && statekey() != laststate)
 			render();
 	c := <-cmd =>
 		docmd(c);
+	s := <-progc =>
+		header(s);
+	(what, e) := <-donec =>
+		workdone(what, e);
 	}
 }
 
@@ -283,6 +314,16 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		return (arg, "zone", zoneitems(arg), 0);
 	"about" =>
 		return ("About", "home", aboutitems(), 0);
+	"update" =>
+		return ("Updates", "home", updateitems(), 0);
+	"apps" =>
+		return ("Apps", "home", appsitems(), 0);
+	"app" =>
+		return appitems(arg);
+	"appcat" =>
+		return ("Get apps", "apps", catitems(), 0);
+	"capp" =>
+		return capppage(int arg);
 	"wifi" =>
 		return ("Wi-Fi", "home", wifiitems(), 0);
 	"wscan" =>
@@ -344,6 +385,11 @@ homeitems(): array of ref Item
 	else if(pw != nil)
 		av = "Up "+ss->uptime(pw.uptime);
 	l = ref Item("About", av, "go about", None, 0) :: l;
+	if(upd != nil){
+		(uv, inv) := updatevalue();
+		l = ref Item("Updates", uv, "go update", None, inv) :: l;
+		l = ref Item("Apps", appsvalue(), "go apps", None, 0) :: l;
+	}
 	if(pending() != "")
 		l = ref Item("Restart now", pending(), "restart", None, 1) :: l;
 	return rev(l);
@@ -825,6 +871,8 @@ docmd(c: string)
 			return;
 		(what, arg) = split(c);
 	}
+	if(busy != "" && what != "close" && what != "up" && what != "down")
+		return;		# the header says what is going on
 	msg = "";
 	e: string;
 	case what {
@@ -832,6 +880,20 @@ docmd(c: string)
 		page = arg;
 		if(page == "wscan")
 			e = doscan();
+		if(page == "update" && rel == nil && relerr == ""){
+			o := upd->ota();
+			if(o.ok && !o.trial && !o.staged){
+				first = 0;
+				render();
+				startwork("check", "Checking GitHub...");
+				return;
+			}
+		}
+		if(page == "appcat" && cat == nil){
+			first = 0;
+			startwork("catalog", "Loading the catalog...");
+			return;
+		}
 		first = startat(page);
 	"back" =>
 		if(page == "wpass")
@@ -911,6 +973,43 @@ docmd(c: string)
 			msg = e;
 			page = "wpass";
 			keyboard(1);
+		}
+	"areload" =>
+		startwork("catalog", "Loading the catalog...");
+		return;
+	"ucheck" =>
+		startwork("check", "Checking GitHub...");
+		return;
+	"uinstall" =>
+		if(rel == nil)
+			break;
+		startwork("install", "Starting...");
+		return;
+	"uconfirm" =>
+		e = upd->confirm();
+	"urollback" =>
+		header("Going back...");
+		e = upd->rollback();
+		if(e == nil)
+			e = upd->reboot();
+	"ucancel" =>
+		e = upd->cancel();
+	"ureboot" =>
+		header("Restarting...");
+		e = upd->reboot();
+	"ainstall" =>
+		i := int arg;
+		if(i < 0 || i >= len cat)
+			break;
+		startwork("app "+string i, "Getting "+cat[i].title+"...");
+		return;
+	"aopen" =>
+		e = upd->run(drawctxt, upd->lookup(arg));
+	"aremove" =>
+		e = upd->removeapp(arg);
+		if(e == nil){
+			page = "apps";
+			first = 0;
 		}
 	"wjoin" =>
 		i := int arg;
@@ -1253,6 +1352,219 @@ statekey(): string
 	}else if(len page > 3 && page[0:3] == "zr " && daytime != nil)
 		k += " "+string (daytime->now()/60);
 	return k;
+}
+
+#
+# Updates and apps (module/sysupdate.m).  What needs the network runs
+# in a worker; its steps go to the header ("Downloading system 35%"),
+# and taps wait until it ends (except close and the page turners).
+#
+
+updatevalue(): (string, int)
+{
+	o := upd->ota();
+	if(o.trial)
+		return ("On trial: tap to keep it", 1);
+	if(o.staged)
+		return ("Ready: restart to try it", 1);
+	if(rel != nil && upd->newer(rel, o))
+		return (rel.version+" available", 0);
+	return (sysversion(o), 0);
+}
+
+sysversion(o: ref Sysupdate->Ota): string
+{
+	if(o.version != nil)
+		return o.version;
+	if(o.commit != nil)
+		return "build "+o.commit;
+	return "unknown build";
+}
+
+appsvalue(): string
+{
+	n := len upd->installed();
+	case n {
+	0 =>	return "Get apps from the catalog";
+	1 =>	return "1 installed";
+	}
+	return string n+" installed";
+}
+
+updateitems(): array of ref Item
+{
+	o := upd->ota();
+	l: list of ref Item;
+	sub := "";
+	if(o.version != nil && o.commit != nil)
+		sub = "build "+o.commit;
+	l = ref Item("This system: "+sysversion(o), sub, nil, None, 0) :: l;
+	if(!o.ok){
+		l = ref Item("No updates over the air", "Old flash layout: update once by cable (web flasher)", nil, None, 0) :: l;
+		return rev(l);
+	}
+	if(o.trial){
+		left := "No deadline";
+		if(o.left >= 0)
+			left = sys->sprint("Goes back by itself in %d min", (o.left+59)/60);
+		l = ref Item("Keep this version", left, "uconfirm", None, 1) :: l;
+		l = ref Item("Go back", "Restart into the version before", "urollback", None, 0) :: l;
+		return rev(l);
+	}
+	if(o.staged){
+		v := "the new version";
+		if(rel != nil)
+			v = rel.version;
+		l = ref Item("Restart now", "Starts "+v+" on trial; the old one stays as the way back", "ureboot", None, 1) :: l;
+		l = ref Item("Cancel", "Stay on this version", "ucancel", None, 0) :: l;
+		return rev(l);
+	}
+	cs := "From github.com/"+Sysupdate->REPO;
+	if(relerr != "")
+		cs = relerr;
+	else if(rel != nil && !upd->newer(rel, o))
+		cs = "Up to date ("+rel.version+")";
+	l = ref Item("Check for updates", cs, "ucheck", None, 0) :: l;
+	if(rel != nil && upd->newer(rel, o)){
+		mb := real (rel.kernel.size + rel.rootfs.size) / (1024.0*1024.0);
+		l = ref Item("Install "+rel.version, sys->sprint("%.1f MB, then a restart; settings in /data stay", mb),
+			"uinstall", None, 1) :: l;
+	}
+	return rev(l);
+}
+
+appsitems(): array of ref Item
+{
+	a := upd->installed();
+	l: list of ref Item;
+	for(i := 0; i < len a; i++){
+		sub := a[i].desc;
+		if(sub == nil)
+			sub = a[i].version;
+		l = ref Item(a[i].title, sub, "go app "+a[i].name, More, 0) :: l;
+	}
+	l = ref Item("Get apps", "The catalog, from GitHub", "go appcat", More, 0) :: l;
+	return rev(l);
+}
+
+appitems(name: string): (string, string, array of ref Item, int)
+{
+	a := upd->lookup(name);
+	if(a == nil)
+		return ("Apps", "home", appsitems(), 0);
+	return (a.title, "apps", array[] of {
+		ref Item("Open", a.desc, "aopen "+name, None, 1),
+		ref Item("Version "+a.version, "Installed in "+Sysupdate->APPDIR+"/"+name, nil, None, 0),
+		ref Item("Remove", "Deletes the app and its files", "aremove "+name, None, 0)}, 0);
+}
+
+catitems(): array of ref Item
+{
+	l: list of ref Item;
+	for(i := 0; i < len cat; i++){
+		a := cat[i];
+		sub := sys->sprint("%d KB", (a.size+1023)/1024);
+		if((h := upd->lookup(a.name)) != nil){
+			if(h.sha256 == a.sha256)
+				sub += "  ·  installed";
+			else
+				sub += "  ·  update "+a.version;
+		}
+		if(a.desc != nil)
+			sub += "  ·  "+a.desc;
+		l = ref Item(a.title, sub, "go capp "+string i, More, 0) :: l;
+	}
+	if(cat == nil){
+		s := "The catalog is empty";
+		if(caterr != "")
+			s = caterr;
+		l = ref Item("No apps", s, nil, None, 0) :: l;
+	}
+	l = ref Item("Reload", "Read the catalog again", "areload", None, 0) :: l;
+	return rev(l);
+}
+
+capppage(i: int): (string, string, array of ref Item, int)
+{
+	if(i < 0 || i >= len cat)
+		return ("Get apps", "apps", catitems(), 0);
+	a := cat[i];
+	act := "Install";
+	if((h := upd->lookup(a.name)) != nil){
+		if(h.sha256 == a.sha256)
+			act = "Install again";
+		else
+			act = "Update to "+a.version;
+	}
+	l: list of ref Item;
+	l = ref Item(act, sys->sprint("%d KB into %s", (a.size+1023)/1024, Sysupdate->APPDIR), "ainstall "+string i, None, 1) :: l;
+	if(a.desc != nil)
+		l = ref Item(a.title+" "+a.version, a.desc, nil, None, 0) :: l;
+	l = ref Item("Full access", "An app can do anything you can: get it only from a source you trust", nil, None, 0) :: l;
+	if(h != nil)
+		l = ref Item("Open", "The installed version", "aopen "+a.name, None, 0) :: l;
+	return (a.title, "appcat", rev(l), 0);
+}
+
+startwork(what, status: string)
+{
+	busy = what;
+	header(status);
+	spawn worker(what);
+}
+
+worker(what: string)
+{
+	(w, arg) := split(what);
+	e: string;
+	case w {
+	"check" =>
+		(r, re) := upd->latest();
+		if(re == nil)
+			rel = r;
+		e = re;
+	"install" =>
+		e = upd->install(rel, progc);
+	"catalog" =>
+		(c, ce) := upd->catalog();
+		cat = c;
+		caterr = "";
+		if(ce != nil)
+			caterr = ce;
+		if(c != nil)
+			ce = nil;	# what came is shown; the rest says why in the list
+		e = ce;
+	"app" =>
+		i := int arg;
+		if(i >= 0 && i < len cat)
+			e = upd->addapp(cat[i], progc);
+	}
+	donec <-= (what, e);
+}
+
+workdone(what, e: string)
+{
+	busy = "";
+	(w, arg) := split(what);
+	case w {
+	"check" =>
+		relerr = "";
+		if(e != nil)
+			relerr = e;
+	"install" =>
+		if(e == nil)
+			first = 0;
+	"app" =>
+		i := int arg;
+		if(e == nil && i >= 0 && i < len cat){
+			page = "app "+cat[i].name;
+			first = 0;
+		}
+	}
+	if(e != nil)
+		msg = e;
+	sys->print("virgil: %s done: %s\n", what, e);
+	render();
 }
 
 #

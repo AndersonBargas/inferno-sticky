@@ -96,7 +96,10 @@ jobs:
         run: ./scripts/check-tree.sh
 
       - name: Release files
-        run: python3 scripts/mkrelease.py --tag "$TAG" --flags "$IMAGE_FLAGS"
+        run: |
+          python3 scripts/mkrelease.py --tag "$TAG" --flags "$IMAGE_FLAGS"
+          # the apps Virgil installs (apps/catalog, docs/apps.md)
+          LIMBO=$PWD/out/host/limbo python3 scripts/mkapps.py -o out/release
 
       - name: Publish
         env:
