@@ -109,7 +109,8 @@ void	touchresume(void);
 ulong	touchinputs(void);
 void	epdsleeplock(void);	/* light sleep: no refresh in flight */
 void	epdsleepunlock(void);
-void	buttonswoke(ulong);	/* light sleep: swallow the waking press */
+void	buttonswoke(ulong);
+void	sleeprequest(char*);	/* light sleep: swallow the waking press */
 ulong	buttonsinputs(void);
 
 /*

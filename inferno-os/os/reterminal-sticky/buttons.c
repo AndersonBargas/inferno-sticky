@@ -158,6 +158,7 @@ static ulong	nextrep[Nbtn];
 static ulong	nowms;		/* tempo do driver em ms (contado por amostra) */
 
 static ulong	nevents;	/* eventos enfileirados desde o boot */
+static int	evreaders;	/* opens of /dev/buttons */
 static ulong	npresses;	/* downs aceitos */
 
 /*
@@ -323,6 +324,15 @@ buttonssample(void)
 		}else if(pressed[i]){
 			pressed[i] = 0;
 			emit(i, "up");
+			/*
+			 * Power, short press, nobody reading /dev/buttons (the
+			 * wm does not; the old vt did, for its keyboard): put
+			 * the device to sleep, as on a phone.  The press that
+			 * wakes it is swallowed (buttonswoke), so its release
+			 * does not come back here.
+			 */
+			if(i == 0 && !longdone[i] && evreaders == 0)
+				sleeprequest("power key");
 			/* ack no release valido (ux-design §2.2a); `sound` e'
 			 * o mestre: sem ele o release e' silencioso */
 			if(sound && tick)
@@ -526,13 +536,17 @@ buttonsstat(Chan *c, uchar *db, int n)
 static Chan*
 buttonsopen(Chan *c, int omode)
 {
-	return devopen(c, omode, buttonstab, nelem(buttonstab), devgen);
+	c = devopen(c, omode, buttonstab, nelem(buttonstab), devgen);
+	if((ulong)c->qid.path == Qevents)
+		evreaders++;
+	return c;
 }
 
 static void
 buttonsclose(Chan *c)
 {
-	USED(c);
+	if((ulong)c->qid.path == Qevents && (c->flag & COPEN) && evreaders > 0)
+		evreaders--;
 }
 
 static long

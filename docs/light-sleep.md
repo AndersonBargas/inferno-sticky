@@ -31,12 +31,14 @@ way the idle recovery does.
 ## Using it
 
 ```sh
+# or a short press of Power, as on a phone (another short press wakes it)
 echo sleep > /dev/power            # sleep now, until a button
 echo 'sleep 60' > /dev/power       # until a button, or 60 s at most
 echo 'autosleep 300' > /dev/power  # sleep after 5 min without input
 echo 'autosleep off' > /dev/power
 echo 'sleepmode full' > /dev/power # see below; the default is xtal
 echo 'sleepio gpio' > /dev/power   # which pad side arms the buttons, see below
+echo 'powerkey off' > /dev/power   # Power no longer puts it to sleep (default: sleep)
 cat /dev/power
 ```
 
@@ -44,7 +46,7 @@ The write returns when the device wakes up. `/dev/power` reports the state
 at the end of its line:
 
 ```
-... uptime=812345ms autosleep=300 sleepmode=xtal sleepio=gpio sleeps=4 rejects=0 slept=1830s lastwake=power
+... uptime=812345ms autosleep=300 powerkey=sleep sleepmode=xtal sleepio=gpio sleeps=4 rejects=0 slept=1830s lastwake=power
 ```
 
 `lastwake` is `power`, `up`, `down`, `timer`, `rejected(0x…)` (a wake
@@ -83,6 +85,15 @@ The console prints one line on each side:
 sleep: autosleep, mode xtal, wake on buttons
 sleep: woke by power after 312.418 s (rtc 136250 Hz)
 ```
+
+### The Power key
+
+A short press of Power (released before the long press) puts the device to
+sleep, and the next press wakes it; the waking press is swallowed, so it
+does not put it back to sleep or reach the wm. This only happens while no
+program reads `/dev/buttons`: a program that reads the buttons (the old
+`vt` used Power for its keyboard) owns them. `powerkey off` turns it off;
+it can go in `/data/sleep`.
 
 ### Autosleep
 

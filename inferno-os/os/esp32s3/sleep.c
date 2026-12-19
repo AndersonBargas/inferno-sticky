@@ -904,15 +904,51 @@ out:
  * battery is the reason to sleep, and the USB console would go quiet),
  * not in the first minute, and after a timer wake only a short grace.
  */
+static Rendez	reqr;
+static char	*reqwho;	/* a sleep asked for from interrupt-free code */
+static int	powerkey = 1;	/* Power short press sleeps (buttons.c) */
+
+static int
+reqpending(void *a)
+{
+	USED(a);
+	return reqwho != nil;
+}
+
+/*
+ * Ask the sleep kproc to put the device to sleep now, until a button:
+ * the Power key (buttons.c, short press with no reader of /dev/buttons).
+ * Called from the buttons kproc, which must not sleep itself.
+ */
+void
+sleeprequest(char *who)
+{
+	if(!powerkey || sleeping || (lastwakems && nowms() - lastwakems < 1000))
+		return;
+	reqwho = who;
+	wakeup(&reqr);
+}
+
 void
 sleepkproc(void *arg)
 {
 	ulong n, now;
+	char *who;
 
 	USED(arg);
 	lastinputms = nowms();
 	for(;;){
-		tsleep(&up->sleep, return0, nil, 1000);
+		tsleep(&reqr, reqpending, nil, 1000);
+		if((who = reqwho) != nil){
+			reqwho = nil;
+			if(!waserror()){
+				lightsleep(0, who);
+				poperror();
+			}
+			lastinputs = inputs();
+			lastinputms = nowms();
+			continue;
+		}
 		now = nowms();
 		n = inputs();
 		if(n != lastinputs){
@@ -942,7 +978,8 @@ int
 issleepcmd(char *s)
 {
 	return strcmp(s, "sleep") == 0 || strcmp(s, "autosleep") == 0 ||
-		strcmp(s, "sleepmode") == 0 || strcmp(s, "sleepio") == 0;
+		strcmp(s, "sleepmode") == 0 || strcmp(s, "sleepio") == 0 ||
+		strcmp(s, "powerkey") == 0;
 }
 
 /*
@@ -950,6 +987,7 @@ issleepcmd(char *s)
  *   autosleep <seconds>|off  sleep after that long without input
  *   sleepmode xtal|pll|full       see the header
  *   sleepio gpio|rtc|both|none  which pad side arms the button wake
+ *   powerkey sleep|off       a short Power press puts it to sleep
  */
 char*
 sleepctl(int nf, char **f)
@@ -987,6 +1025,15 @@ sleepctl(int nf, char **f)
 			}
 		return "sleepmode: use sleepmode xtal|pll|full";
 	}
+	if(strcmp(f[0], "powerkey") == 0){
+		if(nf == 2 && strcmp(f[1], "sleep") == 0)
+			powerkey = 1;
+		else if(nf == 2 && strcmp(f[1], "off") == 0)
+			powerkey = 0;
+		else
+			return "powerkey: use powerkey sleep|off";
+		return nil;
+	}
 	if(strcmp(f[0], "sleepio") == 0){
 		for(n = 0; n < nelem(ionames); n++)
 			if(nf == 2 && strcmp(f[1], ionames[n]) == 0){
@@ -1006,8 +1053,8 @@ sleepctl(int nf, char **f)
 char*
 sleepstr(char *buf, int n)
 {
-	snprint(buf, n, "autosleep=%lud sleepmode=%s sleepio=%s sleeps=%lud rejects=%lud slept=%luds lastwake=%s",
-		autosleepms/1000, modenames[sleepmode], ionames[sleepio],
+	snprint(buf, n, "autosleep=%lud powerkey=%s sleepmode=%s sleepio=%s sleeps=%lud rejects=%lud slept=%luds lastwake=%s",
+		autosleepms/1000, powerkey ? "sleep" : "off", modenames[sleepmode], ionames[sleepio],
 		nsleeps, nrejects, (ulong)(sleptus/1000000), lastwhy);
 	return buf;
 }
