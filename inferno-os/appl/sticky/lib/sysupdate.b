@@ -223,7 +223,18 @@ fetchto(url, file: string, p: ref Part, what: string, progress: chan of string):
 	ds: ref Keyring->DigestState;
 	got := 0;
 	last := -1;
-	while((m := sys->read(in, buf, len buf)) > 0){
+	# read no more than the manifest's size: what a server or the
+	# network adds after it is not part of the image, and the SHA-256
+	# below decides whether those bytes are the right ones
+	m := 0;
+	for(;;){
+		want := len buf;
+		if(p.size >= 0 && p.size-got < want)
+			want = p.size-got;
+		if(want <= 0)
+			break;
+		if((m = sys->read(in, buf, want)) <= 0)
+			break;
 		ds = keyring->sha256(buf, m, nil, ds);
 		if(sys->write(out, buf, m) != m)
 			return sys->sprint("writing %s: %r", file);
