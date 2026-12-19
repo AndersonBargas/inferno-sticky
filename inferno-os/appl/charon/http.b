@@ -12,6 +12,7 @@ include "date.m";
 include "cftls.m";
 	tls: Cftls;
 TLSCA: con "/lib/tls/ca.pem";	# the roots a server's chain must end at
+
 tlslock: chan of int;
 
 include "filter.m";
@@ -27,6 +28,21 @@ T: StringIntTab;
 DI: Dial;
 CU: CharonUtils;
 	Netconn, ByteSource, Header, config, Nameval : import CU;
+
+#
+# A read that waits longer than NETWAIT for the server (a dead Wi-Fi
+# link, a server that stopped answering) hangs up the TCP connection,
+# so the page shows an error instead of "Fetching" forever.
+#
+NETWAIT: con 45*1000;
+Watch: adt {
+	nc:	ref Netconn;
+	cfd:	ref Sys->FD;
+	since:	int;	# millisec when the pending read started, 0 if none
+	fired:	int;
+	done:	int;
+};
+watches: list of ref Watch;
 
 ctype: array of byte;	# local copy of C->ctype
 
@@ -271,6 +287,8 @@ connect(nc: ref Netconn, bs: ref ByteSource)
 	else {
 		if(dbg)
 			sys->print("http %d: connected\n", nc.id);
+		watchstart(nc);
+		w := watchof(nc);
 		if(nc.tstate&TSSL) {
 			if(config.usessl == CU->NOSSL)
 				err = "https is configured off";
@@ -279,7 +297,9 @@ connect(nc: ref Netconn, bs: ref ByteSource)
 			if(err == "")
 				err = loadtls();
 			if(err == "") {
+				waiting(w, 1);
 				(fd, e) := tls->client(nc.conn.dfd, nc.host, "http/1.1" :: nil);
+				waiting(w, 0);
 				if(fd == nil)
 					err = e;
 				else
@@ -352,7 +372,10 @@ tunnel_ssl(nc: ref Netconn) : string
 	if(n < 0)
 		return sys->sprint("proxy: %r");
 	buf := array [Sys->ATOMICIO] of byte;
+	w := watchof(nc);
+	waiting(w, 1);
 	n = sys->read(nc.conn.dfd, buf, Sys->ATOMICIO);
+	waiting(w, 0);
 	if(n < 0)
 		return sys->sprint("proxy: %r");;
 	resp := string buf[0:n];
@@ -436,6 +459,10 @@ writereq(nc: ref Netconn, bs: ref ByteSource)
 		sys->print("http %d: writing request:\n", nc.id);
 		reqhdr.write(sys->fildes(1));
 	}
+	if(nc.conn == nil) {
+		bs.err = "connection closed";
+		return;
+	}
 	rv := reqhdr.write(nc.conn.dfd);
 	if(rv >= 0 && req.method == CU->HPost) {
 		if(dbg > 1)
@@ -459,7 +486,16 @@ gethdr(nc: ref Netconn, bs: ref ByteSource)
 {
 	resph := HTTP_Header.new();
 	hbuf := array[8000] of byte;
+	if(nc.conn == nil) {
+		bs.err = "connection closed";
+		return;
+	}
+	w := watchof(nc);
+	waiting(w, 1);
 	(err, i, j) := resph.read(nc.conn.dfd, hbuf);
+	waiting(w, 0);
+	if(err != "" && timedout(nc))
+		err = "no answer from the server";
 	if(err != "") {
 #constate("gethdr", nc.conn);
 		if(!(nc.tstate&THTTP_1_0)) {
@@ -529,13 +565,22 @@ getdata(nc: ref Netconn, bs: ref ByteSource): int
 		nc.tbuf = nc.tbuf[n:];
 		return n;
 	}
+	if(nc.conn == nil)	# closed by an earlier read
+		return 0;
+	w := watchof(nc);
+	if(nc.conn.cfd != nil)
+		waiting(w, 1);	# the decoder watches a decoded body itself
 	n = sys->read(nc.conn.dfd, buf, n);
+	waiting(w, 0);
 	if(dbg > 1)
 		sys->print("http %d: read %d bytes\n", nc.id, n);
 	if (n <= 0) {
 #constate("getdata", nc.conn);
+		fired := timedout(nc);
 		closeconn(nc);
-		if(n < 0)
+		if(fired)
+			bs.err = "no answer from the server";
+		else if(n < 0)
 			bs.err = sys->sprint("%r");
 	}
 #else
@@ -916,8 +961,72 @@ defaultport(scheme: string) : int
 	return HTTPD;
 }
 
+watchstart(nc: ref Netconn)
+{
+	watchstop(nc);
+	if(nc.conn == nil || nc.conn.cfd == nil)
+		return;
+	w := ref Watch(nc, nc.conn.cfd, 0, 0, 0);
+	watches = w :: watches;
+	spawn watchdog(w);
+}
+
+watchof(nc: ref Netconn): ref Watch
+{
+	for(l := watches; l != nil; l = tl l)
+		if((hd l).nc == nc)
+			return hd l;
+	return nil;
+}
+
+watchstop(nc: ref Netconn)
+{
+	nl: list of ref Watch;
+	for(l := watches; l != nil; l = tl l) {
+		if((hd l).nc == nc)
+			(hd l).done = 1;
+		else
+			nl = hd l :: nl;
+	}
+	watches = nl;
+}
+
+# mark the start (on != 0) or end of a read that waits for the server
+waiting(w: ref Watch, on: int)
+{
+	if(w == nil)
+		return;
+	if(on)
+		w.since = sys->millisec();
+	else
+		w.since = 0;
+}
+
+timedout(nc: ref Netconn): int
+{
+	w := watchof(nc);
+	return w != nil && w.fired;
+}
+
+watchdog(w: ref Watch)
+{
+	while(!w.done) {
+		sys->sleep(5000);
+		if(w.done)
+			break;
+		if(w.since != 0 && sys->millisec() - w.since > NETWAIT) {
+			w.fired = 1;
+			if(dbg)
+				sys->print("http %d: no answer for %ds, hanging up\n", w.nc.id, NETWAIT/1000);
+			sys->fprint(w.cfd, "hangup");
+			break;
+		}
+	}
+}
+
 closeconn(nc: ref Netconn)
 {
+	watchstop(nc);
 	nc.conn = nil;
 	nc.connected = 0;
 	nc.sslx = nil;
@@ -966,7 +1075,7 @@ decodebody(nc: ref Netconn, bs: ref ByteSource, hh: ref HTTP_Header)
 		bs.err = sys->sprint("can't decode the body: pipe: %r");
 		return;
 	}
-	r := ref Rd(nc.conn.dfd, nc.tbuf, 0, len nc.tbuf, chunked, 0, 0);
+	r := ref Rd(nc.conn.dfd, nc.tbuf, 0, len nc.tbuf, chunked, 0, 0, watchof(nc));
 	if(r.buf == nil)
 		r.buf = array[0] of byte;
 	if(!chunked && bs.hdr.length >= 0)
@@ -990,6 +1099,7 @@ Rd: adt {
 	chunked:	int;
 	inchunk:	int;	# bytes left in the current chunk
 	left:	int;	# !chunked: bytes left of Content-Length, -1 to EOF
+	w:	ref Watch;
 };
 
 rdfill(r: ref Rd): int
@@ -998,7 +1108,9 @@ rdfill(r: ref Rd): int
 		return 1;
 	if(len r.buf < BLOCKSIZE*4)
 		r.buf = array[BLOCKSIZE*4] of byte;
+	waiting(r.w, 1);
 	n := sys->read(r.fd, r.buf, len r.buf);
+	waiting(r.w, 0);
 	if(n <= 0)
 		return 0;
 	r.i = 0;

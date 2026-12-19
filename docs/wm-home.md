@@ -46,8 +46,9 @@ shell or Charon opened from the menu.
 start                                        keyboard  tray
 ```
 
-* **Start menu**: shell, acme, charon, memory, virgil, log, about, in
-  26 px rows (a finger's height rather than the font's). The Log
+* **Start menu**: shell, compras, acme, charon, memory, virgil, log, about,
+  in 25 px rows (a finger's height rather than the font's; the eight rows
+  just fit above the bar). The Log
   window shows what programs print on `/chan/wmstdout` and
   `/chan/wmstderr` and, since this round, the kernel console too: the
   same lines as the UART with their timestamps, read from `/dev/log`
@@ -162,7 +163,10 @@ made for a finger, and nothing is squeezed onto one screen:
 | Charger | On, Off (for a Sticky that lives on USB) | at once, kept (`/data/charge`) |
 | Sound | On, Off (the tick of the buttons and keys) | at once, kept (`/data/sound`) |
 | Time zone | region, then place, each with its UTC offset and time now | at once (`/data/timezone`) |
+| Wallpaper | None, or a picture: the ones that come with the system, then yours | at once (`/data/wallpaper`) |
 | Board | the sensors, live (once a second while open): battery, current in mA, climate (°C, % humidity), motion (g) and rotation (°/s) from the IMU, sound level from the microphone, the clock chip; then processor, uptime, memory, system version, network, screen, zone | (shows only) |
+| Updates | this system's version; **Check for updates** reads the newest GitHub release, **Install** writes it into the other A/B slot, **Restart now** boots it on trial, then **Keep this version** or **Go back** ([ota.md](ota.md#from-virgil)) | over the air, `/data` kept |
+| Apps | installed apps (**Open**, **Remove**) and **Get apps**, the catalog ([apps/README.md](../apps/README.md)) | `/data/apps` |
 | Restart now | appears, in reverse video, while a theme or scale waits | restarts the device |
 
 A pending theme or scale also adds a **Restart now** row to its own page.
@@ -215,6 +219,30 @@ these rules:
 
 `appl/sticky/settings/virgil.b` is the reference code: `header()`,
 `touch()`, the page list with `first`, and the glyph images.
+
+## Wallpaper
+
+The desktop can show a picture instead of the theme's plain colour:
+Virgil → *Wallpaper*, then a picture. The wm shows it at once (where no
+window covers the desktop; what a window uncovers later shows it too).
+
+* **Where pictures come from**: `/lib/wallpapers` (two that come with the
+  system, *Nine circles* and *Paradiso rays*, drawn for it by
+  `scripts/mkwallpapers.py`), then `wallpapers/` on the microSD card
+  (`/n/sd/wallpapers`) and `/data/wallpapers`.
+* **Formats**: PNG, JPEG, GIF, or an Inferno image (`.bit`), up to 1
+  megapixel: decoding is plain Limbo in the Dis heap, so a phone's photo
+  has to be made smaller first. `scripts/mkwallpaper.py photo.jpg` crops
+  it to 5:3, scales it to 800×480 and turns it grey.
+* **How it is drawn**: grey, scaled to cover the screen (the middle is
+  kept), and put in the panel's 4 tones with an ordered 4×4 dither:
+  stateless, so a piece redrawn later matches its neighbours, and no
+  error-diffusion worms on the e-ink.
+* **How the wm keeps it**: the screen's fill is an image as big as the
+  screen, so a new picture is drawn into it in place; decoding runs in a
+  process of its own so the wm never waits; the desktop that is showing is
+  repainted through a mask with a hole for every window
+  (`setwallpaper`, `paintwall` in `wm.b`; `module/wallpaper.m`).
 
 ## Wi-Fi
 
@@ -320,6 +348,30 @@ for a restart, like the scale. Images keep their greys (the About
 picture); `wmclient` programs such as acme draw
 their own colours.
 
+## Compras, the shopping list
+
+Start menu → *compras*. A to-do list made for the supermarket, built the
+Virgil way (big rows, a tap acts on release, one two-tone redraw per tap,
+the sound tick as the acknowledgement):
+
+* the **list page** has one 34 px row per item with a box on the left; a
+  tap ticks the item (it is in the cart) or unticks it. What is still to
+  get comes first, in the order it was added, and ticked items go to the
+  end, so the first page is always what is left. The header says
+  *Faltam 3 de 12* (*Tudo no carrinho!* at the end); a list longer than
+  five rows turns with a swipe or the header arrows;
+* **+** opens *Novo item*: an entry with the on-screen keyboard docked
+  under it. Enter (or *Adicionar*) adds the item and keeps the page open
+  for the next one; *Voltar* hides the keyboard;
+* **Editar** has *Remover os pegos*, *Desmarcar todos* (to use the same
+  list next week) and every item with an × that removes it.
+
+The list is `/data/compras`, plain text written again after every change,
+one item per line, `- ` (to get) or `x ` (ticked) before the name, so a
+restart or a flat battery loses nothing. `echo '- leite' >> /data/compras`
+from a shell adds an item too; the list rereads the file when it is
+brought to the front.
+
 ## Files
 
 | File | What |
@@ -329,6 +381,7 @@ their own colours.
 | `inferno-os/appl/sticky/wm/toolbar.b` | menu without Exit, the Log without a task button, keyboard button, tray |
 | `inferno-os/appl/sticky/wm/keyboard.b` | `wm/keyboard` |
 | `inferno-os/appl/sticky/settings/virgil.b` | `wm/virgil` |
+| `inferno-os/appl/sticky/wm/compras.b` | `wm/compras`, the shopping list |
 | `inferno-os/appl/sticky/lib/theme.b`, `module/theme.m` | the themes |
 | `inferno-os/appl/sticky/lib/titlebar.b` | title bar colours from the theme |
 | `inferno-os/libtk/colrs.c`, `libtk/utils.c` | Tk theme and 1-bit mode |

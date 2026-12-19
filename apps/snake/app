@@ -1,0 +1,7 @@
+# snake for the Virgil catalog (apps/README.md)
+version 1.0
+run wm/snake
+title Snake
+desc Eat, grow, do not bite your tail
+dis appl/wm/snake.b wm/snake.dis
+dis appl/lib/scoretable.b lib/scoretable.dis

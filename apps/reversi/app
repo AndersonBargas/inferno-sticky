@@ -1,0 +1,6 @@
+# reversi for the Virgil catalog (apps/README.md)
+version 1.0
+run wm/reversi
+title Reversi
+desc Othello against the Sticky
+dis appl/wm/reversi.b wm/reversi.dis

@@ -83,7 +83,14 @@ sticky/wm/wmstart.b                       rootimg/dis/wm/wmstart.dis
 sticky/wm/keyboard.b                      rootimg/dis/wm/keyboard.dis
 sticky/lib/theme.b                        rootimg/dis/lib/theme.dis
 sticky/lib/wifinet.b                      rootimg/dis/lib/wifinet.dis
+sticky/lib/https.b                        rootimg/dis/lib/https.dis
+sticky/lib/sysupdate.b                    rootimg/dis/lib/sysupdate.dis
+sticky/lib/wallpaper.b                    rootimg/dis/lib/wallpaper.dis
+lib/readpng.b                             rootimg/dis/lib/readpng.dis
+lib/readjpg.b                             rootimg/dis/lib/readjpg.dis
+lib/readgif.b                             rootimg/dis/lib/readgif.dis
 sticky/settings/virgil.b                  rootimg/dis/wm/virgil.dis
+sticky/wm/compras.b                       rootimg/dis/wm/compras.dis
 sticky/wm/power.b                         rootimg/dis/wm/power.dis
 # authentication, factotum and ndb (docs/auth.md)
 cmd/getauthinfo.b                         rootimg/dis/getauthinfo.dis
@@ -187,7 +194,7 @@ lib/ipattr.b                              rootimg/dis/lib/ipattr.dis
 cmd/cftunnel/cftunnel.b                   rootimg/dis/cftunnel.dis
 cmd/cftunnel/h2.b                         rootimg/dis/cftunnel/h2.dis
 cmd/cftunnel/hpack.b                      rootimg/dis/cftunnel/hpack.dis
-cmd/cftunnel/cftls.b                      rootimg/dis/cftunnel/cftls.dis
+cmd/cftunnel/cftls.b                      rootimg/dis/lib/cftls.dis
 cmd/cftunnel/quic.b                       rootimg/dis/cftunnel/quic.dis
 lib/capnp.b                               rootimg/dis/lib/capnp.dis
 lib/json.b                                rootimg/dis/lib/json.dis
