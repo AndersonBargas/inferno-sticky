@@ -23,6 +23,7 @@ Sdcard: module
 	state:	fn(): (int, string);
 	# mount a kfs card on MNT; nil if done or already mounted
 	mount:	fn(): string;
-	# erase the card and make an empty kfs on it, for the next boot
-	format:	fn(): string;
+	# erase the card and make an empty kfs on it, for the next boot;
+	# its percentage goes on pct (0 to 100) if not nil
+	format:	fn(pct: chan of int): string;
 };
