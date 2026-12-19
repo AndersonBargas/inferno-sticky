@@ -82,13 +82,14 @@ esp32s3-devkitc)
 	fi
 	;;
 reterminal-sticky)
-	# 400x240 logical taps: start menu (15,224), its "shell" (30,18) and
-	# "about" (30,172) items (23 px rows; "kill" is the row under about),
+	# 400x240 logical taps: start menu (15,224), its "shell" (30,70) and
+	# "about" (30,195) items (eight 25 px rows that end at the bar; apps,
+	# kill and shell are the first three, about is the last),
 	# the keyboard button (318,224) and the
 	# keyboard's hide key (370,226), then the tray (370,226) opens Virgil
 	# and its Time zone tile (300,140)
 	python3 "$ROOT/scripts/qemu-session.py" --img "$IMG" \
-		--clicks '28:15,224;31:30,18;48:318,224;56:370,226;60:15,224;63:30,172;67:370,226;72:300,140' \
+		--clicks '28:15,224;31:30,70;48:318,224;56:370,226;60:15,224;63:30,195;67:370,226;72:300,140' \
 		--sendat 40 'power -t balanced; charge -t off; charge -t on; sound -t on; sound -t off' \
 		--shotat 78 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true
@@ -97,7 +98,7 @@ reterminal-sticky)
 	expect "theme applied"               '^wmstart: theme paradiso'
 	expect "panel refreshed"             "^($STAMP)?epd: r#1 "
 	expect "wm starts the toolbar"       'command: calling /dis/wm/toolbar.dis'
-	expect "menu has nine items"         'toolbar: menu last index=8'
+	expect "menu has eight items"        'toolbar: menu last index=7'
 	expect "menu opens a shell"          'wm: join client id=2'
 	# the setting commands (appl/sticky/cmd), typed on the UART into the
 	# shell window: the kernel logs each write
