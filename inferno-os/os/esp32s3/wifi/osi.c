@@ -719,6 +719,21 @@ osi_mutex_delete(void *v)
 	osi_semphr_delete(v);
 }
 
+/* the count changes with interrupts off: the blob gives from the MAC
+ * interrupt (see q_push) */
+static int
+sem_trytake(Sem *s)
+{
+	int x, ok;
+
+	x = splhi();
+	ok = s->cnt > 0;
+	if(ok)
+		s->cnt--;
+	splx(x);
+	return ok;
+}
+
 int
 osi_semphr_take(void *v, uint ticks)
 {
@@ -728,10 +743,8 @@ osi_semphr_take(void *v, uint ticks)
 		wifi_osi_log("semphr_take: %p invalido (slot %d)", v, wifi_osi_lastslot);
 		return 0;
 	}
-	if(s->cnt > 0){
-		s->cnt--;
+	if(sem_trytake(s))
 		return 1;
-	}
 	if(ticks == 0 || up == nil){
 		if(!s->warned){
 			s->warned = 1;
@@ -742,10 +755,8 @@ osi_semphr_take(void *v, uint ticks)
 	}
 	/* bloqueia de verdade (Fase C): o processo dorme e a janela de
 	 * registrador do blob e' salva/restaurada por wifi_block() */
-	if(wifi_block(&s->r, sem_avail, s, ticks) && s->cnt > 0){
-		s->cnt--;
+	if(wifi_block(&s->r, sem_avail, s, ticks) && sem_trytake(s))
 		return 1;
-	}
 	return 0;
 }
 
@@ -753,6 +764,7 @@ int
 osi_semphr_give(void *v)
 {
 	Sem *s = v;
+	int x;
 
 	if(s == nil)		/* o blob zera o handle apos o handshake */
 		return 0;
@@ -760,8 +772,10 @@ osi_semphr_give(void *v)
 		wifi_osi_log("semphr_give: %p invalido", v);
 		return 0;
 	}
+	x = splhi();
 	if(s->cnt < s->max)
 		s->cnt++;
+	splx(x);
 	wwakeup(&s->r);
 	return 1;
 }
@@ -955,13 +969,28 @@ osi_wifi_delete_queue(void *v)
 	osi_free(w);
 }
 
+/*
+ * The blob posts to these queues from the MAC interrupt
+ * (_queue_send_from_isr, real interrupts with WIFIINT=1) while ppTask
+ * and the wifi task push and pop from process context.  head, tail and
+ * cnt must change together, with interrupts off: an interrupt between
+ * the copy and the `cnt--' of a pop (or the `cnt++' of a push) lost its
+ * update, and a later pop handed the blob the same item again.  The
+ * blob then freed the same event twice: `panic: alloc:D2B ... in free
+ * blk' from _free, 41 min into the first long run with modem sleep,
+ * which raises the interrupt rate a lot (about 10 PHY wakes a second).
+ */
 static int
 q_push(Q *q, void *item, int front)
 {
 	uchar *slot;
+	int x;
 
-	if(q->cnt >= q->n)
+	x = splhi();
+	if(q->cnt >= q->n){
+		splx(x);
 		return 0;
+	}
 	if(front){
 		q->head = (q->head + q->n - 1) % q->n;
 		slot = q->buf + q->head * q->isz;
@@ -971,6 +1000,7 @@ q_push(Q *q, void *item, int front)
 	}
 	memmove(slot, item, q->isz);
 	q->cnt++;
+	splx(x);
 	wwakeup(&q->r);
 	return 1;
 }
@@ -979,13 +1009,18 @@ static int
 q_pop(Q *q, void *item)
 {
 	uchar *slot;
+	int x;
 
-	if(q->cnt <= 0)
+	x = splhi();
+	if(q->cnt <= 0){
+		splx(x);
 		return 0;
+	}
 	slot = q->buf + q->head * q->isz;
 	memmove(item, slot, q->isz);
 	q->head = (q->head + 1) % q->n;
 	q->cnt--;
+	splx(x);
 	return 1;
 }
 
@@ -1449,6 +1484,7 @@ static ulong	osi_evseen;
  * (wifi_event_t, IDF 5.5) and remember the last ones.
  */
 int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
+int	wifi_ev_beaconlost;	/* STA_BEACON_TIMEOUT count (wifi.c: power save guard) */
 
 extern void	etherwifi_link(int);	/* etherwifi.c */
 
@@ -1480,6 +1516,7 @@ osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
 		}
 		break;
 	case 21:	/* STA_BEACON_TIMEOUT */
+		wifi_ev_beaconlost++;
 		wifi_osi_log("event: STA_BEACON_TIMEOUT");
 		break;
 	default:
@@ -1858,6 +1895,63 @@ extern void	*g_phyFuns;			/* libphy/phy_init.o */
 int		osi_read_mac(uchar*, uint);
 
 static uchar	phycaldata[CALDATASZ] __attribute__((aligned(16)));
+
+/*
+ * Modem sleep turns the PHY off and on between beacons (osi_phy_disable
+ * / osi_phy_enable).  Only the first enable may calibrate: after that,
+ * IDF's esp_phy_enable runs phy_wakeup_init() and restores the digital
+ * registers it saved on the way down (phy_digital_regs_store/load,
+ * SOC_PHY_DIG_REGS_MEM_SIZE = 21 words on the S3), and esp_phy_disable
+ * saves them, closes the RF and parks the temperature sensor.  Running
+ * the whole first-time path again (MODEM_RESET, a fresh FULL
+ * calibration) on every wake left the radio deaf: a beacon timeout
+ * ~6 s after set_ps(MIN_MODEM), then no scan results until reboot
+ * (round wifips-r1).
+ */
+extern void	phy_wakeup_init(void);		/* libphy/phy_api.o */
+extern void	phy_close_rf(void);
+extern void	phy_xpd_tsens(void);
+extern void	phy_dig_reg_backup(int, ulong*);	/* libphy/phy_feature.o */
+static int	phycal;			/* the first enable (calibration) ran */
+static int	phyregsaved;
+ulong	phywakes;		/* PHY wakes from modem sleep (ifstats) */
+static ulong	phydigregs[21];
+
+/*
+ * PLL tracking.  IDF (esp_phy/src/phy_common.c, phy_track_pll) runs
+ * phy_param_track_tot(wifi, ble) from a 1 s esp_timer while the PHY is
+ * on, and right away on each enable when a second has passed.  Without
+ * it the RF PLL drifts as the chip warms up: on the Sticky, beacon
+ * timeouts started ~18 min after boot with power save off (one every
+ * 14-37 s, 49 in total), and with modem sleep after ~4 min, with pings
+ * at 150 ms that only a reboot fixed.  wifi_phy_track() is called from
+ * the wifi timer kproc every tick and from osi_phy_enable.
+ */
+extern void	phy_param_track_tot(int, int);	/* libphy/phy_track.o */
+extern int	wifi_phy;
+static int	phyup;
+static ulong	phytrackms;
+ulong	phytracks;		/* tracking runs (ifstats) */
+
+void
+wifi_phy_track(void)
+{
+#if WIFI >= 3
+	ulong a[6], now;
+
+	if(!phyup || !phycal || wifi_phy != 1)
+		return;
+	now = TK2MS(MACHP(0)->ticks);
+	if(phytracks != 0 && now - phytrackms < 1000)
+		return;
+	phytrackms = now;
+	memset(a, 0, sizeof a);
+	a[0] = 1;	/* wifi */
+	a[1] = 0;	/* ble / 802.15.4 */
+	wifi_callw((void*)phy_param_track_tot, a);
+	phytracks++;
+#endif
+}
 static int	phyup;
 
 /* the PHY is calibrated once and shared with the BLE controller (ble/ble.c) */
@@ -1947,6 +2041,27 @@ osi_phy_enable(void)
 		phyup = 1;
 		return;
 	}
+	if(phycal){
+		/* a wake from modem sleep: no reset, no calibration */
+		SYSCON(WIFI_CLK_EN) |= CLK_PHY;
+		memset(a, 0, sizeof a);
+		wifi_callw((void*)phy_wakeup_init, a);
+		if(phyregsaved){
+			memset(a, 0, sizeof a);
+			a[0] = 0;
+			a[1] = (ulong)phydigregs;
+			wifi_callw((void*)phy_dig_reg_backup, a);
+		}
+		/* no phy_bbpll_en_usb here: IDF calls it only on the first
+		 * (calibrating) enable, and it touches the BBPLL */
+		memset(a, 0, sizeof a);
+		a[0] = 1;
+		wifi_callw((void*)phy_wifi_enable_set, a);
+		phywakes++;
+		phyup = 1;
+		wifi_phy_track();
+		return;
+	}
 	/* 1) dominio de energia do WiFi (esp_wifi_bt_power_domain_on) */
 	RTCCNTL(RTC_DIG_PWC) &= ~WIFI_FORCE_PD;
 	microdelay(10);
@@ -1994,6 +2109,7 @@ osi_phy_enable(void)
 	a[0] = 1;
 	wifi_callw((void*)phy_wifi_enable_set, a);
 	wifi_osi_log("phy: phy_wifi_enable_set(1)");
+	phycal = 1;
 	{
 		extern int wifi_mac_handshake(char*);
 		wifi_mac_handshake("after-phy");
@@ -2015,7 +2131,18 @@ osi_phy_disable(void)
 		memset(a, 0, sizeof a);
 		a[0] = 0;
 		wifi_callw((void*)phy_wifi_enable_set, a);
-		wifi_osi_log("phy: phy_wifi_enable_set(0)");
+		/* IDF esp_phy_disable: save the digital registers, RF off */
+		memset(a, 0, sizeof a);
+		a[0] = 1;
+		a[1] = (ulong)phydigregs;
+		wifi_callw((void*)phy_dig_reg_backup, a);
+		phyregsaved = 1;
+		memset(a, 0, sizeof a);
+		wifi_callw((void*)phy_close_rf, a);
+		memset(a, 0, sizeof a);
+		wifi_callw((void*)phy_xpd_tsens, a);
+		if(phywakes == 0)
+			wifi_osi_log("phy: phy_wifi_enable_set(0), regs saved, rf closed");
 	}
 #endif
 	SYSCON(WIFI_CLK_EN) &= ~CLK_PHY;

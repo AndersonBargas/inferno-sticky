@@ -31,8 +31,12 @@ implement Virgil;
 #   Time zone  by region, then place         timezone= (a zone file path;
 #              sysinit binds /tmp/timezone over /locale/timezone, so the
 #              clock follows at once)
+#   Clock      the time from the network (NTP): now, and how often
+#              /chan/timesync and ntpsync= (the timesync service)
 #   Wallpaper  none, or a picture (PNG, JPEG, GIF, .bit)  wallpaper=;
 #              the wm shows it at once (module/wallpaper.m)
+#   Sleep screen  Light, Dark            sleepscreen= (none: light);
+#              wm/power reads it at each sleep
 #   (the settings are attrdb pairs in /data/config, through lib/sysset)
 #   Board      sensors live (battery, current, climate, motion, sound),
 #              processor, memory, system, network, screen
@@ -81,6 +85,8 @@ include "wifinet.m";
 include "sysupdate.m";
 	upd: Sysupdate;
 	Release, App: import upd;
+
+include "sh.m";
 
 include "math.m";
 	math: Math;
@@ -151,8 +157,15 @@ pendtheme := "";	# theme picked but not applied yet
 laststate := "";	# what render() last drew
 msg := "";		# the last error, shown once in the header
 drawn := 0;		# .p exists
+# What render() last built: the page's shape (everything but the items'
+# second lines) and those second lines.  A redraw of the same shape, the
+# Board page once a second, only changes the labels that changed instead
+# of building the page again (see render).
+lastshape := "";
+lastsubs: array of string;
 pressx, pressy: int;	# where the finger went down
 pressing := 0;
+onscreen := 1;		# the window is on the screen, not hidden in the task list
 
 # The Board page shows the sensors live: it reads them once a second
 # while it is open (sens), and the microphone's level comes from a
@@ -289,11 +302,18 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tk->pointer(t, *s);
 	s := <-t.ctxt.ctl or
 	s = <-t.wreq =>
+		# hidden in the task list: the Board's sensors and microphone
+		# stop until it comes back (see onscreen)
+		if(s == "task" || (len s > 5 && s[0:5] == "task "))
+			onscreen = 0;
+		else if(s == "untask")
+			onscreen = 1;
 		tkclient->wmctl(t, s);
 	(nil, data, nil, wc) := <-vw =>
 		if(wc == nil)
 			break;
 		wc <-= (len data, nil);
+		onscreen = 1;
 		tkclient->wmctl(t, "untask");
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
@@ -312,7 +332,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		# the Board page: the sensors, live
 		# (never under a finger: a redraw in the middle of a swipe
 		# would destroy the row that holds the press)
-		if(page == "about" && !pressing){
+		if(page == "about" && onscreen && !pressing){
 			sens = readsens();
 			if(statekey() != laststate)
 				render();
@@ -351,7 +371,7 @@ colour(s, def: string): string
 boardticker(c: chan of int)
 {
 	for(;;){
-		if(page == "about"){
+		if(page == "about" && onscreen){
 			sys->sleep(1000);
 			c <-= 1;
 		}else
@@ -404,6 +424,8 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		return ("Time zone", "home", regionitems(), 0);
 	"zr" =>
 		return (arg, "zone", zoneitems(arg), 0);
+	"clock" =>
+		return ("Clock", "home", clockitems(), 0);
 	"about" =>
 		return ("Board", "home", aboutitems(), 0);
 	"update" =>
@@ -424,8 +446,22 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		return capppage(int arg);
 	"wall" =>
 		return ("Wallpaper", "home", wallitems(), 0);
+	"sleepscr" =>
+		dark := sleepdark();
+		return ("Sleep screen", "home", array[] of {
+			ref Item("Light", "Ink on paper, the default", "sleepscr light", mark(!dark), 0),
+			ref Item("Dark", "Paper on ink", "sleepscr dark", mark(dark), 0)}, 0);
 	"wifi" =>
 		return ("Wi-Fi", "home", wifiitems(), 0);
+	"bt" =>
+		return ("Bluetooth", "home", btitems(), 0);
+	"bscan" =>
+		return ("Devices in range", "bt", bscanitems(), 0);
+	"bdev" =>
+		i := int arg;
+		if(i < 0 || i >= len bdevs)
+			return ("Devices in range", "bt", bscanitems(), 0);
+		return (bdevs[i].label(), "bscan", bdevitems(i), 0);
 	"wscan" =>
 		return ("Networks in range", "wifi", scanitems(), 0);
 	"wknown" =>
@@ -443,6 +479,12 @@ pageitems(p: string): (string, string, array of ref Item, int)
 	return ("Virgil", nil, homeitems(), 1);
 }
 
+# sleepscreen=dark in /data/config (wm/power reads it)
+sleepdark(): int
+{
+	return ss->get("sleepscreen") == "dark";
+}
+
 mark(on: int): int
 {
 	if(on)
@@ -455,6 +497,7 @@ homeitems(): array of ref Item
 	l: list of ref Item;
 	if(wifi != nil && wifi->present())
 		l = ref Item("Wi-Fi", wifivalue(), "go wifi", None, 0) :: l;
+	l = ref Item("Bluetooth", btvalue(), "go bt", None, 0) :: l;
 	tv := theme->get(showntheme()).label;
 	if(pendtheme != "")
 		tv += ", after restart";
@@ -477,6 +520,7 @@ homeitems(): array of ref Item
 	l = ref Item("Charger", onoff(ss->charge()), "go charge", None, 0) :: l;
 	l = ref Item("Sound", onoff(ss->sound()), "go sound", None, 0) :: l;
 	l = ref Item("Time zone", zonelabel(curzone()), "go zone", None, 0) :: l;
+	l = ref Item("Clock", clockvalue(), "go clock", None, 0) :: l;
 
 	av := "";
 	b := ss->battery();
@@ -490,6 +534,10 @@ homeitems(): array of ref Item
 			wv = wp->label(sp);
 		l = ref Item("Wallpaper", wv, "go wall", None, 0) :: l;
 	}
+	sv = "Light";
+	if(sleepdark())
+		sv = "Dark";
+	l = ref Item("Sleep screen", sv, "go sleepscr", None, 0) :: l;
 	l = ref Item("Board", av, "go about", None, 0) :: l;
 	if(upd != nil){
 		(uv, inv) := updatevalue();
@@ -499,6 +547,320 @@ homeitems(): array of ref Item
 	if(pending() != "")
 		l = ref Item("Restart now", pending(), "restart", None, 1) :: l;
 	return rev(l);
+}
+
+#
+# Bluetooth LE (docs/ble.md).  The kernel has the controller (/dev/hci,
+# off at boot); blefs is the host and serves /n/ble.  On starts blefs,
+# Off unmounts it.  The controller itself has no way back to off: its
+# radio rests again at the next restart.
+#
+
+BleMnt: con "/n/ble";
+
+Bdev: adt {
+	addr:	string;
+	atype:	string;		# public or random
+	rssi:	int;
+	name:	string;		# nil: it advertises none
+
+	label:	fn(d: self ref Bdev): string;
+};
+bdevs: array of ref Bdev;	# the last scan, as shown
+
+Bdev.label(d: self ref Bdev): string
+{
+	if(d.name != nil)
+		return d.name;
+	return d.addr;
+}
+
+# the HCI file: the controller's, or the one of a running blesim
+bthci(): string
+{
+	if(sys->stat("/dev/hcictl").t0 >= 0)
+		return "/dev/hci";
+	if(sys->stat("/chan/hcisim").t0 >= 0)
+		return "/chan/hcisim";
+	return nil;
+}
+
+btpresent(): int
+{
+	return bthci() != nil || bton();
+}
+
+bton(): int
+{
+	return readfile(BleMnt+"/ctl") != nil;
+}
+
+# a line of /n/ble/ctl that starts with the word w: the rest of it
+btfield(w: string): string
+{
+	(nil, ll) := sys->tokenize(readfile(BleMnt+"/ctl"), "\n");
+	for(; ll != nil; ll = tl ll){
+		(a, b) := split(hd ll);
+		if(a == w)
+			return b;
+	}
+	return nil;
+}
+
+# the state of the link to addr: nil, "discovering" or "ready"
+btlink(addr: string): string
+{
+	(nil, ll) := sys->tokenize(readfile(BleMnt+"/ctl"), "\n");
+	for(; ll != nil; ll = tl ll){
+		(nil, f) := sys->tokenize(hd ll, " ");
+		if(len f >= 6 && hd f == "connected" && hd tl f == addr){
+			while(tl f != nil)
+				f = tl f;
+			return hd f;
+		}
+	}
+	return nil;
+}
+
+btlinks(): int
+{
+	n := 0;
+	(nil, ll) := sys->tokenize(readfile(BleMnt+"/ctl"), "\n");
+	for(; ll != nil; ll = tl ll)
+		if(len hd ll > 10 && (hd ll)[0:10] == "connected ")
+			n++;
+	return n;
+}
+
+btvalue(): string
+{
+	if(!btpresent())
+		return "Not in this image";
+	if(!bton())
+		return "Off";
+	n := btlinks();
+	if(n == 1)
+		return "On, 1 device";
+	if(n > 1)
+		return "On, "+string n+" devices";
+	return "On";
+}
+
+btitems(): array of ref Item
+{
+	if(!btpresent())
+		return array[] of {ref Item("No Bluetooth radio", "This image was built without Bluetooth (BLE=1)", nil, None, 0)};
+	if(!bton())
+		return array[] of {
+			ref Item("Off", "Low Energy only: sensors and remotes, not headphones", nil, None, 0),
+			ref Item("Turn on", "Uses the same radio as Wi-Fi", "bton", None, 0)};
+	l: list of ref Item;
+	sub := "Starting";
+	if((a := btfield("addr")) != nil)
+		sub = "This Sticky is "+a;
+	else if((e := btfield("error")) != nil)
+		sub = e;
+	l = ref Item("On", sub, nil, None, 0) :: l;
+	l = ref Item("Devices in range", "Scan, then tap one to connect", "go bscan", More, 0) :: l;
+	for(i := 0; i < len bdevs; i++)
+		if((st := btlink(bdevs[i].addr)) != nil)
+			l = ref Item(bdevs[i].label(), "Connected  ·  "+st, "go bdev "+string i, More, 0) :: l;
+	l = ref Item("Turn off", "The radio rests again after a restart", "btoff", None, 0) :: l;
+	return rev(l);
+}
+
+bscanitems(): array of ref Item
+{
+	l: list of ref Item;
+	for(i := 0; i < len bdevs; i++){
+		d := bdevs[i];
+		sub := signal(d.rssi)+sys->sprint(" (%d dBm)", d.rssi);
+		if(d.name != nil)
+			sub += "  ·  "+d.addr;
+		m := None;
+		if(btlink(d.addr) != nil)
+			m = Chosen;
+		l = ref Item(d.label(), sub, "go bdev "+string i, m, 0) :: l;
+	}
+	if(bdevs == nil)
+		l = ref Item("Nothing in range", "Wake the device up, or scan again", nil, None, 0) :: l;
+	l = ref Item("Scan again", "Takes a few seconds", "brescan", None, 0) :: l;
+	return rev(l);
+}
+
+# the well known services, by their 16-bit UUID
+svcname(u: string): string
+{
+	case u {
+	"1800" =>	return "Generic access";
+	"1801" =>	return "Generic attribute";
+	"180a" =>	return "Device information";
+	"180d" =>	return "Heart rate";
+	"180f" =>	return "Battery";
+	"1812" =>	return "Keyboard or mouse (HID)";
+	"1816" =>	return "Cycling speed and cadence";
+	"181a" =>	return "Environment sensor";
+	"181c" =>	return "User data";
+	"fe95" =>	return "Xiaomi";
+	}
+	if(len u > 8)
+		return "Service "+u[0:8]+"...";
+	return "Service "+u;
+}
+
+bdevitems(i: int): array of ref Item
+{
+	d := bdevs[i];
+	st := btlink(d.addr);
+	if(st == nil)
+		return array[] of {
+			ref Item("Not connected", d.addr+"  ·  "+d.atype+" address", nil, None, 0),
+			ref Item("Connect", "Reads what the device offers", "bconn "+string i, None, 0)};
+	l: list of ref Item;
+	sub := "Reading its services";
+	if(st == "ready")
+		sub = d.addr;
+	l = ref Item("Connected", sub, nil, None, 0) :: l;
+	dir := BleMnt+"/"+d.addr;
+	(nil, ll) := sys->tokenize(readfile(dir+"/ctl"), "\n");
+	for(; ll != nil; ll = tl ll){
+		(nil, f) := sys->tokenize(hd ll, " ");
+		if(len f < 2 || hd f != "service" || (hd ll)[0] == '\t')
+			continue;
+		uu := hd tl f;
+		sub = uu;
+		if(uu == "180f"){
+			b := array[1] of byte;
+			fd := sys->open(dir+"/180f/2a19/value", Sys->OREAD);
+			if(fd != nil && sys->read(fd, b, 1) == 1)
+				sub = string int b[0]+"%";
+		}else if(uu == "1800"){
+			if((nm := trim(readfile(dir+"/1800/2a00/value"))) != nil)
+				sub = nm;
+		}
+		l = ref Item(svcname(uu), sub, nil, None, 0) :: l;
+	}
+	l = ref Item("Disconnect", nil, "bdisc "+string i, None, 0) :: l;
+	return rev(l);
+}
+
+btwrite(s: string): string
+{
+	fd := sys->open(BleMnt+"/ctl", Sys->OWRITE);
+	if(fd == nil)
+		return "Bluetooth is off";
+	if(sys->fprint(fd, "%s", s) < 0)
+		return sys->sprint("%r");
+	return nil;
+}
+
+# blefs in a group of its own: it outlives Virgil's window
+runblefs(c: Command, hci: string, done: chan of string)
+{
+	sys->pctl(Sys->NEWPGRP, nil);
+	{
+		c->init(nil, "blefs" :: "-d" :: hci :: "-m" :: BleMnt :: nil);
+		done <-= nil;
+	}exception e{
+	"fail:*" =>
+		done <-= "Bluetooth did not start ("+e[5:]+")";
+	}
+}
+
+btstart(): string
+{
+	if(bton())
+		return nil;
+	hci := bthci();
+	if(hci == nil)
+		return "This image has no Bluetooth";
+	header("Turning Bluetooth on...");
+	c := load Command "/dis/blefs.dis";
+	if(c == nil)
+		return sys->sprint("cannot load blefs: %r");
+	done := chan of string;
+	spawn runblefs(c, hci, done);
+	if((e := <-done) != nil)
+		return e;
+	# the controller answers the reset within a second
+	for(i := 0; i < 20; i++){
+		if(btfield("addr") != nil)
+			return nil;
+		if((e = btfield("error")) != nil)
+			break;
+		sys->sleep(250);
+	}
+	sys->unmount(nil, BleMnt);
+	if(e == nil)
+		e = "no answer";
+	return "The controller did not start: "+e;
+}
+
+btstop(): string
+{
+	header("Turning Bluetooth off...");
+	bdevs = nil;
+	if(sys->unmount(nil, BleMnt) < 0)
+		return sys->sprint("cannot stop Bluetooth: %r");
+	return nil;
+}
+
+btscan(): string
+{
+	header("Scanning...");
+	if((e := btwrite("scan on")) != nil)
+		return e;
+	sys->sleep(4000);
+	btwrite("scan off");
+	(nil, ll) := sys->tokenize(readfile(BleMnt+"/devices"), "\n");
+	l: list of ref Bdev;
+	for(; ll != nil; ll = tl ll){
+		(n, f) := sys->tokenize(hd ll, " ");
+		if(n < 4)
+			continue;
+		d := ref Bdev(hd f, hd tl f, int hd tl tl f, joinw(tl tl tl f));
+		if(d.name == "-")
+			d.name = nil;
+		# the named first, each kind by signal
+		l = d :: l;
+	}
+	bdevs = array[len l] of ref Bdev;
+	for(i := 0; l != nil; l = tl l)
+		bdevs[i++] = hd l;
+	for(i = 1; i < len bdevs; i++){
+		d := bdevs[i];
+		for(j := i; j > 0 && before(d, bdevs[j-1]); j--)
+			bdevs[j] = bdevs[j-1];
+		bdevs[j] = d;
+	}
+	first = 0;
+	return nil;
+}
+
+before(a, b: ref Bdev): int
+{
+	if((a.name != nil) != (b.name != nil))
+		return a.name != nil;
+	return a.rssi > b.rssi;
+}
+
+btconnect(d: ref Bdev): string
+{
+	header("Connecting to "+d.label()+"...");
+	if((e := btwrite("connect "+d.addr+" "+d.atype)) != nil)
+		return e;
+	# the link, then the services
+	for(i := 0; i < 60; i++){
+		st := btlink(d.addr);
+		if(st == "ready")
+			return nil;
+		if(st == nil && i >= 2 && btfield("connecting") == nil)
+			break;
+		sys->sleep(250);
+	}
+	if(btlink(d.addr) != nil)
+		return nil;		# the page shows the services as they come
+	return "No answer from "+d.label();
 }
 
 #
@@ -769,6 +1131,111 @@ zoneitems(region: string): array of ref Item
 	return rev(l);
 }
 
+#
+# Clock: the time from the network.  The timesync service does the
+# work (appl/sticky/cmd/timesync.b); here are its /chan/timesync and
+# the ntpsync= it reads at boot.
+#
+
+Timesync: con "/chan/timesync";
+everyvals := array[] of {"1h", "6h", "12h", "1d", "boot", "off"};
+everylabels := array[] of {"Every hour", "Every 6 hours", "Every 12 hours", "Once a day", "Only at start", "Off"};
+everydescs := array[] of {"", "", "", "", "Once, when the Sticky starts", "Only with Sync now"};
+
+# the service's state as (name, value) pairs; nil when it is not running
+clockstate(): list of (string, string)
+{
+	s := readfile(Timesync);
+	if(s == nil)
+		return nil;
+	l: list of (string, string);
+	(nil, lines) := sys->tokenize(s, "\n");
+	for(; lines != nil; lines = tl lines)
+		l = split(hd lines) :: l;
+	return l;
+}
+
+clockget(st: list of (string, string), name: string): string
+{
+	for(; st != nil; st = tl st)
+		if((hd st).t0 == name)
+			return (hd st).t1;
+	return nil;
+}
+
+# how often: the service's, or what it will read at the next boot
+clockevery(st: list of (string, string)): string
+{
+	if((v := clockget(st, "every")) != nil)
+		return v;
+	if((v = ss->get("ntpsync")) != nil)
+		return v;
+	return "6h";
+}
+
+# "16:20", or "18 Dec" when it was not in the last day
+clockwhen(t: int): string
+{
+	if(daytime == nil)
+		return "done";
+	tm := daytime->local(t);
+	now := daytime->now();
+	if(now - t < 86400 && now - t > -86400)
+		return sys->sprint("%.2d:%.2d", tm.hour, tm.min);
+	months := array[] of {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+	return sys->sprint("%d %s", tm.mday, months[tm.mon % 12]);
+}
+
+clockvalue(): string
+{
+	st := clockstate();
+	if(st == nil)
+		return "No network clock";
+	at := int clockget(st, "synced");
+	if(at != 0)
+		return "Synced "+clockwhen(at);
+	if(clockevery(st) == "off")
+		return "Sync off";
+	return "Not synced yet";
+}
+
+clockitems(): array of ref Item
+{
+	st := clockstate();
+	l: list of ref Item;
+	if(st == nil)
+		l = ref Item("No network clock", "The time service starts with the network", nil, None, 0) :: l;
+	else{
+		sub := "Never synced";
+		at := int clockget(st, "synced");
+		if(at != 0)
+			sub = "Last: "+clockwhen(at)+" from "+clockget(st, "server");
+		if((e := clockget(st, "error")) != nil)
+			sub = "Failed: "+e;
+		l = ref Item("Sync now", sub, "csync", None, 0) :: l;
+	}
+	cur := clockevery(st);
+	found := 0;
+	for(i := 0; i < len everyvals; i++){
+		found |= everyvals[i] == cur;
+		l = ref Item(everylabels[i], everydescs[i], "cevery "+everyvals[i], mark(everyvals[i] == cur), 0) :: l;
+	}
+	if(!found)	# set by hand in /data/config
+		l = ref Item("Every "+cur, "From /data/config", "cevery "+cur, Chosen, 0) :: l;
+	return rev(l);
+}
+
+# save how often, and tell the service
+setclockevery(v: string): string
+{
+	if((e := ss->set("ntpsync", v)) != nil)
+		return e;
+	fd := sys->open(Timesync, Sys->OWRITE);
+	if(fd != nil && sys->fprint(fd, "every %s", v) < 0)
+		return sys->sprint("%r");
+	return nil;
+}
+
 wallitems(): array of ref Item
 {
 	pics = wp->pictures();
@@ -921,7 +1388,7 @@ micproc()
 	if(math == nil)
 		math = load Math Math->PATH;
 	buf := array[3200] of byte;
-	while(page == "about"){
+	while(page == "about" && onscreen){
 		fd := sys->open("/dev/mic", Sys->OREAD);
 		if(fd == nil || math == nil){
 			micdb = "No microphone";
@@ -1156,6 +1623,8 @@ docmd(c: string)
 		page = arg;
 		if(page == "wscan")
 			e = doscan();
+		if(page == "bscan" && len bdevs == 0)
+			e = btscan();
 		if(page == "update" && rel == nil && relerr == ""){
 			o := upd->ota();
 			if(o.ok && !o.trial && !o.staged){
@@ -1210,6 +1679,11 @@ docmd(c: string)
 		e = ss->setcharge(arg == "on", 1);
 	"tz" =>
 		e = setzone(arg);
+	"csync" =>
+		startwork("csync", "Asking the time...");
+		return;
+	"cevery" =>
+		e = setclockevery(arg);
 	"wall" =>
 		path := "";
 		if(arg != "none"){
@@ -1226,8 +1700,27 @@ docmd(c: string)
 			if(path != nil)
 				e = "Close Virgil to see it";
 		}
+	"sleepscr" =>
+		v := "";
+		if(arg == "dark")
+			v = "dark";
+		e = ss->set("sleepscreen", v);
 	"wleave" =>
 		e = wifi->leave();
+	"bton" =>
+		e = btstart();
+	"btoff" =>
+		e = btstop();
+	"brescan" =>
+		e = btscan();
+	"bconn" =>
+		i := int arg;
+		if(i >= 0 && i < len bdevs)
+			e = btconnect(bdevs[i]);
+	"bdisc" =>
+		i := int arg;
+		if(i >= 0 && i < len bdevs)
+			e = btwrite("disconnect "+bdevs[i].addr);
 	"wrescan" =>
 		e = doscan();
 	"wap" =>
@@ -1404,6 +1897,42 @@ render()
 		first = 0;
 	npages := (len items + per - 1) / per;
 
+	# The same page with only some second lines changed (the Board's
+	# sensors, once a second): change those labels in place.  Building
+	# the ~100 widgets of a page again every second cost CPU, a whole
+	# page of e-ink, and memory that did not come back (~14 KB/s on the
+	# Board, until the wm itself had none left).
+	if(page != "wpass"){
+		shown := 0;
+		if(first < len items)
+			shown = len items - first;
+		if(shown > rows*(grid+1))
+			shown = rows*(grid+1);
+		shape := sys->sprint("%s %d %d %d %d %q %q %d", page, first, rows, grid, npages, title, msg, shown);
+		subs := array[shown] of string;
+		for(i := 0; i < shown; i++){
+			it := items[first+i];
+			shape += sys->sprint(" %q %q %d %d %d", it.title, it.cmd, it.mark, it.inv, it.sub == nil);
+			subs[i] = it.sub;
+		}
+		if(drawn && shape == lastshape && len lastsubs == shown){
+			changed := 0;
+			for(i = 0; i < shown; i++){
+				if(subs[i] == lastsubs[i])
+					continue;
+				w := sys->sprint(".p.r%d.c%d.x.s", i/(grid+1), i%(grid+1));
+				tkcmd(w+" configure -text "+tk->quote(subs[i]));
+				changed = 1;
+			}
+			lastsubs = subs;
+			if(changed)
+				tkcmd("update");
+			return;
+		}
+		lastshape = shape;
+		lastsubs = subs;
+	}else
+		lastshape = "";
 	if(drawn)
 		tkcmd("destroy .p");
 	drawn = 1;
@@ -1624,6 +2153,7 @@ vline(w: string)
 
 header(s: string)
 {
+	lastshape = "";		# the header no longer says what render() put there
 	tkcmd(".p.h.t configure -text "+tk->quote(s));
 	tkcmd("update");
 }
@@ -1645,6 +2175,10 @@ statekey(): string
 				k += " "+signal(rssi);
 		}
 	}
+	if(page == "home")
+		k += " "+btvalue();
+	else if(page == "bt" || len page > 4 && page[0:4] == "bdev")
+		k += " "+readfile(BleMnt+"/ctl");
 	if(page == "about"){
 		if(p != nil)
 			k += " "+ss->uptime(p.uptime);
@@ -1654,6 +2188,10 @@ statekey(): string
 		k += " "+micdb;
 	}else if(len page > 3 && page[0:3] == "zr " && daytime != nil)
 		k += " "+string (daytime->now()/60);
+	if(page == "clock" || page == "home"){
+		st := clockstate();
+		k += " "+clockget(st, "synced")+" "+clockget(st, "every")+" "+clockget(st, "error");
+	}
 	return k;
 }
 
@@ -1910,9 +2448,28 @@ worker(what: string, gen: int, pidc: chan of int)
 		if(i >= 0 && i < len cat)
 			e = upd->addapp(cat[i], progc);
 	"sdformat" =>
-		e = sd->format();
+		pc := chan of int;
+		spawn fmtprogress(pc);
+		e = sd->format(pc);
+		pc <-= -1;
+	"csync" =>
+		# the write returns when the service has the answer, or gave up
+		fd := sys->open(Timesync, Sys->OWRITE);
+		if(fd == nil || sys->fprint(fd, "sync") < 0)
+			e = sys->sprint("%r");
 	}
 	donec <-= (string gen+" "+what, e);
+}
+
+# the card's percentage, from kfs's ream, in the header
+fmtprogress(pc: chan of int)
+{
+	last := -1;
+	while((p := <-pc) >= 0)
+		if(p != last){
+			last = p;
+			progc <-= sys->sprint("Formatting the card... %d%%", p);
+		}
 }
 
 workdone(what, e: string)

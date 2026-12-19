@@ -423,7 +423,7 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 		}
 		if(freeit) {
 			if(bs == bsmain)
-				ans = bs.data[0:bs.edata];
+				ans = bs.data[0:bs.edata-bs.off];
 			CU->freebs(bs);
 			src.bs = nil;
 			sources.done(src);

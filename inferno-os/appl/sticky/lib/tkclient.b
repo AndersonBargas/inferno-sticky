@@ -61,6 +61,9 @@ toplevel(ctxt: ref Draw->Context, topconfig: string, title: string, buts: int): 
 		raise "fail:window creation failed";
 	}
 	top.ctxt = wm;
+	# who we are, for the start menu's "kill" (appl/sticky/wm/wm.b)
+	if(wm.connfd != nil)
+		wmreq(top, "pid", "pid " + string sys->pctl(0, nil), 0);
 	readscreenrect(top);
 	c := titlebar->new(top, buts);
 	titlebar->settitle(top, title);

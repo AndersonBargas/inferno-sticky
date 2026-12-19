@@ -646,6 +646,8 @@ int		wifi_timer_ticks;
  * como kproc proprio (nao no laco do teste) e dorme em tsleep -- assim o
  * scan avanca de canal sozinho e o shell nao perde a CPU.
  */
+extern void	wifi_phy_track(void);
+
 void
 wifi_timer_kproc(void *arg)
 {
@@ -659,6 +661,7 @@ wifi_timer_kproc(void *arg)
 		if(wifi_timer_stop)
 			break;
 		wifi_timer_poll();
+		wifi_phy_track();	/* osi.c: IDF's 1 s PLL tracking */
 		wifi_timer_ticks++;
 		/*
 		 * Round 22: this loop held the CPU for good.  It came back from

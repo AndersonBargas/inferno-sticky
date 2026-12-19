@@ -199,7 +199,8 @@ void	boardinit(void);	/* os/<board>/board.c: the board's devices */
 extern int	beatquiet;
 void	beatcheck(void);
 extern void	(*beathook)(void);
-extern int	beatperiodms;	/* the beat period now (beat.c, beatset) */	/* board work on every beat line (bq27220.c) */
+extern int	beatperiodms;
+extern int	beatcpu;	/* CPU busy % over the last beat, -1 = unknown */	/* the beat period now (beat.c, beatset) */	/* board work on every beat line (bq27220.c) */
 void	beattouch(int);
 void	beatset(int);		/* period of the beat line (energy profile) */
 void	beatrefresh(void);
@@ -231,6 +232,12 @@ char*	kernversion(void);
 
 /* os/port/dis.c: time the Dis VM spent with no runnable prog (baseline) */
 extern uvlong	disidleus;
+/* CPU accounting (clock.c, proc.c procstat; /dev/kprocs) */
+extern uvlong	cpuidleus, cpusleepus;
+void	cpuin(Proc*);
+void	cpuout(Proc*);
+int	cpubusy(uvlong*, uvlong*);
+char*	procstat(char*, char*);
 
 /* klog.c: kernel console ring (/dev/log, see devsensors.c) */
 void	klogputs(char*, int);
@@ -378,6 +385,8 @@ char*	profnth(int);			/* name of profile n */
 int	profidx(char*);			/* index of the name, -1 if it does not exist */
 char*	profstr(char*, int);		/* profile=... cpu=... beat=... ... */
 extern int	powprofile;
+int	profwifips(void);		/* 1 = wifi modem sleep wanted (not performance) */
+extern void	(*wifipshook)(int);	/* set by the wifi driver */
 
 
 void	kprocreturn(void*);	/* kproctramp: a kproc returned (bug; parks it) */

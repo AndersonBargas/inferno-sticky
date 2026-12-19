@@ -1284,10 +1284,17 @@ TokLoop:
 
 		# <!ELEMENT STYLE - - CDATA>
 		LX->Tstyle =>
+			# the lexer gives the whole sheet as one Data token;
+			# it can be large, so no copies of it are made here
 			sheettext := "";
-			(sheettext, toki) = getpcdata(toks, toki);
+			if(toki+1 < len toks && toks[toki+1].tag == LX->Data) {
+				toki++;
+				sheettext = toks[toki].text;
+				toks[toki].text = nil;
+			}
 			if(is.sheet != nil && css->mediaok(aval(tok, LX->Amedia), is.sheet.vw)) {
 				is.sheet.parse(sheettext);
+				sheettext = nil;
 				queueimports(is, di.base);
 			}
 			if(fetchcss(is, docss)) {

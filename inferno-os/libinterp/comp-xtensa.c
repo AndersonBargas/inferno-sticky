@@ -1629,12 +1629,103 @@ enum
 	CODEBIG		= CODEPAGE/2,
 };
 
+/*
+ * Pages of executable memory come from arenas: one malloc of Arenapages
+ * pages (more for a module that needs more), aligned once, with a run
+ * length per page.  A page used to be its own malloc of two pages to
+ * get one aligned (the small blocks), and a module's code its length
+ * plus up to a page to align it: ~100 KB of alignment with the wm idle.
+ * An arena goes back to the pool when its last page is freed.
+ */
+enum {
+	Arenapages	= 8,
+	Runmore		= 0xFFFF,	/* a page inside a run (not its first) */
+};
+
+typedef struct Codearena Codearena;
+struct Codearena
+{
+	Codearena*	next;
+	void*	mem;		/* the malloc'd block */
+	uchar*	base;		/* CODEPAGE aligned, inside mem */
+	int	npage;
+	int	nused;
+	ushort	run[1];		/* per page: 0 free, n first of n, Runmore */
+};
+
+static Codearena *codearenas;
+
+static void*
+pagealloc(int np)
+{
+	Codearena *a;
+	uchar *mem;
+	int i, j, n;
+
+	for(a = codearenas; a != nil; a = a->next){
+		if(a->npage - a->nused < np)
+			continue;
+		for(i = 0; i+np <= a->npage; i = j+1){
+			for(j = i; j < i+np && a->run[j] == 0; j++)
+				;
+			if(j == i+np)
+				goto found;
+		}
+	}
+	n = np > Arenapages ? np : Arenapages;
+	a = malloc(sizeof(*a) + n*sizeof(a->run[0]));
+	mem = malloc(n*CODEPAGE + CODEPAGE-1);
+	if(a == nil || mem == nil || !isjitmem(mem)){
+		free(a);
+		free(mem);
+		return nil;
+	}
+	memset(a, 0, sizeof(*a) + n*sizeof(a->run[0]));
+	a->mem = mem;
+	a->base = (uchar*)(((ulong)mem + CODEPAGE-1) & ~(CODEPAGE-1));
+	a->npage = n;
+	a->next = codearenas;
+	codearenas = a;
+	i = 0;
+found:
+	a->run[i] = np;
+	for(j = i+1; j < i+np; j++)
+		a->run[j] = Runmore;
+	a->nused += np;
+	return a->base + i*CODEPAGE;
+}
+
+/* p: the first page of a run from pagealloc */
+static void
+pagefree(void *p)
+{
+	Codearena *a, **l;
+	int i, j, np;
+
+	for(l = &codearenas; (a = *l) != nil; l = &a->next){
+		if((uchar*)p < a->base || (uchar*)p >= a->base + a->npage*CODEPAGE)
+			continue;
+		i = ((uchar*)p - a->base)/CODEPAGE;
+		np = a->run[i];
+		if(np == 0 || np == Runmore)
+			return;
+		for(j = i; j < i+np; j++)
+			a->run[j] = 0;
+		a->nused -= np;
+		if(a->nused == 0){
+			*l = a->next;
+			free(a->mem);
+			free(a);
+		}
+		return;
+	}
+}
+
 typedef struct Codepage Codepage;
 struct Codepage
 {
 	Codepage*	next;
-	void*	mem;		/* the malloc'd block */
-	uchar*	page;		/* CODEPAGE aligned, inside mem */
+	uchar*	page;		/* from pagealloc */
 	uvlong	used;		/* a bit per unit */
 	uchar	len[NUNIT];	/* units of the block starting at each unit */
 };
@@ -1646,21 +1737,11 @@ static void*
 codealloc(ulong n)
 {
 	Codepage *c;
-	uchar *mem, *b;
 	uvlong m;
 	int k, i;
 
-	if(n >= CODEBIG){
-		/* the pointer to free goes in the word before the code */
-		mem = malloc(n + sizeof(void*) + 2*CODEPAGE);
-		if(mem == nil || !isjitmem(mem)){
-			free(mem);
-			return nil;
-		}
-		b = (uchar*)(((ulong)mem + sizeof(void*) + CODEPAGE-1) & ~(CODEPAGE-1));
-		((void**)b)[-1] = mem;
-		return b;
-	}
+	if(n >= CODEBIG)
+		return pagealloc((n + CODEPAGE-1)/CODEPAGE);
 	k = (n + CODEUNIT-1)/CODEUNIT;
 	m = ((uvlong)1<<k) - 1;
 	for(c = codepages; c != nil; c = c->next)
@@ -1668,15 +1749,14 @@ codealloc(ulong n)
 			if((c->used & (m<<i)) == 0)
 				goto found;
 	c = malloc(sizeof(*c));
-	mem = malloc(2*CODEPAGE);
-	if(c == nil || mem == nil || !isjitmem(mem)){
+	if(c == nil)
+		return nil;
+	memset(c, 0, sizeof(*c));
+	c->page = pagealloc(1);
+	if(c->page == nil){
 		free(c);
-		free(mem);
 		return nil;
 	}
-	memset(c, 0, sizeof(*c));
-	c->mem = mem;
-	c->page = (uchar*)(((ulong)mem + CODEPAGE-1) & ~(CODEPAGE-1));
 	c->next = codepages;
 	codepages = c;
 	i = 0;
@@ -1702,12 +1782,12 @@ codefree(void *p)
 		c->len[i] = 0;
 		if(c->used == 0){
 			*l = c->next;
-			free(c->mem);
+			pagefree(c->page);
 			free(c);
 		}
 		return;
 	}
-	free(((void**)p)[-1]);
+	pagefree(p);
 }
 
 static void
@@ -1817,12 +1897,114 @@ rmfram(void)
 	T(d) = f;
 }
 
+/*
+ * The pc table of a compiled module (Module.pctab): the native offset of
+ * each Dis pc, for the debugger, the profiler and jitwhere.  It was the
+ * compiler's patch array as it stood, a word for every Dis instruction
+ * (~100 KB with the wm idle).  It is only searched, and rarely, so it is
+ * kept packed: the offsets rise, so each is the one before plus a small
+ * number, a byte or two as a varint, with the whole offset (and where
+ * its varints start) every Pcblk entries to search from: ~1.3 bytes an
+ * instruction.
+ *
+ *	ulong	n, nblk;
+ *	struct { ulong off, pos; } blk[nblk];	entry b*Pcblk, its varints
+ *	uchar	d[];				the other entries' deltas
+ */
+enum {
+	Pcblk	= 32,
+};
+
+static ulong*
+jitpcpack(ulong *t, int n)
+{
+	ulong *h, d, nblk, nb;
+	uchar *p;
+	int i;
+
+	nblk = (n + Pcblk-1)/Pcblk;
+	nb = 0;
+	for(i = 0; i < n; i++){
+		if(i > 0 && t[i] < t[i-1])
+			return nil;	/* not rising: no table (never seen) */
+		if(i % Pcblk == 0)
+			continue;
+		for(d = t[i]-t[i-1]; d >= 0x80; d >>= 7)
+			nb++;
+		nb++;
+	}
+	h = malloc((2 + 2*nblk)*sizeof(ulong) + nb);
+	if(h == nil)
+		return nil;
+	h[0] = n;
+	h[1] = nblk;
+	p = (uchar*)(h + 2 + 2*nblk);
+	nb = 0;
+	for(i = 0; i < n; i++){
+		if(i % Pcblk == 0){
+			h[2 + 2*(i/Pcblk)] = t[i];
+			h[3 + 2*(i/Pcblk)] = nb;
+			continue;
+		}
+		for(d = t[i]-t[i-1]; d >= 0x80; d >>= 7)
+			p[nb++] = d | 0x80;
+		p[nb++] = d;
+	}
+	return h;
+}
+
+/*
+ * The last Dis pc of m whose code starts at or before native offset v
+ * (*start: where it starts), or -1 if v is before the first.
+ */
+int
+jitpcfind(Module *m, ulong v, ulong *start)
+{
+	ulong *h, *blk, off, d, n, nblk;
+	uchar *p;
+	int l, u, k, i, sh;
+
+	h = m->pctab;
+	if(h == nil)
+		return -1;
+	n = h[0];
+	nblk = h[1];
+	blk = h + 2;
+	if(nblk == 0 || blk[0] > v)
+		return -1;
+	l = 0;
+	u = nblk-1;
+	while(l < u){
+		k = (l+u+1)/2;
+		if(blk[2*k] <= v)
+			l = k;
+		else
+			u = k-1;
+	}
+	off = blk[2*l];
+	p = (uchar*)(blk + 2*nblk) + blk[2*l+1];
+	i = l*Pcblk;
+	for(k = 1; k < Pcblk && i+1 < n; k++){
+		d = 0;
+		for(sh = 0; *p & 0x80; sh += 7)
+			d |= (ulong)(*p++ & 0x7F) << sh;
+		d |= (ulong)*p++ << sh;
+		if(off + d > v)
+			break;
+		off += d;
+		i++;
+	}
+	if(start != nil)
+		*start = off;
+	return i;
+}
+
 /* with /dev/jit at 2 or more, say where a compiled module raised e */
 void
 jitwhere(char *e)
 {
 	Module *m;
-	ulong off, *t;
+	ulong off, start;
 	int i;
 
 	if(cflag < 2 || R.M == H || R.M->m == nil)
@@ -1833,10 +2015,12 @@ jitwhere(char *e)
 		return;
 	}
 	off = (ulong)R.PC - (ulong)m->prog - 1;
-	t = m->pctab;
-	for(i = 0; i < m->nprog && t[i+1] <= off; i++)
-		;
-	print("jit: %s in %s at dis pc %d (+%lud)\n", e, m->name, i, off - t[i]);
+	i = jitpcfind(m, off, &start);
+	if(i < 0){
+		i = 0;
+		start = off;
+	}
+	print("jit: %s in %s at dis pc %d (+%lud)\n", e, m->name, i, off - start);
 }
 
 static void
@@ -2534,7 +2718,9 @@ xcompile(Module *m, int size, Modlink *ml)
 	ibase = mibase;
 	reloctables(m, size, mibase);
 	m->entry = (Inst*)RELPC(patch[m->entry-m->prog]);
-	m->pctab = patch;	/* native offset of each Dis pc: debug, prof */
+	/* native offset of each Dis pc, packed: debug, prof (jitpcfind) */
+	m->pctab = jitpcpack(patch, size+1);
+	free(patch);
 	free(tinit);
 	patch = nil;
 	tinit = nil;

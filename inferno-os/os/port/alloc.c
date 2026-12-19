@@ -54,6 +54,7 @@ Pool*	mainmem = &table.pool[0];
 Pool*	heapmem = &table.pool[1];
 Pool*	imagmem = &table.pool[2];
 
+extern ulong pooltrimmed;
 static void _auditmemloc(char *, void *);
 void (*auditmemloc)(char *, void *) = _auditmemloc;
 static void _poolfault(void *, char *, ulong);
@@ -533,6 +534,105 @@ poolactivity(Pool *p)
 	return (uvlong)p->nalloc + p->nfree;
 }
 
+/*
+ * /dev/memtags: where the pools' memory is.  For each pool, its arenas
+ * (what it took from xalloc and never gives back), what is allocated in
+ * them and what is free (and the largest free block); then, for
+ * mainmem, the blocks grouped by the pc of the malloc that made them
+ * (the tag every malloc already records, Npadlong above), largest
+ * first.  addr2line -e kernel.elf turns the pcs into functions.  The
+ * walk runs with the pool locked and allocates nothing; the table is
+ * allocated for the read (as static .bss it was 6 KB of DRAM).
+ */
+enum {
+	Ntag	= 512,
+	Ntagout	= 48,
+};
+typedef struct Memtag Memtag;
+struct Memtag {
+	ulong	pc;
+	ulong	bytes;
+	ulong	n;
+};
+
+int
+poolmemtags(char *va, int count)
+{
+	Pool *p;
+	Bhdr *bc, *ec, *b;
+	ulong arena, used, nused, fr, big, pc, h, x;
+	int i, j, k, n, ntag, best, lost;
+	Memtag *tags;
+
+	n = 0;
+	tags = malloc(Ntag*sizeof(Memtag));
+	if(tags == nil)
+		return 0;
+	ntag = 0;
+	lost = 0;
+	for(i = 0; i < table.n; i++){
+		p = &table.pool[i];
+		arena = used = nused = fr = big = 0;
+		ilock(&p->l);
+		for(bc = p->chain; bc != nil; bc = bc->clink){
+			ec = B2LIMIT(bc);
+			arena += bc->csize;
+			for(b = bc; b < ec; b = B2NB(b)){
+				if(b->size <= 0)
+					break;
+				switch(b->magic){
+				case MAGIC_F:
+					fr += b->size;
+					if(b->size > big)
+						big = b->size;
+					break;
+				case MAGIC_A:
+				case MAGIC_I:
+					used += b->size;
+					nused++;
+					if(p != mainmem || Npadlong <= MallocOffset)
+						break;
+					pc = ((ulong*)B2D(b))[MallocOffset];
+					h = (pc>>2) % Ntag;
+					for(k = 0; k < Ntag; k++){
+						x = (h+k) % Ntag;
+						if(tags[x].pc == pc || tags[x].n == 0)
+							break;
+					}
+					if(k == Ntag){
+						lost++;
+						break;
+					}
+					if(tags[x].n == 0){
+						tags[x].pc = pc;
+						ntag++;
+					}
+					tags[x].bytes += b->size;
+					tags[x].n++;
+					break;
+				}
+			}
+		}
+		iunlock(&p->l);
+		n += snprint(va+n, count-n, "%s: arenas %ludK used %ludK in %lud blocks free %ludK largest %ludK\n",
+			p->name, arena/1024, used/1024, nused, fr/1024, big/1024);
+	}
+	n += snprint(va+n, count-n, "returned to xalloc: %ludK\n", pooltrimmed/1024);
+	n += snprint(va+n, count-n, "main by malloc caller (%d callers%s):\n", ntag, lost ? ", some not counted" : "");
+	for(j = 0; j < Ntagout && j < ntag; j++){
+		best = -1;
+		for(k = 0; k < Ntag; k++)
+			if(tags[k].n != 0 && (best < 0 || tags[k].bytes > tags[best].bytes))
+				best = k;
+		if(best < 0)
+			break;
+		n += snprint(va+n, count-n, "%#.8lux %8lud %6lud\n", tags[best].pc, tags[best].bytes, tags[best].n);
+		tags[best].n = 0;
+	}
+	free(tags);
+	return n;
+}
+
 int
 poolread(char *va, int count, ulong offset)
 {
@@ -988,6 +1088,76 @@ poolaudit(char*(*audit)(int, Bhdr *))
 		iunlock(&p->l);
 	}
 	return r;
+}
+
+/*
+ * Give back to xalloc the arenas that have become entirely free.  A pool
+ * only ever grew: after a peak (a big image decoded, an app closed) the
+ * free arenas stayed with that pool and the others could not use them.
+ * One free arena of at most a chunk stays with each pool, so that a pool
+ * working near an arena boundary does not xalloc and zero 64 KB on every
+ * turn; anything above that is released.
+ *
+ * Called by the garbage collector when a sweep ends (rungc): between
+ * slices it keeps pointers into the heap pool's arenas, at that point it
+ * holds none.  At most once a second.
+ */
+static ulong
+pooltrim1(Pool *p)
+{
+	Bhdr *bc, *b, **l;
+	ulong got, total;
+	int keep, ldr;
+
+	got = 0;
+	keep = 1;
+	ldr = p->quanta+1;
+	ilock(&p->l);
+	l = &p->chain;
+	while((bc = *l) != nil){
+		b = B2NB(bc);
+		if(bc->magic != MAGIC_E || bc->size != ldr ||
+		   b->magic != MAGIC_F || b->size != bc->csize - ldr ||
+		   B2NB(b)->magic != MAGIC_E){
+			l = &bc->clink;
+			continue;
+		}
+		total = bc->csize + ldr;
+		if(p->chain == bc && bc->clink == nil)
+			break;		/* never the last one: rungc walks the chain */
+		if((keep && b->size <= p->chunk) || !xisalloc(bc, total)){
+			keep = 0;
+			l = &bc->clink;
+			continue;
+		}
+		pooldel(p, b);
+		*l = bc->clink;
+		p->arenasize -= total;
+		p->nbrk--;
+		bc->magic = 0;
+		b->magic = 0;
+		xfree(bc);
+		got += total;
+	}
+	iunlock(&p->l);
+	return got;
+}
+
+ulong	pooltrimmed;		/* bytes returned so far (/dev/memtags) */
+
+void
+pooltrim(void)
+{
+	static ulong last;
+	ulong now;
+	int i;
+
+	now = MACHP(0)->ticks;
+	if(TK2MS(now - last) < 1000)
+		return;
+	last = now;
+	for(i = 0; i < table.n; i++)
+		pooltrimmed += pooltrim1(&table.pool[i]);
 }
 
 void

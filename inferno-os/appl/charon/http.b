@@ -43,6 +43,7 @@ Watch: adt {
 	done:	int;
 };
 watches: list of ref Watch;
+watching := 0;
 
 ctype: array of byte;	# local copy of C->ctype
 
@@ -544,14 +545,14 @@ gethdr(nc: ref Netconn, bs: ref ByteSource)
 # -1 => error
 getdata(nc: ref Netconn, bs: ref ByteSource): int
 {
-	if (bs.data == nil || bs.edata >= len bs.data) {
+	if (bs.data == nil || bs.edata-bs.off >= len bs.data) {
 		if(nc.tstate&THTTP_1_0) {
 			# hmm - when do non-eof'd HTTP1.1 connections close?
 			closeconn(nc);
 		}
 		return 0;
 	}
-	buf := bs.data[bs.edata:];
+	buf := bs.data[bs.edata-bs.off:];
 	n := len buf;
 	if (nc.tbuf != nil) {
 		# initial overread of header
@@ -968,7 +969,10 @@ watchstart(nc: ref Netconn)
 		return;
 	w := ref Watch(nc, nc.conn.cfd, 0, 0, 0);
 	watches = w :: watches;
-	spawn watchdog(w);
+	if(!watching) {
+		watching = 1;
+		spawn watchdog();
+	}
 }
 
 watchof(nc: ref Netconn): ref Watch
@@ -1008,18 +1012,21 @@ timedout(nc: ref Netconn): int
 	return w != nil && w.fired;
 }
 
-watchdog(w: ref Watch)
+# one process looks after every connection: one each would use up
+# the kernel's processes on a page with many images
+watchdog()
 {
-	while(!w.done) {
+	for(;;) {
 		sys->sleep(5000);
-		if(w.done)
-			break;
-		if(w.since != 0 && sys->millisec() - w.since > NETWAIT) {
+		now := sys->millisec();
+		for(l := watches; l != nil; l = tl l) {
+			w := hd l;
+			if(w.done || w.fired || w.since == 0 || now - w.since <= NETWAIT)
+				continue;
 			w.fired = 1;
 			if(dbg)
 				sys->print("http %d: no answer for %ds, hanging up\n", w.nc.id, NETWAIT/1000);
 			sys->fprint(w.cfd, "hangup");
-			break;
 		}
 	}
 }
