@@ -146,8 +146,10 @@ sleepnow(ctxt: ref Draw->Context)
 	spawn tkclient->handler(t, stop);
 
 	sys->sleep(EpdWait);		# the panel shows it before the sleep
+	sleeplog("sleep");
 	if((err := ctl("/dev/power", "sleep")) != nil)
 		sys->fprint(sys->fildes(2), "power: sleep: %s\n", err);
+	sleeplog("woke");
 	stop <-= 1;
 	tkcmd(t, "destroy .");
 	t = nil;
@@ -422,6 +424,31 @@ tkcmd(top: ref Tk->Toplevel, s: string): string
 	if(r != nil && r[0] == '!')
 		sys->print("power: tk error %s on '%s'\n", r, s);
 	return r;
+}
+
+# /data/sleeplog: one line before each sleep and one after the wake,
+# with the /dev/power line (uptime, sleeps, lastwake).  It survives a
+# reset, so a sleep with no "woke" after it is a wake that never came.
+SleepLogMax: con 8192;
+
+sleeplog(tag: string)
+{
+	name := "/data/sleeplog";
+	(ok, d) := sys->stat(name);
+	fd: ref Sys->FD;
+	if(ok < 0 || d.length > big SleepLogMax)
+		fd = sys->create(name, Sys->OWRITE, 8r664);
+	else{
+		fd = sys->open(name, Sys->OWRITE);
+		if(fd != nil)
+			sys->seek(fd, big 0, Sys->SEEKEND);
+	}
+	if(fd == nil)
+		return;
+	p := readfile("/dev/power");
+	if(p != nil && p[len p - 1] == '\n')
+		p = p[0:len p - 1];
+	sys->fprint(fd, "%s %s\n", tag, p);
 }
 
 ctl(file, s: string): string

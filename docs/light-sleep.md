@@ -112,6 +112,9 @@ over the InfernoOS wordmark) in the
 theme's colours (`/icons/brasa-<theme>-<scale>.bit`, drawn by
 `scripts/brasa.py`), waits for the panel to show it and writes `sleep` to
 `/dev/power`. The e-ink keeps Brasa on the glass while the device sleeps.
+wm/power appends a `sleep` line before and a `woke` line after each sleep
+to `/data/sleeplog` (with the `/dev/power` line; it starts over past 8 KB):
+a `sleep` with no `woke` after it is a wake that never came.
 
 ### Autosleep
 
