@@ -1,0 +1,23 @@
+#!/dis/sh
+# Programa inicial do Inferno no iPhone (o app passa: modo endereço).
+# modo: wm (padrão), sticky (wm do Sticky via cpu) ou shell.
+# Escolha em /lib/ios/config; veja /lib/ios/config.example.
+load std
+mode=$1
+addr=$2
+if {! ftest -e /net/cs} {
+	ndb/cs >[2] /dev/null
+}
+if {~ $mode sticky} {
+	# o /dev/draw do iPhone só aparece no /dev quando um programa local
+	# abre a tela; o wm do Sticky precisa dele (veja docs/cpu.md)
+	bind -a '#i' /dev
+	echo cpu $addr wm/wmstart
+	cpu $addr wm/wmstart
+	echo 'cpu saiu; abrindo o wm local'
+}
+if {~ $mode shell} {
+	bind -a '#i' /dev
+	wm/wm wm/sh
+}
+wm/wm

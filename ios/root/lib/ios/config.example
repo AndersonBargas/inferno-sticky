@@ -1,0 +1,20 @@
+# Configuração do Inferno no iPhone.
+# Copie para /lib/ios/config (cp /lib/ios/config.example /lib/ios/config),
+# edite e feche/abra o app. O config não vem no app, então atualizar o
+# app não apaga as suas mudanças.
+
+# start: o que abre no começo
+#   wm      o wm do próprio Inferno (inferno64sdl), rodando no iPhone
+#   sticky  o wm do Sticky na tela do iPhone (cpu, precisa do certificado)
+start=wm
+
+# endereço do cpu do Sticky (sh /lib/cpusrv rodando nele)
+sticky=tcp!192.168.1.128!6668
+
+# scale: pixels do Inferno por ponto da tela. 1 deixa a tela do iPhone em
+# landscape com uns 750x390; 1.25 chega perto dos 800x480 do Sticky;
+# 2 dá o dobro de área com letras pela metade.
+scale=1
+
+# memória para imagens (draw/wm)
+image=256m
