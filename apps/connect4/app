@@ -1,0 +1,6 @@
+# connect4 for the Virgil catalog (apps/README.md)
+version 1.0
+run wm/c4
+title Connect Four
+desc Four in a row against the Sticky
+dis appl/wm/c4.b wm/c4.dis

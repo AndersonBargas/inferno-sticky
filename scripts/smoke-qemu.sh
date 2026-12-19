@@ -6,16 +6,16 @@
 #   ./scripts/smoke-qemu.sh reterminal-sticky [out/reterminal-sticky/flash.bin]
 #
 # Both need the patched QEMU (qemu/build.sh, or QEMU=...): the OTA layout
-# relies on qemu/patches/0003 and 0004, and the Sticky's glass console on
-# the SSD1677/GT911 models.
+# relies on qemu/patches/0003 and 0004, and the Sticky's screen and touch
+# on the SSD1677/GT911 models.
 #
 # esp32s3-devkitc: the shell is the init and reads the UART.  Types two
 #   commands and expects their output.
-# reterminal-sticky: types the setting commands (power, charge, sound), then
-#   `wm' on a line of its own (the vt only hands the screen over on a line
-#   that is just `wm'), and expects the window manager to start the
-#   toolbar, then taps the start menu and its "about" item and expects the
-#   About window; saves a screendump next to the log.
+# reterminal-sticky: the window system is the init.  Taps the start menu
+#   and its "shell" item, types the setting commands (power, charge,
+#   sound) on the UART into that shell, opens and hides the on-screen
+#   keyboard, then opens the About from the menu; saves a screendump next
+#   to the log.
 #
 # Fails on a kernel panic, a Dis exception, a link typecheck, or when the
 # expected lines do not show up.  The log goes to out/smoke/<board>.log.
@@ -81,22 +81,39 @@ esp32s3-devkitc)
 	fi
 	;;
 reterminal-sticky)
-	python3 "$ROOT/scripts/vt-session.py" --img "$IMG" \
-		--at 18 --send 'power -t balanced; charge -t off; charge -t on; sound -t on; sound -t off' \
-		--sendat 32 'wm' --clicks '54:15,224;58:25,184' \
-		--shotat 74 --shot "$SMOKE/$BOARD.png" \
+	# 400x240 logical taps: start menu (15,224), its "shell" (30,18) and
+	# "about" (30,194) items (25 px rows), the keyboard button (318,224) and the
+	# keyboard's hide key (370,226), then the tray (370,226) opens Virgil
+	# and its Time zone tile (300,140)
+	python3 "$ROOT/scripts/qemu-session.py" --img "$IMG" \
+		--clicks '28:15,224;31:30,18;48:318,224;56:370,226;60:15,224;63:30,194;67:370,226;72:300,140' \
+		--sendat 40 'power -t balanced; charge -t off; charge -t on; sound -t on; sound -t off' \
+		--shotat 78 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true
-	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/vt.dis"'
+	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/wm/wmstart.dis"'
+	expect "theme applied"               '^wmstart: theme paradiso'
 	expect "panel refreshed"             "^($STAMP)?epd: r#1 "
-	# the setting commands (appl/sticky/cmd): the kernel logs each write
+	expect "wm starts the toolbar"       'command: calling /dis/wm/toolbar.dis'
+	expect "menu has eight items"        'toolbar: menu last index=7'
+	expect "menu opens a shell"          'wm: join client id=2'
+	# the setting commands (appl/sticky/cmd), typed on the UART into the
+	# shell window: the kernel logs each write
 	expect "power writes /dev/power"     'power: profile=balanced '
 	expect "charge off"                  "^($STAMP)?charge: off"
 	expect "charge on"                   "^($STAMP)?charge: on"
 	expect "sound on"                    'buttons: som ligado'
 	expect "sound off"                   'buttons: som desligado.?$'
-	expect "wm starts the toolbar"       'command: calling /dis/wm/toolbar.dis'
-	expect "menu has about and Exit"     'toolbar: menu last index=6'
-	expect "menu opens About"            'wm: join client id=2'
+	expect "keyboard docks"              '^wm: dock 112'
+	expect "keyboard hides"              '^wm: dock 0'
+	# the wm reuses the keyboard's client id: the About is the fifth join
+	if [ "$(grep -c '^wm: join client' "$LOG")" -ge 5 ]; then
+		echo "smoke: ok   menu opens About"
+	else
+		echo "smoke: FAIL menu opens About (fewer than 5 clients joined)" >&2
+		FAIL=1
+	fi
+	expect "tray opens Virgil"           '^virgil: 400x208 u=1'
+	expect "Virgil opens a page"         '^virgil: go zone -> zone'
 	test -s "$SMOKE/$BOARD.png" && echo "smoke: ok   screendump $SMOKE/$BOARD.png" || {
 		echo "smoke: FAIL no screendump" >&2
 		FAIL=1

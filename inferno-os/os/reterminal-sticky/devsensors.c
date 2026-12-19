@@ -76,6 +76,7 @@
 #include "kernel.h"
 
 void	chargeenable(int);	/* power.c */
+void	streamsbeat(void);	/* devstreams.c */
 int	chargeenabled(void);
 
 enum {
@@ -95,6 +96,7 @@ enum {
 	Qcharge,
 	Qmic,
 	Qmicctl,
+	Qtheme,
 };
 
 static Dirtab sensorstab[] = {
@@ -114,7 +116,35 @@ static Dirtab sensorstab[] = {
 	"charge",	{Qcharge, 0},		0,	0666,
 	"mic",		{Qmic, 0},		0,	0444,
 	"micctl",	{Qmicctl, 0},		0,	0666,
+	"theme",	{Qtheme, 0},		0,	0666,
 };
+
+/* libtk/colrs.c (tk.h needs draw.h) */
+extern char*	tkthemectl(char*);
+extern int	tkthemestr(char*, int);
+
+static void
+themewrite(void *va, long n)
+{
+	char line[96], *s, *e, *err;
+	long i, j;
+
+	s = va;
+	for(i = 0; i < n; i = j + 1){
+		for(j = i; j < n && s[j] != '\n'; j++)
+			;
+		if(j - i >= (long)sizeof line)
+			error("theme: line too long");
+		memmove(line, s+i, j-i);
+		line[j-i] = 0;
+		if((e = strchr(line, '\r')) != nil)
+			*e = 0;
+		if(line[0] == 0 || line[0] == '#')
+			continue;
+		if((err = tkthemectl(line)) != nil)
+			error(err);
+	}
+}
 
 /*
  * Quebra o texto em inteiros aceitando os separadores usuais
@@ -212,7 +242,7 @@ i2cerror(char *who, int r)
 static long
 sensorsread(Chan *c, void *a, long n, vlong off)
 {
-	char buf[160];
+	char buf[320];
 	char st[320];		/* I2CSTATMAX em i2c.c */
 	int f, m, r;
 
@@ -280,6 +310,9 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qcharge:
 		snprint(buf, sizeof buf, "%s\n", chargeenabled() ? "on" : "off");
 		break;
+	case Qtheme:
+		st[tkthemestr(st, sizeof st - 1)] = 0;
+		return readstr(off, a, n, st);
 	default:
 		return 0;
 	}
@@ -490,7 +523,7 @@ static long
 sensorswrite(Chan *c, void *va, long n, vlong off)
 {
 	char buf[64];
-	char pbuf[128];
+	char pbuf[320];
 	char *p, *e;
 	int v[6], nf, ms, sw;
 
@@ -562,7 +595,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		/*
 		 *   scale 1|2   the logical screen is the panel (800x480) or
 		 *               half of it (400x240).  Only before /dev/draw
-		 *               attaches the screen: the vt applies /data/scale
+		 *               attaches the screen: wmstart applies /data/scale
 		 *               at start; afterwards change it with "reboot".
 		 *   reboot      software reset
 		 *   dither on|off  grey drawn as a dither pattern in the fast
@@ -628,6 +661,14 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		else
 			error("charge: use on or off");
 		print("charge: %s\n", chargeenabled() ? "on" : "off");
+		break;
+	case Qtheme:
+		/*
+		 * Tk colours for the toplevels made from now on, one setting
+		 * per line (libtk/colrs.c): "mono 1", "bg #ffffff", "reset".
+		 * The window system writes /data/theme here at boot.
+		 */
+		themewrite(va, n);
 		break;
 	case Qlog:
 		/* injeta no anel (teste/eco de programas) */
@@ -743,7 +784,9 @@ sensorsinit(void)
 	 * silicio e o boot ja' tem o que fazer.
 	 */
 	bq27220init();
-	beathook = bqbeat;	/* battery log + bqpct refresh, once a minute */
+	/* battery log + bqpct refresh once a minute, then the metric
+	 * streams (devstreams.c calls bqbeat first) */
+	beathook = streamsbeat;
 	buzzerinit();
 	n = rtcok + thok + imuok;
 	print("sensors: rtc=%d th=%d imu=%d bq=%d buzzer=1 (%d de 3 no barramento)\n",

@@ -2,9 +2,9 @@
  * Energy profiles of the Sticky.
  *
  * A profile is a set of knobs that really change how much the device
- * works.  This port has no light sleep (see docs/port-plan.md §83; the
- * idle loop already stops the core with `waiti' between interrupts, see
- * clock.c idlehands), so what a profile changes is:
+ * works while it is awake (the idle loop stops the core with `waiti'
+ * between interrupts, see clock.c idlehands; the light sleep, which stops
+ * the whole chip, is sleep.c), so what a profile changes is:
  *
  *   cpu     CPU frequency: 80, 160 or 240 MHz (clock.c, cpuset).  It is
  *           the coarsest knob: the Limbo interpreter, the epd wait loops
@@ -39,6 +39,8 @@
  *   saver | balanced | performance      switch profile
  *   profile <name>                      the same
  *   cpu 80|160|240                      only the CPU (the rest stays)
+ *   sleep [s], autosleep <s>|off,       light sleep (sleep.c)
+ *   sleepmode pll|full
  *
  * The kernel keeps no state across a reboot.  Persistence lives in a
  * file, /data/power, that whoever wants it writes (the settings program
@@ -73,8 +75,15 @@ static struct {
 } proftab[Nprof] = {
 	[ProfEco]	= {  80, 10000, 10000, 250 },
 	[ProfBal]	= { 160,  5000,  5000, 150 },
-	[ProfPerf]	= { 240,  2000,  1000, 100 },
+	[ProfPerf]	= { 240,  2000,  5000, 100 },
 };
+/*
+ * Touch wake: 5 s in "performance" too (it was 1 s).  In the field test
+ * (2026-12-18) a pulse on the GT911's INT every second left the touch
+ * deaf for tens of seconds at a time, until the automatic rearm, and
+ * the wake's report replayed the previous tap.  5 s is the interval
+ * validated on the glass.
+ */
 
 static struct {
 	char	*name;
@@ -154,6 +163,9 @@ profctl(char *line)
 	nf = tokenize(line, f, nelem(f));
 	if(nf == 0)
 		return "power: use saver|balanced|performance, profile <name> or cpu 80|160|240";
+	/* sleep [s], autosleep <s>|off, sleepmode pll|full (sleep.c) */
+	if(issleepcmd(f[0]))
+		return sleepctl(nf, f);
 	if(nf == 2 && strcmp(f[0], "profile") == 0){
 		if(profset(f[1]) < 0)
 			return "power: unknown profile (saver|balanced|performance)";
@@ -267,6 +279,9 @@ profload(void)
 			p++;
 		if(*p == 0)
 			continue;
+		/* never sleep at boot: `sleep' belongs to /dev/power only */
+		if(strncmp(p, "sleep", 5) == 0 && (p[5] == 0 || p[5] == ' ' || p[5] == '\t'))
+			continue;
 		if((err = profctl(p)) != nil)
 			print("power: /data/power: %s\n", err);
 	}
@@ -279,7 +294,9 @@ profload(void)
  * any program can read it with the same simple parser as /dev/battery:
  *
  *   profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms
+ *     autosleep=0 sleepmode=pll sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none
  *
+ * (one line; the second half comes from sleep.c, sleepstr).
  * `cpu' is the real frequency (it differs from the profile's after a
  * `cpu N' command).  `saved' says what happened to /data/power at boot:
  * none (no file), ok, error, or skipped(reset=0xNN).  `uptime' comes
@@ -288,9 +305,11 @@ profload(void)
 char*
 profstr(char *buf, int n)
 {
-	snprint(buf, n, "profile=%s cpu=%d beat=%d wake=%d quiet=%d maxcpu=%d saved=%s uptime=%ludms\n",
+	char sb[192];
+
+	snprint(buf, n, "profile=%s cpu=%d beat=%d wake=%d quiet=%d maxcpu=%d saved=%s uptime=%ludms %s\n",
 		profnames[powprofile], clockmhz, proftab[powprofile].beatms,
 		proftab[powprofile].wakems, proftab[powprofile].quietms,
-		cpumaxmhz(), loadmsg, clockuptimems());
+		cpumaxmhz(), loadmsg, clockuptimems(), sleepstr(sb, sizeof sb));
 	return buf;
 }

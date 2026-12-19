@@ -1,10 +1,13 @@
-# TLS 1.3 client for cftunnel (RFC 8446), and the handshake alone for QUIC
-# (RFC 9001).  One suite (TLS_AES_128_GCM_SHA256), one group (x25519);
-# the server's chain must end at one of the roots in /lib/cftunnel/ca.pem
-# (the Cloudflare roots cloudflared carries).
+# The system's TLS 1.3 client (RFC 8446), and the handshake alone for
+# QUIC (RFC 9001).  One suite (TLS_AES_128_GCM_SHA256), groups x25519 and
+# P-256.  Charon, the updater (lib/https, lib/sysupdate) and cftunnel
+# share it; it lives in /dis/lib, in the base system, so the programs
+# that use it can be optional.  init() takes the roots: CAFILE is the
+# Cloudflare roots cloudflared carries (cftunnel); Charon and the updater
+# pass the Mozilla list in /lib/tls/ca.pem.
 Cftls: module
 {
-	PATH:	con "/dis/cftunnel/cftls.dis";
+	PATH:	con "/dis/lib/cftls.dis";
 	CAFILE:	con "/lib/cftunnel/ca.pem";
 
 	# encryption levels (QUIC numbers its packet spaces the same way)

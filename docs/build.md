@@ -49,9 +49,10 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   do Sticky dos patches 0001 e 0002.
   - `esp32s3-devkitc`: o boot chega à VM Dis, e o shell da UART responde a
     `echo` e a um `ls | wc`.
-  - `reterminal-sticky`: o `vt` sobe e atualiza o painel, `wm` digitado na
-    UART abre a toolbar, um toque no menu abre o About, e sai um screendump
-    em `out/smoke/`.
+  - `reterminal-sticky`: o boot cai direto no `wm` com o tema Paradiso;
+    um toque no menu abre um shell, os comandos de ajuste digitados na UART
+    chegam a ele, o teclado na tela acopla e sai, e o menu abre o About;
+    sai um screendump em `out/smoke/`.
   - Os dois falham com `panic`, `link typecheck`, `Broken:`, `exception`
     ou `fatal` no log da UART.
 
