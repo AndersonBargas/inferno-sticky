@@ -196,7 +196,7 @@
 #define EPDPARTCAP	10
 #endif
 
-#define	EPDVER	"63.4"		/* marca no log: qual build esta' no silicio */
+#define	EPDVER	"63.5"		/* marca no log: qual build esta' no silicio */
 
 /* SPI2 = FSPI (host 1 do IDF), na base dos perifericos do S3 */
 enum {
@@ -428,7 +428,28 @@ static uchar *prevfb;		/* GREY8 do ultimo frame mostrado */
 static uchar *dithfb;
 int	epddither = EPDDITHER;	/* /dev/epdctl "dither on|off" */
 /* scale 2: (row parity, level, previous level, dithered) -> 2 bits */
-static uchar dnew[2][4][4][2], dold[2][4][4][2];
+static uchar dnew[2][2][4][4][2], dold[2][2][4][4][2];	/* [reinforce][row parity]... */
+/*
+ * Reinforcing partial.  The fast mono LUT only drives a pixel whose old and
+ * new bits differ; a pixel that stays black or white is left floating, and
+ * each partial's waveform pulls the floating ones a little toward grey.
+ * After ~40 partials of typing the keyboard's letters, drawn once, were a
+ * washed-out grey and the dark titlebar was noise, while the text just
+ * typed was crisp (photo, 2026-12-19 23:23).  Every EPDREINF real partials
+ * the partial codes every black or white pixel as a transition (old =
+ * !new), so the same fast waveform re-drives the whole screen to the
+ * levels it already shows: the contrast comes back with no grey flash.
+ * True greys (left by a grey full) stay untouched, as always.  The grey
+ * full clean (DC balanced) still comes by the EPDPARTMAX rule.
+ * /dev/epdctl "reinforce N" sets the period, 0 turns it off.
+ */
+#ifndef EPDREINF
+#define EPDREINF	4
+#endif
+int	epdreinf = EPDREINF;
+static int nreinf;		/* real partials since the last reinforce or grey full */
+static int reinfnow;		/* the current partial re-drives every B/W pixel */
+ulong	epdreinfs;
 static uchar *snapfb;		/* copia estavel do frame do refresh corrente */
 static int prevok;
 /*
@@ -1325,43 +1346,50 @@ ditbit(int l, int x, int y)
  *   going to black untouched).
  */
 static void
-ditpix(int l, int pl, int d, int x, int y, int *nb, int *ob)
+ditpix(int l, int pl, int d, int rf, int x, int y, int *nb, int *ob)
 {
 	int t;
 
 	t = ditbit(l, x, y);
 	if(l == pl){
-		if(!d && pl != 0 && pl != 3)
-			t = 0;
-		*nb = *ob = t;
+		if(!d && pl != 0 && pl != 3){
+			*nb = *ob = 0;	/* true grey: never driven */
+			return;
+		}
+		*nb = t;
+		*ob = rf ? !t : t;
 		return;
 	}
 	*nb = t;
-	if(pl == 0 || pl == 3)
-		*ob = pl == 3;
-	else if(d)
-		*ob = ditbit(pl, x, y);
-	else
+	if(rf || pl == 0 || pl == 3 || d){
+		if(rf)
+			*ob = !t;
+		else if(pl == 0 || pl == 3)
+			*ob = pl == 3;
+		else
+			*ob = ditbit(pl, x, y);
+	}else
 		*ob = !t;
 }
 
 static void
 builddithtabs(void)
 {
-	int yp, l, pl, d, k, nb, ob, n, o;
+	int rf, yp, l, pl, d, k, nb, ob, n, o;
 
+	for(rf = 0; rf < 2; rf++)
 	for(yp = 0; yp < 2; yp++)
 	for(l = 0; l < 4; l++)
 	for(pl = 0; pl < 4; pl++)
 	for(d = 0; d < 2; d++){
 		n = o = 0;
 		for(k = 0; k < 2; k++){	/* left panel pixel = high bit */
-			ditpix(l, pl, d, k, yp, &nb, &ob);
+			ditpix(l, pl, d, rf, k, yp, &nb, &ob);
 			n = n<<1 | nb;
 			o = o<<1 | ob;
 		}
-		dnew[yp][l][pl][d] = n;
-		dold[yp][l][pl][d] = o;
+		dnew[rf][yp][l][pl][d] = n;
+		dold[rf][yp][l][pl][d] = o;
 	}
 }
 
@@ -1373,7 +1401,7 @@ builddithrow(uchar *src, uchar *prev, uchar *dith, int y, int plane, uchar *row)
 	int j, k, b, yp;
 
 	yp = y & 1;
-	tab = plane ? dold : dnew;
+	tab = plane ? dold[reinfnow] : dnew[reinfnow];
 	for(j = 0; j < ROWBYTES; j++){
 		b = 0;
 		for(k = 0; k < 4; k++)
@@ -1395,7 +1423,7 @@ builddithrow1(uchar *src, uchar *prev, uchar *dith, int y, int plane, uchar *row
 	for(j = 0; j < ROWBYTES; j++){
 		b = 0;
 		for(k = 0; k < 8; k++, x++){
-			ditpix(src[x]>>6, prev[x]>>6, dith[x], x, y, &nb, &ob);
+			ditpix(src[x]>>6, prev[x]>>6, dith[x], reinfnow, x, y, &nb, &ob);
 			b = b<<1 | (plane ? ob : nb);
 		}
 		row[j] = b;
@@ -1827,6 +1855,19 @@ nolowclean:
 	win = 0;
 	py0 = 0;
 	py1 = PANELH;
+#if EPDPARTIAL
+	reinfnow = 0;
+	if(part && nchg >= EPDFADEPX)
+		nreinf++;
+	if(part && epdreinf > 0 && nreinf >= epdreinf && dithfb != nil){
+		reinfnow = 1;
+		nreinf = 0;
+		epdreinfs++;
+		why = "reinf";
+	}
+	if(!part)
+		nreinf = 0;
+#endif
 #if EPDPARTIAL && EPDWIN
 	if(part && prevfb != nil){
 		for(fy0 = 0; fy0 < h && memcmp(ref + fy0*w, prevfb + fy0*w, w) == 0; fy0++)
@@ -1836,7 +1877,7 @@ nolowclean:
 		if(fy1 > fy0){
 			py0 = fy0*PANELH/h;
 			py1 = fy1*PANELH/h;
-			win = ramsync && epdwarm && w*2 == PANELW;
+			win = ramsync && epdwarm && w*2 == PANELW && !reinfnow;
 		}
 	}
 #endif
@@ -1916,9 +1957,9 @@ nolowclean:
 				break;
 			src = ref + (y*h/PANELH)*w;
 			t1 = nowus();
-			if(part && epddither && dithfb != nil && w == PANELW)
+			if(part && (epddither || reinfnow) && dithfb != nil && w == PANELW)
 				builddithrow1(src, prevfb + (y*h/PANELH)*w, dithfb + (y*h/PANELH)*w, y, pass, row);
-			else if(part && epddither && dithfb != nil)
+			else if(part && (epddither || reinfnow) && dithfb != nil)
 				builddithrow(src, prevfb + (y*h/PANELH)*w, dithfb + (y*h/PANELH)*w, y, pass, row);
 			else if(part && w == PANELW)
 				buildmonorow1(src, prevfb + (y*h/PANELH)*w, pass, row);

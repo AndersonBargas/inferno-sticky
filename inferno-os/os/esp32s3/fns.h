@@ -88,6 +88,7 @@ void	epdsetquiet(int);	/* base silence window (energy profile) */
 void	epdcleansoon(void);	/* next refresh is a grey full */
 void	epdsetdither(int);	/* grey dithered in the fast partial, or true grey */
 extern	int	epddither;
+extern	int	epdreinf;	/* re-drive every B/W pixel each N real partials (epd.c) */
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);
 extern	volatile int epdphase, epdabort;
