@@ -46,7 +46,46 @@ kernel finds its slot from the cache MMU: the bootloader mapped the DROM
 page of the app it chose, and the partition holding that page is the running
 one.
 
-## Updating
+## From Virgil
+
+**Virgil → Updates** does all of this over HTTPS, with nothing typed
+(`module/sysupdate.m`, `appl/sticky/lib/sysupdate.b`):
+
+1. opening the page reads `manifest.json` of the newest release
+   (`https://github.com/AndersonBargas/inferno-sticky/releases/latest/download/`,
+   docs/release.md) and compares its commit with the running kernel's
+   (`kernel: inferno <commit>` in `/dev/ota`);
+2. **Install** streams `kernel.bin` into `/dev/otakernel` and `rootfs.img`
+   into `/dev/otarootfs` straight from the download (the header shows
+   *Downloading system 35%*), checks both SHA-256 sums against the
+   manifest, then `commit`s; the parts are fetched from the release's own
+   tag, so a release cut mid-download cannot mix two versions;
+3. **Restart now** boots the new slot on trial. `lib/wmsetup` starts
+   `wm/virgil trial` at every boot; on a trial boot it opens the Updates
+   page with **Keep this version** (`confirm`) and **Go back**
+   (`rollback`); otherwise it quits at once. Unconfirmed, the trial ends
+   as in the table below.
+
+The release name shown (`v0.2.0`) comes from `/data/release`, written at
+the commit, and is shown only while its commit is the running one.
+
+The TLS is the system's one client (`/dis/lib/cftls.dis`, shared with
+Charon and cftunnel) with the Mozilla roots of `/lib/tls/ca.pem`; GitHub
+answers with a redirect to `release-assets.githubusercontent.com`, which
+`lib/https` follows. Two optional files serve a mirror or a fork:
+`/data/lib/updates` (another URL for `manifest.json` and the parts) and
+`/data/lib/tls/ca.pem` (more roots, for a server with a private CA).
+
+Measured in QEMU (`QEMUETH=1`, a local TLS 1.3 server shaped like GitHub,
+with the redirect): checking takes a few seconds; downloading and writing
+3 MB (kernel 856 KB, root FS 2.2 MB) took 57 s, then the trial boot,
+**Keep this version**, and a second update from that version; **Go back**
+returned to the slot before.
+
+A unit still on the one-slot flash layout shows *No updates over the air*
+and needs the one cable update below.
+
+## Updating by hand
 
 From any 9P server: another Inferno, the host in QEMU, or the small
 read-only server in `scripts/serve9p.py`:

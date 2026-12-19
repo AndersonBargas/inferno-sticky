@@ -594,10 +594,12 @@ addgrp(Prog *n, Prog *p)
 	}
 }
 
+static Progs*	freegrp(Progs*);
+
 static Progs*
 delgrp(Prog *p)
 {
-	Progs *g, *pg, *cg, **l;
+	Progs *g;
 
 	g = p->group;
 	if(g == nil)
@@ -613,7 +615,23 @@ delgrp(Prog *p)
 	p->grpprev = p->grpnext = nil;
 	p->group = nil;
 
-	if(g->head == nil){
+	/* killgrp still uses g while it kills the group: it frees g itself */
+	if(g->head == nil && (g->flags & Pkilled) == 0)
+		g = freegrp(g);
+	return g;
+}
+
+/*
+ * Free g, which has no Progs left, and each ancestor that is left
+ * empty by it; subgroups move to the nearest surviving parent.
+ * Returns that parent.
+ */
+static Progs*
+freegrp(Progs *g)
+{
+	Progs *pg, *cg, **l;
+
+	{
 		/* move up, giving subgroups of groups with no Progs to their parents */
 		do{
 			if((pg = g->parent) != nil){
@@ -632,7 +650,7 @@ delgrp(Prog *p)
 				}
 			}
 			free(g);
-		}while((g = pg) != nil && g->head == nil);
+		}while((g = pg) != nil && g->head == nil && (g->flags & Pkilled) == 0);
 	}
 	return g;
 }
@@ -665,8 +683,12 @@ killgrp(Prog *p, char *msg)
 	if(g == nil || g->head == nil)
 		return 0;
 	while(g->flags & Pkilled){
+		/* another killgrp is at work on g, which can go meanwhile */
+		npid = p->pid;
 		release();
 		acquire();
+		if((p = progpid(npid)) == nil || (g = p->group) == nil || g->head == nil)
+			return 0;
 	}
 	npid = 0;
 	for(f = g->head; f != nil; f = f->grpnext)
@@ -681,9 +703,16 @@ killgrp(Prog *p, char *msg)
 	npid = 0;
 	for(f = g->head; f != nil; f = f->grpnext)
 		pids[npid++] = f->pid;
+	/*
+	 * While Pkilled is set, delgrp leaves g allocated even when its
+	 * last Prog goes (the caller need not be in the group): it is freed
+	 * here, after the loop, instead of under our feet.
+	 */
 	g->flags |= Pkilled;
 	if(waserror()) {
 		g->flags &= ~Pkilled;
+		if(g->head == nil)
+			freegrp(g);
 		free(pids);
 		nexterror();
 	}
@@ -694,6 +723,8 @@ killgrp(Prog *p, char *msg)
 	}
 	poperror();
 	g->flags &= ~Pkilled;
+	if(g->head == nil)
+		freegrp(g);
 	free(pids);
 	return 1;
 }
