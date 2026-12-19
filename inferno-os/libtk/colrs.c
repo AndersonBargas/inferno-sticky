@@ -4,6 +4,8 @@
 
 #define RGB(R,G,B) ((R<<24)|(G<<16)|(B<<8)|(0xff))
 
+static void	themeapply(TkEnv*);
+
 enum
 {
 	tkBackR		= 0xdd,		/* Background base color */
@@ -90,4 +92,156 @@ tksetenvcolours(TkEnv *env)
 		env->set |= (1<<c->c);
 		c++;
 	}
+	themeapply(env);
+}
+
+/*
+ * Theme (the reTerminal Sticky's /dev/theme).  A theme overrides the
+ * built-in colours above for every toplevel created afterwards, and in
+ * mono mode (1 bit per pixel, for e-ink) every colour Tk allocates is
+ * black or white and the 3D reliefs are drawn in black and white.
+ *
+ *	tkthemectl("bg #ffffff")	set one colour (names in themenames)
+ *	tkthemectl("mono 1")		1-bit colours
+ *	tkthemectl("reset")		back to the built-in colours
+ */
+int	tkmono;
+
+static ulong	themecol[TkNcolor];
+static ulong	themeset;
+
+static struct {
+	char*	name;
+	int	c;
+	int	group;		/* the colour heads a group of 3 (base, light, dark) */
+} themenames[] = {
+	"fg",		TkCforegnd,		0,
+	"bg",		TkCbackgnd,		1,
+	"select",	TkCselect,		0,
+	"selbg",	TkCselectbgnd,		1,
+	"selfg",	TkCselectfgnd,		0,
+	"activebg",	TkCactivebgnd,		1,
+	"activefg",	TkCactivefgnd,		0,
+	"disabled",	TkCdisablefgnd,		0,
+	"highlight",	TkChighlightfgnd,	0,
+	nil
+};
+
+/* 1-bit: what is near paper (the panel's top level) is white, the rest ink */
+ulong
+tkmonorgba(ulong rgba)
+{
+	int r, g, b, a, y;
+
+	if(rgba == DTransparent || rgba == DNotacolor)
+		return rgba;
+	r = (rgba>>24)&0xff;
+	g = (rgba>>16)&0xff;
+	b = (rgba>>8)&0xff;
+	a = rgba&0xff;
+	y = (r*30 + g*59 + b*11)/100;
+	if(y >= 0xc0)
+		return 0xffffff00UL | a;
+	return (ulong)a;
+}
+
+static void
+themeapply(TkEnv *env)
+{
+	int i;
+
+	for(i = 0; i < TkNcolor; i++)
+		if(themeset & (1<<i)){
+			env->colors[i] = themecol[i];
+			env->set |= (1<<i);
+		}
+}
+
+static int
+hexval(char *s, ulong *v)
+{
+	ulong x;
+	int n, c;
+
+	if(*s == '#')
+		s++;
+	x = 0;
+	for(n = 0; n < 8; n++){
+		c = s[n];
+		if(c >= '0' && c <= '9')
+			c -= '0';
+		else if(c >= 'a' && c <= 'f')
+			c -= 'a' - 10;
+		else if(c >= 'A' && c <= 'F')
+			c -= 'A' - 10;
+		else
+			break;
+		x = (x<<4) | c;
+	}
+	if(n == 6)
+		x = (x<<8) | 0xff;
+	else if(n != 8)
+		return -1;
+	*v = x;
+	return 0;
+}
+
+char*
+tkthemectl(char *s)
+{
+	char *p, *e;
+	ulong v;
+	int i, c;
+
+	while(*s == ' ' || *s == '\t')
+		s++;
+	if(strncmp(s, "reset", 5) == 0){
+		themeset = 0;
+		tkmono = 0;
+		return nil;
+	}
+	if(strncmp(s, "mono", 4) == 0){
+		p = s+4;
+		while(*p == ' ' || *p == '\t')
+			p++;
+		tkmono = *p == '1';
+		return nil;
+	}
+	for(i = 0; themenames[i].name != nil; i++){
+		p = themenames[i].name;
+		if(strncmp(s, p, strlen(p)) != 0)
+			continue;
+		e = s + strlen(p);
+		if(*e != ' ' && *e != '\t')
+			continue;
+		while(*e == ' ' || *e == '\t')
+			e++;
+		if(hexval(e, &v) < 0)
+			return "theme: colour is #rrggbb";
+		c = themenames[i].c;
+		themecol[c] = v;
+		themeset |= 1<<c;
+		if(themenames[i].group){
+			themecol[c+TkLightshade] = tkrgbashade(v, TkLightshade);
+			themecol[c+TkDarkshade] = tkrgbashade(v, TkDarkshade);
+			themeset |= (1<<(c+TkLightshade)) | (1<<(c+TkDarkshade));
+		}
+		return nil;
+	}
+	return "theme: use mono 0|1, reset, or fg|bg|select|selbg|selfg|activebg|activefg|disabled|highlight #rrggbb";
+}
+
+int
+tkthemestr(char *buf, int n)
+{
+	char *p, *e;
+	int i;
+
+	p = buf;
+	e = buf + n;
+	p = seprint(p, e, "mono %d\n", tkmono);
+	for(i = 0; themenames[i].name != nil; i++)
+		if(themeset & (1<<themenames[i].c))
+			p = seprint(p, e, "%s #%.6lux\n", themenames[i].name, themecol[themenames[i].c]>>8);
+	return p - buf;
 }

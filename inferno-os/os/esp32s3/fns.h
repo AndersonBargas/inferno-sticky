@@ -57,6 +57,27 @@ int	cpumaxmhz(void);	/* 240, or 160 if the PLL is at 320 MHz */
 void	clockdump(void);
 extern int clockmhz;
 ulong	clockuptimems(void);		/* ms since clockinit (uptime of /dev/power) */
+uvlong	clockst(void);			/* raw SYSTIMER count, 16 MHz */
+void	clockadvance(uvlong);		/* add the us of a light sleep to m->ticks */
+int	wdtpause(void);
+void	wdtresume(int);
+
+/* sleep.c: light sleep */
+char*	lightsleep(int, char*);
+void	sleepkproc(void*);
+void	sleepload(void);
+int	issleepcmd(char*);
+char*	sleepctl(int, char**);
+char*	sleepstr(char*, int);
+/* board hooks of the light sleep (weak defaults in boarddef.c) */
+ulong	boardsleepmask(void);
+void	boardsleepprep(void);
+void	boardsleepdone(ulong);
+void	boardsleepwoke(ulong);
+int	boardsleepdelegate(char*);
+char*	boardpinname(ulong);
+int	boardonbattery(void);
+ulong	boardinputs(void);
 ulong	screenmemsize(void);
 uchar*	screenfb(int*, int*);
 int	screensetscale(int);
@@ -84,6 +105,14 @@ int	touchlowpwr(int);
 extern	int	touchok;
 extern	int	touchwakeon;
 void	touchwakeset(int);	/* idle wake interval (profile) */
+void	touchsuspend(void);	/* light sleep: GT911 asleep, not a wake source */
+void	touchresume(void);
+ulong	touchinputs(void);
+void	epdsleeplock(void);	/* light sleep: no refresh in flight */
+void	epdsleepunlock(void);
+void	buttonswoke(ulong);
+void	sleeprequest(char*);	/* light sleep: swallow the waking press */
+ulong	buttonsinputs(void);
 
 /*
  * power.c: power latch (U3 74AHC1G79) and the Sticky's Power button.
@@ -169,7 +198,8 @@ void	boardearly(void);	/* os/<board>/board.c: first thing in main() */
 void	boardinit(void);	/* os/<board>/board.c: the board's devices */
 extern int	beatquiet;
 void	beatcheck(void);
-extern void	(*beathook)(void);	/* board work on every beat line (bq27220.c) */
+extern void	(*beathook)(void);
+extern int	beatperiodms;	/* the beat period now (beat.c, beatset) */	/* board work on every beat line (bq27220.c) */
 void	beattouch(int);
 void	beatset(int);		/* period of the beat line (energy profile) */
 void	beatrefresh(void);
@@ -320,6 +350,7 @@ struct Bq27220 {
 };
 int	bq27220init(void);
 int	bq27220read(Bq27220*);
+int	bq27220last(Bq27220*, ulong);
 char*	bqchargestr(Bq27220*);
 char*	bq27220str(char*, int);
 void	bqbeat(void);

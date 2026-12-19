@@ -49,7 +49,6 @@ test/floattest.b                          rootimg/dis/floattest.dis
 test/loadtest.b                           rootimg/dis/loadtest.dis
 test/spawntest.b                          rootimg/dis/spawntest.dis
 test/ssltest.b                            rootimg/dis/ssltest.dis
-vt/vt.b                                   rootimg/dis/vt.dis
 lib/aan.b                                 rootimg/dis/lib/aan.dis
 lib/arg.b                                 rootimg/dis/lib/arg.dis
 lib/bufio.b                               rootimg/dis/lib/bufio.dis
@@ -71,8 +70,6 @@ sticky/wm/about.b                         rootimg/dis/wm/about.dis
 sticky/wm/sh.b                            rootimg/dis/wm/sh.dis
 sticky/wm/toolbar.b                       rootimg/dis/wm/toolbar.dis
 sticky/settings/sysset.b                  rootimg/dis/lib/sysset.dis
-sticky/settings/settings.b                rootimg/dis/settings.dis
-sticky/settings/wmsettings.b              rootimg/dis/wm/settings.dis
 sticky/cmd/power.b                        rootimg/dis/power.dis
 sticky/cmd/charge.b                       rootimg/dis/charge.dis
 sticky/cmd/scale.b                        rootimg/dis/scale.dis
@@ -81,6 +78,11 @@ sticky/wm/wm.b                            rootimg/dis/wm/wm.dis
 sticky/wm/wmlog.b                         rootimg/dis/wm/wmlog.dis
 sticky/wm/wmsh.b                          rootimg/dis/wm/wmsh.dis
 sticky/wm/wmstart.b                       rootimg/dis/wm/wmstart.dis
+sticky/wm/keyboard.b                      rootimg/dis/wm/keyboard.dis
+sticky/lib/theme.b                        rootimg/dis/lib/theme.dis
+sticky/lib/wifinet.b                      rootimg/dis/lib/wifinet.dis
+sticky/settings/virgil.b                  rootimg/dis/wm/virgil.dis
+sticky/wm/power.b                         rootimg/dis/wm/power.dis
 # authentication, factotum and ndb (docs/auth.md)
 cmd/getauthinfo.b                         rootimg/dis/getauthinfo.dis
 cmd/listen.b                              rootimg/dis/listen.dis

@@ -31,8 +31,11 @@ changes at once when the profile changes, and `/dev/power` shows it as
   it refreshes. Longer means fewer refreshes, so less energy and more delay.
 * **Console beat**: the period of the `beat:` diagnostic line.
 
-There is no light sleep: the idle loop already stops the core with `waiti`
-between interrupts (`IDLEWAIT=1`, the default), and the 100 Hz tick wakes it.
+The profiles only change how the device works while it is awake. The idle
+loop stops the core with `waiti` between interrupts (`IDLEWAIT=1`, the
+default); stopping the whole chip is the light sleep, in
+[`light-sleep.md`](light-sleep.md) (`sleep`, `autosleep` and `sleepmode` in
+`/dev/power`).
 
 The old names still work: `eco`/`econômico`, `equilibrado`/`bal`,
 `desempenho`/`perf`.
@@ -66,11 +69,12 @@ retries cover that.
 
 | File | Read | Write |
 |---|---|---|
-| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 wifips=on maxcpu=240 saved=ok uptime=123456ms` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240` |
-| `/data/power` | the profile applied at boot | the same commands, one per line (`#` comments) |
+| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 wifips=on maxcpu=240 saved=ok uptime=123456ms autosleep=0 sleepmode=xtal sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240`, `wifips on\|off\|auto`; `sleep [s]`, `autosleep <s>\|off`, `sleepmode xtal\|pll\|full`, `sleepio gpio\|rtc\|both\|none` ([light-sleep.md](light-sleep.md)) |
+| `/data/power` | the profile applied at boot | the same commands, one per line (`#` comments); a `sleep` line is ignored |
+| `/data/sleep` | `autosleep` and `sleepmode` applied at boot | the same lines |
 | `/dev/epdctl` | `scale N` | `reboot` restarts the device |
-| `/data/scale` | the scale the vt applies at boot | `1` or `2` |
-| `/dev/battery` | fuel gauge, `percent=… status=…`; the kernel also reads it once a minute and logs `bat: 63% 3871mV -182mA 472/750mAh discharging` on the console at every percent step (at least every 10 min), with a `bat: ALERTA` at 15%, 5%, 2% and under 3400 mV while discharging. The same lines, prefixed with the uptime in minutes (`t=123`) and a `boot` line per start, go to `/data/batlog` (32 KB, then it starts over), so a run on battery can be read after the cell dies: `cat /data/batlog` | |
+| `/data/scale` | the scale `wm/wmstart` applies at boot | `1` or `2` |
+| `/dev/battery` | fuel gauge, `percent=… status=…`; the kernel also reads it once a minute and logs `bat: 63% 3871mV -182mA 472/750mAh discharging` on the console at every percent step (at least every 10 min), with a `bat: ALERTA` at 15%, 5%, 2% and under 3400 mV while discharging. The same lines, prefixed with the uptime in minutes (`t=123`) and a `boot` line per start, go to `/data/batlog` (32 KB, then it starts over), so a run on battery can be read after the cell dies: `cat /data/batlog`. The same reading feeds the `battery` stream (`/mnt/streams/battery`, one event a minute for graphs, [streams.md](streams.md)) | |
 | `/dev/charge` | `on` or `off`: the charger (EN_BAT_CHGn, GPIO39) | `on`, `off` |
 | `/data/charge` | `off` keeps the charger off from boot | one word |
 | `/dev/buttonsinfo` | `… sound 0 …`: the buttons' release tick | |
@@ -141,27 +145,20 @@ The sources are in `inferno-os/appl/sticky/cmd/`. They use the same
 
 ## The settings programs
 
-* **`wm/settings`**: the panel in the window manager, under *settings* in
-  the toolbar menu. It has three buttons for the profile (the current one is in
-  reverse video, with a one-line description), two for the scale (choosing
-  one shows **Restart now**), and a status line with the battery and uptime.
-  On a kernel without runtime scale (no `/dev/epdctl`) the scale shows as
-  "Fixed at 2x" and its buttons do nothing. If the restart fails,
-  `/data/scale` goes back to what it was, so the next boot is not a surprise.
-  A tap applies and saves at once, like SolarOS's `power profile`. The window
-  only redraws when something changed (after a tap, or when the battery
-  reading moves), to spare the e-ink.
-* **`settings`**: the same from the shell, for the vt:
-
-  ```
-  settings                      menu: type a number and Enter
-  settings status
-  settings power [saver|balanced|performance]
-  settings scale [1|2]          saves and restarts
-  ```
+* **`wm/virgil`**: the control panel in the window manager, under *virgil*
+  in the toolbar menu or a tap on the tray. One row per setting (theme,
+  power profile, scale, sound, charger), the current choice in reverse
+  video; the profile, sound and charger apply and are saved at once, the
+  theme and the scale wait for **Restart now**. If the restart fails,
+  `/data/scale` goes back to what it was, so the next boot is not a
+  surprise. The window only redraws when something changed (after a tap,
+  or when the battery reading moves), to spare the e-ink. See
+  [`wm-home.md`](wm-home.md).
+* The one-setting commands above, from any shell.
 
 Both use `/dis/lib/sysset.dis` (`module/sysset.m`), the only code that
-knows the file names. The sources are in `inferno-os/appl/sticky/settings/`.
+knows the file names. The sources are in `inferno-os/appl/sticky/settings/`
+and `inferno-os/appl/sticky/cmd/`.
 
 The layout borrows from SolarOS's `setterm` panel and `power profile`
 command: one list of settings with their current values, changes applied

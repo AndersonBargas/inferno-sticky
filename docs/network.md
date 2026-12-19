@@ -48,7 +48,10 @@ cd ../../.. && ./scripts/mkflash.sh
 NET=1 ./scripts/runqemu.sh out/flash-inferno-rootfs.bin
 ```
 
-Then, in the Sticky's shell:
+On the Sticky's default image `wm/wmstart` does the steps below by itself
+at boot when there is a card (`ndb/dns`, `ndb/cs`, the `bind ether` and
+`ip/dhcp -r -m`; see [`wm-home.md`](wm-home.md#network)). By hand, in a
+UART-only image's shell:
 
 ```
 ; echo bind ether /net/ether0 > /net/ipifc/clone

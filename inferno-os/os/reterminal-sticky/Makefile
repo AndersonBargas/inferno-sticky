@@ -12,7 +12,7 @@ BOARD := reterminal-sticky
 # the board's objects (the SoC's are in esp32s3.mk)
 BOARDOBJ = board.o conf.o rootfs-console.o rootfs-full.o \
 	screen.o epd.o touch.o power.o buttons.o buzzer.o sd.o \
-	devsensors.o th.o rtc.o imu.o bq27220.o pdm.o
+	devsensors.o devstreams.o th.o rtc.o imu.o bq27220.o pdm.o
 # the panel and the touch screen: /dev/draw and /dev/pointer
 BOARDPORT = devdraw devpointer
 
