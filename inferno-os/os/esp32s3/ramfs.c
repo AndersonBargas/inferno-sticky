@@ -249,9 +249,9 @@ newnode(Rfs *fs, Rnode *dir, char *name, int isdir, ulong perm, ulong id)
 	Rnode *n;
 
 	if(strlen(name) == 0 || strlen(name) >= KNAMELEN)
-		error("nome invalido");
+		error("invalid name");
 	if(strchr(name, '/') != nil)
-		error("nome com /");
+		error("name has a /");
 	if(findchild(fs, dir, name) != nil)
 		error(Eexist);
 
@@ -259,7 +259,7 @@ newnode(Rfs *fs, Rnode *dir, char *name, int isdir, ulong perm, ulong id)
 		if(!fs->node[i].used)
 			break;
 	if(i == Maxnodes)
-		error("sem nos livres");
+		error("no free nodes");
 
 	n = &fs->node[i];
 	memset(n, 0, sizeof *n);
@@ -310,10 +310,10 @@ grow(Rfs *fs, Rnode *n, ulong want)
 	if(cap > maxfile(fs))
 		cap = maxfile(fs);
 	if(want > cap)
-		error("arquivo grande demais");
+		error("file too large");
 	p = realloc(n->data, cap);
 	if(p == nil)
-		error("sem memoria");
+		error("out of memory");
 	memset(p + n->cap, 0, cap - n->cap);
 	n->data = p;
 	n->cap = cap;
@@ -363,7 +363,7 @@ logappend(Rfs *fs, int op, ulong id, ulong parent, ulong perm, ulong off,
 		}
 		if(fs->logsect + Sectorsize > flashwrlen){
 			fs->readonly = 1;
-			print("datafs: log cheio; `echo compact > /data/ctl'\n");
+			print("datafs: log full; `echo compact > /data/ctl'\n");
 			return -1;
 		}
 		if(fs->logused != 0)
@@ -380,7 +380,7 @@ logappend(Rfs *fs, int op, ulong id, ulong parent, ulong perm, ulong off,
 		if(flashwrread(fs->logsect, chk, 4) != 0 ||
 		   le32(chk) != 0xffffffff){
 			fs->readonly = 1;
-			print("datafs: log cheio (setor 0x%ux nao apagado); `echo compact > /data/ctl'\n",
+			print("datafs: log full (sector 0x%ux not erased); `echo compact > /data/ctl'\n",
 				fs->logsect);
 			return -1;
 		}
@@ -399,7 +399,7 @@ logappend(Rfs *fs, int op, ulong id, ulong parent, ulong perm, ulong off,
 
 	if(flashwrprog(fs->logsect + fs->logused, rec, size) != 0){
 		fs->readonly = 1;
-		print("datafs: falha de escrita no flash (log em 0x%ux)\n",
+		print("datafs: flash write failed (log at 0x%ux)\n",
 			fs->logsect + fs->logused);
 		return -1;
 	}
@@ -427,7 +427,7 @@ settrunc(Rfs *fs, Rnode *n, ulong len)
 	}
 	if(len > n->length){
 		if(fs->nbytes + (len - n->length) > Maxtotal)
-			error("sem espaco (RAM)");
+			error("no space (RAM)");
 		grow(fs, n, len);
 		memset(n->data + n->length, 0, len - n->length);
 		fs->nbytes += len - n->length;
@@ -448,14 +448,14 @@ rtrunc(Rfs *fs, Rnode *n, ulong len)
 	if(n->isdir)
 		error(Eisdir);
 	if(len > maxfile(fs))
-		error("arquivo grande demais");
+		error("file too large");
 	if(len == n->length)
 		return;
 	if(len > n->length && fs->nbytes + (len - n->length) > Maxtotal)
-		error("sem espaco (RAM)");
+		error("no space (RAM)");
 	if(fs->persist && logappend(fs, Logtrunc, n->id, 0, 0, len, nil, nil, 0) != 0)
-		error(fs->readonly ? "somente leitura (imagem sem escrita)" :
-			"log da flash cheio ou com erro (ver /data/ctl)");
+		error(fs->readonly ? "read-only (image built without writes)" :
+			"flash log full or failing (see /data/ctl)");
 	settrunc(fs, n, len);
 }
 
@@ -598,9 +598,9 @@ done:
 	}
 	if(!empty && fs->logsect + Sectorsize > flashwrlen){
 		fs->readonly = 1;
-		print("datafs: log cheio no boot; `echo compact > /data/ctl'\n");
+		print("datafs: log full at boot; `echo compact > /data/ctl'\n");
 	}
-	print("datafs: replay: %lud registros, %d nos, %lud bytes de dados; append em 0x%ux+%lud\n",
+	print("datafs: replay: %lud records, %d nodes, %lud data bytes; append at 0x%ux+%lud\n",
 		fs->logn, countnodes(fs), fs->nbytes, fs->logsect, fs->logused);
 }
 
@@ -620,11 +620,11 @@ datacompact(void)
 
 	fs = &datafs;
 	if(!fs->persist || !flashwrok){
-		print("datafs: compact: particao indisponivel\n");
+		print("datafs: compact: partition unavailable\n");
 		return;
 	}
 	if(fs->readonly){
-		print("datafs: compact: a particao esta' somente-leitura nesta imagem\n");
+		print("datafs: compact: the partition is read-only in this image\n");
 		return;
 	}
 	qlock(&fs->QLock);
@@ -632,7 +632,7 @@ datacompact(void)
 		qunlock(&fs->QLock);
 		nexterror();
 	}
-	print("datafs: compact: %lud setores da particao `data'\n",
+	print("datafs: compact: %lud sectors of partition `data'\n",
 		flashwrlen/Sectorsize);
 	fail = 0;
 	for(s = 0; s < flashwrlen; s += Sectorsize){
@@ -643,7 +643,7 @@ datacompact(void)
 	}
 	if(fail){
 		fs->readonly = 1;
-		print("datafs: compact: erase falhou em 0x%lux\n", s);
+		print("datafs: compact: erase failed at 0x%lux\n", s);
 		poperror();
 		qunlock(&fs->QLock);
 		return;
@@ -688,8 +688,8 @@ datacompact(void)
 		if(fail)
 			break;
 	}
-	print("datafs: compact: %s (%lud KB, %lud registros, %d nos)\n",
-		fail ? "FALHOU" : "ok", fs->logbytes/1024, fs->logn, countnodes(fs));
+	print("datafs: compact: %s (%lud KB, %lud records, %d nodes)\n",
+		fail ? "FAILED" : "ok", fs->logbytes/1024, fs->logn, countnodes(fs));
 	poperror();
 	qunlock(&fs->QLock);
 }
@@ -835,7 +835,7 @@ rwstat(Chan *c, uchar *db, int n)
 		error(Eperm);
 	if(d.length != ~0LL){
 		if(d.length < 0 || d.length > maxfile(fs))
-			error("arquivo grande demais");
+			error("file too large");
 		rtrunc(fs, node, d.length);
 	}
 	poperror();
@@ -859,8 +859,8 @@ ctlread(Rfs *fs, void *va, long n, vlong off)
 	int len;
 
 	len = snprint(buf, sizeof buf,
-		"datafs %s: %lud KB de %lud, %lud registros, %lud bytes, %d nos\n",
-		fs->readonly ? "somente leitura" : "grava",
+		"datafs %s: %lud KB of %lud, %lud records, %lud bytes, %d nodes\n",
+		fs->readonly ? "read-only" : "writable",
 		fs->logbytes/1024, flashwrlen/1024, fs->logn, fs->nbytes,
 		countnodes(fs));
 	if(off >= len)
@@ -885,15 +885,15 @@ ctlwrite(Rfs *fs, void *va, long n)
 		return n;
 	}
 	if(strncmp(buf, "status", 6) == 0){
-		print("datafs: %lud KB de %lud, %lud registros, %d nos, %lud bytes, %s\n",
+		print("datafs: %lud KB of %lud, %lud records, %d nodes, %lud bytes, %s\n",
 			fs->logbytes/1024, flashwrlen/1024, fs->logn,
 			countnodes(fs), fs->nbytes,
-			fs->readonly ? "somente leitura" : "grava");
+			fs->readonly ? "read-only" : "writable");
 		return n;
 	}
 	if(strncmp(buf, "sync", 4) == 0)
 		return n;
-	error("datafs ctl: use compact, status ou sync");
+	error("datafs ctl: use compact, status or sync");
 	return 0;
 }
 
@@ -973,7 +973,7 @@ rwrite(Chan *c, void *va, long n, vlong off)
 	if(node->isdir)
 		error(Eisdir);
 	if(off < 0 || off > maxfile(fs) || n < 0 || off + n > maxfile(fs))
-		error("arquivo grande demais");
+		error("file too large");
 	if(fs->persist && ctlid != 0 && node->id == ctlid){
 		poperror();
 		qunlock(&fs->QLock);
@@ -984,7 +984,7 @@ rwrite(Chan *c, void *va, long n, vlong off)
 	if(off + n > node->length)
 		grown = off + n - node->length;
 	if(fs->nbytes + grown > Maxtotal)
-		error("sem espaco (RAM)");
+		error("no space (RAM)");
 
 	/* RAM primeiro (pode falhar sem sujar o log), depois o log */
 	grow(fs, node, off + n);
@@ -1007,8 +1007,8 @@ rwrite(Chan *c, void *va, long n, vlong off)
 			    (uchar*)va + done, chunk) != 0){
 				if(done > 0)
 					break;
-				error(fs->readonly ? "somente leitura (imagem sem escrita)" :
-					"log da flash cheio ou com erro (ver /data/ctl)");
+				error(fs->readonly ? "read-only (image built without writes)" :
+					"flash log full or failing (see /data/ctl)");
 			}
 			wapply(fs, node, off + done, (uchar*)va + done, chunk);
 			done += chunk;
@@ -1122,15 +1122,15 @@ rcreate(Chan *c, char *name, int omode, ulong perm)
 		/* valida nome/espaco antes de mexer no log */
 		if(strlen(name) == 0 || strlen(name) >= KNAMELEN ||
 		   strchr(name, '/') != nil)
-			error("nome invalido");
+			error("invalid name");
 		if(findchild(fs, dir, name) != nil)
 			error(Eexist);
 		if(countnodes(fs) >= Maxnodes)
-			error("sem nos livres");
+			error("no free nodes");
 		if(logappend(fs, Logcreate, fs->nextid + 1, dir->id,
 		    perm & (DMDIR|0777), 0, name, nil, 0) != 0)
-			error(fs->readonly ? "somente leitura (imagem sem escrita)" :
-				"log da flash cheio ou com erro (ver /data/ctl)");
+			error(fs->readonly ? "read-only (image built without writes)" :
+				"flash log full or failing (see /data/ctl)");
 	}
 	n = newnode(fs, dir, name, isdir, perm & 0777, 0);
 
@@ -1162,9 +1162,9 @@ rremove(Chan *c)
 	if(n->parent < 0)
 		error(Eperm);
 	if(n->isdir && havenchild(fs, n))
-		error("diretorio nao esta' vazio");
+		error("directory not empty");
 	if(fs->persist && logappend(fs, Logremove, n->id, 0, 0, 0, nil, nil, 0) != 0)
-		error("log da flash cheio ou com erro (ver /data/ctl)");
+		error("flash log full or failing (see /data/ctl)");
 	freenode(fs, n);
 
 	poperror();
@@ -1262,50 +1262,20 @@ mklog(Rfs *fs, Rnode *dir, char *name, int isdir)
 }
 
 /*
- * Primeira vez (log vazio): cria a arvore padrao.  Tudo passa pelo log,
- * entao o proximo boot ja' encontra isso.  Idempotente: nome que ja'
- * existe nao e' recriado.
+ * Primeira vez (log vazio): so' o /data/ctl.  Configuracao (o
+ * /data/lib/ndb/local, o /data/config) e' coisa do espaco de usuario:
+ * o sysinit cria o que faltar.  Idempotente.
  */
 static void
 mkdefaults(Rfs *fs)
 {
-	Rnode *root, *lib, *ndb, *n;
-	char *cfg =
-		"# /data/lib/ndb/local -- configuracoes deste aparelho (ndb(6), attrdb)\n"
-		"# O /lib/ndb/local le' este arquivo primeiro: o que estiver aqui vence.\n";
-	ulong len;
+	Rnode *root, *n;
 
 	root = &fs->node[0];
-	len = strlen(cfg);
-
 	if((n = findchild(fs, root, "ctl")) != nil)
 		ctlid = n->id;
 	else if((n = mklog(fs, root, "ctl", 0)) != nil)
 		ctlid = n->id;
-
-	lib = findchild(fs, root, "lib");
-	if(lib == nil)
-		lib = mklog(fs, root, "lib", 1);
-	if(lib == nil)
-		return;
-	ndb = findchild(fs, lib, "ndb");
-	if(ndb == nil)
-		ndb = mklog(fs, lib, "ndb", 1);
-	if(ndb == nil)
-		return;
-	if(findchild(fs, ndb, "local") != nil)
-		return;
-
-	n = mklog(fs, ndb, "local", 0);
-	if(n == nil)
-		return;
-	/* o conteudo vai como um registro de write, depois do create */
-	if(logappend(fs, Logwrite, n->id, 0, 0, 0, nil, cfg, len) != 0)
-		return;
-	grow(fs, n, len);
-	memmove(n->data, cfg, len);
-	n->length = len;
-	fs->nbytes += len;
 }
 
 /*
@@ -1349,7 +1319,7 @@ datafsinit(void)
 
 	if(!flashwrok){
 		fs->readonly = 1;
-		print("datafs: sem a particao `data' -- /data so' com a raiz (fw ok=%d base=0x%ux len=%lud)\n",
+		print("datafs: no `data' partition -- /data has only its root (fw ok=%d base=0x%ux len=%lud)\n",
 			flashwrok, flashwrbase, flashwrlen);
 		return;
 	}
@@ -1364,7 +1334,7 @@ datafsinit(void)
 	 * ainda nao esta' confirmado no silicio).
 	 */
 	fs->readonly = 1;
-	print("datafs: /data SOMENTE LEITURA (imagem sem escrita)\n");
+	print("datafs: /data READ-ONLY (image built without writes)\n");
 #endif
-	print("datafs: /data pronto (%d nos, %lud bytes)\n", countnodes(fs), fs->nbytes);
+	print("datafs: /data ready (%d nodes, %lud bytes)\n", countnodes(fs), fs->nbytes);
 }

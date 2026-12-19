@@ -17,7 +17,6 @@
 Wallpaper: module
 {
 	PATH:	con "/dis/lib/wallpaper.dis";
-	Saved:	con "/data/wallpaper";
 	Maxpixels:	con 1000000;
 
 	Pic: adt {

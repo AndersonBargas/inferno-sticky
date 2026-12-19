@@ -287,7 +287,7 @@ beatprint(uvlong now, int stallms)
 	memstat(&sused, &stotal, &pused, &ptotal);
 	vmidle = now ? (int)(disidleus*100/now) : 0;
 	if(stallms > 0)
-		print("beat: ALERTA o laco do console ficou %ds sem rodar (era %ds) "
+		print("beat: ALERT the console loop did not run for %ds (period %ds) "
 			"ev=%lud rd=%lud poll=%lud ref=%lud draw=%lud\n",
 			stallms/1000, beatperiodms/1000,
 			beatevents, beatreads, beatpolls, beatrefs, beatdraws);
@@ -365,13 +365,13 @@ beatcheck(void)
 	 * cada Alertms, e um aviso quando voltar */
 	if(idle >= Idlems){
 		if(!beatalerted || now - beatalertus >= (ulong)Alertms*1000){
-			print("beat: ALERTA sem atividade ha %ds (ev=%lud rd=%lud poll=%lud ref=%lud draw=%lud)\n",
+			print("beat: ALERT no activity for %ds (ev=%lud rd=%lud poll=%lud ref=%lud draw=%lud)\n",
 				idle/1000, beatevents, beatreads, beatpolls, beatrefs, beatdraws);
 			beatalertus = now;
 			beatalerted = 1;
 		}
 	}else if(beatalerted){
-		print("beat: atividade retomada (idle=%ds ev=%lud rd=%lud poll=%lud ref=%lud draw=%lud)\n",
+		print("beat: activity resumed (idle=%ds ev=%lud rd=%lud poll=%lud ref=%lud draw=%lud)\n",
 			idle/1000, beatevents, beatreads, beatpolls, beatrefs, beatdraws);
 		beatalerted = 0;
 	}
@@ -394,7 +394,7 @@ beatstart(void)
 		return;
 	now = beatus();
 	if(now == 0)
-		print("beat: sem SYSTIMER; tempo aproximado pelas voltas do laco\n");
+		print("beat: no SYSTIMER; time estimated from loop turns\n");
 	beatlastus = now;
 	beatactivityus = now;
 	beatalertus = now;
@@ -405,6 +405,6 @@ beatstart(void)
 	beatref0 = beatrefs;
 	beatdraw0 = beatdraws;
 	beatok = 1;
-	print("beat: inicio (periodo %ds, alerta de inatividade %ds, memoria dos pools)\n",
+	print("beat: start (period %ds, idle alert %ds, pool memory)\n",
 		beatperiodms/1000, Idlems/1000);
 }

@@ -76,6 +76,8 @@ sticky/cmd/power.b                        rootimg/dis/power.dis
 sticky/cmd/charge.b                       rootimg/dis/charge.dis
 sticky/cmd/scale.b                        rootimg/dis/scale.dis
 sticky/cmd/sound.b                        rootimg/dis/sound.dis
+sticky/cmd/sysinit.b                      rootimg/dis/sysinit.dis
+sticky/cmd/app.b                          rootimg/dis/app.dis
 sticky/wm/wm.b                            rootimg/dis/wm/wm.dis
 sticky/wm/wmlog.b                         rootimg/dis/wm/wmlog.dis
 sticky/wm/wmsh.b                          rootimg/dis/wm/wmsh.dis
@@ -199,34 +201,6 @@ cmd/cftunnel/cftls.b                      rootimg/dis/lib/cftls.dis
 cmd/cftunnel/quic.b                       rootimg/dis/cftunnel/quic.dis
 lib/capnp.b                               rootimg/dis/lib/capnp.dis
 lib/json.b                                rootimg/dis/lib/json.dis
-# charon, the web browser (docs/charon.md)
-charon/charon.b                           rootimg/dis/charon.dis
-charon/build.b                            rootimg/dis/charon/build.dis
-charon/chutils.b                          rootimg/dis/charon/chutils.dis
-charon/cookiesrv.b                        rootimg/dis/charon/cookiesrv.dis
-charon/css.b                              rootimg/dis/charon/css.dis
-charon/ctype.b                            rootimg/dis/charon/ctype.dis
-charon/date.b                             rootimg/dis/charon/date.dis
-charon/event.b                            rootimg/dis/charon/event.dis
-charon/file.b                             rootimg/dis/charon/file.dis
-charon/ftp.b                              rootimg/dis/charon/ftp.dis
-charon/gui.b                              rootimg/dis/charon/gui.dis
-charon/http.b                             rootimg/dis/charon/http.dis
-charon/img.b                              rootimg/dis/charon/img.dis
-charon/layout.b                           rootimg/dis/charon/layout.dis
-charon/lex.b                              rootimg/dis/charon/lex.dis
-charon/url.b                              rootimg/dis/charon/url.dis
-lib/strinttab.b                           rootimg/dis/lib/strinttab.dis
-lib/dialog.b                              rootimg/dis/lib/dialog.dis
-lib/cfg.b                                 rootimg/dis/lib/cfg.dis
-lib/convcs/convcs.b                       rootimg/dis/lib/convcs/convcs.dis
-lib/convcs/8bit_stob.b                    rootimg/dis/lib/convcs/8bit_stob.dis
-lib/convcs/cp_btos.b                      rootimg/dis/lib/convcs/cp_btos.dis
-lib/convcs/cp_stob.b                      rootimg/dis/lib/convcs/cp_stob.dis
-lib/convcs/utf8_btos.b                    rootimg/dis/lib/convcs/utf8_btos.dis
-lib/convcs/utf8_stob.b                    rootimg/dis/lib/convcs/utf8_stob.dis
-lib/convcs/utf16_btos.b                   rootimg/dis/lib/convcs/utf16_btos.dis
-lib/convcs/utf16_stob.b                   rootimg/dis/lib/convcs/utf16_stob.dis
 # neofetch: the Inferno flame and the state of the device
 sticky/neofetch/neofetch.b                rootimg/dis/neofetch.dis
 # wm and libraries

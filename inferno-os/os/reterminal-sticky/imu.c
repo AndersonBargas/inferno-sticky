@@ -189,19 +189,19 @@ imuinit(void)
 	if(whoami(addr, &who) < 0){
 		addr = IMUHIGH;
 		if(whoami(addr, &who) < 0){
-			print("imu: LSM6DS3TR-C 0x%.2ux/0x%.2ux sem ACK (segue sem imu)\n",
+			print("imu: LSM6DS3TR-C 0x%.2ux/0x%.2ux no ACK (going on without imu)\n",
 				IMULOW, IMUHIGH);
 			return -1;
 		}
 	}
 	if(who != WHO_DS3TRC && who != WHO_DS3 && who != WHO_DSO){
-		print("imu: 0x%.2ux responde WHO_AM_I=%2.2ux (nao e' LSM6DS3TR-C); segue sem imu\n",
+		print("imu: 0x%.2ux answers WHO_AM_I=%2.2ux (not an LSM6DS3TR-C); going on without imu\n",
 			addr, who);
 		return -1;
 	}
 	/* soft reset: SW_RESET(0) rises and falls by itself (~1 ms) */
 	if(regwrite1(addr, REGCTRL3, CTRL3RESET) < 0){
-		print("imu: 0x%.2ux nao aceitou o reset; segue sem imu\n", addr);
+		print("imu: 0x%.2ux did not accept the reset; going on without imu\n", addr);
 		return -1;
 	}
 	ok = 0;
@@ -215,17 +215,17 @@ imuinit(void)
 		}
 	}
 	if(!ok)
-		print("imu: reset nao confirmou (CTRL3_C=%2.2ux), seguindo assim mesmo\n", c);
+		print("imu: reset not confirmed (CTRL3_C=%2.2ux), going on anyway\n", c);
 
 	ok = regwrite1(addr, REGCTRL3, CTRL3CONF) == 0
 		&& regwrite1(addr, REGCTRL1, CTRL_104HZ) == 0
 		&& regwrite1(addr, REGCTRL2, CTRL_104HZ) == 0;
 	if(!ok){
-		print("imu: 0x%.2ux configuracao recusada (CTRL1/CTRL2); segue sem imu\n", addr);
+		print("imu: 0x%.2ux configuration rejected (CTRL1/CTRL2); going on without imu\n", addr);
 		return -1;
 	}
 	if(regread1(addr, REGCTRL1, &c) < 0 || c != CTRL_104HZ){
-		print("imu: 0x%.2ux CTRL1_XL leu %2.2ux (esperado %2.2ux); segue sem imu\n",
+		print("imu: 0x%.2ux CTRL1_XL read %2.2ux (expected %2.2ux); going on without imu\n",
 			addr, c, CTRL_104HZ);
 		return -1;
 	}
@@ -236,7 +236,7 @@ imuinit(void)
 		char buf[96];
 
 		if(imustr(buf, sizeof buf) < 0){
-			print("imu: 0x%.2ux responde ao WHO_AM_I mas a leitura falhou; segue sem imu\n", addr);
+			print("imu: 0x%.2ux answers WHO_AM_I but the reading failed; going on without imu\n", addr);
 			return -1;
 		}
 		buf[strlen(buf)-1] = 0;		/* strip the \n from the text */

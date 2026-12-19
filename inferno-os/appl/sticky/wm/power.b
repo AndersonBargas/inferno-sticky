@@ -35,6 +35,8 @@ include "draw.m";
 include "tk.m";
 	tk: Tk;
 
+include "sysset.m";
+
 include "tkclient.m";
 	tkclient: Tkclient;
 
@@ -45,7 +47,6 @@ Power: module
 
 Bar: con 32;			# wm's toolbar
 EpdWait: con 2500;		# ms for the panel to show the screen before the sleep
-ThemeFile: con "/data/theme";
 
 menuopen := 0;
 asleep := 0;
@@ -102,12 +103,44 @@ daemon(ctxt: ref Draw->Context)
 		for(; words != nil; words = tl words)
 			case hd words {
 			"hold" =>
+				sys->print("power: hold (menu %d asleep %d)\n", menuopen, asleep);
 				if(!menuopen && !asleep)
-					spawn menu(ctxt);
+					spawn guardmenu(ctxt);
 			"sleep" =>
 				if(!asleep)
-					spawn sleepnow(ctxt);
+					spawn guardsleep(ctxt);
 			}
+	}
+}
+
+# A window the wm cannot make (out of memory: the Sticky's PSRAM all
+# reserved) raises in the menu or the sleep screen.  Without these the
+# flag stayed set and every later hold was ignored until a restart; and
+# a short press still sleeps, without its screen.
+guardmenu(ctxt: ref Draw->Context)
+{
+	{
+		menu(ctxt);
+	}exception e{
+	"*" =>
+		sys->print("power: menu failed: %s\n", e);
+		t = nil;
+		menuopen = 0;
+	}
+}
+
+guardsleep(ctxt: ref Draw->Context)
+{
+	{
+		sleepnow(ctxt);
+	}exception e{
+	"*" =>
+		sys->print("power: sleep screen failed: %s; sleeping without it\n", e);
+		sleeplog("sleep");
+		if((err := ctl("/dev/power", "sleep")) != nil)
+			sys->fprint(sys->fildes(2), "power: sleep: %s\n", err);
+		sleeplog("woke");
+		asleep = 0;
 	}
 }
 
@@ -199,13 +232,16 @@ brasa(d: ref Display, r: Rect, k: int, paper, ink: int): ref Image
 	return img;
 }
 
+# theme= in /data/config
 savedtheme(): string
 {
-	s := readfile(ThemeFile);
-	(nil, w) := sys->tokenize(s, " \t\n");
-	if(w == nil)
-		return "paradiso";
-	return hd w;
+	ss := load Sysset Sysset->PATH;
+	if(ss != nil){
+		ss->init();
+		if((t := ss->get("theme")) != nil)
+			return t;
+	}
+	return "paradiso";
 }
 
 # paper and ink of the theme, as Draw colours, from a probe widget
@@ -380,7 +416,7 @@ docmd(ctxt: ref Draw->Context, c: string): int
 	"close" =>
 		return 0;
 	"now" =>
-		spawn sleepnow(ctxt);
+		spawn guardsleep(ctxt);
 		return 0;
 	"go" =>
 		if(tl w != nil)

@@ -243,25 +243,25 @@ flashinit(void)
 	cacheinvalidate(PARTWIN, MMUPAGE);
 	flashapp();
 	if(flashappsub >= 0)
-		print("flash: app em 0x%lux (%lud KB, sub %#ux)\n", flashappoff, flashapplen/1024,
+		print("flash: app at 0x%lux (%lud KB, sub %#ux)\n", flashappoff, flashapplen/1024,
 			flashappsub);
 	e = flashrootpart(&off, &size);
 	if(e != 0){
 		flasherr = e;
-		print("flash: particao '%s' nao encontrada na tabela em %p: %d\n",
+		print("flash: partition '%s' not found in the table at %p: %d\n",
 			flashrootname, (void*)(PARTWIN+PARTOFF), e);
 		return e;
 	}
 	if((off & (MMUPAGE-1)) != 0 || size == 0 || off > FLASHMAX ||
 	   size > FLASHMAX - off){
 		flasherr = -3;
-		print("flash: particao '%s' em 0x%ux com %lud bytes: geometria invalida\n",
+		print("flash: partition '%s' at 0x%ux with %lud bytes: invalid geometry\n",
 			flashrootname, off, size);
 		return -3;
 	}
 	if(size > FLASHWINMAX){
 		flasherr = -4;
-		print("flash: particao '%s' com %lud KB nao cabe na janela de %lud KB\n",
+		print("flash: partition '%s' with %lud KB does not fit the %lud KB window\n",
 			flashrootname, size/1024, FLASHWINMAX/1024);
 		return -4;
 	}
@@ -270,7 +270,7 @@ flashinit(void)
 	flashrootlen = size;
 	flashmap(off, size);
 	flashok = 1;
-	print("flash: root FS na particao %s 0x%ux (%lud KB, %lud paginas de 64 KB) na janela %p\n",
+	print("flash: root FS in partition %s 0x%ux (%lud KB, %lud pages of 64 KB) at window %p\n",
 		flashrootname, off, size/1024, (size + MMUPAGE-1)/MMUPAGE, (void*)FLASHWIN);
 	return 0;
 }

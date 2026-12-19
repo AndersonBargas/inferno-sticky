@@ -77,7 +77,7 @@ cause 0x4 (GPIO) and no button pressed: the RTC IO side reads Up and Down
 sleep-r2), so `rtc` and `both` cannot work on this board as it is; `gpio`
 is the default. If a
 mode is rejected, the `diag` line says which side saw a low level.
-`sleepio` can also go in `/data/sleep`.
+`sleepio` can also be saved for the boot (`sleepio=` in `/data/config`).
 
 The console prints one line on each side:
 
@@ -93,7 +93,7 @@ sleep, and the next press wakes it; the waking press is swallowed, so it
 does not put it back to sleep or reach the wm. This only happens while no
 program reads `/dev/buttons`: a program that reads the buttons (the old
 `vt` used Power for its keyboard) owns them. `powerkey off` turns it off;
-it can go in `/data/sleep`.
+`powerkey=off` in `/data/config` keeps it off from boot.
 
 Held for 4 s, Power opens the power menu (`wm/power`, started by the
 toolbar as `wm/power -d`): Sleep now, Sleep in (5, 15, 30, 60 min), Wake in
@@ -136,13 +136,13 @@ connections may have timed out by then. Autosleep is off by default.
 
 ### At boot
 
-`/data/sleep` holds `autosleep`, `sleepmode` and `sleepio` lines, applied once at boot
-after `/data/power`. It is a separate file because the settings programs
-rewrite `/data/power`. A `sleep` line there is ignored: the boot never puts
-the device to sleep.
+The kernel reads nothing at boot. `autosleep=`, `sleepmode=`, `sleepio=` and
+`powerkey=` in `/data/config` ([settings.md](settings.md)) are written to
+`/dev/power` by sysinit, after the profile. There is no `sleep` setting: the
+boot never puts the device to sleep.
 
 ```sh
-rm /data/sleep; echo 'autosleep 300' > /data/sleep
+echo 'autosleep=300' >> /data/config
 ```
 
 ## The three modes

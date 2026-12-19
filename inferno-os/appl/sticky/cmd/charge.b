@@ -9,9 +9,9 @@ implement Charge;
 # Off is for a Sticky that lives on USB: the battery stops at the charge
 # it has instead of sitting at 100 %.  The board runs from USB either
 # way.  The change is immediate (/dev/charge, EN_BAT_CHGn on GPIO39) and
-# saved in /data/charge, which the kernel applies at boot (board.c,
-# boardload); -t changes it only until the next restart.  The boot
-# default, with no /data/charge, is on.
+# saved as charge= in /data/config, which sysinit applies at boot; -t
+# changes it only until the next restart.  The boot default, with
+# nothing saved, is on.
 #
 
 include "sys.m";

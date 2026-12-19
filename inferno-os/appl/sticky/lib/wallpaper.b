@@ -22,6 +22,9 @@ include "imagefile.m";
 include "readdir.m";
 	readdir: Readdir;
 
+include "sysset.m";
+	sysset: Sysset;
+
 include "wallpaper.m";
 
 Dirs := array[] of {"/lib/wallpapers", "/data/wallpapers", "/n/sd/wallpapers"};
@@ -31,6 +34,9 @@ init()
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
 	readdir = load Readdir Readdir->PATH;
+	sysset = load Sysset Sysset->PATH;
+	if(sysset != nil)
+		sysset->init();
 }
 
 pictures(): array of ref Pic
@@ -52,29 +58,20 @@ pictures(): array of ref Pic
 	return a;
 }
 
+# wallpaper= in /data/config, nil none
 saved(): string
 {
-	fd := sys->open(Saved, Sys->OREAD);
-	if(fd == nil)
+	if(sysset == nil)
 		return nil;
-	buf := array[256] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
-		return nil;
-	s := string buf[0:n];
-	while(s != nil && (s[len s-1] == '\n' || s[len s-1] == ' '))
-		s = s[0:len s-1];
-	return s;
+	return sysset->get("wallpaper");
 }
 
+# nil path: no picture
 save(path: string): string
 {
-	fd := sys->create(Saved, Sys->OWRITE, 8r644);
-	if(fd == nil)
-		return sys->sprint("cannot save: %r");
-	if(path != nil && sys->fprint(fd, "%s\n", path) < 0)
-		return sys->sprint("cannot save: %r");
-	return nil;
+	if(sysset == nil)
+		return "cannot load "+Sysset->PATH;
+	return sysset->set("wallpaper", path);
 }
 
 label(path: string): string

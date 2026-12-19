@@ -60,41 +60,31 @@ retries cover that.
 
 | File | Read | Write |
 |---|---|---|
-| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 saved=ok uptime=123456ms autosleep=0 sleepmode=xtal sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240`; `sleep [s]`, `autosleep <s>\|off`, `sleepmode xtal\|pll\|full`, `sleepio gpio\|rtc\|both\|none` ([light-sleep.md](light-sleep.md)) |
-| `/data/power` | the profile applied at boot | the same commands, one per line (`#` comments); a `sleep` line is ignored |
-| `/data/sleep` | `autosleep` and `sleepmode` applied at boot | the same lines |
+| `/dev/power` | `profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 maxcpu=240 reset=0x1 resetok=1 uptime=123456ms autosleep=0 sleepmode=xtal sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none` | `saver`, `balanced`, `performance`, `profile <name>`, `cpu 80\|160\|240`; `sleep [s]`, `autosleep <s>\|off`, `sleepmode xtal\|pll\|full`, `sleepio gpio\|rtc\|both\|none` ([light-sleep.md](light-sleep.md)) |
+| `/data/config` | what the next boot applies: `power=`, `cpu=`, `autosleep=`, `sleepmode=`, `scale=`, `charge=`, `sound=` ([settings.md](settings.md)) | attrdb pairs; sysinit writes them to the files above |
 | `/dev/epdctl` | `scale N` | `reboot` restarts the device |
-| `/data/scale` | the scale `wm/wmstart` applies at boot | `1` or `2` |
 | `/dev/battery` | fuel gauge, `percent=… status=…`; the kernel also reads it once a minute and logs `bat: 63% 3871mV -182mA 472/750mAh discharging` on the console at every percent step (at least every 10 min), with a `bat: ALERTA` at 15%, 5%, 2% and under 3400 mV while discharging. The same lines, prefixed with the uptime in minutes (`t=123`) and a `boot` line per start, go to `/data/batlog` (32 KB, then it starts over), so a run on battery can be read after the cell dies: `cat /data/batlog`. The same reading feeds the `battery` stream (`/mnt/streams/battery`, one event a minute for graphs, [streams.md](streams.md)) | |
 | `/dev/charge` | `on` or `off`: the charger (EN_BAT_CHGn, GPIO39) | `on`, `off` |
-| `/data/charge` | `off` keeps the charger off from boot | one word |
 | `/dev/buttonsinfo` | `… sound 0 …`: the buttons' release tick | |
 | `/dev/buttonsctl` | | `sound on`, `sound off` |
-| `/data/sound` | `on` turns the tick on at boot | one word |
 
-`/dev/power` changes are immediate and volatile. The kernel applies
-`/data/power` once at boot, right after `/data` is mounted. `saved=` in
-`/dev/power` says how that went: `none` (no file), `ok`, `error`, or
-`skipped(reset=0xNN)`. A boot after a watchdog, a brownout or a clock or power
-glitch ignores the file and stays on `balanced`, so a profile that does not
+`/dev/power` changes are immediate and volatile: the kernel reads no file.
+At boot sysinit writes `power=` from `/data/config` to it
+([settings.md](settings.md)), unless `/dev/power` says `resetok=0`: a boot
+after a watchdog, a brownout or a clock or power glitch (`reset=` is the cause)
+ignores the saved profile and stays on `balanced`, so a profile that does not
 hold on a given unit cannot put it in a reset loop.
-
-`/data` is log-structured and a write does not truncate: a shorter text
-written over a longer one keeps the old tail. The settings programs pad what
-they write with blanks up to the old length, and the readers ignore blanks.
-From the shell, remove the file first (`rm /data/power`) or write a line at
-least as long as the one there.
 
 From the shell:
 
 ```sh
 cat /dev/power
 echo performance > /dev/power             # now, until the next restart
-rm /data/power; echo 'profile saver' > /data/power   # also at every boot
+power saver                               # now, and saved for every boot
 echo 'cpu 240' > /dev/power               # only the CPU
 ```
 
-The screen scale itself (`/dev/epdctl`, `/data/scale`, the restart) comes
+The screen scale itself (`/dev/epdctl`, `scale=`, the restart) comes
 from the runtime scale work; the settings programs only use it.
 
 ## One command per setting
@@ -114,7 +104,7 @@ restart. When the next boot would differ from now, the line says so
 ; charge off               # the battery stops charging (Sticky on USB)
 ; charge on
 ; scale                    # 2
-; scale 1                  # saves /data/scale and restarts at 800x480
+; scale 1                  # saves scale=1 and restarts at 800x480
 ; scale -n 2               # saves it for the next boot, no restart
 ; sound                    # off: the tick when a button is released
 ; sound on
@@ -123,9 +113,8 @@ restart. When the next boot would differ from now, the line says so
 
 `charge off` is for a Sticky that lives on USB: the battery stays at the
 charge it has instead of sitting at 100 %, and the board runs from USB.
-The boot turns the charger on (power.c, `powerhold`); the kernel then
-applies `/data/charge` and `/data/sound` once, right after `/data` is
-mounted (`boardload` in `os/reterminal-sticky/board.c`). Unplugged with
+The boot turns the charger on (power.c, `powerhold`); sysinit then
+writes `charge=` and `sound=` from `/data/config`. Unplugged with
 the charger off, the battery drains as usual and nothing turns the charger
 back on until `charge on`.
 
@@ -141,7 +130,7 @@ The sources are in `inferno-os/appl/sticky/cmd/`. They use the same
   power profile, scale, sound, charger), the current choice in reverse
   video; the profile, sound and charger apply and are saved at once, the
   theme and the scale wait for **Restart now**. If the restart fails,
-  `/data/scale` goes back to what it was, so the next boot is not a
+  `scale=` goes back to what it was, so the next boot is not a
   surprise. The window only redraws when something changed (after a tap,
   or when the battery reading moves), to spare the e-ink. See
   [`wm-home.md`](wm-home.md).

@@ -23,16 +23,17 @@ implement Virgil;
 #
 # Settings, and the files under them (module/sysset.m, module/theme.m):
 #
-#   Theme      Paradiso, Purgatorio, Inferno  /data/theme, at the restart
-#   Scale      2x large, 1x small            /data/scale, at the restart
-#   Power      Saver, Balanced, Performance  /dev/power and /data/power
-#   Charger    On, Off                       /dev/charge, /data/charge
-#   Sound      On, Off (the tick)            /dev/buttonsctl, /data/sound
-#   Time zone  by region, then place         /data/timezone (a zone file
-#              path; wmstart binds it over /locale/timezone, so the clock
-#              follows at once)
-#   Wallpaper  none, or a picture (PNG, JPEG, GIF, .bit)  /data/wallpaper;
+#   Theme      Paradiso, Purgatorio, Inferno  theme=, at the restart
+#   Scale      2x large, 1x small            scale=, at the restart
+#   Power      Saver, Balanced, Performance  /dev/power and power=
+#   Charger    On, Off                       /dev/charge and charge=
+#   Sound      On, Off (the tick)            /dev/buttonsctl and sound=
+#   Time zone  by region, then place         timezone= (a zone file path;
+#              sysinit binds /tmp/timezone over /locale/timezone, so the
+#              clock follows at once)
+#   Wallpaper  none, or a picture (PNG, JPEG, GIF, .bit)  wallpaper=;
 #              the wm shows it at once (module/wallpaper.m)
+#   (the settings are attrdb pairs in /data/config, through lib/sysset)
 #   Board      sensors live (battery, current, climate, motion, sound),
 #              processor, memory, system, network, screen
 #   Updates    the system over the air: the newest GitHub release into
@@ -123,6 +124,8 @@ showpass := 0;
 # updates and apps: the network work runs in a worker, the header says
 # what it is doing
 busy := "";			# what the worker does, or ""
+workpid := 0;			# the worker
+workgen := 0;			# bumped by each start and cancel: a late answer is dropped
 progc: chan of string;		# its steps, for the header
 donec: chan of (string, string);	# (what, error) when it ends
 rel: ref Release;		# the newest release, once checked
@@ -172,7 +175,6 @@ paper := "white";
 ink := "black";
 TITLE, SMALL: string;	# fonts
 
-ZoneFile: con "/data/timezone";
 ZoneList: con "/locale/zones";
 ClockMin: con 1577836800;	# below 2020-01-01 there is no wall time
 Bar: con 32;			# wm's toolbar
@@ -191,7 +193,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		return;
 	# one Virgil: a second start brings the first to the front
 	if((fd := sys->open("/chan/virgil", Sys->OWRITE)) != nil){
-		sys->fprint(fd, "raise");
+		if(argv != nil && tl argv != nil && hd tl argv == "apps")
+			sys->fprint(fd, "apps");
+		else
+			sys->fprint(fd, "raise");
 		return;
 	}
 	draw = load Draw Draw->PATH;
@@ -264,6 +269,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	tkclient->onscreen(t, "exact");
 	tkclient->startinput(t, "kbd"::"ptr"::nil);
 	sys->print("virgil: %dx%d u=%d\n", W, H, u);
+	# "wm/virgil apps" (the start menu's Apps > Get apps...) opens the catalog
+	if(argv != nil && tl argv != nil && hd tl argv == "apps" && upd != nil)
+		docmd("go appcat");
 
 	tick := chan of int;
 	spawn ticker(tick, 60*1000);
@@ -289,6 +297,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tkclient->wmctl(t, "untask");
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
+		if(string data == "apps" && busy == "" && page != "wpass" && upd != nil)
+			docmd("go appcat");
 	<-tick =>
 		# never under a password being typed
 		if(page != "wpass" && busy == "" && statekey() != laststate)
@@ -1016,9 +1026,7 @@ readzones()
 # the file name of the zone in use ("America_Sao_Paulo"), "UTC" if none
 curzone(): string
 {
-	s := trim(readfile(ZoneFile));
-	if(s == nil)
-		return "UTC";
+	s := ss->zone();
 	for(i := len s - 1; i >= 0; i--)
 		if(s[i] == '/')
 			return s[i+1:];
@@ -1071,13 +1079,7 @@ utcoff(off: int): string
 
 setzone(file: string): string
 {
-	(ok, nil) := sys->stat("/locale/"+file);
-	if(ok < 0)
-		return "no zone "+file;
-	fd := sys->create(ZoneFile, Sys->OWRITE, 8r666);
-	if(fd == nil || sys->fprint(fd, "/locale/%s\n", file) < 0)
-		return sys->sprint("cannot write %s: %r", ZoneFile);
-	return nil;
+	return ss->setzone("/locale/"+file);
 }
 
 #
@@ -1119,8 +1121,15 @@ docmd(c: string)
 			return;
 		(what, arg) = split(c);
 	}
-	if(busy != "" && what != "close" && what != "up" && what != "down")
-		return;		# the header says what is going on
+	if(busy != ""){
+		# Back gives up a check or a catalog read; what writes to the
+		# flash (an update, an app) runs to its end, which the timeouts
+		# of lib/https bound
+		if(what == "back" && (busy == "check" || busy == "catalog"))
+			cancelwork();
+		else if(what != "close" && what != "up" && what != "down")
+			return;		# the header says what is going on
+	}
 	msg = "";
 	e: string;
 	case what {
@@ -1137,7 +1146,7 @@ docmd(c: string)
 				return;
 			}
 		}
-		if(page == "appcat" && cat == nil){
+		if(page == "appcat" && len cat == 0){
 			first = 0;
 			startwork("catalog", "Loading the catalog...");
 			return;
@@ -1640,7 +1649,7 @@ ontrial(): int
 {
 	(nil, l) := sys->tokenize(readfile("/dev/ota"), "\n");
 	for(; l != nil; l = tl l)
-		if(len hd l > 11 && (hd l)[0:11] == "boot: em te")
+		if(len hd l > 11 && (hd l)[0:11] == "boot: on tr")
 			return 1;
 	return 0;
 }
@@ -1802,7 +1811,7 @@ catitems(): array of ref Item
 			sub += "  ·  "+a.desc;
 		l = ref Item(a.title, sub, "go capp "+string i, More, 0) :: l;
 	}
-	if(cat == nil){
+	if(len cat == 0){
 		s := "The catalog is empty";
 		if(caterr != "")
 			s = caterr;
@@ -1837,12 +1846,27 @@ capppage(i: int): (string, string, array of ref Item, int)
 startwork(what, status: string)
 {
 	busy = what;
+	workgen++;
+	if(what == "check" || what == "catalog")
+		status += "  (Back to stop)";
 	header(status);
-	spawn worker(what);
+	pidc := chan of int;
+	spawn worker(what, workgen, pidc);
+	workpid = <-pidc;
 }
 
-worker(what: string)
+cancelwork()
 {
+	fd := sys->open("/prog/"+string workpid+"/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
+	workgen++;
+	busy = "";
+}
+
+worker(what: string, gen: int, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
 	(w, arg) := split(what);
 	e: string;
 	case w {
@@ -1859,7 +1883,7 @@ worker(what: string)
 		caterr = "";
 		if(ce != nil)
 			caterr = ce;
-		if(c != nil)
+		if(len c > 0)
 			ce = nil;	# what came is shown; the rest says why in the list
 		e = ce;
 	"app" =>
@@ -1872,7 +1896,7 @@ worker(what: string)
 		e = sd->format(pc);
 		pc <-= -1;
 	}
-	donec <-= (what, e);
+	donec <-= (string gen+" "+what, e);
 }
 
 # the card's percentage, from kfs's ream, in the header
@@ -1888,6 +1912,10 @@ fmtprogress(pc: chan of int)
 
 workdone(what, e: string)
 {
+	(g, w0) := split(what);
+	if(int g != workgen)
+		return;		# given up with Back
+	what = w0;
 	busy = "";
 	(w, arg) := split(what);
 	case w {

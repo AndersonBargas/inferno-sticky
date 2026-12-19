@@ -42,7 +42,7 @@ trapinit(void)
 	{
 		ulong r;
 		asm volatile("rsr %0, vecbase" : "=r"(r));
-		print("trapinit: vecbase=%p (esperado %p)\n", r, v);
+		print("trapinit: vecbase=%p (expected %p)\n", r, v);
 	}
 }
 
@@ -132,10 +132,10 @@ exchandler(Ureg *ur)
 	case 1: print("  (syscall)\n"); break;
 	case 2: print("  (instruction fetch error)\n"); break;
 	case 3: print("  (load/store error)\n"); break;
-	case 4: print("  (Level1Interrupt fora do dispatcher!)\n"); break;
+	case 4: print("  (Level1Interrupt outside the dispatcher!)\n"); break;
 	case 6: print("  (integer divide by zero)\n"); break;
 	case 9: print("  (load/store alignment)\n"); break;
-	case 20: print("  (instruction fetch prohibited: cache attr nao permite)\n"); break;
+	case 20: print("  (instruction fetch prohibited: cache attr does not allow it)\n"); break;
 	case 28: print("  (load prohibited)\n"); break;
 	case 29: print("  (store prohibited)\n"); break;
 	}

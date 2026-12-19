@@ -8,8 +8,8 @@ implement Sound;
 #	sound beep [hz [ms]]	one beep, 2000 Hz for 100 ms by default
 #
 # The tick is off by default.  The change is immediate
-# (/dev/buttonsctl) and saved in /data/sound, which the kernel applies
-# at boot (board.c, boardload); -t changes it only until the next
+# (/dev/buttonsctl) and saved as sound= in /data/config, which sysinit
+# applies at boot; -t changes it only until the next
 # restart.  beep writes /dev/buzzer, which plays on the LEDC without
 # holding the CPU.
 #

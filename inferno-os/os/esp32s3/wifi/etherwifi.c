@@ -186,11 +186,11 @@ wifstat(Ether *e, void *a, long n, ulong off)
 	return r;
 }
 
-/* scan, join, leave (see wifi_ctl in wifi.c) */
+/* scan, essid, key, wpa3, join, leave (see wifi_ctl in wifi.c) */
 static long
 wctl(Ether *e, void *a, long n)
 {
-	char cmd[16];
+	char cmd[160];
 	int i;
 
 	USED(e);
@@ -200,7 +200,13 @@ wctl(Ether *e, void *a, long n)
 	cmd[n] = 0;
 	for(i = n-1; i >= 0 && (cmd[i] == '\n' || cmd[i] == ' '); i--)
 		cmd[i] = 0;
+	if(waserror()){
+		memset(cmd, 0, sizeof cmd);	/* a key may be in it */
+		nexterror();
+	}
 	wifi_ctl(cmd);
+	poperror();
+	memset(cmd, 0, sizeof cmd);
 	return n;
 }
 

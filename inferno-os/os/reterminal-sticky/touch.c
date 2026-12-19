@@ -312,15 +312,15 @@ gtprobe(int addr)
 		delay(RETRYMS);
 	}
 	if(i == 3){
-		print("touch: endereco 0x%.2ux sem ACK\n", addr);
+		print("touch: address 0x%.2ux no ACK\n", addr);
 		return -1;
 	}
 	if(id[0] == '9' && id[1] == '1' && id[2] == '1'){
-		print("touch: GT911 em 0x%.2ux, produto \"911\" (%2.2ux %2.2ux %2.2ux %2.2ux)\n",
+		print("touch: GT911 at 0x%.2ux, product \"911\" (%2.2ux %2.2ux %2.2ux %2.2ux)\n",
 			addr, id[0], id[1], id[2], id[3]);
 		return 0;
 	}
-	print("touch: 0x%.2ux respondeu produto %2.2ux %2.2ux %2.2ux %2.2ux (nao e' GT911)\n",
+	print("touch: 0x%.2ux answered product %2.2ux %2.2ux %2.2ux %2.2ux (not a GT911)\n",
 		addr, id[0], id[1], id[2], id[3]);
 	return -1;
 }
@@ -483,7 +483,7 @@ touchdiagcfg(void)
 	int i, sum, chk;
 
 	if(regread(gt.addr, 0x8047, c, sizeof c) < 0){
-		print("touch: diag cfg: leitura falhou\n");
+		print("touch: diag cfg: read failed\n");
 		return;
 	}
 	sum = 0;
@@ -508,7 +508,7 @@ touchdiagcfg(void)
 			print("touch: diag cfg regravado npts=%d chk=%2.2ux\n",
 				c[5] & 0x0f, c[184]);
 		else
-			print("touch: diag cfg: escrita falhou\n");
+			print("touch: diag cfg: write failed\n");
 	}
 }
 
@@ -531,7 +531,7 @@ touchdiagwake(char *why)
 	delay(10);
 	for(i = 0; i < 5; i++){
 		st = touchdiagst();
-		print("touch: diag wake[%s] leitura %d st=%2.2ux int=%d\n",
+		print("touch: diag wake[%s] read %d st=%2.2ux int=%d\n",
 			why, i, st, i2cpinread(PINT));
 		if(st > 0 && (st & 0x80)){
 			z = 0;
@@ -547,11 +547,11 @@ touchdiagreset(void)
 {
 	int i, st;
 
-	print("touch: diag reset (wakeup por RST) tentativa %d\n", ++touchdiagwakes);
+	print("touch: diag reset (wakeup by RST) attempt %d\n", ++touchdiagwakes);
 	gtreset(0);			/* INT baixo -> 0x5D */
 	for(i = 0; i < 3; i++){
 		st = touchdiagst();
-		print("touch: diag reset leitura %d st=%2.2ux int=%d\n",
+		print("touch: diag reset read %d st=%2.2ux int=%d\n",
 			i, st, i2cpinread(PINT));
 		delay(20);
 	}
@@ -615,7 +615,7 @@ touchdiagrestore(void)
 		return;
 	if(c[12] == 80 && c[13] == 60 && (c[14] & 0x0f) == 3)
 		return;
-	print("touch: restaurando config original (lvl 80/60 lowpwr 3; estava %d/%d/%d)\n",
+	print("touch: restoring the original config (lvl 80/60 lowpwr 3; was %d/%d/%d)\n",
 		c[12], c[13], c[14] & 0x0f);
 	c[12] = 80;
 	c[13] = 60;
@@ -627,7 +627,7 @@ touchdiagrestore(void)
 	c[185] = 1;
 	if(regwrite(gt.addr, 0x8047, c, sizeof c) == 0){
 		delay(20);
-		print("touch: config restaurado chk=%2.2ux\n", c[184]);
+		print("touch: config restored chk=%2.2ux\n", c[184]);
 	}
 }
 
@@ -639,7 +639,7 @@ touchdiagcfg2(void)
 	int i;
 
 	if(regread(gt.addr, 0x8059, c, sizeof c) < 0){
-		print("touch: diag cfg2: leitura falhou\n");
+		print("touch: diag cfg2: read failed\n");
 		return;
 	}
 	print("touch: diag cfg2");
@@ -668,7 +668,7 @@ touchhandlefwreq(void)
 
 	req = gtread1(0x8043);
 	if(req < 0){
-		print("touch: fwreq: leitura falhou\n");
+		print("touch: fwreq: read failed\n");
 		return;
 	}
 	if(req == 0x00 || req == 0xff || req == 0x06){
@@ -683,14 +683,14 @@ touchhandlefwreq(void)
 		if(regread(gt.addr, 0x8047, c, sizeof c) == 0){
 			c[185] = 1;
 			if(regwrite(gt.addr, 0x8047, c, sizeof c) == 0)
-				print("touch: fwreq config respondido (chk=%2.2ux)\n", c[184]);
+				print("touch: fwreq config answered (chk=%2.2ux)\n", c[184]);
 		}
 		break;
 	}
 	case 0x02:
 		for(i = 0; i < (int)sizeof b; i++)
 			b[i] = gtread1(0x99D0 + i);
-		print("touch: fwreq bakref lido: %2.2ux %2.2ux %2.2ux %2.2ux\n",
+		print("touch: fwreq bakref read: %2.2ux %2.2ux %2.2ux %2.2ux\n",
 			b[0], b[1], b[2], b[3]);
 		break;
 	case 0x03:
@@ -716,11 +716,11 @@ cfgbyte(int off, int val, int mask, char *what)
 
 	idx = off - 0x8047;
 	if(idx < 0 || idx >= 184){
-		print("touch: cfgbyte: offset %2.2x fora do config\n", off);
+		print("touch: cfgbyte: offset %2.2x outside the config\n", off);
 		return -1;
 	}
 	if(regread(gt.addr, 0x8047, c, sizeof c) < 0){
-		print("touch: cfgbyte %s: leitura falhou\n", what);
+		print("touch: cfgbyte %s: read failed\n", what);
 		return -1;
 	}
 	c[idx] = (c[idx] & ~mask) | (val & mask);
@@ -730,7 +730,7 @@ cfgbyte(int off, int val, int mask, char *what)
 	c[184] = ((~sum) + 1) & 0xff;
 	c[185] = 1;
 	if(regwrite(gt.addr, 0x8047, c, sizeof c) < 0){
-		print("touch: cfgbyte %s: escrita falhou\n", what);
+		print("touch: cfgbyte %s: write failed\n", what);
 		return -1;
 	}
 	delay(20);
@@ -750,7 +750,7 @@ cfgvariant(int lowpwr, int tlevel, int llevel, char *what)
 	int i, sum;
 
 	if(regread(gt.addr, 0x8047, c, sizeof c) < 0){
-		print("touch: fase %s: leitura do cfg falhou\n", what);
+		print("touch: phase %s: cfg read failed\n", what);
 		return -1;
 	}
 	if(lowpwr >= 0)
@@ -765,15 +765,15 @@ cfgvariant(int lowpwr, int tlevel, int llevel, char *what)
 	c[184] = ((~sum) + 1) & 0xff;
 	c[185] = 1;
 	if(regwrite(gt.addr, 0x8047, c, sizeof c) < 0){
-		print("touch: fase %s: escrita do cfg falhou\n", what);
+		print("touch: phase %s: cfg write failed\n", what);
 		return -1;
 	}
 	delay(20);
 	if(regread(gt.addr, 0x8047, r, sizeof r) == 0)
-		print("touch: fase %s: cfg lowpwr=%d touchlvl=%d leavelvl=%d chk=%2.2ux fresh=%d\n",
+		print("touch: phase %s: cfg lowpwr=%d touchlvl=%d leavelvl=%d chk=%2.2ux fresh=%d\n",
 			what, r[14] & 0x0f, r[12], r[13], r[184], r[185]);
 	else
-		print("touch: fase %s: releitura do cfg falhou\n", what);
+		print("touch: phase %s: cfg re-read failed\n", what);
 	return 0;
 }
 
@@ -813,7 +813,7 @@ touchdiagpoll(int tick)
 
 		if(lvl != touchdiaglastint){
 			if(touchdiaglastint >= 0)
-				print("touch: diag INT %d->%d t=%d ciclo=%d fase=%d st=%2.2ux n=%d xy=%d,%d\n",
+				print("touch: diag INT %d->%d t=%d cycle=%d phase=%d st=%2.2ux n=%d xy=%d,%d\n",
 					touchdiaglastint, lvl, tick, touchcycle,
 					touchphase, st, n, xi, yi);
 			touchdiaglastint = lvl;
@@ -842,7 +842,7 @@ touchdiagpoll(int tick)
 		if(n > 0){
 			touchdiagnev++;
 			if(touchdiagnev <= 60)
-				print("touch: diag EVENTO t=%d ciclo=%d fase=%d st=%2.2ux n=%d int=%d le=%d,%d be=%d,%d bytes=%2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux clear=%2.2ux/%2.2ux p2=%2.2ux %2.2ux %2.2ux %2.2ux\n",
+				print("touch: diag EVENT t=%d cycle=%d phase=%d st=%2.2ux n=%d int=%d le=%d,%d be=%d,%d bytes=%2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux clear=%2.2ux/%2.2ux p2=%2.2ux %2.2ux %2.2ux %2.2ux\n",
 					tick, touchcycle, touchphase, st, n,
 					i2cpinread(PINT), xle, yle, xbe, ybe,
 					p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7],
@@ -857,7 +857,7 @@ touchdiagpoll(int tick)
 			mousetrack(1, sx, sy, 0);
 		}else{
 			if(touchdiagbits <= 20 || touchdiagbits % 100 == 0)
-				print("touch: diag RELEASE t=%d ciclo=%d fase=%d st=%2.2ux int=%d clear=%2.2ux\n",
+				print("touch: diag RELEASE t=%d cycle=%d phase=%d st=%2.2ux int=%d clear=%2.2ux\n",
 					tick, touchcycle, touchphase, st,
 					i2cpinread(PINT), st2);
 			touchdiagrel = 1;
@@ -869,7 +869,7 @@ touchdiagpoll(int tick)
 	}
 	/* resumo periodico: mostra st/int/p mesmo sem report */
 	if(tick % 40 == 0)
-		print("touch: diag t=%d ciclo=%d fase=%d int=%d st=%2.2ux n=%d p=%2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux xy=%d,%d ev=%d bits=%d req=%2.2ux\n",
+		print("touch: diag t=%d cycle=%d phase=%d int=%d st=%2.2ux n=%d p=%2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux %2.2ux xy=%d,%d ev=%d bits=%d req=%2.2ux\n",
 			tick, touchcycle, touchphase, i2cpinread(PINT), st, n,
 			p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7],
 			xi, yi, touchdiagnev, touchdiagbits, gtread1(0x8043));
@@ -893,15 +893,15 @@ static void
 touchdiagphase(int n)
 {
 	static char *names[] = {
-		"NAO TOCAR (baseline limpa, OTP 80/60)",
-		"PODE TOCAR AGORA (OTP 80/60)",
-		"lvl=20/10 (sem power-cycle)",
+		"DO NOT TOUCH (clean baseline, OTP 80/60)",
+		"TOUCH NOW (OTP 80/60)",
+		"lvl=20/10 (no power-cycle)",
 		"lvl=1/1 (noise check)",
 	};
 
 	if(n < 0 || n >= (int)nelem(names))
 		return;
-	print("touch: === ciclo %d fase %d: %s (cmd=%d esd=%d stat=%d st=%d int=%d)\n",
+	print("touch: === cycle %d phase %d: %s (cmd=%d esd=%d stat=%d st=%d int=%d)\n",
 		touchcycle, n, names[n], gtread1(0x8040), gtread1(0x8041),
 		gtread1(0x8044), touchdiagst(), i2cpinread(PINT));
 	switch(n){
@@ -910,7 +910,7 @@ touchdiagphase(int n)
 		touchhandlefwreq();
 		break;
 	case 1:
-		print("touch: >>> A PARTIR DE AGORA PODE TOCAR (tap em varios pontos)\n");
+		print("touch: >>> FROM NOW ON YOU CAN TOUCH (tap in several places)\n");
 		break;
 	case 2:
 		cfgvariant(15, 20, 10, "lvl20");
@@ -959,7 +959,7 @@ touchpoll(void)
 	if(n > NPOINT)
 		n = NPOINT;
 	if(n > 1 && touchmulti++ < 5)
-		print("touch: report com %d pontos (uso o 0)\n", n);
+		print("touch: report with %d points (using point 0)\n", n);
 	b = 0;
 	rawx = rawy = 0;
 	if(n > 0){
@@ -981,7 +981,7 @@ touchpoll(void)
 		if((r = regwrite(gt.addr, REGSTAT, &z, 1)) < 0)
 			return r;
 		if(++touchechoes <= 3 || touchechoes % 100 == 0)
-			print("touch: eco do wake descartado #%lud raw=(%d,%d)\n",
+			print("touch: wake echo dropped #%lud raw=(%d,%d)\n",
 				touchechoes, rawx, rawy);
 		return 0;
 	}
@@ -1018,7 +1018,7 @@ touchpoll(void)
 		touchscreen(x0, y0, &s0x, &s0y);
 		touchmap(rawx, rawy, TMSWAP180, &xs, &ys);
 		touchscreen(xs, ys, &s1x, &s1y);
-		print("touch: raw=(%d,%d) max=%dx%d ident=%d,%d swap180=%d,%d tela=%d,%d b=%d\n",
+		print("touch: raw=(%d,%d) max=%dx%d ident=%d,%d swap180=%d,%d screen=%d,%d b=%d\n",
 			rawx, rawy, gt.xmax, gt.ymax, x0, y0, xs, ys, sx, sy, b);
 	}
 	if(touchdowns <= NLOG || touchdowns % 100 == 0)
@@ -1078,12 +1078,12 @@ touchwake(char *why)
 static void
 touchrearm(char *why)
 {
-	print("touch: rearmando o GT911 (%s)\n", why);
+	print("touch: rearming the GT911 (%s)\n", why);
 	i2crevive(I2CTOUCH);
 	touchquiet++;
 	if(touchinit() < 0){
 		touchquiet--;
-		print("touch: rearme falhou (touchok=0; \"echo touch > /dev/i2cctl\")\n");
+		print("touch: rearm failed (touchok=0; \"echo touch > /dev/i2cctl\")\n");
 		return;
 	}
 	touchquiet--;
@@ -1104,12 +1104,12 @@ touchstuckrelease(char *why)
 {
 	if(!touchb)
 		return;
-	print("touch: down sem up ha %d ms (%s); release sintetico #%d + rearme\n",
+	print("touch: down without up for %d ms (%s); synthetic release #%d + rearm\n",
 		touchage()/1000, why, touchstuck + 1);
 	touchstuck++;
 	touchb = 0;
 	mousetrack(0, touchx, touchy, 0);
-	touchrearm("down sem up");
+	touchrearm("down without up");
 }
 
 /*
@@ -1147,7 +1147,7 @@ touchkproc(void *arg)
 		}
 		if(touchrearmdue){
 			touchrearmdue = 0;
-			touchrearm("depois do sleep");
+			touchrearm("after sleep");
 			continue;
 		}
 		if(!touchok){
@@ -1177,7 +1177,7 @@ touchkproc(void *arg)
 		if(r < 0){
 #endif
 			if(++err <= 5 || err % 100 == 0)
-				print("touch: I2C falhou (%d)%s\n", err,
+				print("touch: I2C failed (%d)%s\n", err,
 					r == I2CTMO ? " (timeout)" : "");
 			/*
 			 * Timeout nao e' ruido: o escravo segurou o clock ou o
@@ -1193,14 +1193,14 @@ touchkproc(void *arg)
 			else
 				ntmo = 0;
 			if(ntmo >= NTMOFAIL){
-				print("touch: %d timeouts seguidos; touchok=0 (\"echo touch > /dev/i2cctl\" rearma)\n", ntmo);
+				print("touch: %d timeouts in a row; touchok=0 (\"echo touch > /dev/i2cctl\" rearms it)\n", ntmo);
 				touchok = 0;
 				continue;
 			}
 			if(err >= 50){
 				/* NAO pode dar return: kproctramp termina em `j 1b`
 				 * e o Proc gira para sempre com a CPU. */
-				print("touch: GT911 parou de responder; touchok=0 (revive em /dev/i2cctl)\n");
+				print("touch: GT911 stopped answering; touchok=0 (revive in /dev/i2cctl)\n");
 				touchok = 0;
 				continue;
 			}
@@ -1225,7 +1225,7 @@ touchkproc(void *arg)
 			if(touchb && touchage() >= STUCKMS*1000){
 				if(touchwakeon){
 					if(touchwake("stuck") < 0)
-						print("touch: wake de recuperacao falhou no I2C\n");
+						print("touch: recovery wake failed on I2C\n");
 				}
 				if(touchb)	/* o wake nao entregou o release */
 					touchstuckrelease("watchdog");
@@ -1242,11 +1242,11 @@ touchkproc(void *arg)
 			    touchwakeage() >= (ulong)touchwakems*1000){
 				touchlastwake = touchnow();
 				touchwakecnt++;
-				r = touchwake("ocioso");
+				r = touchwake("idle");
 				/* round 82: eram os 6 primeiros wakes (6 prints =
 				 * ~2 s de Dis logo depois do primeiro frame) */
 				if(touchwakecnt <= 2 || touchwakecnt % 60 == 0)
-					print("touch: wake#%d (%d s sem report) int=%d ok=%d rep=%d%s\n",
+					print("touch: wake#%d (%d s without a report) int=%d ok=%d rep=%d%s\n",
 						touchwakecnt, touchwakems/1000,
 						i2cpinread(PINT), r, touchreportseq,
 						touchwakeon ? "" : " (wake off)");
@@ -1267,7 +1267,7 @@ touchkproc(void *arg)
 				 */
 				if((ulong)touchwakecnt*touchwakems >= (ulong)WAKERETRY*WAKEIDLEMS && touchok){
 					touchwakecnt = 0;
-					touchrearm("auto: sem toque");
+					touchrearm("auto: no touch");
 				}
 			}
 #endif
@@ -1303,7 +1303,7 @@ touchrestorecfg(void)
 		return;
 	if(c[12] == 80 && c[13] == 60 && (c[14] & 0x0f) == 3)
 		return;
-	print("touch: config do painel alterado (lvl %d/%d lowpwr %d); restaurando 80/60/3\n",
+	print("touch: panel config changed (lvl %d/%d lowpwr %d); restoring 80/60/3\n",
 		c[12], c[13], c[14] & 0x0f);
 	c[12] = 80;
 	c[13] = 60;
@@ -1315,7 +1315,7 @@ touchrestorecfg(void)
 	c[185] = 1;
 	if(regwrite(gt.addr, 0x8047, c, sizeof c) == 0){
 		delay(20);
-		print("touch: config restaurado (chk=%2.2ux)\n", c[184]);
+		print("touch: config restored (chk=%2.2ux)\n", c[184]);
 	}
 }
 
@@ -1361,9 +1361,9 @@ touchfind(void)
 				return 0;
 		}
 		if(pass == 0)
-			print("touch: retentando a I2C a %d us por flanco\n", I2CDELAY_SLOW);
+			print("touch: retrying I2C at %d us per edge\n", I2CDELAY_SLOW);
 		else if(pass == 1)
-			print("touch: retentando com o INT solto (strapping)\n");
+			print("touch: retrying with INT floating (strapping)\n");
 	}
 	return -1;
 }
@@ -1409,14 +1409,14 @@ touchinit(void)
 	delay(PWRMS);
 
 	if(touchquiet == 0){
-		print("touch: pinos scl=%d sda=%d int=%d rst=%d en=%d\n",
+		print("touch: pins scl=%d sda=%d int=%d rst=%d en=%d\n",
 			PSCL, PSDA, PINT, PRST, PEN);
-		print("touch: barramento ocioso scl=%d sda=%d\n", i2cpinread(PSCL), i2cpinread(PSDA));
+		print("touch: bus idle scl=%d sda=%d\n", i2cpinread(PSCL), i2cpinread(PSDA));
 	}
 	busreset();
 
 	if(touchfind() < 0){
-		print("touch: GT911 nao respondeu em 0x5D nem 0x14 (nem devagar); segue sem touch\n");
+		print("touch: GT911 did not answer at 0x5D or 0x14 (not even slowly); going on without touch\n");
 		return -1;
 	}
 
@@ -1430,7 +1430,7 @@ touchinit(void)
 	if(gt.xmax <= 0 || gt.ymax <= 0){
 		gt.xmax = 480;
 		gt.ymax = 800;
-		print("touch: 0x8048 nao veio; assumindo retrato 480x800\n");
+		print("touch: 0x8048 did not come; assuming portrait 480x800\n");
 	}
 	/* sensor deitado (retrato) = o caso desta placa */
 	if(gt.ymax > gt.xmax)
@@ -1439,7 +1439,7 @@ touchinit(void)
 		touchmode = TMIDENT;
 
 #ifdef TOUCHDIAG
-	print("touch: diag status antes do clear=%d\n", touchdiagst());
+	print("touch: diag status before clear=%d\n", touchdiagst());
 #endif
 	touchrestorecfg();
 
@@ -1449,7 +1449,7 @@ touchinit(void)
 
 	touchok = 1;
 	if(touchquiet == 0)
-		print("touch: GT911 0x%.2ux pronto, bruto %dx%d, mapa %d\n",
+		print("touch: GT911 0x%.2ux ready, raw %dx%d, map %d\n",
 			gt.addr, gt.xmax, gt.ymax, touchmode);
 #ifdef TOUCHDIAG
 	touchdiagrestore();
@@ -1458,7 +1458,7 @@ touchinit(void)
 	touchhandlefwreq();
 	if(regread(gt.addr, 0x8047, cfgorig, sizeof cfgorig) == 0){
 		cfgorigok = 1;
-		print("touch: snapshot do config original (186 B) para as fases\n");
+		print("touch: snapshot of the original config (186 B) for the phases\n");
 	}
 	print("touch: diag init int=%d st=%d cmd=%d esd=%d stat=%d\n",
 		i2cpinread(PINT), touchdiagst(), gtread1(0x8040), gtread1(0x8041),
@@ -1470,7 +1470,7 @@ touchinit(void)
 		regwrite(gt.addr, 0x8040, &z, 1);
 	}
 	delay(10);
-	print("touch: diag apos cmd0 int=%d st=%d\n", i2cpinread(PINT), touchdiagst());
+	print("touch: diag after cmd0 int=%d st=%d\n", i2cpinread(PINT), touchdiagst());
 	touchdiagwake("init");
 #endif
 	return 0;
@@ -1488,17 +1488,17 @@ void
 touchrevive(void)
 {
 	if(touchok){
-		print("touch: revive ignorado (ja' esta' ok)\n");
+		print("touch: revive ignored (already ok)\n");
 		return;
 	}
-	print("touch: revive a pedido; rearmando o i2c e reprobando o GT911\n");
+	print("touch: revive on request; rearming i2c and probing the GT911 again\n");
 	i2crevive(I2CTOUCH);
 	touchinit();
 	if(touchok){
-		print("touch: rearmado em 0x%.2ux; kproc acordando\n", gt.addr);
+		print("touch: rearmed at 0x%.2ux; waking the kproc\n", gt.addr);
 		wakeup(&touchrdv);
 	}else
-		print("touch: revive falhou (GT911 nao respondeu)\n");
+		print("touch: revive failed (GT911 did not answer)\n");
 }
 
 /*
@@ -1515,16 +1515,16 @@ touchwakecmd(void)
 	int before;
 
 	if(!touchok){
-		print("touch: wake ignorado (touchok=0; use \"echo touch > /dev/i2cctl\")\n");
+		print("touch: wake ignored (touchok=0; use \"echo touch > /dev/i2cctl\")\n");
 		return;
 	}
 	st = 0xff;
 	before = touchreportseq;
 	regread(gt.addr, REGSTAT, &st, 1);
-	print("touch: wake a pedido (int=%d st=%2.2ux wakeauto=%d)\n",
+	print("touch: wake on request (int=%d st=%2.2ux wakeauto=%d)\n",
 		i2cpinread(PINT), st, touchwakeon);
 	if(touchwake("cmd") < 0)
-		print("touch: wake leitura do status falhou\n");
+		print("touch: wake status read failed\n");
 	else
 		print("touch: wake ok (int=%d reports+%d down=%d up=%d)\n",
 			i2cpinread(PINT), touchreportseq - before, touchdowns, touchups);
@@ -1535,7 +1535,7 @@ void
 touchsetwake(int on)
 {
 	touchwakeon = on ? 1 : 0;
-	print("touch: wake automatico %s\n", touchwakeon ? "ligado" : "desligado");
+	print("touch: automatic wake %s\n", touchwakeon ? "on" : "off");
 }
 
 /*
@@ -1592,15 +1592,15 @@ touchlowpwr(int n)
 	int i, sum;
 
 	if(!touchok){
-		print("touch: lowpwr ignorado (touchok=0)\n");
+		print("touch: lowpwr ignored (touchok=0)\n");
 		return -1;
 	}
 	if(n < 0 || n > 15){
-		print("touch: lowpwr fora de 0..15 (%d)\n", n);
+		print("touch: lowpwr outside 0..15 (%d)\n", n);
 		return -1;
 	}
 	if(regread(gt.addr, 0x8047, c, sizeof c) < 0){
-		print("touch: lowpwr: leitura do cfg falhou\n");
+		print("touch: lowpwr: cfg read failed\n");
 		return -1;
 	}
 	c[14] = (c[14] & 0xf0) | (n & 0x0f);
@@ -1610,11 +1610,11 @@ touchlowpwr(int n)
 	c[184] = ((~sum) + 1) & 0xff;
 	c[185] = 1;
 	if(regwrite(gt.addr, 0x8047, c, sizeof c) < 0){
-		print("touch: lowpwr: escrita do cfg falhou\n");
+		print("touch: lowpwr: cfg write failed\n");
 		return -1;
 	}
 	delay(20);
-	print("touch: lowpwr=%d gravado (chk=%2.2ux); proximo boot restaura o 3 (OTP)\n",
+	print("touch: lowpwr=%d written (chk=%2.2ux); the next boot restores 3 (OTP)\n",
 		n, c[184]);
 	return 0;
 }
@@ -1652,7 +1652,7 @@ touchsuspend(void)
 	delay(5);
 	c = CMDSLEEP;
 	if(regwrite(gt.addr, REGCMD, &c, 1) < 0){
-		print("touch: sleep do GT911 falhou no I2C; rearme na volta\n");
+		print("touch: GT911 sleep failed on I2C; rearm on wake\n");
 		i2cpinconf(PINT, 1, 1);
 		return;
 	}

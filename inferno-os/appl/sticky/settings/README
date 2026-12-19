@@ -2,8 +2,9 @@ The Sticky's settings programs (see docs/wm-home.md and
 docs/power-profiles.md).
 
 	sysset.b	the module that knows the files (/dev/power,
-			/data/power, /dev/epdctl, /data/scale, /dev/battery);
-			interface in module/sysset.m
+			/dev/epdctl, /dev/battery...) and /data/config, the
+			settings in attrdb, applied at boot by sysinit;
+			interface in module/sysset.m (docs/settings.md)
 	virgil.b	wm/virgil, the control panel: theme, power, scale,
 			sound, charger
 

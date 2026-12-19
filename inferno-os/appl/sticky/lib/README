@@ -9,7 +9,7 @@ maximise button sends "max", which only that wm understands.
 			(acme); stock wmclient passed "max" to the toolbar,
 			which refused it
 	theme.b		the themes (Paradiso, Purgatorio, Inferno):
-			/data/theme, /dev/theme; interface in module/theme.m.
+			theme= in /data/config, /dev/theme; interface in module/theme.m.
 			The title bars take their colours from it.
 
 Build (from inferno-os/):

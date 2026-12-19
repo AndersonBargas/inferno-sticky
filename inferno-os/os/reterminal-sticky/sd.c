@@ -248,7 +248,7 @@ cardinit(void)
 			break;
 	}
 	if(r != R1IDLE){
-		card.why = "sem resposta ao CMD0 (sem cartao?)";
+		card.why = "no answer to CMD0 (no card?)";
 		return -1;
 	}
 
@@ -259,7 +259,7 @@ cardinit(void)
 			r7[i] = xfer(0xFF);
 		deselect();
 		if(r7[2] != 0x01 || r7[3] != 0xAA){
-			card.why = "CMD8: tensao nao aceita";
+			card.why = "CMD8: voltage not accepted";
 			return -1;
 		}
 		card.v2 = 1;
@@ -273,7 +273,7 @@ cardinit(void)
 		if(r == 0)
 			break;
 		if(r != R1IDLE || (long)(MACHP(0)->ticks - t) > 0){
-			card.why = "ACMD41 nao terminou";
+			card.why = "ACMD41 did not finish";
 			return -1;
 		}
 		tsleep(&up->sleep, return0, nil, 10);
@@ -292,7 +292,7 @@ cardinit(void)
 		r = command(CMD16, BSIZE);
 		deselect();
 		if(r != 0){
-			card.why = "CMD16 recusado";
+			card.why = "CMD16 rejected";
 			return -1;
 		}
 	}
@@ -301,14 +301,14 @@ cardinit(void)
 	r = command(CMD9, 0);
 	if(r != 0 || readdata(csd, sizeof csd) < 0){
 		deselect();
-		card.why = "CMD9 (CSD) falhou";
+		card.why = "CMD9 (CSD) failed";
 		return -1;
 	}
 	deselect();
 	card.blocks = csdblocks(csd);
 	card.why = nil;
 	card.ok = 1;
-	print("sd: %s, %llud blocos (%llud MB)\n", card.hc ? "SDHC/SDXC" : card.v2 ? "SDSC v2" : "SDSC v1",
+	print("sd: %s, %llud blocks (%llud MB)\n", card.hc ? "SDHC/SDXC" : card.v2 ? "SDSC v2" : "SDSC v1",
 		card.blocks, card.blocks >> 11);
 	return 0;
 }
@@ -388,7 +388,7 @@ ensurecard(void)
 	if(card.ok)
 		return;
 	if(cardinit() < 0)
-		error(card.why ? card.why : "sd: falha no init");
+		error(card.why ? card.why : "sd: init failed");
 }
 
 /* open and "init": probe under the locks */
@@ -523,7 +523,7 @@ sdread(Chan *c, void *a, long n, vlong off)
 				card.blocks >> 11, card.ninit, card.nread, card.nwrite, card.nerr);
 		else
 			snprint(buf, sizeof buf, "type=none init=%lud why=%s\n",
-				card.ninit, card.why ? card.why : "nao inicializado");
+				card.ninit, card.why ? card.why : "not initialised");
 		return readstr(off, a, n, buf);
 	}
 	error(Egreg);
