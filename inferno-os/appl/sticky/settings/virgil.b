@@ -31,7 +31,8 @@ implement Virgil;
 #   Time zone  by region, then place         /data/timezone (a zone file
 #              path; wmstart binds it over /locale/timezone, so the clock
 #              follows at once)
-#   About      battery, uptime, processor, network, screen
+#   Board      sensors live (battery, current, climate, motion, sound),
+#              processor, memory, system, network, screen
 #   Updates    the system over the air: the newest GitHub release into
 #              the other A/B slot, then a trial boot to keep or undo
 #              (module/sysupdate.m, docs/ota.md)
@@ -44,7 +45,8 @@ implement Virgil;
 # window to the front (/chan/virgil).
 #
 # The panel redraws only after a tap, and once a minute when what it
-# shows changed under it: every redraw is an e-ink update.
+# shows changed under it: every redraw is an e-ink update.  The Board
+# page is the exception: it shows the sensors live, once a second.
 #
 
 include "sys.m";
@@ -76,6 +78,9 @@ include "wifinet.m";
 include "sysupdate.m";
 	upd: Sysupdate;
 	Release, App: import upd;
+
+include "math.m";
+	math: Math;
 
 Virgil: module
 {
@@ -136,6 +141,20 @@ msg := "";		# the last error, shown once in the header
 drawn := 0;		# .p exists
 pressx, pressy: int;	# where the finger went down
 pressing := 0;
+
+# The Board page shows the sensors live: it reads them once a second
+# while it is open (sens), and the microphone's level comes from a
+# process of its own (micproc), since a read of /dev/mic blocks.
+Sens: adt {
+	battery:	string;	# /dev/battery, key=value
+	th:	string;		# /dev/th: "23.5 48.2"
+	imu:	string;		# /dev/imu: ax ay az (g) gx gy gz (dps)
+	rtc:	string;		# /dev/rtc
+	mem:	string;		# /dev/memstat
+};
+sens: ref Sens;
+micdb := "";			# "42 dB below full scale", "" before the first reading
+micrun := 0;			# micproc is running
 
 u := 1;			# 2 at the 1x scale (800x480)
 W, H: int;		# window size
@@ -227,6 +246,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	tick := chan of int;
 	spawn ticker(tick, 60*1000);
+	fast := chan of int;
+	spawn boardticker(fast);
 
 	dummy := chan of (int, array of byte, int, Sys->Rwrite);
 	vw := dummy;
@@ -251,6 +272,15 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		# never under a password being typed
 		if(page != "wpass" && busy == "" && statekey() != laststate)
 			render();
+	<-fast =>
+		# the Board page: the sensors, live
+		# (never under a finger: a redraw in the middle of a swipe
+		# would destroy the row that holds the press)
+		if(page == "about" && !pressing){
+			sens = readsens();
+			if(statekey() != laststate)
+				render();
+		}
 	c := <-cmd =>
 		docmd(c);
 	s := <-progc =>
@@ -265,6 +295,18 @@ colour(s, def: string): string
 	if(s == nil || s[0] == '!')
 		return def;
 	return s;
+}
+
+# once a second while the Board page is open, idle otherwise
+boardticker(c: chan of int)
+{
+	for(;;){
+		if(page == "about"){
+			sys->sleep(1000);
+			c <-= 1;
+		}else
+			sys->sleep(5000);
+	}
 }
 
 ticker(c: chan of int, ms: int)
@@ -313,7 +355,7 @@ pageitems(p: string): (string, string, array of ref Item, int)
 	"zr" =>
 		return (arg, "zone", zoneitems(arg), 0);
 	"about" =>
-		return ("About", "home", aboutitems(), 0);
+		return ("Board", "home", aboutitems(), 0);
 	"update" =>
 		return ("Updates", "home", updateitems(), 0);
 	"apps" =>
@@ -384,7 +426,7 @@ homeitems(): array of ref Item
 		av = "Battery "+firstword(b);
 	else if(pw != nil)
 		av = "Up "+ss->uptime(pw.uptime);
-	l = ref Item("About", av, "go about", None, 0) :: l;
+	l = ref Item("Board", av, "go about", None, 0) :: l;
 	if(upd != nil){
 		(uv, inv) := updatevalue();
 		l = ref Item("Updates", uv, "go update", None, inv) :: l;
@@ -665,22 +707,175 @@ zoneitems(region: string): array of ref Item
 
 aboutitems(): array of ref Item
 {
+	if(sens == nil)
+		sens = readsens();
+	if(!micrun){
+		micrun = 1;
+		spawn micproc();
+	}
 	l: list of ref Item;
-	b := ss->battery();
-	if(b == nil)
-		b = "no gauge";
-	l = ref Item("Battery", b, nil, None, 0) :: l;
+	sb := sens.battery;
+	if(sb == nil)
+		l = ref Item("Battery", "No fuel gauge answers", nil, None, 0) :: l;
+	else{
+		v := ss->keyval(sb, "percent")+" "+ss->keyval(sb, "status");
+		if((mv := ss->keyval(sb, "voltage")) != nil)
+			v += ", "+mv;
+		if((bt := ss->keyval(sb, "temp")) != nil)
+			v += ", "+bt;
+		l = ref Item("Battery", v, nil, None, 0) :: l;
+		l = ref Item("Current", current(sb), nil, None, 0) :: l;
+	}
+	l = ref Item("Climate", climate(sens.th), nil, None, 0) :: l;
+	(acc, rot) := motion(sens.imu);
+	l = ref Item("Motion", acc, nil, None, 0) :: l;
+	l = ref Item("Rotation", rot, nil, None, 0) :: l;
+	mic := micdb;
+	if(mic == nil)
+		mic = "listening...";
+	l = ref Item("Sound level", mic, nil, None, 0) :: l;
+	if(sens.rtc != nil)
+		l = ref Item("Clock chip", sens.rtc, nil, None, 0) :: l;
 	pw := ss->power();
 	if(pw != nil){
-		l = ref Item("Up", ss->uptime(pw.uptime), nil, None, 0) :: l;
 		l = ref Item("Processor", sys->sprint("%d MHz, %s profile", pw.cpu, pw.profile), nil, None, 0) :: l;
+		l = ref Item("Up", ss->uptime(pw.uptime), nil, None, 0) :: l;
 	}
+	if(sens.mem != nil)
+		l = ref Item("Memory", sens.mem, nil, None, 0) :: l;
+	if((kv := kernelversion()) != nil)
+		l = ref Item("System", kv, nil, None, 0) :: l;
 	l = ref Item("Network", netinfo(), nil, None, 0) :: l;
 	if(wifi != nil && wifi->present())
 		l = ref Item("Wi-Fi", wifivalue(), nil, None, 0) :: l;
 	l = ref Item("Screen", sys->sprint("%d×%d, %d× scale", W, H+Bar, ss->scale()), nil, None, 0) :: l;
 	l = ref Item("Time zone", zonelabel(curzone()), nil, None, 0) :: l;
 	return rev(l);
+}
+
+readsens(): ref Sens
+{
+	m := readfile("/dev/memstat");
+	if(m != nil){
+		# "sram 9/32K kernel 384K\npsram 453/7792K fb 400K\n"
+		(nil, ll) := sys->tokenize(m, "\n");
+		m = nil;
+		for(; ll != nil; ll = tl ll){
+			(nf, f) := sys->tokenize(hd ll, " ");
+			if(nf >= 2){
+				if(m != nil)
+					m += ", ";
+				m += (hd f)+" "+hd tl f;
+			}
+		}
+	}
+	return ref Sens(trim(readfile("/dev/battery")), trim(readfile("/dev/th")),
+		trim(readfile("/dev/imu")), trim(readfile("/dev/rtc")), m);
+}
+
+# "current=-120mA": the battery's current, as what it means
+current(b: string): string
+{
+	c := ss->keyval(b, "current");
+	if(c == nil)
+		return "unknown";
+	ma := int c;
+	v := "";
+	if(ma < 0)
+		v = sys->sprint("Drawing %d mA", -ma);
+	else if(ma > 0)
+		v = sys->sprint("Charging at %d mA", ma);
+	else
+		v = "No current";
+	if((cap := ss->keyval(b, "capacity")) != nil)
+		v += ", "+cap+" left";
+	return v;
+}
+
+climate(th: string): string
+{
+	(n, f) := sys->tokenize(th, " ");
+	if(n < 2)
+		return "No sensor answers";
+	return (hd f)+" °C, "+(hd tl f)+" % humidity";
+}
+
+# /dev/imu: "ax ay az gx gy gz"
+motion(s: string): (string, string)
+{
+	(n, f) := sys->tokenize(s, " ");
+	if(n < 6)
+		return ("No sensor answers", "No sensor answers");
+	a := array[6] of string;
+	for(i := 0; i < 6; i++){
+		a[i] = hd f;
+		f = tl f;
+	}
+	return (sys->sprint("x %s  y %s  z %s g", a[0], a[1], a[2]),
+		sys->sprint("x %s  y %s  z %s °/s", a[3], a[4], a[5]));
+}
+
+# the "kernel:" line of /dev/ota
+kernelversion(): string
+{
+	(nil, ll) := sys->tokenize(readfile("/dev/ota"), "\n");
+	for(; ll != nil; ll = tl ll){
+		l := hd ll;
+		if(len l > 7 && l[0:7] == "kernel:"){
+			l = trim(l[7:]);
+			while(l != nil && (l[0] == ' ' || l[0] == '\t'))
+				l = l[1:];
+			return l;
+		}
+	}
+	return nil;
+}
+
+# The microphone's level while the Board page is open: 0.1 s of sound a
+# second (after 0.1 s for the microphone to settle), as dB below full
+# scale.  A process of its own: a read of /dev/mic blocks.
+micproc()
+{
+	if(math == nil)
+		math = load Math Math->PATH;
+	buf := array[3200] of byte;
+	while(page == "about"){
+		fd := sys->open("/dev/mic", Sys->OREAD);
+		if(fd == nil || math == nil){
+			micdb = "No microphone";
+			break;
+		}
+		got := 0;
+		for(pass := 0; pass < 2; pass++){
+			got = 0;
+			while(got < len buf){
+				n := sys->read(fd, buf[got:], len buf - got);
+				if(n <= 0)
+					break;
+				got += n;
+			}
+		}
+		fd = nil;
+		if(got < 2){
+			micdb = "No sound comes in";
+			break;
+		}
+		sum := 0.0;
+		ns := got/2;
+		for(i := 0; i < ns; i++){
+			v := int buf[2*i] | (int buf[2*i+1] << 8);
+			if(v >= 32768)
+				v -= 65536;
+			sum += real v * real v;
+		}
+		rms := math->sqrt(sum / real ns);
+		db := -96;
+		if(rms >= 1.0)
+			db = int (20.0 * math->log10(rms / 32768.0) - 0.5);
+		micdb = sys->sprint("%d dB below full scale", -db);
+		sys->sleep(900);
+	}
+	micrun = 0;
 }
 
 withrestart(l: list of ref Item): array of ref Item
@@ -1349,6 +1544,9 @@ statekey(): string
 		if(p != nil)
 			k += " "+ss->uptime(p.uptime);
 		k += " "+netinfo();
+		if(sens != nil)
+			k += " "+sens.battery+" "+sens.th+" "+sens.imu+" "+sens.rtc+" "+sens.mem;
+		k += " "+micdb;
 	}else if(len page > 3 && page[0:3] == "zr " && daytime != nil)
 		k += " "+string (daytime->now()/60);
 	return k;
