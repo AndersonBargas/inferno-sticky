@@ -278,13 +278,22 @@ CharonUtils: module
 	};
 
 	# A source of raw bytes (with HTTP info)
+	# The bytes a ByteSource holds now: data[0] is byte `off' of the
+	# response.  One ref, replaced whole, so a reader in another
+	# process always sees an array and its offset together.
+	Win: adt
+	{
+		data:	array of byte;
+		off:	int;
+	};
+
 	ByteSource: adt
 	{
 		id: int;				# for debugging
 		req:	ref ReqInfo;
 		hdr:	ref Header;		# filled in from headers
-		data:	array of byte;		# all the data, maybe partially filled
-		edata: int;				# data[0:edata] is valid
+		data:	array of byte;		# the data from byte off on, maybe partially filled
+		edata: int;				# bytes off..edata of the response are valid: data[0:edata-off]
 		err: string;			# there was an error
 		net:	cyclic ref Netconn;	# servicing fd, etc.
 		refgo: int;				# go proc is still using
@@ -296,6 +305,14 @@ CharonUtils: module
 		# consumer changes only these fields:
 		lim: int;				# consumer has seen data[0:lim]
 		seenhdr: int;			# consumer has seen hdr
+
+		# A consumer that reads front to back and never returns (Lex)
+		# sets keep to the first byte it still needs; the producer then
+		# drops what is before it instead of growing data for ever.
+		# keep < 0 (the default): everything is kept, off stays 0.
+		off: int;				# producer: bytes dropped from the front of data
+		keep: int;				# consumer: first byte still needed, or -1
+		win: ref Win;			# producer: (data, off), nil while off == 0 and unused
 
 		free: fn(bs: self ref ByteSource);
 		stringsource: fn(s: string) : ref ByteSource;
