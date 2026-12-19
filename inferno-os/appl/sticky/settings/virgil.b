@@ -35,6 +35,8 @@ implement Virgil;
 #              /chan/timesync and ntpsync= (the timesync service)
 #   Wallpaper  none, or a picture (PNG, JPEG, GIF, .bit)  wallpaper=;
 #              the wm shows it at once (module/wallpaper.m)
+#   Sleep screen  Light, Dark            sleepscreen= (none: light);
+#              wm/power reads it at each sleep
 #   (the settings are attrdb pairs in /data/config, through lib/sysset)
 #   Board      sensors live (battery, current, climate, motion, sound),
 #              processor, memory, system, network, screen
@@ -425,6 +427,11 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		return capppage(int arg);
 	"wall" =>
 		return ("Wallpaper", "home", wallitems(), 0);
+	"sleepscr" =>
+		dark := sleepdark();
+		return ("Sleep screen", "home", array[] of {
+			ref Item("Light", "Ink on paper, the default", "sleepscr light", mark(!dark), 0),
+			ref Item("Dark", "Paper on ink", "sleepscr dark", mark(dark), 0)}, 0);
 	"wifi" =>
 		return ("Wi-Fi", "home", wifiitems(), 0);
 	"bt" =>
@@ -451,6 +458,12 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		return ("Password", "wscan", nil, 0);
 	}
 	return ("Virgil", nil, homeitems(), 1);
+}
+
+# sleepscreen=dark in /data/config (wm/power reads it)
+sleepdark(): int
+{
+	return ss->get("sleepscreen") == "dark";
 }
 
 mark(on: int): int
@@ -502,6 +515,10 @@ homeitems(): array of ref Item
 			wv = wp->label(sp);
 		l = ref Item("Wallpaper", wv, "go wall", None, 0) :: l;
 	}
+	sv = "Light";
+	if(sleepdark())
+		sv = "Dark";
+	l = ref Item("Sleep screen", sv, "go sleepscr", None, 0) :: l;
 	l = ref Item("Board", av, "go about", None, 0) :: l;
 	if(upd != nil){
 		(uv, inv) := updatevalue();
@@ -1664,6 +1681,11 @@ docmd(c: string)
 			if(path != nil)
 				e = "Close Virgil to see it";
 		}
+	"sleepscr" =>
+		v := "";
+		if(arg == "dark")
+			v = "dark";
+		e = ss->set("sleepscreen", v);
 	"wleave" =>
 		e = wifi->leave();
 	"bton" =>

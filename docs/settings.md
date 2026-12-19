@@ -58,6 +58,7 @@ setting a ctl file refused.
 | `timezone=/locale/<zone>` | `/tmp/timezone`, bound over `/locale/timezone` | before wm forks the namespace, so a later pick reaches every window |
 | `theme=<name>` | `/dev/theme` | applied by `wm/wmstart` (Tk colours, before the first window) |
 | `wallpaper=<path>` | | read by `wm/wm` |
+| `sleepscreen=dark` | | read by `wm/power` at each sleep; none is the light sleep screen |
 
 ## Who writes it
 
