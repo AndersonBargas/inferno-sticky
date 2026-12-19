@@ -46,7 +46,7 @@ shell or Charon opened from the menu.
 start                                        keyboard  tray
 ```
 
-* **Start menu**: shell, compras, acme, charon, memory, virgil, log, about,
+* **Start menu**: shell, tarefas, acme, charon, memory, virgil, log, about,
   in 25 px rows (a finger's height rather than the font's; the eight rows
   just fit above the bar). The Log
   window shows what programs print on `/chan/wmstdout` and
@@ -348,29 +348,30 @@ for a restart, like the scale. Images keep their greys (the About
 picture); `wmclient` programs such as acme draw
 their own colours.
 
-## Compras, the shopping list
+## Tarefas, the to-do list
 
-Start menu → *compras*. A to-do list made for the supermarket, built the
-Virgil way (big rows, a tap acts on release, one two-tone redraw per tap,
-the sound tick as the acknowledgement):
+Start menu → *tarefas*. A to-do list for anything that fits in a line:
+chores, errands, a shopping list. It is built the Virgil way (big rows,
+a tap acts on release, one two-tone redraw per tap, the sound tick as
+the acknowledgement):
 
 * the **list page** has one 34 px row per item with a box on the left; a
-  tap ticks the item (it is in the cart) or unticks it. What is still to
-  get comes first, in the order it was added, and ticked items go to the
-  end, so the first page is always what is left. The header says
-  *Faltam 3 de 12* (*Tudo no carrinho!* at the end); a list longer than
-  five rows turns with a swipe or the header arrows;
+  tap ticks the item (done) or unticks it. What is still to do comes
+  first, in the order it was added, and ticked items go to the end, so
+  the first page is always what is left. The header says *Faltam 3 de
+  12* (*Tudo feito!* at the end); a list longer than five rows turns
+  with a swipe or the header arrows;
 * **+** opens *Novo item*: an entry with the on-screen keyboard docked
   under it. Enter (or *Adicionar*) adds the item and keeps the page open
   for the next one; *Voltar* hides the keyboard;
-* **Editar** has *Remover os pegos*, *Desmarcar todos* (to use the same
-  list next week) and every item with an × that removes it.
+* **Editar** has *Remover os feitos*, *Desmarcar todos* (to use the same
+  list again) and every item with an × that removes it.
 
-The list is `/data/compras`, plain text written again after every change,
-one item per line, `- ` (to get) or `x ` (ticked) before the name, so a
-restart or a flat battery loses nothing. `echo '- leite' >> /data/compras`
-from a shell adds an item too; the list rereads the file when it is
-brought to the front.
+The list is `/data/todo`, plain text written again after every change,
+one item per line, `- ` (to do) or `x ` (done) before the name, so a
+restart or a flat battery loses nothing. `echo '- pagar a luz' >>
+/data/todo` from a shell adds an item too; the list rereads the file
+when it is brought to the front.
 
 ## Files
 
@@ -381,7 +382,7 @@ brought to the front.
 | `inferno-os/appl/sticky/wm/toolbar.b` | menu without Exit, the Log without a task button, keyboard button, tray |
 | `inferno-os/appl/sticky/wm/keyboard.b` | `wm/keyboard` |
 | `inferno-os/appl/sticky/settings/virgil.b` | `wm/virgil` |
-| `inferno-os/appl/sticky/wm/compras.b` | `wm/compras`, the shopping list |
+| `inferno-os/appl/sticky/wm/todo.b` | `wm/todo`, the to-do list |
 | `inferno-os/appl/sticky/lib/theme.b`, `module/theme.m` | the themes |
 | `inferno-os/appl/sticky/lib/titlebar.b` | title bar colours from the theme |
 | `inferno-os/libtk/colrs.c`, `libtk/utils.c` | Tk theme and 1-bit mode |
