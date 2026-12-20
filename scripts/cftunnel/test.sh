@@ -41,9 +41,18 @@ cp "$H/mockedge/main.go" "$CFD/cmd/mockedge/main.go"
 
 # its root CA (made once, kept with its key beside it) into the image
 "$MOCK" -tls -ca $CA -l 127.0.0.1:0 >/dev/null 2>&1 & p=$!; sleep 1; kill $p 2>/dev/null || true
+# cftunnel is a package now (apps/cftunnel), not part of the image: build
+# it and put its files in the image for this test, where the shell finds
+# them in /dis
+LIMBO=${LIMBO:-limbo} python3 "$R/scripts/mkapps.py" cftunnel -o /tmp/cftunnel-pkg >/dev/null
+PKG=/tmp/cftunnel-pkg/files
+rm -rf "$PKG"; mkdir -p "$PKG" "$R/rootimg/lib/cftunnel" "$R/rootimg/dis/cftunnel"
+tar xf /tmp/cftunnel-pkg/app-cftunnel.tar -C "$PKG"
+cp "$PKG/dis/cftunnel.dis" "$R/rootimg/dis/cftunnel.dis"
+cp "$PKG"/dis/cftunnel/*.dis "$R/rootimg/dis/cftunnel/"
+cp "$PKG/dis/lib/capnp.dis" "$R/rootimg/dis/lib/capnp.dis"
+cp "$PKG/ca.pem" "$R/rootimg/lib/cftunnel/ca.pem"
 cp $CA "$R/rootimg/lib/cftunnel/test-ca.pem"
-LIMBO=${LIMBO:-limbo} "$R/scripts/build-dis.sh" cftunnel >/dev/null
-LIMBO=${LIMBO:-limbo} "$R/scripts/build-dis.sh" capnp >/dev/null
 (cd "$R/inferno-os/os/reterminal-sticky" && make rootfs >/dev/null && make image INITMOD=/dis/sh.dis QEMUETH=1 >/dev/null)
 (cd "$R" && ./scripts/mkflash.sh >/dev/null 2>&1)
 
@@ -79,6 +88,6 @@ for mode in $MODES; do
 	[ "$p" = "$n" ] || { fail=1; echo "($p of $n passed; logs in /tmp/cftunnel-{edge,qemu}.log)"; }
 done
 # leave the tree as it was: no test root in the image tables
-rm -f "$R/rootimg/lib/cftunnel/test-ca.pem"
+rm -rf "$R/rootimg/lib/cftunnel" "$R/rootimg/dis/cftunnel" "$R/rootimg/dis/cftunnel.dis" "$R/rootimg/dis/lib/capnp.dis"
 (cd "$R/inferno-os/os/reterminal-sticky" && make rootfs >/dev/null 2>&1)
 exit $fail

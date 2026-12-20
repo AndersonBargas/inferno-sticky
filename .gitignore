@@ -64,8 +64,12 @@ hostbuild/*.err
 hostbuild/*.fail
 hostbuild/obj/
 
-# cftunnel tests: the mock edge root, made by scripts/cftunnel/test.sh
-rootimg/lib/cftunnel/test-ca.pem
+# cftunnel tests: the package's files and the mock edge root, put in the
+# image by scripts/cftunnel/test.sh for the run
+rootimg/lib/cftunnel/
+rootimg/dis/cftunnel/
+rootimg/dis/cftunnel.dis
+rootimg/dis/lib/capnp.dis
 
 # wifi: the blob objects and the stamp of wifi/extract.py are generated
 inferno-os/os/esp32s3/wifi/.extracted

@@ -24,7 +24,8 @@ MOD = os.path.join(ROOT, 'inferno-os', 'module')
 
 def parse(appsdir, only=None):
     """apps/<name>/app: version, run, title, desc and "dis <source> <path>"
-    lines.  A source "appl/..." is under inferno-os/appl; any other is
+    lines; a service has "service <command>" in place of run, and start,
+    after, status and field lines (module/services.m).  A source "appl/..." is under inferno-os/appl; any other is
     relative to the app's own folder."""
     apps = []
     for name in sorted(os.listdir(appsdir)):
@@ -33,7 +34,8 @@ def parse(appsdir, only=None):
             continue
         if not re.fullmatch(r'[a-z0-9_-]{1,32}', name):
             sys.exit('%s: the folder name is the app name: a-z 0-9 - _' % path)
-        cur = {'name': name, 'version': None, 'run': None, 'title': name, 'desc': '', 'dis': [], 'data': []}
+        cur = {'name': name, 'version': None, 'run': None, 'title': name, 'desc': '', 'dis': [], 'data': [],
+               'service': None, 'svc': []}
         for n, line in enumerate(open(path, encoding='utf-8'), 1):
             line = line.strip()
             if not line or line.startswith('#'):
@@ -44,6 +46,22 @@ def parse(appsdir, only=None):
                 sys.exit('%s:%d: no tabs' % (path, n))
             if k in ('version', 'run', 'title', 'desc'):
                 cur[k] = v
+            elif k == 'service':
+                # a background service (module/services.m): the command
+                # goes in the package's `service' file, and opening the
+                # app opens its page in Virgil
+                if not v:
+                    sys.exit('%s:%d: service <command>' % (path, n))
+                cur['service'] = v
+                cur['run'] = 'wm/virgil svc ' + name
+            elif k in ('start', 'after', 'status', 'field'):
+                if k == 'start' and v not in ('manual', 'auto'):
+                    sys.exit('%s:%d: start manual|auto' % (path, n))
+                if k == 'after' and v != 'net':
+                    sys.exit('%s:%d: after net' % (path, n))
+                if k == 'field' and not re.fullmatch(r'[a-z0-9_-]{1,32} (text|secret)( .*)?', v):
+                    sys.exit('%s:%d: field <name> text|secret <label>' % (path, n))
+                cur['svc'].append('%s %s' % (k, v))
             elif k == 'dis':
                 f = v.split()
                 if len(f) != 2:
@@ -67,7 +85,9 @@ def parse(appsdir, only=None):
             else:
                 sys.exit('%s:%d: unknown %s' % (path, n, k))
         if not cur['version'] or not cur['run'] or not cur['dis']:
-            sys.exit('%s: needs version, run and at least one dis line' % path)
+            sys.exit('%s: needs version, run (or service) and at least one dis line' % path)
+        if cur['svc'] and not cur['service']:
+            sys.exit('%s: start, after, status and field go with a service line' % path)
         apps.append(cur)
     return apps
 
@@ -130,13 +150,16 @@ def main():
             limbo(a.limbo, src, out)
             files.append(('dis/' + dst, open(out, 'rb').read()))
         for kind, src, sha, dst in app['data']:
-            if dst.startswith('/') or '..' in dst.split('/') or dst == 'app' or dst.startswith('dis/'):
+            if dst.startswith('/') or '..' in dst.split('/') or dst in ('app', 'service') or dst.startswith('dis/'):
                 sys.exit('mkapps: %s: bad package path %s' % (app['name'], dst))
             if kind == 'file':
                 data = open(src, 'rb').read()
             else:
                 data = fetch(src, sha, os.path.join(a.build, 'cache'))
             files.append((dst, data))
+        if app['service']:
+            sv = 'run %s\n' % app['service'] + ''.join(l + '\n' for l in app['svc'])
+            files.append(('service', sv.encode()))
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode='w', format=tarfile.USTAR_FORMAT) as tar:
             dirs = set()
