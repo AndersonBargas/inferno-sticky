@@ -21,6 +21,9 @@ import (
 	"encoding/pem"
 	"flag"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"log"
 	"math/big"
@@ -419,6 +422,89 @@ func meta(r *pogs.ConnectResponse, k string) string {
 
 func qrun(c *quic.Conn, t string) error {
 	switch t {
+	case "wm":
+		// inferno_wm: the page, then the screen in strips over the
+		// WebSocket; a tap on the start menu must change the screen
+		s, r, err := qreq(c, "https://"+*host+"/", pogs.ConnectionTypeHTTP,
+			pogs.Metadata{Key: "HttpMethod", Val: "GET"}, pogs.Metadata{Key: "HttpHost", Val: *host})
+		if err != nil {
+			return err
+		}
+		s.Close()
+		page, _ := io.ReadAll(s)
+		if meta(r, "HttpStatus") != "200" || !strings.Contains(string(page), "<canvas") {
+			return fmt.Errorf("page: status %s, %d bytes", meta(r, "HttpStatus"), len(page))
+		}
+		s, r, err = qreq(c, "https://"+*host+"/ws", pogs.ConnectionTypeWebsocket,
+			pogs.Metadata{Key: "HttpMethod", Val: "GET"}, pogs.Metadata{Key: "HttpHost", Val: *host},
+			pogs.Metadata{Key: "HttpHeader:Sec-Websocket-Key", Val: "dGhlIHNhbXBsZSBub25jZQ=="},
+			pogs.Metadata{Key: "HttpHeader:Sec-Websocket-Version", Val: "13"})
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		br := bufio.NewReader(s)
+		var img *image.Gray
+		w, h := 0, 0
+		// read frames for d; the number of strips that came
+		collect := func(d time.Duration) int {
+			n := 0
+			deadline := time.Now().Add(d)
+			for time.Now().Before(deadline) {
+				s.SetReadDeadline(deadline)
+				got, err := wsread(br)
+				if err != nil {
+					break
+				}
+				if len(got) > 5 && string(got[:5]) == "size " {
+					fmt.Sscanf(string(got), "size %d %d", &w, &h)
+					img = image.NewGray(image.Rect(0, 0, w, h))
+					continue
+				}
+				if len(got) < 6 || got[0] != 'S' || img == nil {
+					continue
+				}
+				y, rows, sw := int(got[1])<<8|int(got[2]), int(got[3]), int(got[4])<<8|int(got[5])
+				o := 0
+				for i := 6; i+1 < len(got); i += 2 {
+					for k := 0; k < int(got[i]) && o < sw*rows; k++ {
+						img.SetGray(o%sw, y+o/sw, color.Gray{got[i+1]})
+						o++
+					}
+				}
+				if o != sw*rows {
+					log.Printf("wm: strip at %d: %d of %d pixels", y, o, sw*rows)
+				}
+				n++
+			}
+			return n
+		}
+		save := func(name string) {
+			if f, err := os.Create(name); err == nil {
+				png.Encode(f, img)
+				f.Close()
+			}
+		}
+		n1 := collect(6 * time.Second)
+		if img == nil || w < 100 || h < 100 {
+			return fmt.Errorf("no size (%d strips)", n1)
+		}
+		log.Printf("wm: %dx%d, %d strips at first", w, h, n1)
+		if n1 < (h+15)/16 {
+			return fmt.Errorf("first screen: %d strips of %d", n1, (h+15)/16)
+		}
+		save("/tmp/cftunnel-wm-1.png")
+		// the start menu: the bottom-left corner
+		s.Write(wsmask(1, []byte(fmt.Sprintf("m 15 %d 1\n", h-16))))
+		time.Sleep(200 * time.Millisecond)
+		s.Write(wsmask(1, []byte(fmt.Sprintf("m 15 %d 0\n", h-16))))
+		n2 := collect(8 * time.Second)
+		log.Printf("wm: %d strips after the tap", n2)
+		save("/tmp/cftunnel-wm-2.png")
+		if n2 < 3 {
+			return fmt.Errorf("the tap changed nothing (%d strips)", n2)
+		}
+		return nil
 	case "shell":
 		// inferno_shell: the page, a wrong password, then a shell
 		s, r, err := qreq(c, "https://"+*host+"/", pogs.ConnectionTypeHTTP,

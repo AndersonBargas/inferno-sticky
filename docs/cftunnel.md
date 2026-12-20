@@ -31,25 +31,43 @@ background: a **service** ([`apps/README.md`](../apps/README.md#services)).
 1. **Virgil → Services → Get services → Cloudflare Tunnel → Install**
    (110 KB, into `/data/apps/cftunnel` or the microSD card).
 2. **Virgil → Services → Cloudflare Tunnel**:
-   * *Web shell password*: what the browser shell asks for, 8 characters or
-     more (typed on the on-screen keyboard);
-   * *Tunnel token*: the token of a named tunnel (below). Left empty, the
-     service asks for a quick tunnel with a random address. A token is some
-     200 characters, more than anyone wants to tap in: set it from a shell,
-     `service set cftunnel token eyJhIjoi...` (for example over `cpu` or a
-     mount of the Sticky, pasted from the computer);
+   * *Tunnel token*: the token of a named tunnel (below), typed on the
+     on-screen keyboard. The service does not start without it, and Virgil
+     refuses what does not look like a token (`eyJ...`). The package's
+     [`service.json`](../apps/cftunnel/service.json) declares this field;
+     the value is kept in `/data/config` (`service=cftunnel token=...`);
    * *Start at boot*: on, and the tunnel comes up by itself once the Wi-Fi
      has an address;
    * *Start* / *Stop*. While it runs the page shows the connections
-     registered at the edge and, for a quick tunnel, its address; the
-     toolbar shows a cloud.
+     registered at the edge; the toolbar shows a cloud.
 
 The same from a shell: `service` lists the services, `service start
 cftunnel`, `service stop cftunnel`, `service status cftunnel`, `service auto
-cftunnel`.
+cftunnel`, `service set cftunnel token eyJ...`.
 
-The service runs `cftunnel [-t token] [-w password] inferno_shell`: the web
-shell answers on any hostname until the dashboard gives the tunnel its routes.
+The service runs `cftunnel -t token inferno_wm`: the Sticky's own screen in
+the browser (below), on every hostname of the tunnel that the dashboard
+gives no route of its own.
+
+### The screen in the browser: `inferno_wm`
+
+`inferno_wm` is a page with the window system's screen, at the panel's own
+resolution (400x240 on the reTerminal Sticky, whatever the display reports
+elsewhere) and its 16 greys, scaled up by the browser. A click or a touch on
+it is a touch on the Sticky: the page sends pointer events, `cftunnel` writes
+them to `/dev/pointer`. The screen goes out in strips of 16 rows, run-length
+coded, and only the strips that changed, looked at every 400 ms; two viewers
+at most.
+
+**It asks for no password.** Whoever opens the address controls the Sticky,
+so put the hostname behind a Cloudflare Access policy (Zero Trust → Access →
+Applications) until the page has a login of its own.
+
+In the dashboard: a published application route of type HTTP with the URL
+`http://inferno_wm`. A request that only the dashboard's catch-all rule
+(`http_status:404`) would answer gets the service named on the command line
+instead, so a hostname pointed at the tunnel shows the screen without a
+route.
 
 The rest of this document describes the command itself. To run it by hand
 with other options, join the package's files to `/dis` first:
@@ -146,6 +164,7 @@ hostname (and optionally a path) to a service:
 | `http_status:N` | answers with status N |
 | `hello_world` | a test page from the Sticky |
 | `inferno_shell` (or `http://inferno_shell`) | a terminal page and, over its WebSocket, an Inferno shell after a password (see above) |
+| `inferno_wm` (or `http://inferno_wm`) | the window system's screen as a page, with touch; no password (see above) |
 
 WARP private-network TCP (requests that name their own destination) is served
 too.
@@ -207,10 +226,11 @@ to play the edge's side: it registers the connection, pushes a remote
 configuration, and sends HTTP (a 200 KB echo), WebSocket and TCP requests, over
 plain HTTP/2, HTTP/2 on TLS 1.3, and QUIC; the `quick` mode also plays
 `api.trycloudflare.com` and logs in to `inferno_shell` (a wrong password, then
-`echo`):
+`echo`), and the `wm` mode boots the window system, opens `inferno_wm`, reads
+the screen and taps the start menu through it:
 
 ```
-$ ./scripts/cftunnel/test.sh            # all four modes
+$ ./scripts/cftunnel/test.sh            # all five modes
 $ ./scripts/cftunnel/test.sh quic
 $ TESTS=cfg,big SECS=90 ./scripts/cftunnel/test.sh quic   # 1 MB download
 ```

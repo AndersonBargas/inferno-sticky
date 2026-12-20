@@ -48,35 +48,49 @@ package's SHA-256, so Virgil offers *Update* whenever the bytes change.
 ## Services
 
 A service is a package that runs in the background instead of opening a
-window: a tunnel, a server, a bridge. It has a `service` line in place of
-`run`, and may declare what the user has to set:
+window: a tunnel, a server, a bridge. Beside its `app` file (which then has
+no `run` line) it has a `service.json`, which says how it runs and what the
+user has to set:
 
-```
-version 1.0
-title Cloudflare Tunnel
-desc Reach this Sticky from the internet
-service cftunnel [-t $token] [-w $password] inferno_shell
-start manual                         # or auto: what a fresh install does at boot
-after net                            # at boot, wait for an IP address first
-field token secret Tunnel token (none: a quick tunnel)
-field password secret Web shell password (8 or more)
-status /tmp/cftunnel                 # a file the running service keeps
-dis appl/cmd/cftunnel/cftunnel.b cftunnel.dis
+```json
+{
+	"run": "cftunnel -t $token inferno_wm",
+	"start": "manual",
+	"after": "net",
+	"status": "/tmp/cftunnel",
+	"fields": [
+		{
+			"name": "Token",
+			"label": "Tunnel token",
+			"type": "string",
+			"secret": true,
+			"regex": "^eyJ[A-Za-z0-9+/=_-]+$",
+			"required": true
+		}
+	]
+}
 ```
 
-* `service` is the command: a module under `/dis` and its arguments. A word
-  `$name` becomes the value of the field `name`; a `[group]` is left out
-  when a field in it is not set.
-* `field <name> text|secret <label>` is a setting. Virgil shows one row per
-  field and a page with an entry and the keyboard to set it; a `secret` is
-  typed as dots and never shown again.
+* `run` is the command: a module under `/dis` and its arguments. A word
+  `$key` becomes the value of that field; a `[group]` is left out when a
+  field in it is not set.
+* `start` is `manual` or `auto`: what a fresh install does at boot, until
+  the user chooses. `after: "net"` waits for an IP address at boot.
 * `status` names a file the service writes while it runs, one short fact
   per line; Virgil shows the lines on the service's page (a `pid N` line is
   left out).
+* `fields` are the settings. Each has a `name`; its key, in `run` and in the
+  configuration, is the name in lower case (`Token` is `$token`). `label` is
+  what Virgil shows (the name when absent), `type` is `string`, `secret`
+  hides what is typed, `regex` is what a value has to match, and a
+  `required` field has to be set before the service starts. Virgil builds
+  the service's page from this list: one row per field, and a page with an
+  entry and the keyboard to set it. Nothing in Virgil knows any one service.
 
-`mkapps.py` puts these lines in a `service` file at the top of the package,
-and makes the package's `run` open the service's page (`wm/virgil svc
-<name>`), so the start menu and *Apps → Open* lead there.
+`mkapps.py` checks the file (the regexes compile, every `$key` in `run` is a
+field) and packs it at the top of the package; the package's `run` opens the
+service's page (`wm/virgil svc <name>`), so the start menu and *Apps → Open*
+lead there.
 
 On the Sticky ([`module/services.m`](../inferno-os/module/services.m),
 `/dis/lib/services.dis`):
@@ -84,12 +98,13 @@ On the Sticky ([`module/services.m`](../inferno-os/module/services.m),
 * **Virgil → Services** lists the installed services, running or not. A
   service's page has *Start* / *Stop*, *Start at boot*, its fields and
   *Package* (version, update, remove). *Get services* is the catalog.
+* What the user set is in `/data/config`, the system's attribute file, one
+  entry per service: `service=cftunnel token=eyJ... start=auto`. The entry
+  is the service's own, so two services may both have a `token`. It is
+  apart from the package: an update, a reinstall or *Remove* keeps it.
 * `service` is the same from a shell: `service` (list), `service start|stop|
   restart|status <name>`, `service auto|manual <name>`, `service set <name>
-  <field> [value]`.
-* What the user set is in `/data/svc/<name>` (`key value` lines, readable
-  only by the owner), apart from the package, so an update or a
-  reinstall keeps it. *Remove* keeps it too.
+  <key> [value]` (checked against the field's `regex` like in Virgil).
 * At boot `wm/wmstart` runs `service boot`: every service set to start at
   boot is started, those with `after net` once an interface has an address.
 * A service runs like an app: a namespace of its own with its `dis/` after

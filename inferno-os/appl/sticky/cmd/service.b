@@ -67,12 +67,14 @@ init(nil: ref Draw->Context, argv: list of string)
 		for(l := svc->status(s); l != nil; l = tl l)
 			sys->print("%s\n", hd l);
 		for(f := s.fields; f != nil; f = tl f){
-			v := svc->get(s.name, (hd f).name);
-			if(v == nil)
+			v := svc->get(s.name, (hd f).key);
+			if(v == nil){
 				v = "(not set)";
-			else if((hd f).kind == "secret")
+				if((hd f).required)
+					v = "(not set, required)";
+			}else if((hd f).secret)
 				v = "(set)";
-			sys->print("%s: %s\n", (hd f).name, v);
+			sys->print("%s: %s\n", (hd f).key, v);
 		}
 	"auto" =>
 		e = svc->setauto(s, 1);
@@ -82,11 +84,11 @@ init(nil: ref Draw->Context, argv: list of string)
 		if(argv == nil)
 			usage();
 		key := hd argv;
-		known := 0;
+		fld: ref Services->Field;
 		for(f := s.fields; f != nil; f = tl f)
-			if((hd f).name == key)
-				known = 1;
-		if(!known)
+			if((hd f).key == key)
+				fld = hd f;
+		if(fld == nil)
 			fail(s.name+" has no setting "+key);
 		v := "";
 		for(argv = tl argv; argv != nil; argv = tl argv){
@@ -94,6 +96,8 @@ init(nil: ref Draw->Context, argv: list of string)
 				v += " ";
 			v += hd argv;
 		}
+		if((ce := svc->check(fld, v)) != nil)
+			fail(ce);
 		e = svc->set(s.name, key, v);
 	* =>
 		usage();

@@ -1,39 +1,51 @@
 #
 # Services: programs that run in the background, installed like apps
-# (apps/README.md) but with a `service' file beside their `app' file:
+# (apps/README.md) but with a service.json beside their `app' file:
 #
-#	run cftunnel [-t $token] [-w $password] inferno_shell
-#	start manual
-#	after net
-#	field token secret Tunnel token (empty: a quick tunnel)
-#	status /tmp/cftunnel
+#	{
+#		"run": "cftunnel -t $token inferno_wm",
+#		"start": "manual",
+#		"after": "net",
+#		"status": "/tmp/cftunnel",
+#		"fields": [
+#			{"name": "Token", "type": "string", "secret": true,
+#			 "regex": "^eyJ[A-Za-z0-9+/=_-]+$", "required": true}
+#		]
+#	}
 #
-# run	the command, a module under /dis and its arguments.  $name is the
-#	value of the field `name'; a [group] is left out when a field in it
-#	is empty.
-# start	manual or auto: what a fresh install does at boot
-# after	net: at boot, wait for an IP address before starting
-# field	name kind label: something to set.  kind is text or secret (shown
-#	as dots)
+# run	the command, a module under /dis and its arguments.  $key is the
+#	value of that field; a [group] is left out when a field in it is
+#	not set.
+# start	"manual" or "auto": what a fresh install does at boot
+# after	"net": at boot, wait for an IP address before starting
 # status	a file the running service keeps; its lines show in Virgil
 #	(a line "pid N" is left out)
+# fields	what the user sets.  name is what Virgil shows (label, when
+#	given, replaces it there); the field's key is the name in lower
+#	case, letters, digits, - and _.  type is "string".  secret: typed
+#	and shown as dots.  regex: what a value must match.  required:
+#	the service does not start without it.
 #
-# What the user set is in /data/svc/<name>, one "key value" a line (the
-# fields, and "start auto|manual"), kept apart from the package so an
-# update does not lose it.  A running service has its process group's id
-# in /tmp/svc/<name>.
+# What the user set is in /data/config (docs/settings.md), one entry a
+# service, so two services may have fields of the same name:
+#
+#	service=cftunnel start=auto token=eyJ...
+#
+# A running service has its process group's id in /tmp/svc/<name>.
 #
 Services: module
 {
 	PATH:	con "/dis/lib/services.dis";
 
-	CONFDIR:	con "/data/svc";
 	RUNDIR:	con "/tmp/svc";
 
 	Field: adt {
-		name:	string;
-		kind:	string;		# "text" or "secret"
+		key:	string;		# the attribute in /data/config
 		label:	string;
+		kind:	string;		# "string"
+		secret:	int;
+		regex:	string;		# nil: anything
+		required:	int;
 	};
 
 	Service: adt {
@@ -55,7 +67,11 @@ Services: module
 	lookup:	fn(name: string): ref Service;
 
 	get:	fn(name, key: string): string;
-	set:	fn(name, key, value: string): string;
+	set:	fn(name, key, value: string): string;	# no check
+	# what is wrong with value for this field, or nil
+	check:	fn(f: ref Field, value: string): string;
+	# the first required field that is not set, or nil
+	missing:	fn(s: ref Service): ref Field;
 	auto:	fn(s: ref Service): int;		# starts at boot
 	setauto:	fn(s: ref Service, on: int): string;
 

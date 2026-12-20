@@ -107,5 +107,5 @@ See [network.md](network.md).
 Data, not settings: the to-do list (`/data/todo`), pictures
 (`/data/wallpapers`), installed apps (`/data/apps`), logs (`/data/batlog`,
 `/data/sleeplog`) and the recorded history of the streams
-(`/data/streams/<name>`). What an installed service was given, a token or a password, and whether
-it starts at boot, is in `/data/svc/<name>` ([`apps/README.md`](../apps/README.md#services)).
+(`/data/streams/<name>`). What an installed service was given, a token for example, and whether
+it starts at boot, is one `service=<name>` entry of `/data/config` ([`apps/README.md`](../apps/README.md#services)).

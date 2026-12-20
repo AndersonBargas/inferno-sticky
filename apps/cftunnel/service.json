@@ -1,0 +1,16 @@
+{
+	"run": "cftunnel -t $token inferno_wm",
+	"start": "manual",
+	"after": "net",
+	"status": "/tmp/cftunnel",
+	"fields": [
+		{
+			"name": "Token",
+			"label": "Tunnel token",
+			"type": "string",
+			"secret": true,
+			"regex": "^eyJ[A-Za-z0-9+/=_-]+$",
+			"required": true
+		}
+	]
+}
