@@ -45,6 +45,9 @@ implement Virgil;
 #              (module/sysupdate.m, docs/ota.md)
 #   Apps       installed apps (open, remove) and the catalog to get
 #              more from (/data/apps)
+#   Services   the background services installed from the catalog
+#              (module/services.m): start, stop, start at boot, and the
+#              settings each one declares (/data/svc)
 #
 # The theme and the scale are taken when the screen is set up, so they
 # wait for "Restart now", which then shows as a tile of its own.  The
@@ -85,6 +88,10 @@ include "wifinet.m";
 include "sysupdate.m";
 	upd: Sysupdate;
 	Release, App: import upd;
+
+include "services.m";
+	svc: Services;
+	Service: import svc;
 
 include "sh.m";
 
@@ -208,6 +215,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	if((fd := sys->open("/chan/virgil", Sys->OWRITE)) != nil){
 		if(argv != nil && tl argv != nil && hd tl argv == "apps")
 			sys->fprint(fd, "apps");
+		else if(argv != nil && tl argv != nil && hd tl argv == "svc" && tl tl argv != nil)
+			sys->fprint(fd, "svc %s", hd tl tl argv);
 		else
 			sys->fprint(fd, "raise");
 		return;
@@ -224,6 +233,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	upd = load Sysupdate Sysupdate->PATH;
 	if(upd != nil && upd->init() != nil)
 		upd = nil;
+	svc = load Services Services->PATH;
+	if(svc != nil && svc->init() != nil)
+		svc = nil;
 	progc = chan of string;
 	donec = chan of (string, string);
 	wp = load Wallpaper Wallpaper->PATH;
@@ -285,6 +297,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	# "wm/virgil apps" (the start menu's Apps > Get apps...) opens the catalog
 	if(argv != nil && tl argv != nil && hd tl argv == "apps" && upd != nil)
 		docmd("go appcat");
+	# "wm/virgil svc name" (what opening a service's app runs): its page
+	if(argv != nil && tl argv != nil && hd tl argv == "svc" && tl tl argv != nil && svc != nil)
+		docmd("go svc "+hd tl tl argv);
 
 	tick := chan of int;
 	spawn ticker(tick, 60*1000);
@@ -317,11 +332,13 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		tkclient->wmctl(t, "untask");
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
-		if(string data == "apps" && busy == "" && page != "wpass" && upd != nil)
+		if(string data == "apps" && busy == "" && !typing() && upd != nil)
 			docmd("go appcat");
+		if(len data > 4 && string data[0:4] == "svc " && busy == "" && !typing() && svc != nil)
+			docmd("go "+string data);
 	<-tick =>
 		# never under a password being typed
-		if(page != "wpass" && busy == "" && statekey() != laststate)
+		if(!typing() && busy == "" && statekey() != laststate)
 			render();
 	<-fast =>
 		# the Board page: the sensors, live
@@ -456,6 +473,13 @@ pageitems(p: string): (string, string, array of ref Item, int)
 			ref Item("Forget", "Remove it and its password", "wforget "+arg, None, 0)}, 0);
 	"wpass" =>
 		return ("Password", "wscan", nil, 0);
+	"svcs" =>
+		return ("Services", "home", svcsitems(), 0);
+	"svc" =>
+		return svcpage(arg);
+	"sfield" =>
+		(sn, fname) := split(arg);
+		return (fieldlabel(sn, fname), "svc "+sn, nil, 0);
 	}
 	return ("Virgil", nil, homeitems(), 1);
 }
@@ -525,6 +549,8 @@ homeitems(): array of ref Item
 		l = ref Item("Updates", uv, "go update", None, inv) :: l;
 		l = ref Item("Apps", appsvalue(), "go apps", None, 0) :: l;
 	}
+	if(svc != nil)
+		l = ref Item("Services", svcsvalue(), "go svcs", None, 0) :: l;
 	if(pending() != "")
 		l = ref Item("Restart now", pending(), "restart", None, 1) :: l;
 	return rev(l);
@@ -1004,6 +1030,13 @@ passbody()
 	tkcmd("pack .p.r1 -side top -fill x");
 	tkcmd("focus .p.r0.e");
 	tkclient->wmctl(t, "kbdfocus 1");
+}
+
+# a page with an entry over the keyboard: the Wi-Fi password, or one
+# of a service's settings
+typing(): int
+{
+	return page == "wpass" || len page > 7 && page[0:7] == "sfield ";
 }
 
 keyboard(on: int)
@@ -1635,9 +1668,13 @@ docmd(c: string)
 			startwork("catalog", "Loading the catalog...");
 			return;
 		}
+		if(len page > 7 && page[0:7] == "sfield "){
+			showpass = 0;
+			keyboard(1);
+		}
 		first = startat(page);
 	"back" =>
-		if(page == "wpass")
+		if(typing())
 			keyboard(0);
 		(nil, parent, nil, nil) := pageitems(page);
 		if(parent == nil)
@@ -1794,7 +1831,49 @@ docmd(c: string)
 		return;
 	"aopen" =>
 		e = upd->run(drawctxt, upd->lookup(arg));
+	"sstart" =>
+		if(svc == nil || (sv := svc->lookup(arg)) == nil)
+			break;
+		header("Starting "+sv.title+"...");
+		e = svc->start(sv);
+	"sstop" =>
+		if(svc != nil)
+			e = svc->stop(arg);
+	"sboot" =>
+		if(svc == nil || (sv := svc->lookup(arg)) == nil)
+			break;
+		e = svc->setauto(sv, !svc->auto(sv));
+	"sshow" =>
+		v := tkcmd(".p.r0.e get");
+		showpass = !showpass;
+		render();
+		tkcmd(".p.r0.e delete 0 end");
+		tkcmd(".p.r0.e insert 0 "+tk->quote(v));
+		tkcmd("update");
+		return;
+	"ssave" =>
+		(nil, rest) := split(page);
+		(sn, fname) := split(rest);
+		v := tkcmd(".p.r0.e get");
+		if(v != nil && v[0] == '!')
+			v = "";
+		keyboard(0);
+		if(svc != nil)
+			e = svc->set(sn, fname, v);
+		v = nil;
+		# a running service takes the new value now: start it again
+		if(e == nil && svc != nil && svc->running(sn) && (sv := svc->lookup(sn)) != nil){
+			header("Starting "+sv.title+" again...");
+			e = svc->stop(sn);
+			sys->sleep(500);
+			if(e == nil)
+				e = svc->start(sv);
+		}
+		page = "svc "+sn;
+		first = 0;
 	"aremove" =>
+		if(svc != nil && svc->lookup(arg) != nil)
+			svc->stop(arg);
 		e = upd->removeapp(arg);
 		if(e == nil){
 			page = "apps";
@@ -1898,7 +1977,7 @@ render()
 	# the ~100 widgets of a page again every second cost CPU, a whole
 	# page of e-ink, and memory that did not come back (~14 KB/s on the
 	# Board, until the wm itself had none left).
-	if(page != "wpass"){
+	if(!typing()){
 		shown := 0;
 		if(first < len items)
 			shown = len items - first;
@@ -1977,6 +2056,12 @@ render()
 
 	if(page == "wpass"){
 		passbody();
+		tkcmd("pack .p -fill both -expand 1");
+		tkcmd("update");
+		return;
+	}
+	if(typing()){
+		fieldbody();
 		tkcmd("pack .p -fill both -expand 1");
 		tkcmd("update");
 		return;
@@ -2171,6 +2256,8 @@ statekey(): string
 				k += " "+signal(rssi);
 		}
 	}
+	if(svc != nil && (page == "home" || len page >= 3 && page[0:3] == "svc"))
+		k += " "+svckey();
 	if(page == "home")
 		k += " "+btvalue();
 	else if(page == "bt" || len page > 4 && page[0:4] == "bdev")
@@ -2342,6 +2429,11 @@ appitems(name: string): (string, string, array of ref Item, int)
 	a := upd->lookup(name);
 	if(a == nil)
 		return ("Apps", "home", appsitems(), 0);
+	if(svc != nil && svc->lookup(name) != nil)
+		return (a.title, "apps", array[] of {
+			ref Item("Settings", "A service: start, stop and what it needs", "go svc "+name, More, 1),
+			ref Item("Version "+a.version, "Installed in "+a.dir, nil, None, 0),
+			ref Item("Remove", "Stops it and deletes its files; its settings stay", "aremove "+name, None, 0)}, 0);
 	return (a.title, "apps", array[] of {
 		ref Item("Open", a.desc, "aopen "+name, None, 1),
 		ref Item("Version "+a.version, "Installed in "+a.dir, nil, None, 0),
@@ -2394,6 +2486,164 @@ capppage(i: int): (string, string, array of ref Item, int)
 	if(h != nil)
 		l = ref Item("Open", "The installed version", "aopen "+a.name, None, 0) :: l;
 	return (a.title, "appcat", rev(l), 0);
+}
+
+#
+# Services (module/services.m): the packages with a `service' file.
+# Each one's page starts and stops it, says whether it starts at boot,
+# and lists the settings the package declares, each set on a page with
+# an entry over the keyboard (as the Wi-Fi password).
+#
+
+svcsvalue(): string
+{
+	a := svc->all();
+	if(len a == 0)
+		return "None installed";
+	n := 0;
+	for(i := 0; i < len a; i++)
+		if(svc->running(a[i].name))
+			n++;
+	if(n == 0)
+		return string len a+" installed, none running";
+	return string n+" running";
+}
+
+svcstate(s: ref Service): string
+{
+	v := "Stopped";
+	if(svc->running(s.name))
+		v = "Running";
+	if(svc->auto(s))
+		v += "  ·  starts at boot";
+	return v;
+}
+
+svcsitems(): array of ref Item
+{
+	a := svc->all();
+	l: list of ref Item;
+	for(i := 0; i < len a; i++)
+		l = ref Item(a[i].title, svcstate(a[i]), "go svc "+a[i].name, More, 0) :: l;
+	if(len a == 0)
+		l = ref Item("No services", "Programs that run in the background, from the catalog", nil, None, 0) :: l;
+	if(upd != nil)
+		l = ref Item("Get services", "The catalog, from GitHub", "go appcat", More, 0) :: l;
+	return rev(l);
+}
+
+svcpage(name: string): (string, string, array of ref Item, int)
+{
+	s := svc->lookup(name);
+	if(s == nil)
+		return ("Services", "home", svcsitems(), 0);
+	l: list of ref Item;
+	if(svc->running(name)){
+		sub := "Running";
+		for(st := svc->status(s); st != nil; st = tl st)
+			sub += "  ·  "+hd st;
+		l = ref Item("Stop", sub, "sstop "+name, None, 1) :: l;
+	}else{
+		sub := s.desc;
+		if(sub == nil)
+			sub = "Stopped";
+		l = ref Item("Start", sub, "sstart "+name, None, 1) :: l;
+	}
+	bs := "Off: it runs only when started here";
+	if(svc->auto(s))
+		bs = "On: it starts by itself after a restart";
+	l = ref Item("Start at boot", bs, "sboot "+name, mark(svc->auto(s)), 0) :: l;
+	for(f := s.fields; f != nil; f = tl f){
+		v := svc->get(name, (hd f).name);
+		if(v == nil)
+			v = "Not set";
+		else if((hd f).kind == "secret")
+			v = "Set";
+		l = ref Item((hd f).label, v, "go sfield "+name+" "+(hd f).name, More, 0) :: l;
+	}
+	if(upd != nil)
+		l = ref Item("Package", "Version "+s.version+": update or remove", "go app "+name, More, 0) :: l;
+	return (s.title, "svcs", rev(l), 0);
+}
+
+fieldof(sn, fname: string): ref Services->Field
+{
+	if(svc == nil || (s := svc->lookup(sn)) == nil)
+		return nil;
+	for(f := s.fields; f != nil; f = tl f)
+		if((hd f).name == fname)
+			return hd f;
+	return nil;
+}
+
+fieldlabel(sn, fname: string): string
+{
+	if((f := fieldof(sn, fname)) != nil)
+		return f.label;
+	return fname;
+}
+
+# what the minute tick looks at
+svckey(): string
+{
+	k := "";
+	a := svc->all();
+	for(i := 0; i < len a; i++){
+		k += a[i].name+" "+string svc->running(a[i].name)+" "+string svc->auto(a[i]);
+		if(page == "svc "+a[i].name)
+			for(st := svc->status(a[i]); st != nil; st = tl st)
+				k += " "+hd st;
+	}
+	return k;
+}
+
+# a setting's page: an entry over the keyboard, Show (a secret) and Save
+fieldbody()
+{
+	(nil, rest) := split(page);
+	(sn, fname) := split(rest);
+	f := fieldof(sn, fname);
+	secret := f != nil && f.kind == "secret";
+	cur := "";
+	if(svc != nil)
+		cur = svc->get(sn, fname);
+	hint := "Empty: not set";
+	if(secret && cur != nil)
+		hint = "It is set: what you type replaces it, empty forgets it";
+	rh := 40*u;
+	tkcmd("frame .p.r0 -height "+string rh+" -bg "+paper);
+	tkcmd("pack propagate .p.r0 0");
+	tkcmd("label .p.r0.l -font "+SMALL+" -anchor w -bg "+paper+" -fg "+ink+" -text "+tk->quote(hint));
+	show := "";
+	if(secret && !showpass)
+		show = " -show '*";
+	tkcmd("entry .p.r0.e -font "+TITLE+" -bg "+paper+" -fg "+ink+" -borderwidth 1 -relief sunken"+show);
+	if(!secret && cur != nil)
+		tkcmd(".p.r0.e insert 0 "+tk->quote(cur));
+	tkcmd("pack .p.r0.l -side top -fill x -padx "+string (10*u));
+	tkcmd("pack .p.r0.e -side top -fill x -padx "+string (10*u));
+	tkcmd("bind .p.r0.e <Key-\n> {send cmd ssave}");
+	tkcmd("pack .p.r0 -side top -fill x");
+	hline(".p.r0s");
+	tkcmd("pack .p.r0s -side top -fill x");
+	tkcmd("frame .p.r1 -height "+string rh+" -bg "+paper);
+	tkcmd("pack propagate .p.r1 0");
+	if(secret){
+		sv := "Show";
+		if(showpass)
+			sv = "Hide";
+		item(".p.r1.c0", ref Item(sv, "what is typed", "sshow", None, 0), W/2);
+		vline(".p.r1.s");
+		item(".p.r1.c1", ref Item("Save", "Enter does it too", "ssave", None, 1), W - W/2 - 1);
+		tkcmd("pack .p.r1.c0 .p.r1.s -side left -fill y");
+		tkcmd("pack .p.r1.c1 -side left -fill both -expand 1");
+	}else{
+		item(".p.r1.c1", ref Item("Save", "Enter does it too", "ssave", None, 1), W);
+		tkcmd("pack .p.r1.c1 -side left -fill both -expand 1");
+	}
+	tkcmd("pack .p.r1 -side top -fill x");
+	tkcmd("focus .p.r0.e");
+	tkclient->wmctl(t, "kbdfocus 1");
 }
 
 startwork(what, status: string)

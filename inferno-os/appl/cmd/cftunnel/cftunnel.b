@@ -83,10 +83,11 @@ STATUSFILE: con "/tmp/cftunnel";
 statuslock: chan of int;
 connup: array of int;
 mainpid := 0;
+quickurl: string;	# a quick tunnel's address, a fourth line "url ..."
 
 usage()
 {
-	sys->fprint(stderr, "usage: cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile] [-r host=service]... [-t token|-f tokenfile] [service]\n");
+	sys->fprint(stderr, "usage: cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile | -w password] [-r host=service]... [-t token|-f tokenfile] [service]\n");
 	raise "fail:usage";
 }
 
@@ -114,7 +115,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	cafile: string;
 	quicksvc := QUICKSVC;
 	arg->init(argv);
-	arg->setusage("cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile] [-r host=service]... [-t token|-f tokenfile] [service]");
+	arg->setusage("cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile | -w password] [-r host=service]... [-t token|-f tokenfile] [service]");
 	while((c := arg->opt()) != 0)
 		case c {
 		'v' =>	verbose++;
@@ -128,6 +129,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		'f' =>	token = readfile(arg->earg());
 		'q' =>	quicksvc = arg->earg();	# a test quick-tunnel service
 		'P' =>	passfile = arg->earg();	# inferno_shell's password
+		'w' =>	password = arg->earg();	# the same, given here (a service's setting)
 		'r' =>
 			(h, s) := str->splitl(arg->earg(), "=");
 			if(s == nil)
@@ -156,6 +158,14 @@ init(nil: ref Draw->Context, argv: list of string)
 		proto = "quic";
 		if(notls)
 			proto = "http2";
+	}
+	# installed as a package (apps/cftunnel): the edge's roots are in
+	# its folder, which is the current directory
+	if(cafile == nil){
+		(cok, nil) := sys->stat("/lib/cftunnel/ca.pem");
+		(pok, nil) := sys->stat("ca.pem");
+		if(cok < 0 && pok >= 0)
+			cafile = "ca.pem";
 	}
 	if(!notls){
 		cftls = load Cftls Cftls->PATH;
@@ -188,6 +198,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		if(rules == nil)
 			rules = ref Rule(nil, nil, "hello_world") :: nil;
 		sys->fprint(stderr, "cftunnel: your quick tunnel is at https://%s\n", host);
+		quickurl = "https://" + host;
 		if(nconn == 0)
 			nconn = 1;	# as cloudflared: one connection for a quick tunnel
 		sys->fprint(stderr, "cftunnel: (it can take a moment to answer; no account, no uptime guarantee, Cloudflare's terms apply)\n");
@@ -299,6 +310,8 @@ writestatus1()
 	fd := sys->create(STATUSFILE, Sys->OWRITE, 8r644);
 	if(fd != nil)
 		sys->fprint(fd, "pid %d\nup %d\nconns %d\n", mainpid, n, nconn);
+	if(fd != nil && quickurl != nil)
+		sys->fprint(fd, "url %s\n", quickurl);
 }
 
 log(s: string)
@@ -1393,6 +1406,7 @@ wsbridge(req: ref Req, target: string)
 #
 
 passfile := "/data/cftunnel.pass";
+password: string;	# -w: the password itself
 shellfails := 0;
 shelllock: chan of int;
 
@@ -1516,6 +1530,11 @@ shellgate(in, out: ref Sys->FD, pidc: chan of int)
 
 readpass(): string
 {
+	if(password != nil){
+		if(len password < 8)
+			return nil;
+		return password;
+	}
 	fd := sys->open(passfile, Sys->OREAD);
 	if(fd == nil)
 		return nil;

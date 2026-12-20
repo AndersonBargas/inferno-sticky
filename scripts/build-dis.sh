@@ -79,6 +79,8 @@ sticky/cmd/sound.b                        rootimg/dis/sound.dis
 sticky/cmd/timesync.b                     rootimg/dis/timesync.dis
 sticky/cmd/sysinit.b                      rootimg/dis/sysinit.dis
 sticky/cmd/app.b                          rootimg/dis/app.dis
+sticky/cmd/service.b                      rootimg/dis/service.dis
+sticky/lib/services.b                     rootimg/dis/lib/services.dis
 sticky/wm/wm.b                            rootimg/dis/wm/wm.dis
 sticky/wm/wmlog.b                         rootimg/dis/wm/wmlog.dis
 sticky/wm/wmsh.b                          rootimg/dis/wm/wmsh.dis
@@ -194,13 +196,8 @@ cmd/netstat.b                             rootimg/dis/netstat.dis
 lib/dhcpclient.b                          rootimg/dis/lib/dhcpclient.dis
 lib/ip.b                                  rootimg/dis/lib/ip.dis
 lib/ipattr.b                              rootimg/dis/lib/ipattr.dis
-# cftunnel, the Cloudflare Tunnel client (docs/cftunnel.md)
-cmd/cftunnel/cftunnel.b                   rootimg/dis/cftunnel.dis
-cmd/cftunnel/h2.b                         rootimg/dis/cftunnel/h2.dis
-cmd/cftunnel/hpack.b                      rootimg/dis/cftunnel/hpack.dis
+# the TLS 1.3 client (cftunnel itself is a package: apps/cftunnel)
 cmd/cftunnel/cftls.b                      rootimg/dis/lib/cftls.dis
-cmd/cftunnel/quic.b                       rootimg/dis/cftunnel/quic.dis
-lib/capnp.b                               rootimg/dis/lib/capnp.dis
 lib/json.b                                rootimg/dis/lib/json.dis
 # neofetch: the Inferno flame and the state of the device
 sticky/neofetch/neofetch.b                rootimg/dis/neofetch.dis

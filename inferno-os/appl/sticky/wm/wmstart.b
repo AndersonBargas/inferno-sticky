@@ -64,6 +64,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	settheme();
 	netstart();
 	sdmount();
+	# the services set to start at boot (module/services.m); after the
+	# card, where their packages may live.  Those that need the network
+	# wait for it in the background.
+	run("/dis/service.dis", "service" :: "boot" :: nil);
 
 	wm = load Wm "/dis/wm/wm.dis";
 	if(wm == nil) {

@@ -169,6 +169,7 @@ start(nfd: ref Sys->FD, nil: string, inc: chan of ref Tstream, opt: list of stri
 	dbg(sys->sprint("client hello %d bytes", len ch));
 	sendcrypto(Sinit, ch);
 
+	owner = sys->pctl(0, nil);
 	pidc := chan of int;
 	spawn conn(pidc);
 	connpid = <-pidc;
@@ -178,6 +179,26 @@ start(nfd: ref Sys->FD, nil: string, inc: chan of ref Tstream, opt: list of stri
 		return (nil, e);
 	}
 	return (c, nil);
+}
+
+owner := 0;
+
+# The connection is a process group of its own, so stop() ends it in one
+# go; killing cftunnel's group (a service being stopped) does not reach
+# it.  This watches the process that started the connection and ends the
+# group when that one is gone.
+guard(owner: int)
+{
+	for(;;){
+		sys->sleep(3000);
+		(ok, nil) := sys->stat(sys->sprint("/prog/%d/status", owner));
+		if(ok < 0){
+			f := sys->open(sys->sprint("/prog/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+			if(f != nil)
+				sys->fprint(f, "killgrp");
+			return;
+		}
+	}
 }
 
 stop()
@@ -1484,6 +1505,7 @@ conn(pidc: chan of int)
 {
 	sys->pctl(Sys->NEWPGRP, nil);
 	pidc <-= sys->pctl(0, nil);
+	spawn guard(owner);
 	{
 		conn1();
 	}exception e{

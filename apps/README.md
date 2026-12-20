@@ -45,6 +45,57 @@ already there. The `run` module is started like any `wm` program, with
 Bump `version` when the app changes; the catalog also carries the
 package's SHA-256, so Virgil offers *Update* whenever the bytes change.
 
+## Services
+
+A service is a package that runs in the background instead of opening a
+window: a tunnel, a server, a bridge. It has a `service` line in place of
+`run`, and may declare what the user has to set:
+
+```
+version 1.0
+title Cloudflare Tunnel
+desc Reach this Sticky from the internet
+service cftunnel [-t $token] [-w $password] inferno_shell
+start manual                         # or auto: what a fresh install does at boot
+after net                            # at boot, wait for an IP address first
+field token secret Tunnel token (none: a quick tunnel)
+field password secret Web shell password (8 or more)
+status /tmp/cftunnel                 # a file the running service keeps
+dis appl/cmd/cftunnel/cftunnel.b cftunnel.dis
+```
+
+* `service` is the command: a module under `/dis` and its arguments. A word
+  `$name` becomes the value of the field `name`; a `[group]` is left out
+  when a field in it is not set.
+* `field <name> text|secret <label>` is a setting. Virgil shows one row per
+  field and a page with an entry and the keyboard to set it; a `secret` is
+  typed as dots and never shown again.
+* `status` names a file the service writes while it runs, one short fact
+  per line; Virgil shows the lines on the service's page (a `pid N` line is
+  left out).
+
+`mkapps.py` puts these lines in a `service` file at the top of the package,
+and makes the package's `run` open the service's page (`wm/virgil svc
+<name>`), so the start menu and *Apps → Open* lead there.
+
+On the Sticky ([`module/services.m`](../inferno-os/module/services.m),
+`/dis/lib/services.dis`):
+
+* **Virgil → Services** lists the installed services, running or not. A
+  service's page has *Start* / *Stop*, *Start at boot*, its fields and
+  *Package* (version, update, remove). *Get services* is the catalog.
+* `service` is the same from a shell: `service` (list), `service start|stop|
+  restart|status <name>`, `service auto|manual <name>`, `service set <name>
+  <field> [value]`.
+* What the user set is in `/data/svc/<name>` (`key value` lines, readable
+  only by the owner), apart from the package, so an update or a
+  reinstall keeps it. *Remove* keeps it too.
+* At boot `wm/wmstart` runs `service boot`: every service set to start at
+  boot is started, those with `after net` once an interface has an address.
+* A service runs like an app: a namespace of its own with its `dis/` after
+  the system's `/dis`, its folder as the current directory, and a process
+  group of its own, which *Stop* kills (its id is in `/tmp/svc/<name>`).
+
 ## Packages and the catalog
 
 [`scripts/mkapps.py`](../scripts/mkapps.py) compiles each `dis` line with
@@ -116,6 +167,10 @@ Stopwatch.
 
 Charon, the web browser ([`docs/charon.md`](../docs/charon.md)), left the
 image for this catalog (300 KB of dis, so it fits in `/data`).
+
+cftunnel, the Cloudflare Tunnel client
+([`docs/cftunnel.md`](../docs/cftunnel.md)), left it too, as the first
+service.
 
 Written for the Sticky: Music ([`music/`](music/README.md)), an MP3
 player that plays through the computer's speakers when the Sticky runs

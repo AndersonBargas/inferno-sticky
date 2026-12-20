@@ -99,6 +99,7 @@ start(nfd: ref Sys->FD, nil: string, inc: chan of ref Tstream, nil: list of stri
 	if(readn(fd, p, len p) != len p || string p != PREFACE)
 		return (nil, "h2: no client preface from the edge");
 
+	owner = sys->pctl(0, nil);
 	pidc := chan of int;
 	spawn conn(pidc);
 	connpid = <-pidc;
@@ -117,6 +118,26 @@ timer(c: chan of int, ms: int)
 {
 	sys->sleep(ms);
 	alt { c <-= 1 => ; * => ; }
+}
+
+owner := 0;
+
+# The connection is a process group of its own, so stop() ends it in one
+# go; killing cftunnel's group (a service being stopped) does not reach
+# it.  This watches the process that started the connection and ends the
+# group when that one is gone.
+guard(owner: int)
+{
+	for(;;){
+		sys->sleep(3000);
+		(ok, nil) := sys->stat(sys->sprint("/prog/%d/status", owner));
+		if(ok < 0){
+			f := sys->open(sys->sprint("/prog/%d/ctl", sys->pctl(0, nil)), Sys->OWRITE);
+			if(f != nil)
+				sys->fprint(f, "killgrp");
+			return;
+		}
+	}
 }
 
 stop()
@@ -227,6 +248,7 @@ conn(pidc: chan of int)
 {
 	sys->pctl(Sys->NEWPGRP, nil);
 	pidc <-= sys->pctl(0, nil);
+	spawn guard(owner);
 	spawn reader();
 	hblock: array of byte;	# a header block being collected
 	hsid := 0;

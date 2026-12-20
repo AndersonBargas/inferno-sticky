@@ -15,12 +15,49 @@ speaks the same protocol natively, in about 125 KB of Dis:
 | HTTP/2 | `appl/cmd/cftunnel/h2.b` | the HTTP/2 transport (RFC 9113): the edge is the client, the Sticky the server |
 | HPACK | `appl/cmd/cftunnel/hpack.b` | header compression (RFC 7541) with Huffman |
 | QUIC | `appl/cmd/cftunnel/quic.b` | QUIC v1 (RFC 9000/9001/9002): packet protection, streams, flow control, ACKs, loss recovery, NewReno, key update |
-| TLS 1.3 | `appl/cmd/cftunnel/cftls.b` | TLS 1.3 client (RFC 8446) for both transports; X.509 chain checked against `/lib/cftunnel/ca.pem` |
+| TLS 1.3 | `appl/cmd/cftunnel/cftls.b` | TLS 1.3 client (RFC 8446) for both transports; X.509 chain checked against the package's `ca.pem`; this one stays in the system (`/dis/lib/cftls.dis`), the updater and the browser use it too |
 | Cap'n Proto | `appl/lib/capnp.b` | reader and builder for the tunnel's RPC messages |
 
 The cryptography is in the kernel's `Keyring` (C): AES-128-GCM, X25519, ECDSA
 P-256 and P-384 (from InferNode), SHA-256 and HMAC. RSA signatures go through
 `IPints`.
+
+## Installing it: a service
+
+`cftunnel` is not in the system image. It is a package of the catalog
+([`apps/cftunnel`](../apps/cftunnel/app)), of the kind that runs in the
+background: a **service** ([`apps/README.md`](../apps/README.md#services)).
+
+1. **Virgil → Services → Get services → Cloudflare Tunnel → Install**
+   (110 KB, into `/data/apps/cftunnel` or the microSD card).
+2. **Virgil → Services → Cloudflare Tunnel**:
+   * *Web shell password*: what the browser shell asks for, 8 characters or
+     more (typed on the on-screen keyboard);
+   * *Tunnel token*: the token of a named tunnel (below). Left empty, the
+     service asks for a quick tunnel with a random address. A token is some
+     200 characters, more than anyone wants to tap in: set it from a shell,
+     `service set cftunnel token eyJhIjoi...` (for example over `cpu` or a
+     mount of the Sticky, pasted from the computer);
+   * *Start at boot*: on, and the tunnel comes up by itself once the Wi-Fi
+     has an address;
+   * *Start* / *Stop*. While it runs the page shows the connections
+     registered at the edge and, for a quick tunnel, its address; the
+     toolbar shows a cloud.
+
+The same from a shell: `service` lists the services, `service start
+cftunnel`, `service stop cftunnel`, `service status cftunnel`, `service auto
+cftunnel`.
+
+The service runs `cftunnel [-t token] [-w password] inferno_shell`: the web
+shell answers on any hostname until the dashboard gives the tunnel its routes.
+
+The rest of this document describes the command itself. To run it by hand
+with other options, join the package's files to `/dis` first:
+
+```
+; cd /data/apps/cftunnel; bind -a dis /dis; bind -a dis/lib /dis/lib
+; cftunnel -v hello_world &
+```
 
 ## Quick start: no account, a shell in the browser
 
@@ -78,6 +115,7 @@ Options:
 | `-f file` / `-t token` | the tunnel token; without one, a quick tunnel |
 | `-c n` | connections to the edge, 1 to 4 (default 2 with a token, one per region; 1 for a quick tunnel). `cloudflared` opens 4; each costs about 140 KB of heap here |
 | `-P file` | the password file of `inferno_shell` (default `/data/cftunnel.pass`) |
+| `-w password` | the password itself (what the service passes) |
 | `-q addr` | the quick-tunnel service (for a test edge) |
 | `-p auto\|quic\|http2` | the transport; `auto` (default) tries QUIC and falls back to HTTP/2 after three QUIC attempts that never registered, as `cloudflared` does when UDP is blocked |
 | `-r host=service` | a local ingress rule (repeatable); the last argument, if any, is the catch-all service |
@@ -180,7 +218,9 @@ $ TESTS=cfg,big SECS=90 ./scripts/cftunnel/test.sh quic   # 1 MB download
 It needs Go and the QEMU of `qemu/build.sh` (the OTA layout needs its patches),
 and clones `cloudflared` into `/tmp/cloudflared` (or uses
 `$CLOUDFLARED`). The mock edge's root goes into the image as
-`/lib/cftunnel/test-ca.pem`, which is not versioned.
+`/lib/cftunnel/test-ca.pem`, which is not versioned; the package's own files
+(built with `scripts/mkapps.py cftunnel`) are put in the image for the run
+and taken out again.
 
 Measured in QEMU (emulated CPU, slirp network, so far slower than the device):
 
