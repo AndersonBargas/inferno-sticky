@@ -301,6 +301,8 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 		if(bs.err != "") {
 			if(dbg)
 				sys->print("error getting %s: %s\n", bs.req.url.tostring(), bs.err);
+			if(bs.err == CU->Enomem && tagof src == tagof Source.Shtml)
+				raise "out of memory: page";	# for go() in charon.b
 			pick s := src {
 			Srequired =>
 				s.itsrc.reqddata = array [0] of byte;

@@ -664,15 +664,47 @@ mainloop:
 
 # A separate thread, to handle ngcur request of transport.
 # If nc.gen ever goes < gen, we have aborted this go.
+# Drop a connection in the middle of a response.  The network goes
+# first, so that whatever feeds the data fd (TLS, a decoder) sees the
+# end of its input instead of a closed pipe under its next write.
+hangup(nc: ref Netconn)
+{
+	if(nc.conn != nil && nc.conn.cfd != nil)
+		sys->fprint(nc.conn.cfd, "hangup");
+	nc.conn = nil;
+	nc.connected = 0;
+}
+
 runnetconn(nc: ref Netconn, t: Transport)
+{
+	ach := chan of ref ByteSource;
+	assert(nc.ngcur < nc.qlen);
+	bs := nc.queue[nc.ngcur];
+	{
+		runnetconn1(nc, t, bs);
+	} exception {
+	"out of memory*" =>
+		# no room for the response.  Unhandled, this process would
+		# die with the response in hand and its reader would wait
+		# for ever: report it instead, and the reader lets go.
+		hangup(nc);
+		bs.err = Enomem;
+	}
+	if(bs.err != "") {
+		nc.state = NCerr;
+		nc.connected = 0;
+		G->progress <-= (bs.id, G->Perr, 0, bs.err);
+	}
+	bs.eof = 1;
+	ngchan <-= (NGstatechg, nil, nc, ach);
+	<- ach;
+}
+
+runnetconn1(nc: ref Netconn, t: Transport, bs: ref ByteSource)
 {
 	ach := chan of ref ByteSource;
 	retry := 4;
 #	retry := 0;
-	err := "";
-
-	assert(nc.ngcur < nc.qlen);
-	bs := nc.queue[nc.ngcur];
 
 	# dummy loop, just for breaking out of in error cases
 eloop:
@@ -749,14 +781,6 @@ eloop:
 		G->progress <-= (bs.id, G->Phavedata, 100, "");
 		break;
 	}
-	if(bs.err != "") {
-		nc.state = NCerr;
-		nc.connected = 0;
-		G->progress <-= (bs.id, G->Perr, 0, bs.err);
-	}
-	bs.eof = 1;
-	ngchan <-= (NGstatechg, nil, nc, ach);
-	<- ach;
 }
 
 # A response longer than this is read through a buffer that starts at
@@ -821,8 +845,7 @@ ncgetdata(t: Transport, nc: ref Netconn, bs: ref ByteSource): int
 	if (bs.refgo == 0 && bs.edata != hdr.length) {
 		# nobody is reading any more (page abandoned, or too
 		# large): the rest is not worth the memory
-		nc.conn = nil;
-		nc.connected = 0;
+		hangup(nc);
 		return 0;
 	}
 	if (hdr.length > 0) {
