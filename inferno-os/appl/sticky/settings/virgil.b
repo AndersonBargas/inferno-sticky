@@ -47,7 +47,7 @@ implement Virgil;
 #              more from (/data/apps)
 #   Services   the background services installed from the catalog
 #              (module/services.m): start, stop, start at boot, and the
-#              settings each one declares (/data/svc)
+#              settings each one declares (service= in /data/config)
 #
 # The theme and the scale are taken when the screen is set up, so they
 # wait for "Restart now", which then shows as a tile of its own.  The
@@ -1857,6 +1857,14 @@ docmd(c: string)
 		v := tkcmd(".p.r0.e get");
 		if(v != nil && v[0] == '!')
 			v = "";
+		# a value the field's pattern refuses: say so and stay
+		if(svc != nil && (ce := svc->check(fieldof(sn, fname), v)) != nil){
+			msg = ce;
+			render();
+			tkcmd(".p.r0.e insert 0 "+tk->quote(v));
+			tkcmd("update");
+			return;
+		}
 		keyboard(0);
 		if(svc != nil)
 			e = svc->set(sn, fname, v);
@@ -2554,12 +2562,14 @@ svcpage(name: string): (string, string, array of ref Item, int)
 		bs = "On: it starts by itself after a restart";
 	l = ref Item("Start at boot", bs, "sboot "+name, mark(svc->auto(s)), 0) :: l;
 	for(f := s.fields; f != nil; f = tl f){
-		v := svc->get(name, (hd f).name);
-		if(v == nil)
+		v := svc->get(name, (hd f).key);
+		if(v == nil){
 			v = "Not set";
-		else if((hd f).kind == "secret")
+			if((hd f).required)
+				v = "Not set: it does not start without it";
+		}else if((hd f).secret)
 			v = "Set";
-		l = ref Item((hd f).label, v, "go sfield "+name+" "+(hd f).name, More, 0) :: l;
+		l = ref Item((hd f).label, v, "go sfield "+name+" "+(hd f).key, More, 0) :: l;
 	}
 	if(upd != nil)
 		l = ref Item("Package", "Version "+s.version+": update or remove", "go app "+name, More, 0) :: l;
@@ -2571,7 +2581,7 @@ fieldof(sn, fname: string): ref Services->Field
 	if(svc == nil || (s := svc->lookup(sn)) == nil)
 		return nil;
 	for(f := s.fields; f != nil; f = tl f)
-		if((hd f).name == fname)
+		if((hd f).key == fname)
 			return hd f;
 	return nil;
 }
@@ -2603,7 +2613,7 @@ fieldbody()
 	(nil, rest) := split(page);
 	(sn, fname) := split(rest);
 	f := fieldof(sn, fname);
-	secret := f != nil && f.kind == "secret";
+	secret := f != nil && f.secret;
 	cur := "";
 	if(svc != nil)
 		cur = svc->get(sn, fname);

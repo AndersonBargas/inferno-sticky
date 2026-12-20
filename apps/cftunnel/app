@@ -1,16 +1,10 @@
 # cftunnel, the Cloudflare Tunnel client (docs/cftunnel.md), as a service
 # for the Virgil catalog (apps/README.md).  The TLS 1.3 client it uses
 # (/dis/lib/cftls.dis) stays in the system, where the updater and the
-# browser use it too.
-version 1.0
+# browser use it too.  What it runs and what the user sets: service.json.
+version 1.1
 title Cloudflare Tunnel
 desc Reach this Sticky from the internet
-service cftunnel [-t $token] [-w $password] inferno_shell
-start manual
-after net
-field token secret Tunnel token (none: a quick tunnel)
-field password secret Web shell password (8 or more)
-status /tmp/cftunnel
 dis appl/cmd/cftunnel/cftunnel.b cftunnel.dis
 dis appl/cmd/cftunnel/h2.b cftunnel/h2.dis
 dis appl/cmd/cftunnel/hpack.b cftunnel/hpack.dis

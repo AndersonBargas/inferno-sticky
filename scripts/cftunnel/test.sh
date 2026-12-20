@@ -2,9 +2,11 @@
 # Test cftunnel in QEMU against a mock Cloudflare edge.
 #
 #   ./scripts/cftunnel/test.sh            # h2 (plain), h2 over TLS 1.3, QUIC
-#   ./scripts/cftunnel/test.sh quic       # one mode: plain, tls, quic or quick
-#                                         # (quick: no token, a quick tunnel
-#                                         # serving inferno_shell)
+#   ./scripts/cftunnel/test.sh quic       # one mode: plain, tls, quic, quick
+#                                         # or wm (quick: no token, a quick
+#                                         # tunnel serving inferno_shell; wm:
+#                                         # the image boots the window system
+#                                         # and the edge drives inferno_wm)
 #   TESTS=hello,cfg ./scripts/cftunnel/test.sh tls
 #
 # The mock edge (scripts/cftunnel/mockedge) is cloudflared's own RPC code
@@ -24,7 +26,7 @@ CFD=${CLOUDFLARED:-/tmp/cloudflared}
 CFDREV=a7753e7d3d132c5d93987ed7cd021189edfce97f
 MOCK=$CFD/mockedge.bin
 CA=/tmp/cftunnel-mockca.pem
-MODES=${1:-plain tls quic quick}
+MODES=${1:-plain tls quic quick wm}
 # the QEMU with this repository's patches (qemu/build.sh), when built
 [ -z "$QEMU" ] && [ -x "$R/qemu/build/bin/qemu-system-xtensa" ] && export QEMU=$R/qemu/build/bin/qemu-system-xtensa
 TESTS=${TESTS:-hello,cfg,http,ws,tcp}
@@ -63,9 +65,27 @@ for mode in $MODES; do
 	tls)	EO=-tls; CO="-C /lib/cftunnel/test-ca.pem";;
 	quic)	EO=-quic; CO="-p quic -C /lib/cftunnel/test-ca.pem";;
 	quick)	EO="-quic -quick 127.0.0.1:7443"; CO="-C /lib/cftunnel/test-ca.pem -q tcp!10.0.2.2!7443 -P /tmp/pw";;
+	wm)	;;
 	*)	echo "unknown mode $mode"; exit 2;;
 	esac
 	TOK=$("$MOCK" -token)
+	if [ $mode = wm ]; then
+		# the window system has to be up: the stock init, a shell window
+		# opened from the start menu, cftunnel typed into it
+		(cd "$R/inferno-os/os/reterminal-sticky" && make image QEMUETH=1 >/dev/null)
+		(cd "$R" && ./scripts/mkflash.sh >/dev/null 2>&1)
+		"$MOCK" -quic -ca $CA -t wm >/tmp/cftunnel-edge.log 2>&1 & edge=$!
+		python3 "$R/scripts/qemu-session.py" --img "$R/out/flash-inferno-rootfs.bin" --net \
+			--log /tmp/cftunnel-qemu.log --clicks "30:15,224;33:25,70" \
+			--sendat 45 "cftunnel -v -p quic -C /lib/cftunnel/test-ca.pem -e tcp!10.0.2.2!7844 -c 1 -t '$TOK' inferno_wm &" \
+			--shotat 100 --shot /tmp/cftunnel-wm.png >/dev/null 2>&1 || true
+		kill $edge 2>/dev/null || true
+		wait $edge 2>/dev/null || true
+		echo "== wm"
+		grep "TEST" /tmp/cftunnel-edge.log | sed 's/^[0-9/]* [0-9:]* //' || true
+		grep -q "TEST wm: PASS" /tmp/cftunnel-edge.log || { fail=1; echo "(failed; logs in /tmp/cftunnel-{edge,qemu}.log)"; }
+		continue
+	fi
 	T=$TESTS
 	ARGS="-c 1 -t '$TOK' hello_world"
 	if [ $mode = quick ]; then

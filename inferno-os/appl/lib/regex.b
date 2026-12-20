@@ -370,8 +370,18 @@ newSet(s: ref ReStr): ref Set
 		if(s.peek() == '-') {
 			s.next();
 			char2 = s.next();
-			if(char2 == ']')
-				break;
+			if(char2 == ']') {
+				# a '-' just before the ']' is the character itself
+				for(c := char1; ; c = '-') {
+					if(c < ASCII)
+						set.ascii[c/WORD] |= 1<<c%WORD;
+					else
+						set.unicode = (c,c)::set.unicode;
+					if(c == '-')
+						break;
+				}
+				return set;
+			}
 			char2 = esc(s, char2);
 			if(char2 < char1)
 				break;

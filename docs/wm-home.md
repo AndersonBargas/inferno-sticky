@@ -182,7 +182,7 @@ made for a finger, and nothing is squeezed onto one screen:
 | Board | the sensors, live (once a second while open): battery, current in mA, climate (°C, % humidity), motion (g) and rotation (°/s) from the IMU, sound level from the microphone, the clock chip; then processor, uptime, memory, system version, network, screen, zone | (shows only) |
 | Updates | this system's version; **Check for updates** reads the newest GitHub release, **Install** writes it into the other A/B slot, **Restart now** boots it on trial, then **Keep this version** or **Go back** ([ota.md](ota.md#from-virgil)) | over the air, `/data` kept |
 | Apps | installed apps (**Open**, **Remove**) and **Get apps**, the catalog ([apps/README.md](../apps/README.md)) | `/data/apps` |
-| Services | the background services installed from the catalog: **Start** / **Stop**, **Start at boot**, and the settings each one declares ([apps/README.md](../apps/README.md#services)) | `/data/svc` |
+| Services | the background services installed from the catalog: **Start** / **Stop**, **Start at boot**, and the settings each one declares ([apps/README.md](../apps/README.md#services)) | `service=` entries of `/data/config` |
 | Restart now | appears, in reverse video, while a theme or scale waits | restarts the device |
 
 A pending theme or scale also adds a **Restart now** row to its own page.

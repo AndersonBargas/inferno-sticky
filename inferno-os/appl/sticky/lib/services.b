@@ -5,7 +5,7 @@ implement Services;
 # apps/README.md): what they are, what the user set, start and stop.
 #
 # Like cmd/app.b this reads the packages itself, without lib/sysupdate
-# (which brings https, json and keyring with it): it is loaded at boot.
+# (which brings https and keyring with it): it is loaded at boot.
 #
 
 include "sys.m";
@@ -13,6 +13,15 @@ include "sys.m";
 include "draw.m";
 include "readdir.m";
 	readdir: Readdir;
+include "bufio.m";
+	bufio: Bufio;
+include "json.m";
+	json: JSON;
+	JValue: import json;
+include "regex.m";
+	regex: Regex;
+include "sysset.m";
+	ss: Sysset;
 include "services.m";
 
 Command: module
@@ -28,6 +37,15 @@ init(): string
 	readdir = load Readdir Readdir->PATH;
 	if(readdir == nil)
 		return sys->sprint("cannot load %s: %r", Readdir->PATH);
+	bufio = load Bufio Bufio->PATH;
+	json = load JSON JSON->PATH;
+	if(bufio == nil || json == nil)
+		return sys->sprint("cannot load %s: %r", JSON->PATH);
+	json->init(bufio);
+	ss = load Sysset Sysset->PATH;
+	if(ss == nil)
+		return sys->sprint("cannot load %s: %r", Sysset->PATH);
+	ss->init();
 	return nil;
 }
 
@@ -76,8 +94,11 @@ lookup(name: string): ref Service
 readsvc(top, name: string): ref Service
 {
 	dir := top+"/"+name;
-	sv := readfile(dir+"/service");
+	sv := readfile(dir+"/service.json");
 	if(sv == nil)
+		return nil;
+	(j, nil) := json->readjson(bufio->sopen(sv));
+	if(j == nil || !j.isobject())
 		return nil;
 	s := ref Service;
 	s.name = name;
@@ -93,27 +114,35 @@ readsvc(top, name: string): ref Service
 		"version" =>	s.version = v;
 		}
 	}
+	s.run = jstr(j, "run");
+	if(jstr(j, "start") == "auto")
+		s.start = "auto";
+	s.after = jstr(j, "after");
+	s.status = jstr(j, "status");
 	fl: list of ref Field;
-	(nil, lines) = sys->tokenize(sv, "\n");
-	for(; lines != nil; lines = tl lines){
-		(k, v) := split(hd lines);
-		case k {
-		"run" =>	s.run = v;
-		"start" =>
-			if(v == "auto")
-				s.start = v;
-		"after" =>	s.after = v;
-		"status" =>	s.status = v;
-		"field" =>
-			(fname, rest) := split(v);
-			(kind, label) := split(rest);
-			if(goodname(fname) && fname != "start"){
-				if(label == nil)
-					label = fname;
-				fl = ref Field(fname, kind, label) :: fl;
+	fj := j.get("fields");
+	if(fj != nil)
+		pick a := fj {
+		Array =>
+			for(i := 0; i < len a.a; i++){
+				o := a.a[i];
+				if(o == nil || !o.isobject())
+					continue;
+				f := ref Field;
+				f.label = jstr(o, "name");
+				f.key = keyof(f.label);
+				if((l := jstr(o, "label")) != nil)
+					f.label = l;
+				f.kind = jstr(o, "type");
+				if(f.kind == nil)
+					f.kind = "string";
+				f.regex = jstr(o, "regex");
+				f.secret = jtrue(o, "secret");
+				f.required = jtrue(o, "required");
+				if(f.key != nil && f.key != "start" && f.key != "service")
+					fl = f :: fl;
 			}
 		}
-	}
 	for(; fl != nil; fl = tl fl)
 		s.fields = hd fl :: s.fields;
 	if(s.run == nil)
@@ -121,17 +150,52 @@ readsvc(top, name: string): ref Service
 	return s;
 }
 
+jstr(j: ref JValue, k: string): string
+{
+	v := j.get(k);
+	if(v == nil)
+		return nil;
+	pick x := v {
+	String =>
+		return x.s;
+	}
+	return nil;
+}
+
+jtrue(j: ref JValue, k: string): int
+{
+	v := j.get(k);
+	return v != nil && v.istrue();
+}
+
+# "Tunnel Token" -> "tunnel_token": the attribute in /data/config
+keyof(name: string): string
+{
+	k := "";
+	for(i := 0; i < len name && len k < 32; i++){
+		c := name[i];
+		if(c >= 'A' && c <= 'Z')
+			c += 'a' - 'A';
+		if(c == ' ')
+			c = '_';
+		if(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_')
+			k[len k] = c;
+	}
+	return k;
+}
+
 #
-# what the user set: /data/svc/<name>
+# what the user set: the entry service=<name> of /data/config
 #
 
 conf(name: string): list of (string, string)
 {
-	l: list of (string, string);
-	(nil, lines) := sys->tokenize(readfile(CONFDIR+"/"+name), "\n");
-	for(; lines != nil; lines = tl lines)
-		l = split(hd lines) :: l;
-	return l;
+	for(el := ss->entries("service"); el != nil; el = tl el){
+		e := hd el;
+		if(e != nil && (hd e).t0 == "service" && (hd e).t1 == name)
+			return tl e;
+	}
+	return nil;
 }
 
 get(name, key: string): string
@@ -146,29 +210,44 @@ get(name, key: string): string
 
 set(name, key, value: string): string
 {
-	if(!goodname(name) || !goodname(key))
+	if(!goodname(name) || !goodname(key) || key == "service")
 		return "bad name";
 	for(i := 0; i < len value; i++)
 		if(value[i] == '\n' || value[i] == '\r')
 			return "one line only";
-	s := "";
+	pl: list of (string, string);
 	for(l := conf(name); l != nil; l = tl l)
 		if((hd l).t0 != key)
-			s = (hd l).t0+" "+(hd l).t1+"\n"+s;
+			pl = hd l :: pl;
 	if(value != nil)
-		s += key+" "+value+"\n";
-	mkdir(CONFDIR);
-	f := CONFDIR+"/"+name;
-	# shorter than before must not leave the old tail: start again
-	sys->remove(f);
-	if(s == nil)
+		pl = (key, value) :: pl;
+	out: list of (string, string);
+	for(; pl != nil; pl = tl pl)
+		out = hd pl :: out;
+	return ss->setentry("service", name, out);
+}
+
+check(f: ref Field, value: string): string
+{
+	if(f == nil || value == nil || f.regex == nil)
 		return nil;
-	fd := sys->create(f, Sys->OWRITE, 8r600);
-	if(fd == nil)
-		return sys->sprint("cannot write %s: %r", f);
-	b := array of byte s;
-	if(sys->write(fd, b, len b) != len b)
-		return sys->sprint("cannot write %s: %r", f);
+	if(regex == nil)
+		regex = load Regex Regex->PATH;
+	if(regex == nil)
+		return nil;
+	(re, e) := regex->compile(f.regex, 0);
+	if(e != nil)
+		return nil;	# the package's mistake, not the user's
+	if(regex->execute(re, value) == nil)
+		return f.label+": not valid";
+	return nil;
+}
+
+missing(s: ref Service): ref Field
+{
+	for(f := s.fields; f != nil; f = tl f)
+		if((hd f).required && get(s.name, (hd f).key) == nil)
+			return hd f;
 	return nil;
 }
 
@@ -260,6 +339,8 @@ start(s: ref Service): string
 		return "no such service";
 	if(running(s.name))
 		return nil;
+	if((m := missing(s)) != nil)
+		return m.label+" is not set";
 	av := argv(s);
 	if(av == nil)
 		return "nothing to run";
