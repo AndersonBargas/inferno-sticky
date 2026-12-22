@@ -37,9 +37,10 @@
  * landscape), we use identity and the log shows both hypotheses.
  *
  * Fallback: if the GT911 does not answer at either address, `touchok=0`,
- * no kproc is created and shell/wm/e-ink/PSRAM continue as before.  In
- * operation, if I2C fails many times in a row, the kproc gives up and
- * clears `touchok` instead of flooding the console.
+ * the kproc sleeps and shell/wm/e-ink/PSRAM continue as before.  In
+ * operation, if I2C fails many times in a row, the kproc clears `touchok`
+ * instead of flooding the console, and tries the chip again with a
+ * growing interval (RETRYMIN..RETRYMAX).
  */
 
 #include "u.h"
@@ -160,6 +161,24 @@ static ulong touchechoes;
 /* light sleep (touchsuspend/touchresume) */
 static int touchparked;		/* the kproc leaves the chip alone */
 static int touchrearmdue;	/* the kproc rearms the chip (it did not wake) */
+static char *touchwhy;		/* who asked (nil: after a light sleep) */
+
+/*
+ * A GT911 that stopped answering is tried again by the kproc, without
+ * waiting for an `echo touch': after RETRYMIN, then twice as long after
+ * each failure, up to RETRYMAX.  Each try is an EN cycle, a reset and the
+ * probe, ~1.5 s.  A chip that never answered since the boot (QEMU, no
+ * panel fitted) gets only RETRYNEVER tries.
+ */
+enum {
+	RETRYMIN	= 10000,	/* ms */
+	RETRYMAX	= 300000,
+	RETRYNEVER	= 3,
+};
+static int touchever;		/* it answered at least once */
+static int touchtries;		/* failed tries since it went off */
+static int touchretryms = RETRYMIN;	/* the current backoff */
+static int touchback;		/* times it came back by itself */
 static int touchslept;		/* the GT911 got the sleep command */
 static ulong touchsleptms;
 
@@ -180,10 +199,10 @@ touchwakeset(int ms)
 static Rendez touchrdv;
 
 static int
-touchnever(void *arg)
+touchasked(void *arg)
 {
 	USED(arg);
-	return 0;		/* so' wakeup() acorda */
+	return touchrearmdue;
 }
 static int touchmode = TMSWAP180;
 
@@ -1075,18 +1094,45 @@ touchwake(char *why)
  * rearme.  Durante o rearme o probe fica QUIETO -- o "rearmando" e o
  * "rearme ok/falhou" continuam contando o que aconteceu.
  */
+/* the finger the wm believes is down would stay down for good */
+static void
+touchlift(void)
+{
+	if(touchb){
+		touchb = 0;
+		mousetrack(0, touchx, touchy, 0);
+	}
+}
+
+static void
+touchoff(void)
+{
+	touchok = 0;
+	touchlift();
+}
+
 static void
 touchrearm(char *why)
 {
+	touchlift();
 	print("touch: rearming the GT911 (%s)\n", why);
 	i2crevive(I2CTOUCH);
 	touchquiet++;
 	if(touchinit() < 0){
 		touchquiet--;
-		print("touch: rearm failed (touchok=0; \"echo touch > /dev/i2cctl\")\n");
+		touchtries++;
+		if(touchtries > 1 && (touchretryms *= 2) > RETRYMAX)
+			touchretryms = RETRYMAX;
+		if(!touchever && touchtries >= RETRYNEVER)
+			print("touch: rearm failed (touchok=0; \"echo touch > /dev/i2cctl\")\n");
+		else
+			print("touch: rearm failed (touchok=0); trying again in %d s\n",
+				touchretryms/1000);
 		return;
 	}
 	touchquiet--;
+	touchtries = 0;
+	touchretryms = RETRYMIN;
 	print("touch: rearme ok (0x%.2ux)\n", gt.addr);
 	touchwakecnt = 0;
 	touchlastwake = touchnow();
@@ -1147,12 +1193,24 @@ touchkproc(void *arg)
 		}
 		if(touchrearmdue){
 			touchrearmdue = 0;
-			touchrearm("after sleep");
+			touchrearm(touchwhy != nil ? touchwhy : "after sleep");
+			touchwhy = nil;
+			err = 0;
+			ntmo = 0;
 			continue;
 		}
 		if(!touchok){
-			/* desligado: dorme ate' um revive, sem gastar CPU */
-			sleep(&touchrdv, touchnever, nil);
+			/* desligado: dorme ate' um revive ou a proxima tentativa */
+			if(!touchever && touchtries >= RETRYNEVER)
+				sleep(&touchrdv, touchasked, nil);
+			else{
+				tsleep(&touchrdv, touchasked, nil, touchretryms);
+				if(!touchrearmdue && !touchparked){
+					touchrearm("retry");
+					if(touchok)
+						touchback++;
+				}
+			}
 			err = 0;
 			ntmo = 0;
 			i = 0;
@@ -1194,14 +1252,14 @@ touchkproc(void *arg)
 				ntmo = 0;
 			if(ntmo >= NTMOFAIL){
 				print("touch: %d timeouts in a row; touchok=0 (\"echo touch > /dev/i2cctl\" rearms it)\n", ntmo);
-				touchok = 0;
+				touchoff();
 				continue;
 			}
 			if(err >= 50){
 				/* NAO pode dar return: kproctramp termina em `j 1b`
 				 * e o Proc gira para sempre com a CPU. */
 				print("touch: GT911 stopped answering; touchok=0 (revive in /dev/i2cctl)\n");
-				touchok = 0;
+				touchoff();
 				continue;
 			}
 			/* uma falha isolada de protocolo pode ser ruido */
@@ -1448,6 +1506,7 @@ touchinit(void)
 	regwrite(gt.addr, REGSTAT, max, 1);
 
 	touchok = 1;
+	touchever = 1;
 	if(touchquiet == 0)
 		print("touch: GT911 0x%.2ux ready, raw %dx%d, map %d\n",
 			gt.addr, gt.xmax, gt.ymax, touchmode);
@@ -1477,12 +1536,11 @@ touchinit(void)
 }
 
 /*
- * Rearma o GT911 a pedido ("echo touch > /dev/i2cctl", devsensors.c):
- * limpa a tabela de enderecos desativados do i2c, refaz o probe (ciclo
- * de EN + reset por INT + product ID) e acorda o kproc, que esta'
- * dormindo em touchrdv.  So' age com o touch desligado -- com ele
- * funcionando o probe brigaria com o polling (EN/RST fora do lock do
- * barramento).
+ * Rearma o GT911 a pedido ("echo touch > /dev/i2cctl", devsensors.c).
+ * Quem refaz o probe (ciclo de EN + reset por INT + product ID) e' o
+ * kproc, que esta' dormindo em touchrdv: feito aqui, brigaria com a
+ * tentativa que o proprio kproc faz de tempos em tempos (EN/RST fora do
+ * lock do barramento).  So' age com o touch desligado.
  */
 void
 touchrevive(void)
@@ -1491,14 +1549,11 @@ touchrevive(void)
 		print("touch: revive ignored (already ok)\n");
 		return;
 	}
-	print("touch: revive on request; rearming i2c and probing the GT911 again\n");
-	i2crevive(I2CTOUCH);
-	touchinit();
-	if(touchok){
-		print("touch: rearmed at 0x%.2ux; waking the kproc\n", gt.addr);
-		wakeup(&touchrdv);
-	}else
-		print("touch: revive failed (GT911 did not answer)\n");
+	touchtries = 0;
+	touchretryms = RETRYMIN;
+	touchwhy = "on request";
+	touchrearmdue = 1;
+	wakeup(&touchrdv);
 }
 
 /*
@@ -1551,6 +1606,7 @@ touchforcedrearm(void)
 	 * nobody woke it -- the touch stopped for good (sleep-r3).  The
 	 * kproc does the rearm itself, as after a light sleep.
 	 */
+	touchwhy = "forced";
 	touchrearmdue = 1;
 	wakeup(&touchrdv);
 }
@@ -1568,10 +1624,12 @@ touchstats(void)
 	if(touchok)
 		regread(gt.addr, REGSTAT, &st, 1);
 	print("touch: stats ok=%d addr=0x%.2ux down=%d up=%d stuck=%d wake=%d "
-		"wakeauto=%d reportseq=%d age=%dms b=%d last=%d,%d int=%d st=%2.2ux multi=%d\n",
+		"wakeauto=%d reportseq=%d age=%dms b=%d last=%d,%d int=%d st=%2.2ux multi=%d "
+		"tries=%d retry=%ds back=%d\n",
 		touchok, gt.addr, touchdowns, touchups, touchstuck, touchwakecnt,
 		touchwakeon, touchreportseq, touchage()/1000, touchb, touchx, touchy,
-		i2cpinread(PINT), st, touchmulti);
+		i2cpinread(PINT), st, touchmulti,
+		touchtries, touchok ? 0 : touchretryms/1000, touchback);
 }
 
 /*
