@@ -768,6 +768,8 @@ lightsleep(int secs, char *who)
 		nexterror();
 	}
 	err = nil;
+	if((err = otabusy()) != nil)
+		goto out;
 	mask = boardsleepmask();
 	if(sleepio == IoNone && secs == 0){
 		err = "sleep: sleepio none wakes only by the timer; give a time";
@@ -792,11 +794,21 @@ lightsleep(int secs, char *who)
 		mask ? "buttons" : "",
 		mask && secs ? " or " : "",
 		secs ? "timer" : "");
-	/* let the console say it (klog prints from a kproc); the last
-	 * tsleep: from boardsleepprep on nothing may raise an error */
+	/* let the console say it (klog prints from a kproc) */
 	tsleep(&up->sleep, return0, nil, 50);
 	sleeping = 1;
+	/*
+	 * The panel's power-off waits in tsleep: the process that wrote
+	 * `sleep' can be killed there.  Give the devices back, or the screen
+	 * and the touch stay off for good.  After this nothing may raise.
+	 */
+	if(waserror()){
+		boardsleepdone(0);
+		sleeping = 0;
+		nexterror();
+	}
 	boardsleepprep();
+	poperror();
 
 	i = slowcal();
 	if(i > 0)
@@ -872,6 +884,13 @@ lightsleep(int secs, char *who)
 	dms = (ulong)(us / 1000);
 	lastwakems = nowms();
 
+	/*
+	 * It did not sleep: autosleep waits its whole time again.  Without
+	 * this it tried every second for as long as the cause lasted, each
+	 * time taking the touch and the panel down.
+	 */
+	if((slp.raw & SLP_WAKEUP_INT) == 0 || (slp.raw & SLP_REJECT_INT))
+		lastinputms = lastwakems;
 	if(slp.raw & SLP_REJECT_INT){
 		nrejects++;
 		snprint(lastwhybuf, sizeof lastwhybuf, "rejected(0x%lux)", slp.rcause);
@@ -993,9 +1012,12 @@ sleepkproc(void *arg)
 			lastinputms = now;	/* asked once; again only after autosleep more */
 			continue;
 		}
-		if(waserror())
+		if(waserror()){
+			lastinputms = nowms();
 			continue;
-		lightsleep(0, "autosleep");
+		}
+		if(lightsleep(0, "autosleep") != nil)	/* refused: not every second */
+			lastinputms = nowms();
 		poperror();
 	}
 }

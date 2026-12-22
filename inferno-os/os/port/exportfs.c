@@ -19,7 +19,17 @@ enum
 	MAXFDATA	= 8192,
 	MAXRPCDEF		= IOHDRSZ+MAXFDATA,	/* initial/default */
 	MAXRPCMAX	= IOHDRSZ+64*1024,	/* most every allowed */
-	MSGHDRSZ	= BIT32SZ+BIT8SZ+BIT16SZ
+	MSGHDRSZ	= BIT32SZ+BIT8SZ+BIT16SZ,
+
+	/*
+	 * What one client may have waiting here, each request with its
+	 * msize buffer.  Past Maxreq it gets an Rerror; Tflush cannot be
+	 * refused, so past Maxflush the connection is dropped.
+	 */
+	Maxreq		= 64,
+	Maxflush	= 3*Maxreq,
+	Procreserve	= 4,		/* 1/4 of the process table stays out of exslave's reach */
+	Maxidle		= 2,		/* slaves kept waiting for work */
 };
 
 struct Export
@@ -88,6 +98,8 @@ struct
 	Rendez	rwait;
 	Exq	*head;		/* work waiting for a slave */
 	Exq	*tail;
+	int	nslave;
+	int	nidle;
 }exq;
 
 static void	exshutdown(Export*);
@@ -149,7 +161,8 @@ export(int fd, char *dir, int async)
 	if(fs == nil){
 		cclose(c);
 		cclose(dc);
-		error(Enomem);
+		kwerrstr("%s", Enomem);	/* the caller has no waserror */
+		return -1;
 	}
 
 	fs->r.ref = 1;
@@ -307,6 +320,21 @@ exportproc(void *a)
 		q->out.type = type+1;
 		q->out.tag = q->in.tag;
 
+		if(fs->r.ref > (type==Tflush? Maxflush: Maxreq)){	/* one is ours */
+			if(type == Tflush){
+				kwerrstr("too many flushes");
+				n = -1;
+				break;
+			}
+			q->export = fs;
+			incref(&fs->r);
+			q->out.type = Rerror;
+			q->out.ename = "too many requests";
+			exreply(q, "exportproc");
+			exfreeq(q);
+			continue;
+		}
+
 		q->export = fs;
 		incref(&fs->r);
 
@@ -347,8 +375,19 @@ exportproc(void *a)
 		q->next = nil;
 		exq.tail = q;
 		unlock(&exq.l);
-		if(exq.qwait.head == nil)
+		/*
+		 * Every request that blocks (a read of the keyboard, of a
+		 * pipe) keeps a slave.  Do not let them take the last
+		 * processes: the request waits for a slave to come free, where
+		 * a Tflush still finds it.
+		 */
+		if(exq.qwait.head == nil
+		&& (exq.nslave == 0 || nprocs() < conf.nproc-conf.nproc/Procreserve)){
+			lock(&exq.l);
+			exq.nslave++;
+			unlock(&exq.l);
 			kproc("exslave", exslave, nil, 0);
+		}
 		wakeup(&exq.rwait);
 	}
 
@@ -395,6 +434,7 @@ exflushed(Export *fs, Exq *fq)
 			if(q->finished){
 				/* slave replied and emptied its flush queue; we can Rflush now */
 				unlock(q);
+				unlock(fs);
 				return 1;
 			}
 			/* append to slave's flush queue */
@@ -506,6 +546,14 @@ exwork(void*)
 }
 
 static void
+exnotidle(void)
+{
+	lock(&exq.l);
+	exq.nidle--;
+	unlock(&exq.l);
+}
+
+static void
 exslave(void*)
 {
 	Export *fs;
@@ -514,9 +562,27 @@ exslave(void*)
 	int nstat;
 
 	for(;;){
+		/*
+		 * A burst of blocked requests leaves its slaves behind: past
+		 * a few, they give their processes back.
+		 */
+		lock(&exq.l);
+		if(exq.nidle >= Maxidle && exq.head == nil){
+			exq.nslave--;
+			unlock(&exq.l);
+			/* the export's, held for it and not by us */
+			up->env->pgrp = nil;
+			up->env->egrp = nil;
+			up->env->fgrp = nil;
+			pexit("", 0);
+		}
+		exq.nidle++;
+		unlock(&exq.l);
+
 		qlock(&exq.qwait);
 		if(waserror()){
 			qunlock(&exq.qwait);
+			exnotidle();
 			continue;
 		}
 		sleep(&exq.rwait, exwork, nil);
@@ -525,10 +591,12 @@ exslave(void*)
 		lock(&exq.l);
 		q = exq.head;
 		if(q == nil) {
+			exq.nidle--;
 			unlock(&exq.l);
 			qunlock(&exq.qwait);
 			continue;
 		}
+		exq.nidle--;
 		exq.head = q->next;
 
 		qunlock(&exq.qwait);
@@ -723,7 +791,8 @@ Exgetfid(Export *fs, ulong fid)
 	h = fid % Nfidhash;
 	for(f = fs->fid[h]; f; f = f->next) {
 		if(f->fid == fid){
-			if(f->attached == 0)
+			/* no chan: its Tattach or Twalk is still in progress */
+			if(f->attached == 0 || f->chan == nil)
 				break;
 			f->ref++;
 			unlock(&fs->fidlock);
@@ -830,8 +899,8 @@ Exattach(Export *fs, Fcall *t, Fcall *r)
 		Exputfid(fs, f);
 		return up->env->errstr;
 	}
-	f->chan = cclone(fs->root);
-	f->qid = uqidalloc(fs, f->chan);
+	f->qid = uqidalloc(fs, fs->root);
+	f->chan = cclone(fs->root);	/* last: makes the fid usable */
 	poperror();
 	r->qid = Exrmtqid(f->chan, f->qid);
 	Exputfid(fs, f);
@@ -882,8 +951,10 @@ Exwalk(Export *fs, Fcall *t, Fcall *r)
 		return Eopen;
 	}
 
-	if(waserror())
+	if(waserror()){
+		Exputfid(fs, f);
 		return up->env->errstr;
+	}
 	c = cclone(f->chan);
 	poperror();
 	qid = f->qid;
@@ -917,8 +988,8 @@ Exwalk(Export *fs, Fcall *t, Fcall *r)
 			Exputfid(fs, f);
 			return Edupfid;
 		}
-		nf->chan = c;
 		nf->qid = qid;
+		nf->chan = c;		/* last: makes the fid usable */
 		Exputfid(fs, nf);
 	}else{
 		cclose(f->chan);
@@ -945,8 +1016,13 @@ Exopen(Export *fs, Fcall *t, Fcall *r)
 		Exputfid(fs, f);
 		return Emode;
 	}
+	if(waserror()){
+		Exputfid(fs, f);
+		return up->env->errstr;
+	}
 	m = nil;
 	c = exmount(f->chan, &m, 1);
+	poperror();
 	if(waserror()){
 		cclose(c);
 		Exputfid(fs, f);
@@ -1154,7 +1230,12 @@ Exstat(Export *fs, Fcall *t, Fcall *r)
 	f = Exgetfid(fs, t->fid);
 	if(f == nil)
 		return Enofid;
+	if(waserror()){
+		Exputfid(fs, f);
+		return up->env->errstr;
+	}
 	c = exmount(f->chan, nil, 1);
+	poperror();
 	if(waserror()){
 		cclose(c);
 		Exputfid(fs, f);

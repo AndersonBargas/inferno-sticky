@@ -40,7 +40,8 @@ enum
 {
 	TAGSHIFT = 5,			/* ulong has to be 32 bits */
 	TAGMASK = (1<<TAGSHIFT)-1,
-	NMASK = (64*1024)>>TAGSHIFT,
+	NTAG = 64*1024,
+	NMASK = NTAG>>TAGSHIFT,
 };
 
 struct Mntalloc
@@ -53,6 +54,7 @@ struct Mntalloc
 	int	nrpcused;
 	ulong	id;
 	ulong	tagmask[NMASK];
+	int	nexttag;
 }mntalloc;
 
 void	mattach(Mnt*, Chan*, char*);
@@ -212,29 +214,35 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	if(strncmp(f.version, v, strlen(f.version)) != 0)
 		error("bad 9P version returned from server");
 
-	/* now build Mnt associated with this connection */
+	/*
+	 * Now build Mnt associated with this connection.  What can sleep
+	 * for memory or fail comes before mntalloc, a spin lock.
+	 */
 	lock(&mntalloc);
 	m = mntalloc.mntfree;
-	if(m != 0)
+	if(m != nil)
 		mntalloc.mntfree = m->list;
-	else {
+	unlock(&mntalloc);
+	if(m == nil){
 		m = malloc(sizeof(Mnt));
-		if(m == 0) {
-			unlock(&mntalloc);
+		if(m == nil)
 			exhausted("mount devices");
-		}
 	}
+	m->q = qopen(10*MAXRPC, 0, nil, nil);
+	if(m->q == nil){
+		lock(&mntalloc);
+		m->list = mntalloc.mntfree;
+		mntalloc.mntfree = m;
+		unlock(&mntalloc);
+		exhausted("mount queues");
+	}
+	kstrdup(&m->version, f.version);	/* frees the last owner's */
+	m->msize = f.msize;
+	lock(&mntalloc);
 	m->list = mntalloc.list;
 	mntalloc.list = m;
-	m->version = nil;
-	kstrdup(&m->version, f.version);
 	m->id = mntalloc.id++;
-	m->q = qopen(10*MAXRPC, 0, nil, nil);
-	m->msize = f.msize;
 	unlock(&mntalloc);
-
-	poperror();	/* msg */
-	free(msg);
 
 	lock(m);
 	m->queue = 0;
@@ -245,15 +253,18 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	m->c = c;
 	unlock(m);
 
-	poperror();	/* c */
-	qunlock(&c->umqlock);
-
-	k = strlen(f.version);
+	k = strlen(f.version);		/* f.version is inside msg */
 	if(returnlen > 0){
 		if(returnlen < k)
 			error(Eshort);
 		memmove(version, f.version, k);
 	}
+
+	poperror();	/* msg */
+	free(msg);
+
+	poperror();	/* c */
+	qunlock(&c->umqlock);
 
 	return k;
 }
@@ -418,6 +429,10 @@ mntwalk(Chan *c, Chan *nc, char **name, int nname)
 	alloc = 0;
 	m = mntchk(c);
 	r = mntralloc(c, m->msize);
+	if(waserror()) {
+		mntfree(r);
+		nexterror();
+	}
 	if(nc == nil){
 		nc = devclone(c);
 		/*
@@ -429,10 +444,6 @@ mntwalk(Chan *c, Chan *nc, char **name, int nname)
 	}
 	wq->clone = nc;
 
-	if(waserror()) {
-		mntfree(r);
-		nexterror();
-	}
 	r->request.type = Twalk;
 	r->request.fid = c->fid;
 	r->request.newfid = nc->fid;
@@ -805,11 +816,17 @@ mountio(Mnt *m, Mntrpc *r)
 	while(waserror()) {
 		if(m->rip == up)
 			mntgate(m);
-		if(strcmp(up->env->errstr, Eintr) != 0){
+		/*
+		 * With no memory or no tag for the Tflush the request is
+		 * abandoned too: it must leave m->queue before the caller
+		 * frees it, or the next reply is matched against freed memory.
+		 */
+		if(strcmp(up->env->errstr, Eintr) != 0 || waserror()){
 			mntflushfree(m, r);
 			nexterror();
 		}
 		r = mntflushalloc(r, m->msize);
+		poperror();
 	}
 
 	lock(m);
@@ -824,6 +841,8 @@ mountio(Mnt *m, Mntrpc *r)
 	n = convS2M(&r->request, r->rpc, m->msize);
 	if(n < 0)
 		panic("bad message type in mountio");
+	if(n == 0)
+		error(Etoobig);	/* nothing would go out, and no reply come */
 	if(devtab[m->c->type]->write(m->c, r->rpc, n, 0) != n)
 		error(Emountrpc);
 /*	r->stime = fastticks(nil); */
@@ -888,7 +907,9 @@ mntrpcread(Mnt *m, Mntrpc *r)
 
 	/* read in the rest of the message, avoid ridiculous (for now) message sizes */
 	len = GBIT32(nb->rp);
-	if(len > m->msize){
+	t = nb->rp[BIT32SZ];
+	if(len < BIT32SZ+BIT8SZ+BIT16SZ || len > m->msize
+	|| t == Rread && len < BIT32SZ+BIT8SZ+BIT16SZ+BIT32SZ){
 		qdiscard(m->q, qlen(m->q));
 		return -1;
 	}
@@ -896,7 +917,6 @@ mntrpcread(Mnt *m, Mntrpc *r)
 		return -1;
 
 	/* pullup the header (i.e. everything except data) */
-	t = nb->rp[BIT32SZ];
 	switch(t){
 	case Rread:
 		hlen = BIT32SZ+BIT8SZ+BIT16SZ+BIT32SZ;
@@ -962,6 +982,7 @@ mntgate(Mnt *m)
 void
 mountmux(Mnt *m, Mntrpc *r)
 {
+	static ulong nstray;
 	Mntrpc **l, *q;
 
 	lock(m);
@@ -993,7 +1014,14 @@ mountmux(Mnt *m, Mntrpc *r)
 		l = &q->list;
 	}
 	unlock(m);
-	print("unexpected reply tag %ud; type %d\n", r->reply.tag, r->reply.type);
+	/* a late or repeated reply: r is still waiting for its own */
+	if(r->b != nil){
+		freeblist(r->b);
+		r->b = nil;
+	}
+	if(++nstray <= 8 || nstray%256 == 0)
+		print("unexpected reply tag %ud; type %d (%lud so far)\n",
+			r->reply.tag, r->reply.type, nstray);
 }
 
 /*
@@ -1051,21 +1079,27 @@ mntflushfree(Mnt *m, Mntrpc *r)
 	}
 }
 
+/*
+ * Tags go round, one per message, so that one just answered is not used
+ * again soon.  With the lowest free tag, and so nearly always the same
+ * one, a reply that came twice or after its Rflush was taken for the
+ * answer to the next request, and every request after that got the
+ * answer to the one before it.
+ */
 static int
 alloctag(void)
 {
-	int i, j;
-	ulong v;
+	int i, j, n, t;
 
-	for(i = 0; i < NMASK; i++){
-		v = mntalloc.tagmask[i];
-		if(v == ~0UL)
-			continue;
-		for(j = 0; j < 1<<TAGSHIFT; j++)
-			if((v & (1<<j)) == 0){
-				mntalloc.tagmask[i] |= 1<<j;
-				return (i<<TAGSHIFT) + j;
-			}
+	for(n = 0; n <= NTAG; n++){
+		t = mntalloc.nexttag;
+		mntalloc.nexttag = (t+1) & (NTAG-1);
+		i = t>>TAGSHIFT;
+		j = t & TAGMASK;
+		if((mntalloc.tagmask[i] & (1UL<<j)) == 0){
+			mntalloc.tagmask[i] |= 1UL<<j;
+			return t;
+		}
 	}
 	/* panic("no devmnt tags left"); */
 	return NOTAG;
@@ -1101,12 +1135,6 @@ mntralloc(Chan *c, ulong msize)
 			exhausted("mount rpc buffer");
 		}
 		new->rpclen = msize;
-		new->request.tag = alloctag();
-		if(new->request.tag == NOTAG){
-			free(new);
-			unlock(&mntalloc);
-			exhausted("rpc tags");
-		}
 	}
 	else {
 		mntalloc.rpcfree = new->list;
@@ -1116,12 +1144,18 @@ mntralloc(Chan *c, ulong msize)
 			new->rpc = mallocz(msize, 0);
 			if(new->rpc == nil){
 				free(new);
-				mntalloc.nrpcused--;
 				unlock(&mntalloc);
 				exhausted("mount rpc buffer");
 			}
 			new->rpclen = msize;
 		}
+	}
+	new->request.tag = alloctag();
+	if(new->request.tag == NOTAG){
+		free(new->rpc);
+		free(new);
+		unlock(&mntalloc);
+		exhausted("rpc tags");
 	}
 	mntalloc.nrpcused++;
 	unlock(&mntalloc);
@@ -1138,9 +1172,9 @@ mntfree(Mntrpc *r)
 	if(r->b != nil)
 		freeblist(r->b);
 	lock(&mntalloc);
+	freetag(r->request.tag);
 	if(mntalloc.nrpcfree >= 10){
 		free(r->rpc);
-		freetag(r->request.tag);
 		free(r);
 	}
 	else{
