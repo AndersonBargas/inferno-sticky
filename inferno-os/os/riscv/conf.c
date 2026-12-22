@@ -1,6 +1,7 @@
 /*
- * Device table of an RV32 machine with a console and no display.  A
- * machine with more puts its own conf.c in its directory.
+ * Device table of an RV32 machine with a console and, with DISPLAY
+ * defined, a screen.  A machine with more puts its own conf.c in its
+ * directory.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -11,7 +12,8 @@
 #include "../ip/ip.h"
 
 extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab, srvdevtab,
-	envdevtab, ramfsdevtab, datafsdevtab, mntdevtab, ssldevtab, ipdevtab;
+	envdevtab, ramfsdevtab, datafsdevtab, mntdevtab, ssldevtab, ipdevtab,
+	drawdevtab, pointerdevtab;
 
 Dev *devtab[] =
 {
@@ -19,6 +21,10 @@ Dev *devtab[] =
 	&progdevtab,
 	&srvdevtab,
 	&envdevtab,
+#ifdef DISPLAY
+	&drawdevtab,	/* #i: /dev/draw */
+	&pointerdevtab,	/* #m: /dev/pointer */
+#endif
 	&ramfsdevtab,	/* #R: RAM FS, on /tmp */
 	&datafsdevtab,	/* #P: /data (empty and read-only without flash writes) */
 	&rootdevtab,

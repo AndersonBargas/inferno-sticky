@@ -84,3 +84,6 @@ inferno-os/os/qemu-rv32/shared/
 inferno-os/os/esp32s31/rootfs-*.[ch]
 inferno-os/os/esp32s31/errstr.h
 inferno-os/os/esp32s31/shared/
+inferno-os/os/metalio-plus/rootfs-*.[ch]
+inferno-os/os/metalio-plus/errstr.h
+inferno-os/os/metalio-plus/shared/

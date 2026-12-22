@@ -10,8 +10,7 @@
 #include "mem.h"
 #include "dat.h"
 #include "fns.h"
-
-#define	REG32(a)	(*(volatile ulong*)(a))
+#include "io.h"
 
 /* USB Serial/JTAG, the USB-C port */
 #define	USBEP1		REG32(0x20391000)
@@ -59,8 +58,10 @@ enum {
 	STMHZ		= 16,
 
 	Wdtkey		= 0x50D83AA1,
-	Srcsystimer0	= 33,		/* interrupt matrix source */
 	Intclock	= 16+1,		/* CLIC line; 0-15 are the core's own */
+	/* level 1 of 7 (3 bits, the rest ones), machine mode, level
+	 * triggered, through mtvec, enabled */
+	Clicon		= 0x3FUL<<24 | 3<<22 | 1<<8,
 	Mmuvalid	= 1<<12,
 
 	Partoff		= 0x8000,	/* partition table in the flash */
@@ -233,18 +234,42 @@ machtimerinit(void)
 	SYSTIMER(Stconf) |= Sttarget0;
 
 	INTRMAP(Srcsystimer0) = Intclock;
-	/* level 1 of 7 (3 bits, the rest ones), machine mode, level
-	 * triggered, through mtvec, enabled */
-	CLICCTL(Intclock) = 0x3FUL<<24 | 3<<22 | 1<<8;
+	CLICCTL(Intclock) = Clicon;
+}
+
+/* the CLIC lines after the clock's: one handler each */
+static void	(*intrfn[4])(void);
+
+/* call f, at interrupt level, while source src of the matrix is active */
+void
+intrenable(int src, void (*f)(void))
+{
+	int i;
+
+	for(i = 0; i < nelem(intrfn); i++)
+		if(intrfn[i] == nil){
+			intrfn[i] = f;
+			INTRMAP(src) = Intclock+1+i;
+			CLICCTL(Intclock+1+i) = Clicon;
+			return;
+		}
+	panic("intrenable: source %d", src);
 }
 
 int
 machintr(ulong cause)
 {
-	if((cause & 0xfff) != Intclock)
+	ulong n;
+
+	n = (cause & 0xfff) - Intclock;
+	if(n == 0){
+		SYSTIMER(Stintclr) = 1;
+		return MIclock;
+	}
+	if(n-1 >= nelem(intrfn) || intrfn[n-1] == nil)
 		return MInone;
-	SYSTIMER(Stintclr) = 1;
-	return MIclock;
+	intrfn[n-1]();
+	return MIother;
 }
 
 /* CRC of the noise source: true random only with the radio or ADC on */

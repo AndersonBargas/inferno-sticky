@@ -61,6 +61,7 @@ internal DRAM alone.
 
 ESP32 and ESP32-S2 are Xtensa like the S3: a new SoC directory next to
 `os/esp32s3/` reusing most of it.  RISC-V chips use the architecture code
-in `os/riscv/`, so far with two machines: `os/qemu-rv32/` (QEMU's `virt`,
-the test bed) and `os/esp32s31/` (not yet run on a chip).  See
-[`riscv.md`](riscv.md).
+in `os/riscv/`, with `os/qemu-rv32/` (QEMU's `virt`, the test bed),
+`os/esp32s31/` (the SoC) and `os/metalio-plus/` (a board on it).  The last
+two have only run on an emulator.  See [`riscv.md`](riscv.md) and
+[`metalio-plus.md`](metalio-plus.md).

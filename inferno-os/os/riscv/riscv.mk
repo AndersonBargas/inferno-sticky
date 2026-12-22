@@ -5,8 +5,9 @@
 #   make            kernel.elf
 #
 # The machine sets MACH_OBJ (its own objects) and MACH_CFLAGS (HEAPLO and
-# HEAPHI, the bounds of its RAM, see include/interp.h), and may set ARCH, ROOTFSMAX
-# and ROOTEXCLUDE.  Toolchain: Espressif's riscv32-esp-elf (comes with
+# HEAPHI, the bounds of its RAM, see include/interp.h), and may set ARCH, ROOTFSMAX,
+# ROOTEXCLUDE, LDSCRIPT, MACHPORT (more files of os/port) and MACHDIR (more
+# headers).  Toolchain: Espressif's riscv32-esp-elf (comes with
 # ESP-IDF), or any riscv32 GCC with an rv32imac/ilp32 libgcc, through
 # RISCV=/path/bin/prefix-.
 
@@ -25,7 +26,7 @@ AR         = $(RISCV)ar
 ARCH ?= -march=rv32imac_zicsr_zifencei -mabi=ilp32
 
 INCLUDES = -nostdinc -I$(ROOT)/include -I$(ROOT)/Inferno/riscv/include \
-	   -I. -I$(SOC) -I$(OS)/port -I$(ROOT)/libinterp
+	   -I. $(MACHDIR:%=-I%) -I$(SOC) -I$(OS)/port -I$(ROOT)/libinterp
 
 CFLAGS = -DNDEBUG $(ARCH) -mcmodel=medany -Os -g -ffunction-sections -fdata-sections -ffreestanding \
 	 -std=gnu89 -fplan9-extensions -fcommon -w -MMD -MP -D'USED(...)=((void)0)' -D'SET(...)=((void)0)' \
@@ -37,7 +38,8 @@ KERNREV := $(shell git -c safe.directory='*' -C $(WS) rev-parse --short=8 HEAD 2
 
 PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot \
 	latin1 print qio parse pgrp proc qlock taslock sysfile dis exception inferno dynld \
-	devprog devsrv discall alarm devmnt exportfs nocache netif netaux dial devssl
+	devprog devsrv discall alarm devmnt exportfs nocache netif netaux dial devssl \
+	$(MACHPORT)
 IP = devip ip ipv6 ipaux iproute arp netlog ptclbsum iprouter plan9 \
 	nullmedium pktmedium loopbackmedium ethermedium netdevmedium \
 	tcp udp ipifc icmp icmp6
@@ -78,10 +80,11 @@ LIB_OBJ = $(call objs,libtk) $(call objs,libmemlayer,lalloc-x11) \
 	$(MATH_C:%=libmath/%.o) $(FDLIBM_C:%=libmath/fdlibm/%.o) shared/fpcontrol.o shared/fdlibmw.o
 ALLOBJ = $(KERN_OBJ) $(LIB_OBJ)
 
+LDSCRIPT ?= linker.ld
 all: kernel.elf
 
-kernel.elf: $(KERN_OBJ) libs.a linker.ld
-	$(CC) $(ARCH) -nostdlib -static -T linker.ld -Wl,--gc-sections -Wl,-Map=kernel.map -o $@ \
+kernel.elf: $(KERN_OBJ) libs.a $(LDSCRIPT)
+	$(CC) $(ARCH) -nostdlib -static -T $(LDSCRIPT) -Wl,--gc-sections -Wl,-Map=kernel.map -o $@ \
 		$(KERN_OBJ) libs.a -lgcc
 
 libs.a: $(LIB_OBJ)

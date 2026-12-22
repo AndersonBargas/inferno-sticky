@@ -64,6 +64,13 @@ uartinstall(void)
 		kbdq = qopen(2*1024, 0, nil, nil);
 }
 
+/* ^P on the console: a machine with a screen sends a copy of it */
+__attribute__((weak)) void
+fbdump(void)
+{
+	print("no display\n");
+}
+
 void
 uartkproc(void *a)
 {
@@ -73,6 +80,10 @@ uartkproc(void *a)
 	USED(a);
 	for(;;){
 		while((c = machgetc()) >= 0){
+			if(c == 'P'-'@'){
+				fbdump();
+				continue;
+			}
 			if(c == '\r')
 				c = '\n';
 			ch = c;
