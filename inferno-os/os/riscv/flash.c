@@ -44,22 +44,22 @@ flashread(ulong off, void *a, ulong n)
 }
 
 int
-flashwrread(ulong off, void *a, ulong n)
+flashrgnread(ulong base, ulong len, ulong off, void *a, ulong n)
 {
-	USED(off, a, n);
+	USED(base, len, off, a, n);
 	return -1;
 }
 
 int
-flashwrprog(ulong off, void *a, ulong n)
+flashrgnprog(ulong base, ulong len, ulong off, void *a, ulong n)
 {
-	USED(off, a, n);
+	USED(base, len, off, a, n);
 	return -1;
 }
 
 int
-flashwrerase(ulong off, ulong n)
+flashrgnerase(ulong base, ulong len, ulong off, ulong n)
 {
-	USED(off, n);
+	USED(base, len, off, n);
 	return -1;
 }

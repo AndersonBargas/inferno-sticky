@@ -27,6 +27,11 @@
 #define	BOARD_TOUCH_ADDR	0x38
 #define	BOARD_TOUCH_INT		5
 
+/* the battery's gauge, one or the other, and its charger */
+#define	BOARD_BQ27220_ADDR	0x55
+#define	BOARD_CX2271_ADDR	0x18
+#define	BOARD_CHARGER_ADDR	0x6B	/* CX25601N */
+
 /* front light, LED drivers that take a PWM */
 #define	BOARD_LIGHT_COOL	6
 #define	BOARD_LIGHT_WARM	7

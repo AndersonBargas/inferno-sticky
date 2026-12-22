@@ -29,20 +29,40 @@ build() {
 	cp "$K/kernel.elf" "$OUT/$n.elf"
 }
 
-# boot <name> <seconds>: stdin lines go to the shell; a line `@n' waits n s
+# prompt <name>: wait up to 30 s until the shell's prompt ends the output.
+# A command typed while the one before still runs is echoed in the middle of
+# its output, and the checks below look for whole lines.
+prompt() {
+	i=0
+	while [ "$(tail -c 2 "$SMOKE/$1.raw" 2>/dev/null)" != "; " ] && [ $i -lt 150 ]; do
+		sleep 0.2
+		i=$((i+1))
+	done
+}
+
+# boot <name> <seconds>: stdin lines go to the shell, each at its prompt; a
+# line `@n' waits n s.  QEMU is stopped after the last one, or after <seconds>.
 boot() {
+	rm -f "$SMOKE/$1.raw" "$SMOKE/$1.pid"
 	(
+		# the small machine needs the idle time: it collects garbage then
 		sleep 4
 		while read -r l; do
+			prompt "$1"
 			case $l in
 			@*)	sleep "${l#@}";;
 			*)	printf '%s\n' "$l"; sleep 1;;
 			esac
 		done
+		prompt "$1"
+		kill "$(cat "$SMOKE/$1.pid")"
 	) | timeout "$2" "$QEMU" -M virt -m 256M -bios none -nographic \
 		-monitor none -serial stdio -kernel "$OUT/$1.elf" \
-		-device loader,file="$K/rootfs.img",addr=0x88000000,force-raw=on 2>&1 |
-		tr -d '\r' >"$SMOKE/$1.log" || true
+		-pidfile "$SMOKE/$1.pid" \
+		-device loader,file="$K/rootfs.img",addr=0x88000000,force-raw=on \
+		>"$SMOKE/$1.raw" 2>&1 || true
+	tr -d '\r' <"$SMOKE/$1.raw" >"$SMOKE/$1.log"
+	rm -f "$SMOKE/$1.raw"
 }
 
 FAIL=0
@@ -60,7 +80,7 @@ make -C "$K" rootfs >/dev/null
 build qemu-rv32-small POOLKB=375
 build qemu-rv32
 
-boot qemu-rv32 40 <<'EOF' &
+boot qemu-rv32 180 <<'EOF' &
 echo smoke-ok
 ls /dis/lib | wc -l
 ps
@@ -83,7 +103,7 @@ sum /n/remote/dis/sh.dis
 sum /dis/sh.dis
 @1
 EOF
-boot qemu-rv32-small 22 <<'EOF' &
+boot qemu-rv32-small 120 <<'EOF' &
 echo smoke-ok
 ps
 date

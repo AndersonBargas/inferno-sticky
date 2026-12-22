@@ -146,6 +146,7 @@ newest **system** release, which the updater reads.
     A copy of the app left in `/data` is removed.
   * `/data/apps/<name>/` otherwise. `/data` is small: it is mirrored in
     RAM (`os/esp32s3/ramfs.c`), with at most 256 KB per file, 1 MB of data
+    (some 900 KB in practice, see [`docs/datafs.md`](../docs/datafs.md))
     and 128 files and folders in all, shared with the Wi-Fi, keys and
     settings. Virgil refuses a package over 1 MB or a file over 256 KB
     there, and says the app needs a card. Keep small apps to tens of KB.
