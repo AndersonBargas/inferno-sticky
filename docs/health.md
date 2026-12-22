@@ -76,7 +76,9 @@ xtensa-esp32s3-elf-addr2line -fe out/reterminal-sticky/kernel.elf 0x42002896
 ```
 
 `/dev/stackstat` has a line per process: pid, name, size of the kernel stack and
-how much of it was never used.
+how much of it was never used: what is left of the last column of `/dev/kprocs`,
+on every board. An overflow panics with the name of the process
+([stability.md](stability.md)), and so is recorded too.
 
 The record is of fixed size, in RTC memory. It outlives a reset, not a
 power loss.
@@ -92,7 +94,7 @@ power loss.
 ## Tests
 
 `scripts/healthtest-qemu.py` runs the `FAULTTEST=1` image (`/dev/healthtest`,
-never in a release) in QEMU, in CI: panic, exception, CPU held with and
+never in a release) in QEMU, in CI: panic, exception, stack overflow, CPU held with and
 without interrupts, VM held, a long operation that is healthy, `halt`, crashes
 in a row up to the safe boot, the way out of it, and a crash in an OTA trial.
 Stock QEMU does not reset the chip on this watchdog: `qemu/patches/0005` does.

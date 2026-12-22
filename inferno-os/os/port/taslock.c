@@ -5,6 +5,17 @@
 #include "fns.h"
 #include "../port/error.h"
 
+#ifdef FAULTTEST
+/*
+ * locktest (port/faulttest.c) stops here, right after the lock is taken,
+ * for longer than a clock tick: the window an interrupt can hit.
+ */
+Lock	*lockwindow;
+#define	LOCKWINDOW()	if(l == lockwindow){ lockwindow = nil; delay(50); }else
+#else
+#define	LOCKWINDOW()
+#endif
+
 static void
 lockloop(Lock *l, ulong pc)
 {
@@ -16,7 +27,7 @@ lockloop(Lock *l, ulong pc)
 void
 lock(Lock *l)
 {
-	int i;
+	int i, pri;
 	ulong pc;
 
 	pc = getcallerpc(&l);
@@ -35,9 +46,22 @@ lock(Lock *l)
 		return;
 	}
 
+	/*
+	 * The priority goes up BEFORE the test-and-set.  Raised after it,
+	 * there is a window of a few instructions in which the process holds
+	 * the lock at its own priority: a clock tick there that wakes a
+	 * higher-priority process (etherread4, the Wi-Fi tasks, the
+	 * microphone) switches to it from the interrupt, and if that one
+	 * wants the same lock it spins below, sched() picks it again every
+	 * time because the holder ranks lower, and after 1000 turns the
+	 * kernel panics with "lockloop".
+	 */
+	pri = up->pri;
 	for(i=0; ; i++) {
+		up->pri = PriLock;
 		if(_tas(&l->key) == 0)
 			break;
+		up->pri = pri;
 		if (i >= 1000) {
 			lockloop(l, pc);
 			break;
@@ -47,8 +71,8 @@ lock(Lock *l)
 			sched();
 		}
 	}
-	l->pri = up->pri;
-	up->pri = PriLock;
+	LOCKWINDOW();
+	l->pri = pri;
 	l->pc = pc;
 }
 
@@ -92,12 +116,20 @@ ilock(Lock *l)
 int
 canlock(Lock *l)
 {
-	if(_tas(&l->key))
-		return 0;
-	if(up){
-		l->pri = up->pri;
+	int pri;
+
+	pri = 0;
+	if(up){			/* before the test-and-set: see lock() */
+		pri = up->pri;
 		up->pri = PriLock;
 	}
+	if(_tas(&l->key)){
+		if(up)
+			up->pri = pri;
+		return 0;
+	}
+	if(up)
+		l->pri = pri;
 	l->pc = getcallerpc(&l);
 	return 1;
 }

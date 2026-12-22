@@ -66,7 +66,13 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   falhar em cada uma das suas alocações, uma por vez
   (`echo fail N > /dev/jit`), e confere que o módulo responde certo,
   compilado ou interpretado, e que nada fica alocado depois de 200 cargas.
-  Por fim roda o `jitcheck` compilado e interpretado.
+  Depois roda o `jitcheck` compilado e interpretado. A mesma imagem quebra
+  de propósito o escalonador, as pilhas e o heap (`kerntest`) e põe pares 9P
+  defeituosos dos dois lados de uma conexão (`styxfault`):
+  [`stability.md`](stability.md).
+- **I2C, touch e microSD com falhas** (`scripts/test-bus.sh`): os drivers no
+  host contra escravos e um cartão simulados, que somem, travam o barramento
+  e voltam.
 
 - **Queda de energia no `/data`** ([`datafs.md`](datafs.md)):
   `scripts/test-datafs.sh` roda o `ramfs.c` no host sobre uma flash simulada
@@ -77,7 +83,7 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   troca de slot, do download ao `confirm`.
 - **Travamentos e quedas do kernel** ([`health.md`](health.md)):
   `scripts/healthtest-qemu.py` trava e derruba a imagem com `FAULTTEST=1` de
-  11 jeitos e confere o watchdog, o registro da falha e o boot seguro.
+  12 jeitos e confere o watchdog, o registro da falha e o boot seguro.
 
 ## Caminho do fonte dentro do `.dis`
 

@@ -104,6 +104,14 @@ def trap(c):
         c.expect("crashlog " + pat.decode(), pat, log)
 
 
+def stack(c):
+    """the guard of port/proc.c: the panic names the process, and is recorded"""
+    c.crash("echo stack > /dev/healthtest")
+    log = c.crashlog()
+    for pat in (rb"crash: panic\n", rb"message: kernel stack overflow: \d+ \w+"):
+        c.expect("crashlog " + pat.decode(), pat, log)
+
+
 def spin(c):
     c.m.run("echo stall 4000 > /dev/healthtest")
     c.crash("echo spin > /dev/healthtest")
@@ -185,7 +193,7 @@ def ota(c):
     c.expect("the record", rb"message: sysctl\n", c.crashlog())
 
 
-CASES = [clean, panic, trap, spin, mask, vm, busy, halt, loop, recover, ota]
+CASES = [clean, panic, trap, stack, spin, mask, vm, busy, halt, loop, recover, ota]
 
 
 def slot1(img, src):

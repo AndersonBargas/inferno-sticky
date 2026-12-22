@@ -68,8 +68,6 @@ enum {
 	NNAME		= 7,
 	NMSG		= 32,
 	NTRACE		= 12,
-
-	PAINT		= 0x5AFE57AC,
 };
 
 typedef struct Boots Boots;
@@ -284,33 +282,13 @@ iscode(ulong v)
 		v >= (ulong)_irom_start && v < (ulong)_irom_end;
 }
 
-/*
- * Stack use.  kprocchild paints the part of a kernel stack that the
- * process before it did not leave painted; what is still painted was
- * never used.
- */
+/* kernel stack never used, in bytes (port/proc.c fills it and guards its end) */
 ulong
 stackfree(Proc *p)
 {
-	ulong *s, *e;
-
 	if(p->kstack == nil)
 		return 0;
-	s = (ulong*)p->kstack;
-	e = (ulong*)(p->kstack + KSTACK);
-	while(s < e && *s == PAINT)
-		s++;
-	return (char*)s - p->kstack;
-}
-
-void
-stackpaint(Proc *p)
-{
-	ulong *s, *e;
-
-	e = (ulong*)(p->kstack + KSTACK);
-	for(s = (ulong*)(p->kstack + stackfree(p)); s < e; s++)
-		*s = PAINT;
+	return KSTACK - stackused((ulong*)p->kstack, KSTACK/sizeof(ulong));
 }
 
 /*
@@ -778,6 +756,7 @@ stackstr(char *p, char *e)
  *   vm		hold the Dis VM, asleep
  *   busy ms	hold the CPU, but making progress as a flash erase does
  *   stable	the crashes in a row are over
+ *   stack	break the guard of its own stack, as an overflow does
  */
 static void
 healthtest(char *s)
@@ -813,7 +792,9 @@ healthtest(char *s)
 			healthprogress();
 		}
 		print("healthtest: busy done\n");
-	}else if(strcmp(f[0], "stable") == 0)
+	}else if(strcmp(f[0], "stack") == 0)
+		((ulong*)up->kstack)[2] = 0;
+	else if(strcmp(f[0], "stable") == 0)
 		BOOTS->crashes = 0;
 	else
 		error(Ebadctl);

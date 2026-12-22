@@ -2375,6 +2375,7 @@ spibusunlock(void)
  * refreshed after the wake.
  */
 static int	epdsleepheld;
+void	epdsleepunlock(void);
 
 void
 epdsleeplock(void)
@@ -2384,7 +2385,13 @@ epdsleeplock(void)
 	qlock(&spibus);
 	epdsleepheld = 1;
 	spierr = 0;
+	if(waserror()){		/* killed while waiting for BUSY: no sleep */
+		panelunk = 1;
+		epdsleepunlock();
+		nexterror();
+	}
 	hvoff();
+	poperror();
 }
 
 void

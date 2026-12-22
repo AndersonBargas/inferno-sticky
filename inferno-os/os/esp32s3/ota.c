@@ -553,6 +553,21 @@ otatrialproc(void *a)
 }
 
 /*
+ * For sleep.c.  A slot open for writing would lose its download (the
+ * network stops), and the deadline of a trial boot counts uptime, which
+ * includes the time slept: the device would wake up only to go back.
+ */
+char*
+otabusy(void)
+{
+	if(ota.w[0].open || ota.w[1].open)
+		return "sleep: a system update is being written";
+	if(ota.trial && ota.deadline != 0)
+		return "sleep: trial boot not confirmed yet (echo confirm >/dev/otactl)";
+	return nil;
+}
+
+/*
  * Called by kdemoproc (there is a proc): the deadline kproc.
  */
 void

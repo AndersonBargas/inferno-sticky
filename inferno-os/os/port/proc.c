@@ -41,6 +41,61 @@ char *statename[] =
 };
 
 /*
+ * Kernel stacks are filled with STKFILL.  The lowest STKGUARD words must
+ * keep it: stackcheck() looks at them at every switch out (sched) and at
+ * every clock tick, and panics with the name of the process instead of
+ * letting an overflow be found later as somebody else's broken memory.  The
+ * first word that lost the pattern is how deep the stack ever went
+ * (stackused, the last column of /dev/kprocs).  No lock and no allocation,
+ * so it can run at interrupt level.
+ */
+enum
+{
+	STKFILL		= 0x57AC57AC,
+	STKGUARD	= 4,			/* words */
+	STKWORDS	= KSTACK/sizeof(ulong),
+};
+
+void
+stackfill(ulong *w, int n)
+{
+	while(--n >= 0)
+		*w++ = STKFILL;
+}
+
+/* bytes, of the n words of the stack at w, that were ever used */
+int
+stackused(ulong *w, int n)
+{
+	int i;
+
+	for(i = 0; i < n && w[i] == STKFILL; i++)
+		;
+	return (n-i)*sizeof(ulong);
+}
+
+int
+stackbroken(ulong *w)
+{
+	int i;
+
+	for(i = 0; i < STKGUARD; i++)
+		if(w[i] != STKFILL)
+			return 1;
+	return 0;
+}
+
+void
+stackcheck(Proc *p)
+{
+	if(p == nil || p->kstack == nil || !stackbroken((ulong*)p->kstack))
+		return;
+	stackfill((ulong*)p->kstack, STKGUARD);	/* panic comes through here */
+	panic("kernel stack overflow: %lud %s (stack %p, %d bytes)",
+		p->pid, p->text, p->kstack, KSTACK);
+}
+
+/*
  * Always splhi()'ed.
  */
 void
@@ -118,6 +173,7 @@ sched(void)
 #endif
 	if(up) {
 		splhi();
+		stackcheck(up);
 		cpuout(up);	/* charge the slice it ran (clock.c) */
 		procsave(up);
 		if(setlabel(&up->sched)) {
@@ -280,6 +336,7 @@ Proc*
 newproc(void)
 {
 	Proc *p;
+	int fresh, n;
 
 	lock(&procalloc);
 	for(;;) {
@@ -319,6 +376,7 @@ newproc(void)
 	p->pid = incref(&pidalloc);
 	if(p->pid == 0)
 		panic("pidalloc");
+	fresh = p->kstack == 0;
 #ifdef KSTACKDRAM
 	/* The stack is the hottest memory a proc touches (every call0 spill
 	 * and every local).  Where the kernel has a fast bank 0 (ESP32-S3:
@@ -328,8 +386,15 @@ newproc(void)
 	if(p->kstack == 0)
 		p->kstack = xallocbank0(KSTACK, KSTACKDRAMRES);
 #endif
-	if(p->kstack == 0)
+	if(p->kstack == 0){
 		p->kstack = smalloc(KSTACK);
+		n = KSTACK;
+	}else if(fresh)
+		n = KSTACK;
+	else
+		n = stackused((ulong*)p->kstack, STKWORDS);
+	/* a reused slot: only what its last owner touched */
+	stackfill((ulong*)(p->kstack + KSTACK - n), n/sizeof(ulong));
 	addprog(p);
 
 	return p;
@@ -568,7 +633,8 @@ nprocs(void)
 /*
  * One line per live process for /dev/kprocs: pid, name, state and the
  * CPU time it has run, in ms, measured at every switch (cpuin/cpuout,
- * clock.c).  The process reading gets its running slice too.
+ * clock.c).  The process reading gets its running slice too.  The last
+ * column is the most stack it ever used, in bytes, of KSTACK.
  */
 char*
 procstat(char *s, char *e)
@@ -585,8 +651,9 @@ procstat(char *s, char *e)
 		us = p->cpuus;
 		if(p->cpuin != 0 && now > p->cpuin)
 			us += now - p->cpuin;
-		s = seprint(s, e, "%5lud %-14s %-8s %8lud\n", p->pid, p->text,
-			statename[p->state], (ulong)(us/1000));
+		s = seprint(s, e, "%5lud %-14s %-8s %8lud %5d\n", p->pid, p->text,
+			statename[p->state], (ulong)(us/1000),
+			p->kstack != nil ? stackused((ulong*)p->kstack, STKWORDS) : 0);
 	}
 	return s;
 }
@@ -733,9 +800,23 @@ werrstr(char *fmt, ...)
 	kstrcpy(up->env->errstr, buf, ERRMAX);
 }
 
+/*
+ * With no waserror() pending there is nowhere to go: errlab[-1] is some
+ * other field of the Proc, and jumping through it is a crash far from the
+ * cause.  A kernel process that let an error escape ends, and says so; the
+ * interpreter cannot go on without its process.
+ */
 void
 nexterror(void)
 {
+	if(up->nerrlab <= 0){
+		up->nerrlab = 0;
+		if(!up->kp || up->type == Interp)
+			panic("%s: error outside waserror: %s", up->text, up->env->errstr);
+		print("kproc %s: error outside waserror: %s; process ended\n",
+			up->text, up->env->errstr);
+		pexit("", 0);
+	}
 	gotolabel(&up->errlab[--up->nerrlab]);
 }
 

@@ -124,14 +124,20 @@ enum {
 
 	MAXTMO		= 3,	/* timeouts seguidos -> endereco desativado */
 	NTMO		= 8,	/* tamanho da tabela de desativados */
-	RETRYDEAD	= 256,	/* desativado: 1 tentativa a cada N chamadas */
+	/*
+	 * A disabled address is tried again after DEADMIN, then twice as
+	 * long after each failure, up to DEADMAX.  By time, not by number of
+	 * calls: a sensor read once a minute took four hours to be tried
+	 * again (it was 1 in 256 calls), one read in a loop, seconds.
+	 */
+	DEADMIN		= 1000,		/* ms */
+	DEADMAX		= 60000,
 	NFLOG		= 3,	/* primeiros timeouts logados por endereco */
 	TRACELOG	= 64,	/* depois, 1 em N */
 
 	SCANLO		= 0x08,
 	SCANHI		= 0x77,
 	SCANMAX		= 400,	/* texto da varredura em i2cscanstr() */
-	I2CSTATMAX	= 320,
 };
 
 /* fases da transacao (o log de timeout diz em qual travou) */
@@ -185,8 +191,17 @@ struct Bus
 	struct {
 		int	addr;	/* 0 = vazio */
 		int	fails;
-		int	skip;
+		ulong	wait;	/* ms: the current backoff */
+		ulong	next;	/* uptime, ms, of the next try */
 	} dead[NTMO];
+
+	/* the last failure and what came back (/dev/i2cctl) */
+	int	lastaddr;	/* 0 = none so far */
+	int	lastphase;
+	int	lasterr;	/* I2CTMO or I2CERR */
+	ulong	lastms;		/* uptime */
+	ulong	nstuck;		/* times SDA was found low before a START */
+	ulong	nback;		/* disabled addresses that answered again */
 
 	/* limite do log por endereco */
 	int	logaddr;
@@ -630,6 +645,12 @@ tmo:
  * agora nao se deve falar com o endereco (e ja' consumiu a tentativa de
  * retentativa, se era a vez dela).
  */
+static ulong
+i2cnow(void)
+{
+	return TK2MS(MACHP(0)->ticks);
+}
+
 static int
 addrblocked(Bus *b, int addr)
 {
@@ -638,11 +659,12 @@ addrblocked(Bus *b, int addr)
 	for(i = 0; i < NTMO; i++){
 		if(b->dead[i].addr != addr || b->dead[i].fails < MAXTMO)
 			continue;
-		if(b->dead[i].skip > 0){
-			b->dead[i].skip--;
+		if((long)(i2cnow() - b->dead[i].next) < 0)
 			return 1;
-		}
-		b->dead[i].skip = RETRYDEAD;
+		b->dead[i].wait *= 2;
+		if(b->dead[i].wait > DEADMAX)
+			b->dead[i].wait = DEADMAX;
+		b->dead[i].next = i2cnow() + b->dead[i].wait;
 		return 0;		/* deixa passar uma tentativa */
 	}
 	return 0;
@@ -665,16 +687,26 @@ failaddr(Bus *b, int addr)
 		if(b->dead[i].addr == 0 && freeslot < 0)
 			freeslot = i;
 	}
+	/*
+	 * Table full: an address that is not disabled yet gives its place.
+	 * The boot scan of a stuck bus leaves one timeout for each of its
+	 * first addresses, where there is no chip: they filled the table for
+	 * good and the real ones were never disabled.
+	 */
+	if(i == NTMO && freeslot < 0)
+		for(freeslot = NTMO-1; freeslot >= 0; freeslot--)
+			if(b->dead[freeslot].fails < MAXTMO)
+				break;
 	if(i == NTMO){
 		if(freeslot < 0)
 			return 0;	/* tabela cheia: so' loga o timeout */
 		i = freeslot;
 		b->dead[i].addr = addr;
 		b->dead[i].fails = 0;
-		b->dead[i].skip = 0;
 	}
 	if(b->dead[i].fails < MAXTMO && ++b->dead[i].fails == MAXTMO){
-		b->dead[i].skip = RETRYDEAD;
+		b->dead[i].wait = DEADMIN;
+		b->dead[i].next = i2cnow() + DEADMIN;
 		r = 1;
 	}
 	return r;
@@ -694,7 +726,6 @@ i2cokaddr(Bus *b, int addr)
 			 * depois de responder ("voltou" so' no log). */
 			b->dead[i].addr = 0;
 			b->dead[i].fails = 0;
-			b->dead[i].skip = 0;
 			return wasdead;
 		}
 	return 0;
@@ -736,7 +767,6 @@ i2crevive(int bi)
 	for(i = 0; i < NTMO; i++){
 		b->dead[i].addr = 0;
 		b->dead[i].fails = 0;
-		b->dead[i].skip = 0;
 	}
 	b->stuck = 0;
 	b->wus = b->yieldus = 0;
@@ -749,6 +779,19 @@ i2crevive(int bi)
  * Resumo para o /dev/i2cctl e para a linha do beat:
  *   "bus0 tx=812 tmo=0 err=3 skip=0 mortos=0 | bus1 tx=4210 tmo=9 err=0 skip=200 mortos=1"
  */
+/* the last failure (address/phase, kind, uptime) and the recoveries */
+static char*
+laststr(Bus *b, char *p, char *e)
+{
+	if(b->lastaddr == 0)
+		p = seprint(p, e, " last=-");
+	else
+		p = seprint(p, e, " last=0x%.2ux/%s/%s@%luds", b->lastaddr,
+			phasename[b->lastphase], b->lasterr == I2CTMO ? "timeout" : "nack",
+			b->lastms/1000);
+	return seprint(p, e, " back=%lud sdalow=%lud", b->nback, b->nstuck);
+}
+
 char*
 i2cstatstr(char *buf, int n)
 {
@@ -768,6 +811,7 @@ i2cstatstr(char *buf, int n)
 		p = seprint(p, e, "-");
 	p = seprint(p, e, " stretch=%ludus tmostretch=%ludus limit=%dus",
 		i2cbus[0].maxstretch, i2cbus[0].tmostretch, i2cbus[0].sclwait);
+	p = laststr(&i2cbus[0], p, e);
 	p = seprint(p, e, " | bus1 tx=%lud tmo=%lud err=%lud skip=%lud dead=",
 		i2cbus[1].ntx, i2cbus[1].ntmo, i2cbus[1].nerr, i2cbus[1].nskip);
 	for(i = 0, k = 0; i < NTMO; i++)
@@ -777,6 +821,7 @@ i2cstatstr(char *buf, int n)
 		}
 	if(k == 0)
 		p = seprint(p, e, "-");
+	p = laststr(&i2cbus[1], p, e);
 	seprint(p, e, "\n");
 	return buf;
 }
@@ -806,7 +851,20 @@ i2cxfer(int bi, int addr, int reg, int regsz, void *buf, int n, int rd)
 	b->addr = addr;
 	b->phase = PHIDLE;
 	b->ntx++;
-	r = xfer(b, addr, reg, regsz, buf, n, rd);
+	/*
+	 * SDA low on an idle bus: a slave stopped in the middle of a byte or
+	 * of an ACK.  No START can be made, and every address would seem to
+	 * answer (the low SDA reads as its ACK).  Clock it out first.
+	 */
+	if(!i2cpinread(b->sda)){
+		busreset_locked(b);
+		b->nstuck++;
+	}
+	if(!i2cpinread(b->sda)){
+		b->phase = PHSTART;
+		r = I2CTMO;
+	}else
+		r = xfer(b, addr, reg, regsz, buf, n, rd);
 	if(b->tbuf)
 		microdelay(b->tbuf);	/* bus-free time before the next packet */
 	/* a fase e o orcamento consumido sao os da transacao que falhou:
@@ -825,6 +883,14 @@ i2cxfer(int bi, int addr, int reg, int regsz, void *buf, int n, int rd)
 		busreset_locked(b);
 	}else
 		b->nerr++;
+	if(revived)
+		b->nback++;
+	if(r != 0){
+		b->lastaddr = addr;
+		b->lastphase = phase;
+		b->lasterr = r;
+		b->lastms = i2cnow();
+	}
 	qunlock(&b->lk);
 
 	/* log fora do lock (print pode ser lento; nunca com o barramento preso) */
