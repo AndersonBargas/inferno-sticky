@@ -42,6 +42,7 @@ boot() {
 	secs=$2
 	shift 2
 	cp "$K/flash.bin" "$OUT/$name.bin"
+	: >"$SMOKE/$name.log"		# it is read while it grows
 	(
 		if [ -n "${TYPE:-}" ]; then
 			i=0
@@ -88,16 +89,19 @@ boot metalio-plus 40 --cosim-board "$K/emulator.json" &
 boot metalio-plus-bare 40 &
 if [ -n "$ESPEMU_TOOLS" ]; then
 	# hold home; the start menu, and "shell" in it; and once the shell has
-	# the keys: volume, power, next
+	# the keys: volume, power, next, and power held to turn it off
 	board metalio-plus-touch "$PORT" --tap 14:30:1184 --tap 18:50:876 \
 		--tap 11.5:100:1600:900 \
-		--key +2:volup --key +3:power:1000 --tap +5:300:1600 &
+		--key +2:volup --key +3:power:1000 --tap +5:300:1600 \
+		--key +7:power:3500 &
 	TYPE="cat /dev/buttons > '#c/cons' &
 echo 80 100 > /dev/light
-cat /dev/light > '#c/cons'" \
-		boot metalio-plus-touch 75 --cosim-tcp "127.0.0.1:$PORT" &
-	board metalio-plus-notouch $((PORT+1)) --no-touch &
-	boot metalio-plus-notouch 25 --cosim-tcp "127.0.0.1:$((PORT+1))" &
+cat /dev/light /dev/battery > '#c/cons'" \
+		boot metalio-plus-touch 85 --cosim-tcp "127.0.0.1:$PORT" &
+	# the key held since before the boot; then an empty battery
+	board metalio-plus-notouch $((PORT+1)) --no-touch --key 0.01:power:6000 \
+		--gauge cx2271 --battery 3050:-200 &
+	boot metalio-plus-notouch 45 --cosim-tcp "127.0.0.1:$((PORT+1))" &
 fi
 wait
 
@@ -132,11 +136,30 @@ if [ -n "$ESPEMU_TOOLS" ]; then
 	expect $L "volume key"		'volup up$'
 	expect $L "power key, held"	'power long$'
 	expect $L "key under the panel"	'next up$'
+	expect $L "/dev/battery"	'^voltage=3900mV percent=78% current=-150mA status=discharging$'
+	expect $L "power key turns it off"	'^power: turning off$'
+	expect $L "the panel goes white"	'^epd: white$'
+	[ "$(grep -c '^epd: white$' "$SMOKE/$L.log")" -le 1 ] || {
+		echo "smoke: FAIL $L: the panel went white more than once" >&2
+		FAIL=1
+	}
+	expect $L-board "with the pulses of the maker's"	'^board: off$'
+	expect $L "goes on if it was not"	'^power: still on$'
 	expect $L-board "supplies and resets in order"	'^board: ok$'
 	python3 "$ROOT/scripts/fbdump2png.py" "$SMOKE/$L.log" "$SMOKE/$L.png" || true
 	L=metalio-plus-notouch
 	expect $L "says there is no touch"	'^touch: no answer: it stays off$'
 	expect $L "the toolbar is up"	'toolbar: menu'
+	expect $L "the other gauge"	'^battery: CX2271$'
+	if grep -E '^battery: .*turning off$|^power: turning off$' "$SMOKE/$L.log" |
+		head -n 1 | grep -q '^battery'; then
+		echo "smoke: ok   $L: the press that turned it on does not turn it off"
+	else
+		echo "smoke: FAIL $L: the press that turned it on turned it off" >&2
+		FAIL=1
+	fi
+	expect $L "an empty battery turns it off"	'^battery: 30[45][0-9] mV: turning off$'
+	expect $L-board "with its pulses"	'^board: off$'
 	expect $L-board "supplies in order"	'^board: ok$'
 fi
 

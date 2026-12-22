@@ -98,6 +98,13 @@ xread(uchar *p)
 	return i2crd(xaddr, Xin, p, 2);
 }
 
+void
+offpulse(int on)
+{
+	if(xaddr != 0)
+		xwrite(Xout+1, XTOUCHRST|XRAIL|(on ? XOFFPULSE : 0));
+}
+
 static char*
 poweron(void)
 {
@@ -190,4 +197,5 @@ boardinit(void)
 	lightinit();
 	touchinit();
 	keysinit();
+	batteryinit();
 }

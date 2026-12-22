@@ -5,13 +5,16 @@
  *			or `name up'; a read waits for one
  *	/dev/light	the front light: brightness and warmth, 0 to 100; a
  *			write may leave out the second
+ *	/dev/battery	voltage, charge, current and what it is doing
+ *	/dev/poweroff	`now' turns the board off
  *
  * Volume and power are on the expander, active low, and its INT pin is low
  * while an input has changed since it was read.  Home, back and next are
  * touches off the panel (touch.c).
  *
  * While nobody reads /dev/buttons, back and next type Pgup and Pgdown and
- * holding home turns the light on or off.
+ * holding home turns the light on or off.  Holding power always turns the
+ * board off.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -28,10 +31,13 @@ enum {
 	Tickms		= 20,			/* also the debounce: two equal reads */
 	Pollms		= 1000,			/* should INT fail */
 	Longms		= 700,
+	Offms		= 3000,
 
 	Qdir		= 0,
 	Qbuttons,
 	Qlight,
+	Qbattery,
+	Qoff,
 };
 
 typedef struct Key Key;
@@ -73,6 +79,8 @@ static Dirtab plustab[] = {
 	".",		{Qdir, 0, QTDIR},	0,	0555,
 	"buttons",	{Qbuttons},		0,	0444,
 	"light",	{Qlight},		0,	0666,
+	"battery",	{Qbattery},		0,	0444,
+	"poweroff",	{Qoff},			0,	0222,
 };
 
 static void
@@ -117,16 +125,23 @@ keyset(int k, int down)
 	event(k, down ? Wdown : Wup);
 }
 
+int
+keydown(int k)
+{
+	return keys[k].down;
+}
+
 static void
 keyproc(void *a)
 {
 	Key *p;
 	uchar in[2];
-	int i, v, idle, busy;
+	int i, v, idle, busy, armed;
 
 	USED(a);
 	idle = Pollms;
 	busy = 0;
+	armed = 0;			/* not by the press that turned it on */
 	for(;;){
 		tsleep(&up->sleep, return0, nil, Tickms);
 		idle += Tickms;
@@ -143,6 +158,8 @@ keyproc(void *a)
 					if(v == p->raw)
 						keyset(i, v);
 					p->raw = v;
+					if(i == Kpower && !v && !p->down)
+						armed = 1;
 					busy |= v;
 					busy |= v != p->down;
 				}
@@ -153,6 +170,11 @@ keyproc(void *a)
 				p->islong = 1;
 				event(i, Wlong);
 			}
+		}
+		p = &keys[Kpower];
+		if(armed && p->down && TK2MS(MACHP(0)->ticks) - p->since >= Offms){
+			armed = 0;
+			poweroff();
 		}
 	}
 }
@@ -215,7 +237,7 @@ pending(void *a)
 static long
 plusread(Chan *c, void *a, long n, vlong off)
 {
-	char s[32];
+	char s[80];
 	int b, w, k, what;
 
 	switch((ulong)c->qid.path){
@@ -224,6 +246,10 @@ plusread(Chan *c, void *a, long n, vlong off)
 	case Qlight:
 		lightget(&b, &w);
 		snprint(s, sizeof s, "%d %d\n", b, w);
+		return readstr(off, a, n, s);
+	case Qbattery:
+		if(batteryfmt(s, sizeof s) < 0)
+			error("no battery gauge");
 		return readstr(off, a, n, s);
 	case Qbuttons:
 		if(n < 16)
@@ -254,13 +280,19 @@ pluswrite(Chan *c, void *a, long n, vlong off)
 	int nf, i, v[2];
 
 	USED(off);
-	if((ulong)c->qid.path != Qlight)
+	if((ulong)c->qid.path != Qlight && (ulong)c->qid.path != Qoff)
 		error(Eperm);
 	if(n >= sizeof s)
 		error(Ebadarg);
 	memmove(s, a, n);
 	s[n] = 0;
 	nf = tokenize(s, f, nelem(f));
+	if((ulong)c->qid.path == Qoff){
+		if(nf != 1 || strcmp(f[0], "now") != 0)
+			error(Ebadarg);
+		poweroff();
+		return n;
+	}
 	if(nf < 1 || nf > 2)
 		error(Ebadarg);
 	lightget(&v[0], &v[1]);
