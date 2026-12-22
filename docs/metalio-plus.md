@@ -4,7 +4,8 @@
 > de 4,7", toque, teclas, luz frontal e bateria. O `wm` abre no emulador da Espressif
 > e responde a toques e teclas simulados, e o driver faz a varredura do
 > painel nele, mas o emulador **não tem painel**: nada disto rodou no
-> aparelho. Segurar power por 3 s desliga. O 4G e a câmera ainda não têm
+> aparelho. Segurar power por 3 s desliga; sem uso, ele apaga a luz em 5 min
+> e, sem cabo, desliga em 30 min. O 4G e a câmera ainda não têm
 > driver.
 
 The board is an ESP32-S31 (see [`riscv.md`](riscv.md)) with an E0470A14
@@ -35,10 +36,11 @@ keys (`--key SECONDS:NAME`).
 | `epd.c` | the scan, and the process that updates the panel |
 | `epdimg.c` | screen to panel: turn, scale, dither, bus lines; tested on the host by `scripts/test-epdimg.sh` |
 | `touch.c` | FT6336U touch controller, to `/dev/pointer` |
-| `keys.c` | the keys, and `#B`: `/dev/buttons`, `/dev/light`, `/dev/battery`, `/dev/poweroff` |
+| `keys.c` | the keys, and `#B`: `/dev/buttons`, `/dev/light`, `/dev/battery`, `/dev/poweroff`, `/dev/idle` |
 | `light.c` | the front light |
 | `battery.c` | the battery's gauge and the charger |
 | `power.c` | turning the board off |
+| `idle.c` | what to do when nobody uses it |
 | `screen.c` | the memory `devdraw` draws on |
 
 The pins, times and supply sequence were read in the maker's firmware
@@ -115,7 +117,25 @@ If the board is still on after that, the screen and the light come back.  The
 same happens by itself at 3.1 V without a cable.  A press that began before
 the boot does not count.
 
-There is no sleep yet: until it is off, the board uses its full current.
+## Unused
+
+```sh
+cat /dev/idle              # 300 1800 awake 80MHz
+echo 60 600 > /dev/idle    # doze after 1 min, off after 10; 0 is never
+```
+
+After 5 minutes without a touch, a key or a program that takes half of the
+CPU, the light goes out and the CPU goes from 80 to 40 MHz, on the crystal.
+The screen stays and programs go on; the next touch or key acts as always, and
+brings the light back.  After 30 minutes, without a cable, the board turns
+off, and **what was open is lost**.  If the charger does not answer, a cable is
+assumed.  The setting is not kept over a restart.
+
+This is not the chip's light sleep, which stops its clocks.  The maker's
+firmware had to correct ESP-IDF's to get the PSRAM back after it, and the
+emulator does not have the wake-up the keys use, so it waits for a device to
+measure.  So does running faster than the 80 MHz the bootloader leaves: the
+chip goes to 320, maybe with another core voltage.
 
 ## Tested, and not
 
@@ -137,6 +157,7 @@ Only the device can show:
 - VCOM: -1.2 V is their default, and panels differ;
 - whether a touch lands where the finger is, and on the keys;
 - how bright the light is;
+- how much current each state takes;
 - whether the pulses turn it off, with and without a cable;
 - the sign of the current, and how far the percentage is from the truth;
 - which hardware revision it is.  On 1.2, `XSTL` and `MODE` are other pins.

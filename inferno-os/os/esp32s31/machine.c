@@ -64,6 +64,9 @@ enum {
 	Clicon		= 0x3FUL<<24 | 3<<22 | 1<<8,
 	Mmuvalid	= 1<<12,
 
+	Clksrc		= 3,		/* 0 crystal, 1 PLL */
+	Clkdiv		= 0xFFFFFF,	/* all the fields; 0 is by one */
+
 	Partoff		= 0x8000,	/* partition table in the flash */
 	Partmagic	= 0x50AA,
 };
@@ -277,6 +280,44 @@ ulong
 machrandom(void)
 {
 	return TRNGDATA;
+}
+
+/*
+ * The CPU and the buses at 40 MHz, from the crystal, or as the bootloader
+ * left them: 80 MHz, from the 320 MHz PLL, which stays on.  Nothing here
+ * goes faster than it did: that may need more voltage.  The time, the I2C,
+ * the panel and the PSRAM have clocks of their own.
+ */
+void
+cpuslow(int slow)
+{
+	static ulong was[5];
+	static int isslow;
+	int i;
+
+	if(slow == isslow)
+		return;
+	isslow = slow;
+	if(slow)
+		for(i = 0; i < nelem(was); i++)
+			was[i] = CLKRST(4*i);
+	/* dividers of the CPU, memory, system and peripherals; the source */
+	for(i = 1; i < nelem(was); i++)
+		CLKRST(4*i) = slow ? CLKRST(4*i) & ~Clkdiv : was[i];
+	CLKRST(0) = slow ? CLKRST(0) & ~Clksrc : was[0];
+	CLKRST(0x14) |= 1;		/* all at once */
+	while(CLKRST(0x14) & 1)
+		;
+}
+
+int
+cpumhz(void)
+{
+	static uchar src[] = {40, 0, 0, 240};
+	int f;
+
+	f = CLKRST(0) & Clksrc;
+	return (f == 1 ? 320 : src[f])/((CLKRST(4) & 0xFF) + 1);
 }
 
 void

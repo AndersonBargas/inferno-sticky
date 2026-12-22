@@ -26,6 +26,8 @@ enum {
 
 /* machine.c */
 void	intrenable(int, void (*)(void));
+void	cpuslow(int);			/* from the crystal, or as it started; at splhi */
+int	cpumhz(void);
 /* gpio.c */
 void	gpioout(int, int);		/* pin driven by a signal */
 void	gpiood(int, int);		/* pin, signal: open drain, pull-up, both ways */

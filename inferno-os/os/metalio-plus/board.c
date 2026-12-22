@@ -198,4 +198,5 @@ boardinit(void)
 	touchinit();
 	keysinit();
 	batteryinit();
+	idleinit();
 }

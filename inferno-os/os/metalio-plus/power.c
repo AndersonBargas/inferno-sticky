@@ -45,6 +45,7 @@ offproc(void *a)
 	}
 	print("power: still on\n");
 	lightset(b, w);
+	used();				/* it may have dozed meanwhile */
 	epdresume();
 	going.on = 0;
 	pexit("", 0);

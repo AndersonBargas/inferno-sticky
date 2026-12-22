@@ -5,7 +5,7 @@
 #   make flash [BOOTLOADER=file]  -> flash.bin (the whole flash)
 
 BOARDOBJ = board.o i2c.o gpio.o epd.o epdimg.o screen.o touch.o keys.o light.o \
-	battery.o power.o
+	battery.o power.o idle.o
 BOARD_CFLAGS = -DDISPLAY -DBOARDDEV=plusdevtab
 MACHPORT = devdraw devpointer
 

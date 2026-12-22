@@ -148,6 +148,8 @@ touchproc(void *a)
 				print("touch: back\n");
 			nerr = 0;
 		}
+		if(r)
+			used();
 		if(r && !down){
 			key = tokey(tx, ty);
 			if(key >= 0)

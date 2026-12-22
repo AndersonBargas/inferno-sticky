@@ -30,6 +30,14 @@ void	lighttoggle(void);
 /* battery.c */
 void	batteryinit(void);
 int	batteryfmt(char*, int);
+int	oncable(void);			/* or it cannot be known */
+
+/* idle.c */
+void	idleinit(void);
+void	used(void);
+void	idlepanel(int);
+void	idleset(int, int);
+void	idlefmt(char*, int);
 
 /* power.c */
 void	poweroff(void);			/* returns at once */
