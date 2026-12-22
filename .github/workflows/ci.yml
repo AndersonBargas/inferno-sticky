@@ -35,6 +35,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The e-ink driver against a model of its panel, with failures
+      # injected (scripts/test-epd.c): seconds, needs only the host's cc.
+      - name: Panel driver on the host
+        run: ./scripts/test-epd.sh
+
       - name: Power loss on /data (ramfs.c on a simulated flash)
         run: ./scripts/test-datafs.sh
 

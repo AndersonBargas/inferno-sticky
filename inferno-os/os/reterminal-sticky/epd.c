@@ -86,6 +86,24 @@
 #ifndef EPDIDLEMS
 #define	EPDIDLEMS	1500	/* quiet time before the deferred power-off/clean */
 #endif
+/*
+ * The quiet window restarts at every flush, so a client that draws faster
+ * than it (typing, a page that ticks) used to hold the image back until it
+ * stopped: 2-5 s on the Sticky (field log, 2026-12).  Past EPDMAXWAIT ms
+ * since the first drawing not yet shown, the refresh goes with what there
+ * is.  /dev/epdctl "maxwait N" changes it, 0 = no limit.
+ */
+#ifndef EPDMAXWAIT
+#define	EPDMAXWAIT	500
+#endif
+/*
+ * A clean (or the recovery of an unknown panel) that could not be done at
+ * a quiet moment is tried again this much later: the battery guard reads a
+ * charge that is refreshed once a minute.
+ */
+#ifndef EPDRETRYMS
+#define	EPDRETRYMS	60000
+#endif
 #ifndef EPDWIN
 #define	EPDWIN	0	/* 1: mono partials send only the changed rows (left text broken on the glass, 2026-12-16) */
 #endif
@@ -414,6 +432,20 @@ epdsetquiet(int ms)
 	epdquiet = ms;
 }
 static int epdsplit;		/* o refresh anterior teve continuacao */
+int	epdmaxwait = EPDMAXWAIT;	/* ms; /dev/epdctl "maxwait N" */
+static int quietcap;		/* this refresh was started by epdmaxwait */
+
+/* 0 = no limit */
+void
+epdsetmaxwait(int ms)
+{
+	if(ms < 0)
+		ms = 0;
+	if(ms > 10000)
+		ms = 10000;
+	epdmaxwait = ms;
+}
+
 
 
 /* Partial mono (0x22=0xFC): tabelas e sombra do que esta' no vidro */
@@ -474,6 +506,25 @@ ulong	epdreinfs;
 static uchar *snapfb;		/* copia estavel do frame do refresh corrente */
 static int prevok;
 /*
+ * What one refresh did.  Only Rfull and Rpart put the frame on the glass:
+ * the shadow (prevfb, lastfbfnv) and the wear bookkeeping are committed
+ * there and nowhere else.
+ */
+enum {
+	Rfail = -1,	/* transfer, BUSY or abort: the panel is unknown */
+	Rskip,		/* nothing was sent */
+	Rpart,		/* mono partial, confirmed */
+	Rfull,		/* grey full, confirmed */
+};
+/*
+ * The glass and the controller RAM may not be what the shadow says: set
+ * before the first byte of every refresh and cleared when it is confirmed.
+ * While it is set nothing is skipped and nothing goes out as a partial:
+ * the next refresh is a whole grey full.
+ */
+static int panelunk;
+ulong	epdfails;		/* refreshes that did not complete */
+/*
  * Windowed partial (EPDWIN): the controller RAM is in sync (0x24 == 0x26
  * everywhere) after a mono partial whose window was copied back into
  * 0x26.  Then the next mono partial only needs the changed rows: the
@@ -495,8 +546,9 @@ static int epdwarm;
  * the screen has been quiet for EPDIDLEMS.
  */
 static int hvon;
-static int cleandue;
+static int cleandue;		/* cleared only by a completed grey full */
 static int epdforceclean;
+static int idlems = EPDIDLEMS;	/* quiet time before the next epdidle() */
 /*
  * /dev/epdctl "clean": the next refresh is a grey full whatever it
  * changes.  wm/power asks for it before the sleep screen, so the mascot
@@ -512,7 +564,7 @@ static int wearhot;		/* some pixel reached EPDWEARCAP */
 static int npartdue;		/* partials since the clean became due (EPDPARTCAP) */
 static int npartrun;		/* partials since the last grey full (log only) */
 static int npartfade;		/* partials >= EPDFADEPX since the last grey full */
-static ulong epdcleans;		/* limpezas de vidro forcadas (diagnostico) */
+static ulong epdcleans;		/* cleans completed, asked by wear or by epdctl */
 static ulong epdskipempty;	/* refresh avoided: 2-bit diff of 0 pixels */
 static ulong lastoffus;		/* custo do power-off do partial */
 static int lastnchg;		/* pixels que mudaram no ultimo partial */
@@ -537,6 +589,17 @@ static int lastnchg;		/* pixels que mudaram no ultimo partial */
 static int batlowrun;		/* partial kept while low (cleanup deferred) */
 static int batlowfull;		/* full refreshes that were unavoidable */
 #endif
+
+/* the guard holds back a clean that is not needed to show the image */
+static int
+batlow(void)
+{
+#if BATGUARD
+	return bqpct >= 0 && bqpct < BATLOW;
+#else
+	return 0;
+#endif
+}
 
 /*
  * Fase do refresh + abort: o kproc do epd avisa em que passo esta' e o
@@ -1025,13 +1088,13 @@ waitidleus(ulong usmax, char *what)
 		}
 		if(epdclockok && usince(t) > (int)usmax){
 			lwus = usince(t);
-			print("epd: BUSY timeout (%s, %lud us); panel off\n",
+			print("epd: BUSY timeout (%s, %lud us)\n",
 				what, usmax);
 			return -1;
 		}
 		if(lwwakes > 5000000UL){	/* ~15 s mesmo com o relogio morto */
 			lwus = usince(t);
-			print("epd: BUSY timeout (%s, no clock); panel off\n",
+			print("epd: BUSY timeout (%s, no clock)\n",
 				what);
 			return -1;
 		}
@@ -1599,6 +1662,39 @@ buildmonorow1(uchar *src, uchar *prev, int plane, uchar *row)
 }
 
 /*
+ * One row of a plane of the current refresh: panel row `y' of the frame
+ * `ref'.  Everything that sends a row goes through here, so that a plane
+ * written again (the EPDWIN sync) is the plane written before.  The coding that
+ * knows the dithered pixels is used with "dither off" too: the plain one
+ * (only without memory for dithfb) leaves a grey going to black undriven.
+ */
+static void
+buildrow(uchar *ref, int w, int h, int y, int part, int plane, uchar *row, int *nlev)
+{
+	uchar *src, *prev, *dith;
+	int o;
+
+	o = (y*h/PANELH)*w;
+	src = ref + o;
+	if(part){
+		prev = prevfb + o;
+		if(dithfb != nil){
+			dith = dithfb + o;
+			if(w == PANELW)
+				builddithrow1(src, prev, dith, y, plane, row);
+			else
+				builddithrow(src, prev, dith, y, plane, row);
+		}else if(w == PANELW)
+			buildmonorow1(src, prev, plane, row);
+		else
+			buildmonorow(src, prev, plane, row);
+	}else if(w*2 == PANELW)
+		buildrowfast(src, plane, row, nlev);
+	else
+		buildrowgen(ref, w, h, y, plane, row, nlev);
+}
+
+/*
  * Envia o framebuffer atual e dispara um refresh de 4 tons.
  *
  * O SSD1677 precisa de reset antes de CADA waveform grey: numa unidade,
@@ -1609,21 +1705,36 @@ buildmonorow1(uchar *src, uchar *prev, int plane, uchar *row)
 /*
  * The vendor ends a mono partial with 0x22 = 0x03 (analog and clock off):
  * without it the glass stays polarised.  Called with the SPI bus held.
+ * -1: not confirmed.
  */
-static ulong
-hvoff(void)
+static int
+poweroff(void)
 {
 	ulong t;
+	int r;
 
-	if(!hvon)
-		return 0;
-	hvon = 0;
 	cmd1(0x3c, 0x80);
 	cmd1(0x22, 0x03);
 	t = nowus();
 	cmd(0x20);
-	waitidleus(BUSYMAX*1000UL, "power-off");
-	return usince(t);
+	r = waitidleus(BUSYMAX*1000UL, "power-off");
+	lastoffus = usince(t);
+	return r < 0 || spierr ? -1 : 0;
+}
+
+/* the power-off a mono partial left for later (EPDWIN) */
+static void
+hvoff(void)
+{
+	lastoffus = 0;
+	if(!hvon)
+		return;
+	hvon = 0;
+	if(poweroff() < 0){
+		epdfails++;
+		panelunk = 1;
+		print("epd: power-off not confirmed; the next refresh is a full\n");
+	}
 }
 
 /*
@@ -1674,10 +1785,8 @@ invpass(uchar *fb, int w, int h)
 	cmd(0x20);
 	if(waitidleus(BUSYMAX*1000UL, "inverse pass") < 0)
 		return -1;
-	cmd1(0x3c, 0x80);
-	cmd1(0x22, 0x03);
-	cmd(0x20);
-	waitidleus(BUSYMAX*1000UL, "power-off");
+	if(poweroff() < 0)
+		return -1;
 	epdinvpasses++;
 	return 0;
 }
@@ -1700,6 +1809,24 @@ invclean(int part, char *why, int fills, uchar *ref, int w, int h)
 		print("epd: inverse pass failed; grey clean only\n");
 }
 
+/*
+ * The refresh did not complete.  The panel stays unknown (panelunk), a
+ * "clean" it had taken goes back to the queue, and SPI2, if it was in use,
+ * gives way to the bit-bang: refresh() tries once more.
+ */
+static int
+failed(char *why, int asked)
+{
+	epdfails++;
+	epdinrefresh = 0;
+	if(asked)
+		epdcleannext = 1;
+	print("epd: refresh#%d failed (%s)\n", epdn + 1, why);
+	if(spihw)
+		spifail(why);
+	return Rfail;
+}
+
 static int
 dorefresh(void)
 {
@@ -1707,9 +1834,9 @@ dorefresh(void)
 	static uchar homey[] = { 0xdf, 0x01 };
 	static uchar tempset[] = { 0x67, 0x00 };	/* waveform grey do OTP */
 	int w, h, pass, y, nlev[4];
-	int fast, countlev, part, nchg, ngrey;
+	int countlev, part, nchg, ngrey, rose, asked;
 	char *why;
-	uchar *fb, *src, *ref, row[ROWBYTES];
+	uchar *fb, *ref, row[ROWBYTES];
 	ulong hi, lo, hash, fbhash;
 	ulong t0, t1, thash, tinit, tp[2], tb[2], ts[2], tupd, twave, tend;
 	ulong dfirst, dlast, drawus, waitus, gmax;
@@ -1750,30 +1877,30 @@ dorefresh(void)
 		if(epdskipnofb++ < 3)
 			print("epd: no framebuffer (Draw was never opened)\n");
 		epdinrefresh = 0;
-		return 0;
+		return Rskip;
 	}
 	if(epdn == 0 && allaa(fb, w*h)){
 		if(epdskipaa++ < 3)
 			print("epd: framebuffer is still the 0xAA mark (nothing drawn); refresh postponed\n");
 		epdinrefresh = 0;
-		return 0;
+		return Rskip;
 	}
 	t1 = nowus();
 	fbhash = fnvlev(2166136261UL, fb, w*h);
 	thash = usince(t1);
 #if !EPDNOSKIP
-	if(hadfb && fbhash == lastfbfnv && !epdforceclean){
+	if(hadfb && fbhash == lastfbfnv && !epdforceclean && !panelunk){
 		epdskiphash++;
 		if(epdskiphash <= 3 || epdskiphash % 100 == 0)
 			print("epd: framebuffer same as the last refresh; nothing to send (skip=%lud gen=%d dirty=%d)\n",
 				epdskiphash, gen, dcount);
 		epdinrefresh = 0;
-		return 0;
+		return Rskip;
 	}
 #endif
 	fills = 1;
 #if EPDSKIPFILL
-	if(epdn > 0)
+	if(epdn > 0 && !panelunk)
 		fills = 0;
 #endif
 	/*
@@ -1787,7 +1914,7 @@ dorefresh(void)
 	part = 0;
 	nchg = 0;
 	ngrey = 0;
-	why = epdn == 0 ? "boot" : "full";
+	why = epdn == 0 ? "boot" : panelunk ? "recover" : "full";
 #if EPDPARTIAL
 	/*
 	 * A sombra (prevfb) e a copia do frame corrente (snapfb) existem
@@ -1801,7 +1928,7 @@ dorefresh(void)
 		prevfb = malloc(w*h);
 	if(snapfb == nil)
 		snapfb = malloc(w*h);
-	if(hadfb && prevfb != nil && prevok){
+	if(hadfb && prevfb != nil && prevok && !panelunk){
 		/*
 		 * Only the rows that differ can hold a changed pixel: a row
 		 * compare (memcmp) is much cheaper than the per-pixel level
@@ -1812,12 +1939,10 @@ dorefresh(void)
 		for(fy1 = h; fy1 > fy0 && memcmp(fb + (fy1-1)*w, prevfb + (fy1-1)*w, w) == 0; fy1--)
 			;
 		part = monoable(fb + fy0*w, prevfb + fy0*w, (fy1-fy0)*w, &nchg, &ngrey);
-#if EPDDITHER
 		if(dithfb == nil && (dithfb = malloc(w*h)) != nil)
 			memset(dithfb, 0, w*h);
 		if(epddither && dithfb != nil)
 			part = 1;	/* grey goes out dithered */
-#endif
 		/*
 		 * nchg == 0: the 2-bit content is the same as the last frame
 		 * sent.  This used to turn into `part = 0' and pay the 1.2 s
@@ -1839,7 +1964,7 @@ dorefresh(void)
 					gen, dcount, epdskipempty);
 			epdinrefresh = 0;
 			phase(PH_IDLE);
-			return 0;
+			return Rskip;
 #endif
 		}else{
 			if(part)
@@ -1882,12 +2007,18 @@ dorefresh(void)
 				npartdue++;
 			}else{
 #if BATGUARD
-				if(bqpct >= 0 && bqpct < BATLOW){
+				if(batlow()){
 					/*
 					 * Keep the partial and defer the grey
-					 * cleaning: the next refresh that needs
-					 * grey will clean the glass anyway.
+					 * cleaning, which stays due.  With no
+					 * pixel to change there is no partial
+					 * either.
 					 */
+					if(nchg == 0){
+						epdinrefresh = 0;
+						phase(PH_IDLE);
+						return Rskip;
+					}
 					if(batlowrun < 3 || (batlowrun % 16) == 0)
 						print("power: low battery (%d%%) -> partial (cleaning postponed)\n",
 							bqpct);
@@ -1897,7 +2028,6 @@ dorefresh(void)
 #endif
 				print("epd: cleaning the glass (%d partials, %d real, %d worn px%s, nchg=%d)\n",
 					npartrun, npartfade, nworn, wearhot ? ", hot spot" : "", nchg);
-				epdcleans++;
 				why = "clean";
 				part = 0;
 			}
@@ -1908,30 +2038,22 @@ nolowclean:
 			part = 0;
 			why = "clean";
 		}
-		invthis = epdcleannext;	/* the sleep screen: inverse pre-pass */
-		epdcleannext = 0;
-		if(!part){
-			/* a grey full cleans the glass: the wear starts over */
-			if(wearfb != nil)
-				memset(wearfb, 0, w*h);
-			nworn = 0;
-			wearhot = 0;
-			npartfade = 0;
-			npartdue = 0;
-			npartrun = 0;
-			cleandue = 0;
 #if BATGUARD
-			if(hadfb && bqpct >= 0 && bqpct < BATLOW){
-				if(batlowfull < 3 || (batlowfull % 32) == 0)
-					print("power: low battery (%d%%) -> full refresh unavoidable (grey)\n",
-						bqpct);
-				batlowfull++;
-			}
-#endif
+		if(!part && batlow()){
+			if(batlowfull < 3 || (batlowfull % 32) == 0)
+				print("power: low battery (%d%%) -> full refresh unavoidable (grey)\n",
+					bqpct);
+			batlowfull++;
 		}
+#endif
 	}else if(prevfb == nil || snapfb == nil)
 		why = "noshadow";
 #endif
+	/* the "clean" of /dev/epdctl: this refresh takes it (failed() gives
+	 * it back), with the inverse pre-pass of the sleep screen */
+	asked = epdcleannext;
+	epdcleannext = 0;
+	invthis = asked;
 	/*
 	 * Congela o frame que este refresh vai mandar.  Sem EPDPARTIAL
 	 * nao ha' sombra e o caminho antigo (fb direto) continua.
@@ -1961,8 +2083,6 @@ nolowclean:
 		epdreinfs++;
 		why = "reinf";
 	}
-	if(!part)
-		nreinf = 0;
 #endif
 #if EPDPARTIAL && EPDWIN
 	if(part && prevfb != nil){
@@ -1990,27 +2110,19 @@ nolowclean:
 			dr[0], dr[1], dr[2], dr[3], epdflushcalls);
 	tprep = usince(t0);
 	tsync = 0;
-	/* until this refresh ends cleanly nothing is known about the RAM */
+	/* until this refresh ends cleanly nothing is known about the panel */
+	panelunk = 1;
 	epdwarm = 0;
 	ramsync = 0;
 	phase(PH_INIT);
 	t1 = nowus();
 	if(win){
 		resetus = swus = filloldus = fillnewus = 0;
-	}else if(hvoff(), invclean(part, why, fills, ref, w, h), softinit(fills) < 0){
-		epdinrefresh = 0;
-		if(spihw){
-			spifail("softinit without BUSY");
-			return -1;
-		}
-		print("epd: softinit failed at refresh#%d\n", epdn + 1);
-		epdok = 0;
-		return 0;
-	}
+	}else if(hvoff(), invclean(part, why, fills, ref, w, h), softinit(fills) < 0)
+		return failed("softinit without BUSY", asked);
 	tinit = usince(t1);
 	cmd1(0x3c, part ? 0xc0 : 0x00);	/* border: HiZ no mono, 0 no grey */
 	memset(nlev, 0, sizeof nlev);
-	fast = w*2 == PANELW;
 	/*
 	 * O histograma de niveis custa ~31 ms por refresh (192.000
 	 * incrementos) e so' serve de diagnostico: fica nas primeiras
@@ -2051,20 +2163,9 @@ nolowclean:
 		for(y = py0; y < py1; y++){
 			if(epdabort)
 				break;
-			src = ref + (y*h/PANELH)*w;
 			t1 = nowus();
-			if(part && (epddither || reinfnow) && dithfb != nil && w == PANELW)
-				builddithrow1(src, prevfb + (y*h/PANELH)*w, dithfb + (y*h/PANELH)*w, y, pass, row);
-			else if(part && (epddither || reinfnow) && dithfb != nil)
-				builddithrow(src, prevfb + (y*h/PANELH)*w, dithfb + (y*h/PANELH)*w, y, pass, row);
-			else if(part && w == PANELW)
-				buildmonorow1(src, prevfb + (y*h/PANELH)*w, pass, row);
-			else if(part)
-				buildmonorow(src, prevfb + (y*h/PANELH)*w, pass, row);
-			else if(fast)
-				buildrowfast(src, pass, row, (pass == 0 && countlev) ? nlev : nil);
-			else
-				buildrowgen(ref, w, h, y, pass, row, (pass == 0 && countlev) ? nlev : nil);
+			buildrow(ref, w, h, y, part, pass, row,
+				(pass == 0 && countlev) ? nlev : nil);
 			tb[pass] += usince(t1);
 			t1 = nowus();
 			spiwrite(row, ROWBYTES);
@@ -2078,11 +2179,8 @@ nolowclean:
 		else
 			lo = hash;
 	}
-	if(spierr){
-		epdinrefresh = 0;
-		spifail("transferencia");
-		return -1;
-	}
+	if(spierr || epdabort)		/* half a plane: do not activate */
+		return failed("transfer", asked);
 	phase(PH_UPDATE);
 	cmd1(0x21, 0x00);		/* UPDATE_1 */
 	if(part)
@@ -2099,32 +2197,24 @@ nolowclean:
 	 * comando" de "tempo de waveform" no log.
 	 */
 	riseus = 0;
-	for(n = 0; !busy(); n++){
+	for(n = 0; !(rose = busy()); n++){
 		riseus = usince(tupd);
-		if(riseus > 20000 || n > 2000000)
+		if(riseus > 20000 || n > 2000000){
+			rose = busy();	/* the CPU may have been away meanwhile */
 			break;
+		}
 	}
 	updus = (ulong)(usince(tupd) - riseus);
 	/*
-	 * Triagem do SPI2: num painel vivo o BUSY sobe em <20 ms depois do
-	 * 0x20.  Se nao subiu, os comandos nao chegaram pelos pinos roteados
-	 * no GPIO matrix -- volta ao bit-bang e repete o refresh inteiro.
+	 * A live panel raises BUSY in < 20 ms after the 0x20.  If it did not,
+	 * the commands did not reach it (SPI2 routed to the wrong pins, a
+	 * dead or stuck controller): no waveform ran, on SPI2 or bit-bang.
 	 */
-	if(spihw && riseus >= 20000){
-		epdinrefresh = 0;
-		spifail("BUSY did not rise at 0x20");
-		return -1;
-	}
+	if(!rose || spierr)
+		return failed("BUSY did not rise at 0x20", asked);
 	phase(PH_WAVE);
-	if(waitidleus(BUSYMAX*1000UL, "grey refresh") < 0){
-		epdinrefresh = 0;
-		if(spihw){
-			spifail("waveform never ends");
-			return -1;
-		}
-		epdok = 0;
-		return 0;
-	}
+	if(waitidleus(BUSYMAX*1000UL, part ? "partial" : "grey refresh") < 0)
+		return failed("waveform never ends", asked);
 	twave = lwus;
 	if(spihw)
 		spiprovoked = 1;
@@ -2138,25 +2228,19 @@ nolowclean:
 	if(part)
 		hvon = 1;	/* powered off by the kproc when the screen goes quiet */
 #else
-	if(part){
-		ulong toff;
-
-		cmd1(0x3c, 0x80);
-		cmd1(0x22, 0x03);
-		toff = nowus();
-		cmd(0x20);
-		waitidleus(BUSYMAX*1000UL, "power-off");
-		lastoffus = usince(toff);
-	}
+	if(part && poweroff() < 0)
+		return failed("power-off", asked);
 #endif
 #if EPDPARTIAL && EPDWIN
 	/*
 	 * Bring 0x26 in line with 0x24 over the rows this partial changed:
 	 * afterwards both planes are equal everywhere and the next mono
-	 * partial can send just its own rows.  Same mnew bytes as pass 0.
+	 * partial can send just its own rows.  Same bytes as pass 0
+	 * (`hi' is its hash): anything else and the next partial sends all.
 	 */
-	if(part && !epdabort){
+	if(part){
 		tsync = nowus();
+		hash = 2166136261UL;
 		yhome[0] = (PANELH-1-py0) & 0xff;
 		yhome[1] = (PANELH-1-py0) >> 8;
 		cmddata(0x4e, homex, sizeof homex);
@@ -2166,17 +2250,16 @@ nolowclean:
 		spibyte(0x26);
 		DC_HI();
 		for(y = py0; y < py1; y++){
-			src = ref + (y*h/PANELH)*w;
-			if(epddither && dithfb != nil && w == PANELW)
-				builddithrow1(src, prevfb + (y*h/PANELH)*w, dithfb + (y*h/PANELH)*w, y, 0, row);
-			else if(epddither && dithfb != nil)
-				builddithrow(src, prevfb + (y*h/PANELH)*w, dithfb + (y*h/PANELH)*w, y, 0, row);
-			else
-				buildmonorow(src, prevfb + (y*h/PANELH)*w, 0, row);
+			if(epdabort)
+				break;
+			buildrow(ref, w, h, y, part, 0, row, nil);
+			hash = fnv(hash, row, ROWBYTES);
 			spiwrite(row, ROWBYTES);
 		}
 		CS_HI();
-		ramsync = !spierr;
+		if(spierr || epdabort)
+			return failed("plane sync", asked);
+		ramsync = hash == hi;
 		tsync = usince(tsync);
 	}
 #endif
@@ -2199,13 +2282,13 @@ nolowclean:
 	 * aconteceu (M>0) e de que nao houve uma fila de refreshes.
 	 * `dirty=D+I' continua sendo os flushes dentro e fora do refresh.
 	 */
-	print("epd: r#%d gen=%d dirty=%d+%d coalesced=%d [%d %d %d %d] draw=%ludus wait=%ludus quiet=%ludus it=%d gap=%ludus gmax=%ludus g150=%d g400=%d blast=%ludus qt=%d part=%d nchg=%d off=%ludus grey=%d why=%s win=%d rows=%d\n",
+	print("epd: r#%d gen=%d dirty=%d+%d coalesced=%d [%d %d %d %d] draw=%ludus wait=%ludus quiet=%ludus it=%d gap=%ludus gmax=%ludus g150=%d g400=%d blast=%ludus qt=%d part=%d nchg=%d off=%ludus grey=%d why=%s win=%d rows=%d cap=%d\n",
 		epdn, gen, dcount, dinref,
 		(dcount + dinref) > 0 ? dcount + dinref - 1 : 0,
 		dr[0], dr[1], dr[2], dr[3],
 		drawus, waitus, quietus, quietit,
 		lastrefend ? (ulong)usince(lastrefend) : 0UL, gmax, g150, g400,
-		blastus, epdquiet, part, nchg, lastoffus, ngrey, why, win, py1-py0);
+		blastus, epdquiet, part, nchg, lastoffus, ngrey, why, win, py1-py0, quietcap);
 	print("epd: r#%d hash=%ludus init=%ludus(rst=%ludus sw=%ludus f1=%ludus f2=%ludus) "
 		"p0=%ludus(b=%ludus s=%ludus) p1=%ludus(b=%ludus s=%ludus) "
 		"upd=%ludus rise=%d wave=%ludus sync=%ludus prep=%ludus total=%ludus lev=%d/%d/%d/%d\n",
@@ -2220,7 +2303,7 @@ nolowclean:
 #if EPDPARTIAL
 	if(prevfb != nil && snapfb != nil){
 		if(dithfb != nil){
-			if(part && epddither)
+			if(part)
 				dithupdate(snapfb, prevfb, dithfb, w, h);
 			else
 				memset(dithfb, 0, w*h);	/* a grey full paints true greys */
@@ -2231,14 +2314,29 @@ nolowclean:
 #endif
 	if(part)
 		npartrun++;
+	else{
+		/* the grey full cleaned the glass: the wear starts over */
+		if(wearfb != nil)
+			memset(wearfb, 0, w*h);
+		nworn = 0;
+		wearhot = 0;
+		npartfade = 0;
+		npartdue = 0;
+		npartrun = 0;
+		nreinf = 0;
+		cleandue = 0;
+		if(strcmp(why, "clean") == 0)
+			epdcleans++;
+	}
 	lastpart = part;
 	lastnchg = nchg;
 	phase(PH_LOG);
 	lastrefend = nowus();
-	epdwarm = epdok && !spierr;
+	epdwarm = 1;
+	panelunk = 0;
 	epdinrefresh = 0;
 	phase(PH_IDLE);
-	return 0;
+	return part ? Rpart : Rfull;
 }
 
 /*
@@ -2285,7 +2383,8 @@ epdsleeplock(void)
 		return;
 	qlock(&spibus);
 	epdsleepheld = 1;
-	lastoffus = hvoff();
+	spierr = 0;
+	hvoff();
 }
 
 void
@@ -2297,37 +2396,43 @@ epdsleepunlock(void)
 	qunlock(&spibus);
 }
 
-static void
+/* returns what reached the glass: see Rfail... */
+static int
 refresh(void)
 {
-	int i;
+	int i, r;
 
 	qlock(&spibus);
 	if(waserror()){
 		qunlock(&spibus);
 		nexterror();
 	}
-	epdabort = 0;
-	for(i = 0; i < 2; i++){
-		if(dorefresh() == 0){
-			poperror();
-			qunlock(&spibus);
-			return;
-		}
+	r = Rfail;
+	for(i = 0; i < 2 && r == Rfail; i++){
 		epdabort = 0;
+		r = dorefresh();
 	}
+	epdabort = 0;
 	poperror();
 	qunlock(&spibus);
+	if(r != Rfail){
+		if(r != Rskip)
+			epdnabort = 0;
+		return r;
+	}
 	/*
-	 * Nao recuperou: melhor perder o painel do que travar o sistema (o
-	 * wm/touch/shell continuam).  Um reboot rearma (o probe do boot).
+	 * Both tries failed.  The kproc tries again when the screen goes
+	 * quiet (panelunk); if that fails too the panel is given up, better
+	 * than the system waiting on it for ever (wm, touch and shell go on).
+	 * A reboot probes it again.
 	 */
 	if(++epdnabort >= 2){
-		print("epd: panel off after %d aborted refreshes\n",
+		print("epd: panel off after %d failed refreshes in a row\n",
 			epdnabort);
 		epdok = 0;
 	}
 	phase(PH_IDLE);
+	return r;
 }
 
 /*
@@ -2340,6 +2445,7 @@ epdwatch(void)
 	static ulong lastwarn, laststale;
 	static int nwarn, nstale;
 	ulong age;
+	ulong since;
 	int t;
 
 	/*
@@ -2359,12 +2465,14 @@ epdwatch(void)
 		 * (ou ele nao existe).  Reacorda e grita uma vez a cada 5 s;
 		 * o beat mostra `epdflush' crescendo e `ref' parado.
 		 */
-		if(!epdinrefresh && ndirty > 0 && tlastdirty != 0 &&
-		   (int)(nowus() - tlastdirty) > 3000000){
+		since = tfirstdirty;	/* not the last: flushes may never stop */
+		if(lastrefend && (int)(lastrefend - since) > 0)
+			since = lastrefend;
+		if(!epdinrefresh && ndirty > 0 && usince(since) > 3000000){
 			if(!laststale || usince(laststale) > 5000000){
 				laststale = nowus();
 				print("epd: %d flush(es) for %d ms without a refresh; waking the kproc again (%d) phase=%s gen=%d last=%d quiet=%d refend=%dms\n",
-					ndirty, (int)(nowus() - tlastdirty)/1000, ++nstale,
+					ndirty, usince(since)/1000, ++nstale,
 					phasename[epdphase], epdgen, epdlast, epdquiet,
 					lastrefend ? (int)(nowus() - lastrefend)/1000 : -1);
 			}
@@ -2494,25 +2602,63 @@ epdcond(void *a)
  * `usince(tlastdirty) >= EPDQUIET*1000`.
  */
 /*
- * The screen has been quiet for EPDIDLEMS: run the grey clean that the
- * partials earned, or just power the panel down.
+ * The screen has been quiet for a while: power the panel down, and run
+ * the grey clean that the partials earned or show again a frame whose
+ * refresh failed.  A clean that is held (battery guard) or that failed
+ * stays due; idlems keeps it from being tried in a loop.
  */
 static void
 epdidle(void)
 {
-	if(cleandue){
-		epdforceclean = 1;
+	int r;
+
+	quietcap = 0;
+	if(panelunk || cleandue && !batlow()){
+		epdforceclean = cleandue;
 		epdlast = epdgen;
-		refresh();
+		r = refresh();
 		epdforceclean = 0;
-		cleandue = 0;
-		epdidlecleans++;
+		if(r == Rfull)
+			epdidlecleans++;
+		idlems = panelunk && r == Rfail ? EPDIDLEMS : EPDRETRYMS;
 		return;
 	}
+	idlems = EPDRETRYMS;
+	if(!hvon)
+		return;
 	qlock(&spibus);
-	lastoffus = hvoff();
+	spierr = 0;
+	hvoff();
 	qunlock(&spibus);
 	epdidleoffs++;
+	if(panelunk)
+		idlems = EPDIDLEMS;
+}
+
+/*
+ * Time to send the image?  When the client has been quiet for `quiet' ms,
+ * counted from its last flush or from the end of the previous refresh,
+ * whichever came later; or when the first drawing not yet shown is
+ * epdmaxwait old, if at least one quiet window went by since the previous
+ * refresh -- what arrived during a waveform is already old when it ends,
+ * and the rest of that burst still has to fit in the same image.
+ */
+static int
+quietover(int quiet)
+{
+	ulong base;
+	int idle;
+
+	quietcap = 0;
+	idle = lastrefend == 0 || usince(lastrefend) >= quiet*1000;
+	base = tlastdirty;
+	if(base && usince(base) >= quiet*1000 && idle)
+		return 1;
+	if(epdmaxwait > 0 && ndirty > 0 && idle && usince(tfirstdirty) >= epdmaxwait*1000){
+		quietcap = 1;
+		return 1;
+	}
+	return 0;
 }
 
 void
@@ -2524,8 +2670,8 @@ epdkproc(void *arg)
 	USED(arg);
 	for(;;){
 		phase(PH_SLEEP);
-		if(hvon || cleandue){
-			tsleep(&epdr, epdcond, nil, EPDIDLEMS);
+		if(epdok && (hvon || cleandue || panelunk)){
+			tsleep(&epdr, epdcond, nil, idlems);
 			if(!epdcond(nil)){
 				epdidle();
 				continue;
@@ -2554,8 +2700,6 @@ epdkproc(void *arg)
 		it = 0;
 		tq = nowus();
 		for(;;){
-			ulong base;
-
 			gen = epdgen;
 			if(epdclockok)
 				tsleep(&up->sleep, return0, nil, 10);	/* real sleep, not busy */
@@ -2570,18 +2714,7 @@ epdkproc(void *arg)
 			 */
 			sched();
 			it++;
-			/*
-			 * A espera conta a partir do mais recente entre o ultimo
-			 * flush e o fim do refresh anterior: uma rajada que chega
-			 * *durante* o waveform nao dispara um refresh imediato
-			 * (era o par r#7/r#8 com it=1); ela espera o alvo de
-			 * silencio de novo, e o que o cliente desenhar nesse
-			 * meio entra na mesma imagem.
-			 */
-			base = tlastdirty;
-			if(lastrefend && (int)(lastrefend - base) > 0)
-				base = lastrefend;
-			if(base && usince(base) >= epdquiet*1000)
+			if(quietover(epdquiet))
 				break;
 			if(epdabort)
 				break;
@@ -2592,6 +2725,7 @@ epdkproc(void *arg)
 		quietus = usince(tq);
 		epdlast = epdgen;
 		refresh();
+		idlems = EPDIDLEMS;
 	}
 }
 
