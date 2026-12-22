@@ -247,12 +247,17 @@ jobs:
         env:
           EMU: esp-emu-1.6.0-x86_64-unknown-linux-gnu
           EMU_SHA256: 702c6b3e10eeca2634c4a760cb7f03997a47cbf30c58fc155c95f7b610402dec
+          EMU_COMMIT: 4e3f2e00b798f093b1a1fab2edeacc90db3e7384
         run: |
           curl -fsSLO "https://github.com/espressif/esp-emulator/releases/download/v1.6.0/$EMU.tar.gz"
           echo "$EMU_SHA256  $EMU.tar.gz" | sha256sum -c
           mkdir emu && tar -xzf "$EMU.tar.gz" -C emu
           export RISCV=$PWD/rv/riscv32-esp-elf/bin/riscv32-esp-elf-
           export ESPEMU=$PWD/emu/$EMU/esp-emu
+          # its sources, for the protocol of simulated chips
+          git clone -q --depth 1 --branch v1.6.0 https://github.com/espressif/esp-emulator emu/src
+          test "$(git -C emu/src rev-parse HEAD)" = "$EMU_COMMIT"
+          export ESPEMU_TOOLS=$PWD/emu/src/tools
           pipx install -q esptool==5.7.0
           ./scripts/smoke-s31.sh
           ./scripts/smoke-plus.sh

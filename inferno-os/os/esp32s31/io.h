@@ -30,6 +30,8 @@ void	gpioout(int, int);		/* pin driven by a signal */
 void	gpiood(int, int);		/* pin, signal: open drain, pull-up, both ways */
 void	gpiofunc(int, int);		/* pin given to a dedicated function */
 void	gpioset(int, int);		/* level of a Siggpio pin */
+void	gpioin(int);			/* input, with a pull-up */
+int	gpioget(int);
 /* i2c.c: polled, from a process; 0 or -1 */
 void	i2cinit(int, int);		/* sda, scl */
 int	i2cprobe(int);

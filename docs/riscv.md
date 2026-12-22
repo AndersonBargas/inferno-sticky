@@ -93,5 +93,5 @@ directory that sets `BOARDOBJ` and includes `../esp32s31/esp32s31.mk`; its
   Without it the SRAM leaves about 370 KB: the shell, `ps` and `date` run,
   but a pipeline such as `ls | wc` runs out of memory.
 - Flash writes, so `/data` is empty and nothing persists.
-- On the Metalio E-Ink4 Plus, everything but the panel: touch, front light,
-  4G, camera, battery.
+- On the Metalio E-Ink4 Plus, everything but the panel and touch: keys,
+  front light, 4G, camera, battery.

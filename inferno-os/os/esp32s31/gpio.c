@@ -13,6 +13,8 @@
 #define	OUTSET(pin)	GPIO(0x08 + 12*((pin)/32))
 #define	OUTCLR(pin)	GPIO(0x0C + 12*((pin)/32))
 #define	ENSET(pin)	GPIO(0x38 + 12*((pin)/32))
+#define	ENCLR(pin)	GPIO(0x3C + 12*((pin)/32))
+#define	LEVEL(pin)	GPIO(0x64 + 4*((pin)/32))
 #define	PINCONF(pin)	GPIO(0xF4 + 4*(pin))
 #define	INSEL(sig)	GPIO(0x2F4 + 4*(sig))
 #define	OUTSEL(pin)	GPIO(0xAF4 + 4*(pin))
@@ -43,6 +45,20 @@ void
 gpiofunc(int pin, int fn)
 {
 	IOMUX(pin) = IOMUX(pin) & ~Fmask | fn<<Fsel;
+}
+
+/* an input with a pull-up */
+void
+gpioin(int pin)
+{
+	ENCLR(pin) = 1<<(pin%32);
+	IOMUX(pin) = IOMUX(pin) & ~Fmask | 1<<Fsel | Finput | Fpullup;
+}
+
+int
+gpioget(int pin)
+{
+	return LEVEL(pin)>>(pin%32) & 1;
 }
 
 void

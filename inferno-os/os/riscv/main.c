@@ -176,6 +176,9 @@ initproc(void *arg)
 	bindat("#R", "/tmp", MREPL|MCREATE);
 	bindat("#P", "/data", MREPL|MCREATE);
 	bindat("#d", "/fd", MREPL);
+#ifdef DISPLAY
+	bindat("#m", "/dev", MAFTER);	/* sysinit binds #i */
+#endif
 	kproc("uart", uartkproc, nil, 0);
 	boardinit();
 	disinit(rootfsfull && !smallmem ? INITMOD : FALLBACKMOD);

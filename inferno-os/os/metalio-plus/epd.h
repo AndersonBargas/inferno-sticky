@@ -15,7 +15,11 @@ enum {
 void	epdwant(uchar*, uchar*, int, int, int, int*);
 int	epddrive(uchar*, uchar*, uchar*);
 
+/* touch.c */
+void	touchinit(void);
+
 /* board.c */
+int	touchreset(void);
 int	epdpoweron(void);
 void	epdpoweroff(void);
 
