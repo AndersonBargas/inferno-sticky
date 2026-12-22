@@ -52,6 +52,7 @@ static struct {
 	int	active;				/* MRDY is low */
 	int	sending;
 	ulong	last;				/* ms, when something went by */
+	ulong	rxat;				/* ms, when bytes arrived */
 	int	falls;				/* of SRDY */
 	Rendez	r;				/* rxproc */
 	Rendez	srdy;				/* who sends */
@@ -151,6 +152,7 @@ srdyintr(void)
 static void
 rxwake(void)
 {
+	line.rxat = nowms();
 	wakeup(&line.r);
 }
 
@@ -323,7 +325,11 @@ input(void)
 	int n, want, s;
 
 	h = line.in;
-	if(line.nin > 0 && nowms() - line.last > Gapms){
+	/* by the clock of the interrupt: this process may have been waiting */
+	s = splhi();
+	n = uartcount() == 0 && nowms() - line.rxat > Gapms;
+	splx(s);
+	if(line.nin > 0 && n){
 		line.nin = 0;
 		line.bad++;
 	}
