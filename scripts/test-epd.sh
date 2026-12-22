@@ -1,0 +1,51 @@
+#!/bin/sh
+# Run the Sticky's panel driver (os/reterminal-sticky/epd.c) on the host,
+# against a model of the SSD1677 and a clock of its own, and break the
+# panel on purpose: see scripts/test-epd.c.
+#
+#   ./scripts/test-epd.sh              # all the configurations
+#   V=1 ./scripts/test-epd.sh          # with the driver's own log
+#   EPDC=/tmp/old-epd.c ./scripts/test-epd.sh   # another version of it
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+OUT=$ROOT/out/test-epd
+EPDC=${EPDC:-$ROOT/inferno-os/os/reterminal-sticky/epd.c}
+mkdir -p "$OUT"
+rm -f "$OUT"/test*.log
+
+# the driver as it is, with its register accesses sent to the model
+sed -e '/^#include/d' \
+	-e 's/\*(volatile ulong\*)(/*hostreg(/g' \
+	-e 's/\*op \([=&]\)/*hostreg(SYSTIMER+STUNIT0_OP) \1/' \
+	"$EPDC" > "$OUT/epd-host.c"
+grep -q 'hostreg(SYSTIMER+STUNIT0_OP) =' "$OUT/epd-host.c" || {
+	echo "test-epd: the register accesses of $EPDC changed; fix the sed above" >&2
+	exit 1
+}
+
+# the release flags (.github/workflows/release.yml), and what is optional
+# each run has its own clock: all of them at once
+for conf in "" "-DEPDSPI=0" "-DEPDWIN=1"; do
+	bin=$OUT/test$(echo "$conf" | tr -dc 'A-Z0-9')
+	# shellcheck disable=SC2086
+	${CC:-cc} -std=c11 -O2 -g -w -fno-strict-aliasing \
+		-DEPDPARTIAL=1 -DBATGUARD=1 -DBATLOW=15 $conf \
+		-I "$OUT" -I "$ROOT/inferno-os/os/reterminal-sticky" \
+		-o "$bin" "$ROOT/scripts/test-epd.c"
+	for scale in 1 2; do
+		for mem in "" nodith; do
+			# shellcheck disable=SC2086
+			{ "$bin" $scale $mem; echo "exit $?"; } \
+				> "$bin-$scale$mem.log" 2>&1 &
+		done
+	done
+done
+wait
+FAIL=0
+for log in "$OUT"/test*.log; do
+	echo "== $(basename "$log" .log)"
+	grep -v '^exit 0' "$log" || true
+	grep -q '^exit 0' "$log" || FAIL=1
+done
+exit $FAIL

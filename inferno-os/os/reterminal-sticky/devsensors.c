@@ -337,8 +337,8 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
 	case Qepdctl:
-		snprint(buf, sizeof buf, "scale %d\ndither %s\nreinforce %d\n", scrscale,
-			epddither ? "on" : "off", epdreinf);
+		snprint(buf, sizeof buf, "scale %d\ndither %s\nreinforce %d\nmaxwait %d\n", scrscale,
+			epddither ? "on" : "off", epdreinf, epdmaxwait);
 		break;
 	case Qmemstat:
 		memstatstr(buf, sizeof buf);
@@ -624,6 +624,9 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		 *   reinforce N every N real partials, one partial re-drives
 		 *               every black and white pixel (contrast back
 		 *               without the grey flash); 0 = off
+		 *   maxwait N   a client that never stops drawing gets a
+		 *               refresh N ms after its first drawing not yet
+		 *               shown; 0 = only when it stops
 		 */
 		if(n >= (long)sizeof buf)
 			n = sizeof buf - 1;
@@ -669,7 +672,11 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			epdreinf = strtoul(p+9, nil, 10);
 			break;
 		}
-		error("epdctl: use scale 1|2, dither on|off, reinforce N, clean or reboot");
+		if(strncmp(p, "maxwait", 7) == 0){
+			epdsetmaxwait(strtoul(p+7, nil, 10));
+			break;
+		}
+		error("epdctl: use scale 1|2, dither on|off, reinforce N, maxwait N, clean or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)

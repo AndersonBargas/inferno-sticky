@@ -35,6 +35,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The e-ink driver against a model of its panel, with failures
+      # injected (scripts/test-epd.c): seconds, needs only the host's cc.
+      - name: Panel driver on the host
+        run: ./scripts/test-epd.sh
+
       # The same ESP-IDF v5.5.6 and tools as the espressif/idf:v5.5.6 image
       # (scripts/docker-build.sh), installed in the workspace and cached:
       # pulling the 5 GB image from Docker Hub hits its rate limit.
