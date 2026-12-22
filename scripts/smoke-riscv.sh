@@ -107,8 +107,11 @@ expect $L "soft-float"			'checks, 0 failed$'
 expect $L "Dis operations"		'^ok   quanta: '
 expect $L "gzip pipeline"		"^$(sha1sum <"$ROOT/rootimg/dis/sh.dis" | cut -d' ' -f1)"
 expect $L "TLS records"			'^ssltest: ok$'
-if [ "$(grep -Ec '^[0-9a-f]+ +[0-9]+ .*/dis/sh\.dis$' "$SMOKE/$L.log")" = 2 ] &&
-   [ "$(grep -E '^[0-9a-f]+ +[0-9]+ .*/dis/sh\.dis$' "$SMOKE/$L.log" | awk '{print $1, $2}' | sort -u | wc -l)" = 1 ]; then
+# a command typed while the one before still runs is echoed at once, and the
+# prompt then comes on the line of its output: take it off
+sums=$(sed 's/^\(; \)*//' "$SMOKE/$L.log" | grep -E '^[0-9a-f]+ +[0-9]+ .*/dis/sh\.dis$' || true)
+if [ "$(echo "$sums" | grep -c .)" = 2 ] &&
+   [ "$(echo "$sums" | awk '{print $1, $2}' | sort -u | wc -l)" = 1 ]; then
 	echo "smoke: ok   $L: 9P over TCP on the loopback"
 else
 	echo "smoke: FAIL $L: 9P over TCP on the loopback" >&2
