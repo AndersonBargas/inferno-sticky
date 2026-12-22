@@ -171,6 +171,29 @@ JIT=0 ICOUNT=2 ./scripts/bench.sh qemu 10 900
 # ou, num kernel qualquer: echo 0 > /dev/jit antes de abrir os programas
 ```
 
+### 4.1 Sem memória no meio da compilação
+
+Um módulo é compilado por inteiro ou continua interpretado. Tudo que pode
+falhar (o bloco de código, o código de cada tipo, a tabela de pcs) vem antes
+do *commit* no fim do `xcompile()`: só ali os links exportados, as tabelas de
+`case`/`goto`, os handlers de exceção e o `entry` passam a apontar para o
+código novo, por um trecho que não aloca nem levanta erro. Os tipos que já
+ganharam `initialize`/`destroy` nessa tentativa ficam em `tdone`; numa falha
+o `xcompileundo()` libera o código deles e zera os ponteiros, porque os
+destrutores chamam o `MacFRP` do bloco do módulo, que é liberado.
+
+Antes cada link era reescrito logo antes de compilar o tipo do seu frame. Se
+faltasse memória num tipo, o módulo ficava interpretado com links que eram
+endereços de código já liberado, lidos como instruções Dis na chamada
+seguinte.
+
+O teste é o `jitfault.dis` numa imagem com `FAULTTEST=1`
+(`scripts/faulttest-qemu.sh`, roda no CI): `echo fail N > /dev/jit` faz
+falhar a N-ésima alocação da próxima compilação. Para N = 1, 2, ... ele
+carrega o `jitvictim.dis`, chama as funções exportadas e o descarta; as
+respostas têm de estar certas com o módulo compilado ou não, e os blocos de
+código e o pool `main` têm de voltar ao que eram.
+
 ## 5. Memória: para onde vão os bytes (2026-12-16)
 
 Medido no QEMU com `make image JIT=2 JITPROF=1 INITMOD=/dis/sh.dis` e, no
