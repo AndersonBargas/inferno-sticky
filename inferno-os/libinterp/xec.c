@@ -318,7 +318,7 @@ OP(movp)
 	 */
 	if(dv == sv)
 		return;
-	if(sv != H && (ulong)sv >= 0x3c000000 && (ulong)sv < 0x40400000) {
+	if(sv != H && (ulong)sv >= HEAPLO && (ulong)sv < HEAPHI) {
 		h = D2H(sv);
 		h->ref++;
 		Setmark(h);

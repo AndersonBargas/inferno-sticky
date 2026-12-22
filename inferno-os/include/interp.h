@@ -351,6 +351,14 @@ struct Handler
 #define H2D(t, x)	((t)(((uchar*)(x))+sizeof(Heap)))
 #define D2H(x)		((Heap*)(((uchar*)(x))-sizeof(Heap)))
 #define H		((void*)(-1))
+/*
+ * Where the Dis heap can be, for the sanity checks of movp and newmp.  The
+ * default is the ESP32-S3's PSRAM and DRAM; other machines define both.
+ */
+#ifndef HEAPLO
+#define HEAPLO		0x3c000000
+#define HEAPHI		0x40400000
+#endif
 #define SEXTYPE(f)	((Stkext*)((uchar*)(f)-OA(Stkext, reg.tos.fu)))
 #define Setmark(h)	if((h)->color!=mutator) { (h)->color = propagator; nprop=1; }
 #define gclock()	gchalt++
