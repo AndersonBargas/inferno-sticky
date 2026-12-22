@@ -40,6 +40,9 @@ jobs:
       - name: Panel driver on the host
         run: ./scripts/test-epd.sh
 
+      - name: Refresh log parser (epdstats.py)
+        run: python3 scripts/test-epdstats.py
+
       - name: Power loss on /data (ramfs.c on a simulated flash)
         run: ./scripts/test-datafs.sh
 
