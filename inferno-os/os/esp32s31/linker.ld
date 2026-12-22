@@ -18,6 +18,7 @@ romsoftwarereset = 0x2f800094;
 romspiconfig = 0x2f80011c;
 romspistart = 0x2f800120;
 romspimode = 0x2f800124;
+romcachewb = 0x2f8005f0;
 
 SECTIONS
 {

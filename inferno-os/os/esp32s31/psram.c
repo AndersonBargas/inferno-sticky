@@ -15,8 +15,7 @@
 #include "mem.h"
 #include "dat.h"
 #include "fns.h"
-
-#define	REG32(a)	(*(volatile ulong*)(a))
+#include "io.h"
 
 #define	MSPI2(o)	REG32(0x20502000+(o))
 #define	MSPI3(o)	REG32(0x20503000+(o))

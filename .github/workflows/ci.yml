@@ -207,7 +207,8 @@ jobs:
 
   riscv:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # the tests take 5; the rest is for a slow Ubuntu mirror
+    timeout-minutes: 45
     env:
       TOOLCHAIN: esp-16.2.0_20261109
       SHA256: 3d2c4207421b46e0b442ec294b4fed6ab8019f82e6d0c61d7e02b962c75cbcc0
@@ -242,7 +243,7 @@ jobs:
           export RISCV=$PWD/rv/riscv32-esp-elf/bin/riscv32-esp-elf-
           ./scripts/smoke-riscv.sh
 
-      - name: ESP32-S31 image on Espressif's emulator
+      - name: ESP32-S31 images on Espressif's emulator
         env:
           EMU: esp-emu-1.6.0-x86_64-unknown-linux-gnu
           EMU_SHA256: 702c6b3e10eeca2634c4a760cb7f03997a47cbf30c58fc155c95f7b610402dec
@@ -254,6 +255,7 @@ jobs:
           export ESPEMU=$PWD/emu/$EMU/esp-emu
           pipx install -q esptool==5.7.0
           ./scripts/smoke-s31.sh
+          ./scripts/smoke-plus.sh
 
       - uses: actions/upload-artifact@v4
         if: always()

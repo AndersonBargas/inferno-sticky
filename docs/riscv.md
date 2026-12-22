@@ -12,7 +12,8 @@
 | `inferno-os/Inferno/riscv/include/` | `u.h`, `lib9.h`, `ureg.h` |
 | `inferno-os/os/riscv/` | the architecture: entry, traps, context switch (`l.S`, `trap.c`), tick, console, boot, and `riscv.mk`, the whole build |
 | `inferno-os/os/qemu-rv32/` | QEMU's `virt`: 16550, CLINT, everything in RAM |
-| `inferno-os/os/esp32s31/` | ESP32-S31: USB Serial/JTAG and UART0, SYSTIMER, CLIC, flash window (`machine.c`), PSRAM (`psram.c`) |
+| `inferno-os/os/esp32s31/` | ESP32-S31: USB Serial/JTAG and UART0, SYSTIMER, CLIC, flash window (`machine.c`), PSRAM (`psram.c`), GPIO and I²C for the boards, and `esp32s31.mk`, their build |
+| `inferno-os/os/metalio-plus/` | Metalio E-Ink4 Plus, a board with that chip: [`metalio-plus.md`](metalio-plus.md) |
 
 `ramfs.c`, `klog.c`, `rootsel.c`, `modtab.c` and the libmath glue are the ones
 in `os/esp32s3/`: the build links them into `shared/`, where they find the
@@ -61,7 +62,9 @@ DIO, 80 MHz, 16 MB).
 `machputc`/`machflush`/`machgetc`, `machus`, `machtimerinit`, `machintr`,
 `machrandom`, `machreboot`, `machrootfs`.  With them, `mem.h`, `linker.ld` and
 a `Makefile` that sets `MACH_OBJ` and the bounds of the Dis heap
-(`HEAPLO`/`HEAPHI`, `include/interp.h`).
+(`HEAPLO`/`HEAPHI`, `include/interp.h`).  A board of the ESP32-S31 is a
+directory that sets `BOARDOBJ` and includes `../esp32s31/esp32s31.mk`; its
+`boardinit()` runs in the first process.
 
 ## Notes on the architecture
 
@@ -90,4 +93,5 @@ a `Makefile` that sets `MACH_OBJ` and the bounds of the Dis heap
   Without it the SRAM leaves about 370 KB: the shell, `ps` and `date` run,
   but a pipeline such as `ls | wc` runs out of memory.
 - Flash writes, so `/data` is empty and nothing persists.
-- Everything on the board: panel, touch, front light, 4G, camera, battery.
+- On the Metalio E-Ink4 Plus, everything but the panel: touch, front light,
+  4G, camera, battery.

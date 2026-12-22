@@ -144,6 +144,12 @@ bindat(char *dev, char *dir, int flag)
 		print("bind %s %s: %s\n", dev, dir, up->env->errstr);
 }
 
+/* a board with devices of its own starts them here, in the first process */
+__attribute__((weak)) void
+boardinit(void)
+{
+}
+
 static void
 initproc(void *arg)
 {
@@ -171,6 +177,7 @@ initproc(void *arg)
 	bindat("#P", "/data", MREPL|MCREATE);
 	bindat("#d", "/fd", MREPL);
 	kproc("uart", uartkproc, nil, 0);
+	boardinit();
 	disinit(rootfsfull && !smallmem ? INITMOD : FALLBACKMOD);
 	panic("disinit returned");
 }

@@ -1,0 +1,5 @@
+{ "devices": {
+  "expander": { "type": "regfile", "i2c": 1, "addr": "0x20", "fill": 0,
+    "regs": { "0x00": "0x80" } },
+  "tps65185": { "type": "regfile", "i2c": 1, "addr": "0x68", "fill": 0,
+    "regs": { "0x0f": "0xfa", "0x10": "0x65" } } } }
