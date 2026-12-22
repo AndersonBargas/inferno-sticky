@@ -8,8 +8,10 @@
 
 /* interrupt matrix sources */
 enum {
+	Srcuart0	= 9,		/* and the next, for the others */
 	Srclcd		= 13,
 	Srcsystimer0	= 33,
+	Srcgpio		= 61,
 };
 
 /* peripheral signals of the GPIO matrix */
@@ -24,6 +26,8 @@ enum {
 	Siggpio		= 256,		/* the pin's own output bit */
 };
 
+#define	Siguart(n)	(10+3*(n))	/* RX in, TX out; not of UART3 */
+
 /* machine.c */
 void	intrenable(int, void (*)(void));
 void	cpuslow(int);			/* from the crystal, or as it started; at splhi */
@@ -35,6 +39,15 @@ void	gpiofunc(int, int);		/* pin given to a dedicated function */
 void	gpioset(int, int);		/* level of a Siggpio pin */
 void	gpioin(int);			/* input, with a pull-up */
 int	gpioget(int);
+void	gpiosignal(int, int);		/* the pin, already an input, feeds a signal */
+void	gpiointr(int, void (*)(void));	/* on both edges; one pin only */
+/* uart.c: UART1 or UART2 */
+void	uartinit(int, int, int, int, void (*)(void));	/* port, tx, rx, baud; f when bytes arrive */
+void	uartbaud(int);
+int	uartcount(void);
+int	uartread(uchar*, int);
+void	uartwrite(uchar*, int);
+ulong	uartlost(void);
 /* i2c.c: polled, from a process; 0 or -1 */
 void	i2cinit(int, int);		/* sda, scl */
 int	i2cprobe(int);

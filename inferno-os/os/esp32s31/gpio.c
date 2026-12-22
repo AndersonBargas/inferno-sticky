@@ -15,6 +15,7 @@
 #define	ENSET(pin)	GPIO(0x38 + 12*((pin)/32))
 #define	ENCLR(pin)	GPIO(0x3C + 12*((pin)/32))
 #define	LEVEL(pin)	GPIO(0x64 + 4*((pin)/32))
+#define	INTCLR(pin)	GPIO(0x7C + 12*((pin)/32))
 #define	PINCONF(pin)	GPIO(0xF4 + 4*(pin))
 #define	INSEL(sig)	GPIO(0x2F4 + 4*(sig))
 #define	OUTSEL(pin)	GPIO(0xAF4 + 4*(pin))
@@ -28,6 +29,8 @@ enum {
 	Fmask		= 7<<Fsel | Finput | Fpullup | Fpulldown,
 	/* PINCONF */
 	Opendrain	= 1<<2,
+	Anyedge		= 3<<7,
+	Intr0		= 1<<13,
 	/* INSEL */
 	Inmatrix	= 1<<9,
 };
@@ -53,6 +56,34 @@ gpioin(int pin)
 {
 	ENCLR(pin) = 1<<(pin%32);
 	IOMUX(pin) = IOMUX(pin) & ~Fmask | 1<<Fsel | Finput | Fpullup;
+}
+
+void
+gpiosignal(int pin, int sig)
+{
+	INSEL(sig) = Inmatrix | pin;
+}
+
+static int	intrpin;
+static void	(*intrfn)(void);
+
+static void
+gpiointrs(void)
+{
+	INTCLR(intrpin) = 1<<(intrpin%32);
+	intrfn();
+}
+
+void
+gpiointr(int pin, void (*f)(void))
+{
+	if(intrfn != nil)
+		panic("gpiointr: pin %d", pin);
+	intrpin = pin;
+	intrfn = f;
+	INTCLR(pin) = 1<<(pin%32);
+	intrenable(Srcgpio, gpiointrs);
+	PINCONF(pin) = Anyedge|Intr0;
 }
 
 int

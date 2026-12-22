@@ -171,6 +171,9 @@ initproc(void *arg)
 	bindat("#e", "/env", MREPL);
 	if(!smallmem)
 		bindat("#I", "/net", MAFTER);
+#ifdef ETHER
+		bindat("#l", "/net", MAFTER);
+#endif
 	ramfsinit();
 	datafsinit();
 	bindat("#R", "/tmp", MREPL|MCREATE);

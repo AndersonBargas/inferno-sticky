@@ -39,6 +39,11 @@ void	idlepanel(int);
 void	idleset(int, int);
 void	idlefmt(char*, int);
 
+/* modem.c */
+void	modeminit(void);
+long	modemread(void*, long, ulong);
+void	modemctl(char*);
+
 /* power.c */
 void	poweroff(void);			/* returns at once */
 

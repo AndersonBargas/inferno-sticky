@@ -9,6 +9,7 @@
  *	/dev/poweroff	`now' turns the board off
  *	/dev/idle	seconds without use to doze and to turn off, 0 for
  *			never; and whether it dozes, and the CPU's clock
+ *	/dev/modem	the 4G modem (modem.c)
  *
  * Volume and power are on the expander, active low, and its INT pin is low
  * while an input has changed since it was read.  Home, back and next are
@@ -41,6 +42,7 @@ enum {
 	Qbattery,
 	Qoff,
 	Qidle,
+	Qmodem,
 };
 
 typedef struct Key Key;
@@ -85,6 +87,7 @@ static Dirtab plustab[] = {
 	"battery",	{Qbattery},		0,	0444,
 	"poweroff",	{Qoff},			0,	0222,
 	"idle",		{Qidle},		0,	0666,
+	"modem",	{Qmodem},		0,	0660,
 };
 
 static void
@@ -255,6 +258,8 @@ plusread(Chan *c, void *a, long n, vlong off)
 	case Qidle:
 		idlefmt(s, sizeof s);
 		return readstr(off, a, n, s);
+	case Qmodem:
+		return modemread(a, n, off);
 	case Qbattery:
 		if(batteryfmt(s, sizeof s) < 0)
 			error("no battery gauge");
@@ -284,17 +289,28 @@ plusread(Chan *c, void *a, long n, vlong off)
 static long
 pluswrite(Chan *c, void *a, long n, vlong off)
 {
-	char s[32], *f[3];
+	char s[140], *f[3];
 	int nf, i, v[2], isidle;
 
 	USED(off);
 	isidle = (ulong)c->qid.path == Qidle;
-	if((ulong)c->qid.path != Qlight && (ulong)c->qid.path != Qoff && !isidle)
+	switch((ulong)c->qid.path){
+	case Qlight:
+	case Qoff:
+	case Qidle:
+	case Qmodem:
+		break;
+	default:
 		error(Eperm);
+	}
 	if(n >= sizeof s)
 		error(Ebadarg);
 	memmove(s, a, n);
 	s[n] = 0;
+	if((ulong)c->qid.path == Qmodem){
+		modemctl(s);
+		return n;
+	}
 	nf = tokenize(s, f, nelem(f));
 	if((ulong)c->qid.path == Qoff){
 		if(nf != 1 || strcmp(f[0], "now") != 0)
