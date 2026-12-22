@@ -616,6 +616,7 @@ uartkproc(void *arg)
 		 * its interrupt; this loop only drains and runs the checks.
 		 */
 		tsleep(&up->sleep, return0, nil, 10);
+		healthrun();	/* health.c: the scheduler runs */
 		beatcheck();	/* beat.c: the heartbeat rides on this loop */
 		/*
 		 * Watchdog of the epd refresh: if the panel kproc got stuck in a phase

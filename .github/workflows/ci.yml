@@ -10,7 +10,8 @@
 #                 the UART; the Sticky boots straight into `wm' (toolbar,
 #                 menu, keyboard, Virgil; screendump as an artifact); then
 #                 the out-of-memory and fault tests on an image with failpoints
-#                 (scripts/faulttest-qemu.sh).
+#                 (scripts/faulttest-qemu.sh) and hangs and crashes on the
+#                 same image (scripts/healthtest-qemu.py).
 #   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
 #                 QEMU, and the ESP32-S31 image on Espressif's emulator.
 name: ci
@@ -211,6 +212,10 @@ jobs:
       - name: Out-of-memory tests (pools, JIT), failpoint image
         if: success() || failure()
         run: ./scripts/faulttest-qemu.sh run
+
+      - name: Hangs and crashes (watchdog, crash record, safe boot)
+        if: success() || failure()
+        run: python3 scripts/healthtest-qemu.py
 
       - name: Power loss while /data is compacted
         if: success() || failure()

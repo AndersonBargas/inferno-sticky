@@ -175,6 +175,7 @@ Pgrp*		newpgrp(void);
 Proc*		newproc(void);
 int		nprocs(void);
 void		stackcheck(Proc*);
+int		stackused(ulong*, int);
 char*		nextelem(char*, char*);
 void		nexterror(void);
 Cname*		newcname(char*);

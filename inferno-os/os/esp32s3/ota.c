@@ -394,7 +394,7 @@ seltorn(Otasel *s)
  * kproc (a hung kernel does not run kprocs).  Stage 0 resets the system;
  * the bootloader then finds the entry still PENDING_VERIFY and aborts it.
  */
-static void
+void
 rwdtarm(ulong secs)
 {
 	*(volatile ulong*)RWDTWPROTECT = RWDTKEY;
@@ -408,12 +408,19 @@ rwdtarm(ulong secs)
 	*(volatile ulong*)RWDTWPROTECT = 0;
 }
 
-static void
+void
 rwdtoff(void)
 {
 	*(volatile ulong*)RWDTWPROTECT = RWDTKEY;
 	*(volatile ulong*)RWDTCONFIG0 = 0;
 	*(volatile ulong*)RWDTWPROTECT = 0;
+}
+
+/* the RTC watchdog holds the deadline of a trial: health.c leaves it alone */
+int
+otaontrial(void)
+{
+	return ota.trial && ota.deadline != 0;
 }
 
 /*

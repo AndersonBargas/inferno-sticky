@@ -62,6 +62,7 @@ static Prog*	proghash[64];
  * return 0 and nothing is added, so the behaviour does not change.
  */
 uvlong	disidleus;
+ulong	dissteps;	/* steps of the VM done: the progress health.c watches */
 
 static void
 idlesleep(void)
@@ -101,6 +102,13 @@ int
 tready(void *a)
 {
 	USED(a);
+	return isched.runhd != nil || isched.vmq != nil;
+}
+
+/* is there a Dis process the VM should be running? (from the clock tick) */
+int
+disready(void)
+{
 	return isched.runhd != nil || isched.vmq != nil;
 }
 
@@ -1189,6 +1197,7 @@ vmachine(void*)
 			FPrestore(&o->fpu);
 			r->xec(r);
 			FPsave(&o->fpu);
+			dissteps++;
 
 			if(isched.runhd != nil)
 			if(r == isched.runhd)

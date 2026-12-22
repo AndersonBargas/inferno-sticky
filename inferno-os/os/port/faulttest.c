@@ -12,7 +12,6 @@
 #include	"../port/error.h"
 
 extern Lock	*lockwindow;
-extern int	stackused(ulong*, int);
 extern int	stackbroken(ulong*);
 
 static int	nfail;

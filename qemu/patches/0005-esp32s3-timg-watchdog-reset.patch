@@ -1,0 +1,49 @@
+diff --git a/hw/xtensa/esp32s3.c b/hw/xtensa/esp32s3.c
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -187,6 +187,19 @@
+     }
+ }
+ 
++/* Stage "reset system" of a timer group's watchdog: n is the group */
++static void esp32s3_wdt_reset(void *opaque, int n, int level)
++{
++    Esp32s3SocState *s = ESP32S3_SOC(opaque);
++    if (level) {
++        for (int i = 0; i < ESP32S3_CPU_COUNT; ++i) {
++            s->rtc_cntl.reset_cause[i] = n == 0 ? ESP32_TG0WDT_SYS_RESET : ESP32_TG1WDT_SYS_RESET;
++        }
++        s->requested_reset = ESP32S3_SOC_RESET_DIG;
++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++    }
++}
++
+ static void esp32s3_cpu_reset(void* opaque, int n, int level)
+ {
+     Esp32s3SocState *s = ESP32S3_SOC(opaque);
+@@ -544,6 +557,7 @@
+     object_initialize_child(obj, "rtc_cntl", &s->rtc_cntl, TYPE_ESP32S3_RTC_CNTL);
+ 
+     qdev_init_gpio_in_named(DEVICE(s), esp32s3_dig_reset,  ESP32S3_RTC_DIG_RESET_GPIO, 1);
++    qdev_init_gpio_in_named(DEVICE(s), esp32s3_wdt_reset,  ESP32S3_WDT_IRQ_RESET, 2);
+     qdev_init_gpio_in_named(DEVICE(s), esp32s3_cpu_reset,  ESP32S3_RTC_CPU_RESET_GPIO, ESP32S3_CPU_COUNT);
+     qdev_init_gpio_in_named(DEVICE(s), esp32s3_cpu_stall,  ESP32S3_RTC_CPU_STALL_GPIO, ESP32S3_CPU_COUNT);
+     qdev_init_gpio_in_named(DEVICE(s), esp32s3_clk_update, ESP32S3_RTC_CLK_UPDATE_GPIO, 1);
+@@ -744,6 +758,8 @@
+         /* Connect the Watchdog interrupt line to the interrupt matrix */
+         qdev_connect_gpio_out_named(DEVICE(&ss->timg[0]), ESP32S3_WDT_IRQ_INTERRUPT, 0,
+                                     qdev_get_gpio_in(intmatrix_dev, ETS_TG0_WDT_LEVEL_INTR_SOURCE));
++        qdev_connect_gpio_out_named(DEVICE(&ss->timg[0]), ESP32S3_WDT_IRQ_RESET, 0,
++                                    qdev_get_gpio_in_named(DEVICE(ss), ESP32S3_WDT_IRQ_RESET, 0));
+     }
+     {
+         sysbus_realize(SYS_BUS_DEVICE(&ss->timg[1]), &error_fatal);
+@@ -758,6 +774,8 @@
+         /* Connect the Watchdog interrupt line to the interrupt matrix */
+         qdev_connect_gpio_out_named(DEVICE(&ss->timg[1]), ESP32S3_WDT_IRQ_INTERRUPT, 0,
+                                     qdev_get_gpio_in(intmatrix_dev, ETS_TG1_WDT_LEVEL_INTR_SOURCE));
++        qdev_connect_gpio_out_named(DEVICE(&ss->timg[1]), ESP32S3_WDT_IRQ_RESET, 0,
++                                    qdev_get_gpio_in_named(DEVICE(ss), ESP32S3_WDT_IRQ_RESET, 1));
+     }
+ 
+     /* System timer */

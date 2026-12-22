@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""The watchdog, the crash record and the safe boot (docs/health.md) in QEMU.
+
+    python3 scripts/healthtest-qemu.py [out/faulttest/flash.bin [case...]]
+
+Needs the kernel with the failpoints (scripts/faulttest-qemu.sh build), whose
+/dev/healthtest hangs and crashes it, and the QEMU of qemu/build.sh, where the
+timer group's watchdog resets the chip (qemu/patches/0005).  Each case is a
+QEMU of its own.  The logs go to out/smoke/health-*.log.
+"""
+
+import concurrent.futures
+import importlib.util
+import os
+import re
+import shutil
+import struct
+import sys
+import tempfile
+import time
+import zlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+spec = importlib.util.spec_from_file_location(
+    "powerloss", os.path.join(ROOT, "scripts/powerloss-qemu.py"))
+pl = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pl)
+pl.PROMPT = rb"sysinit: (/data/config applied|safe boot)"
+
+OTADATA = 0xD000
+BOOTED = rb"health: reset 0x\w+ \([a-z ]+\), \d+ crashes in a row"
+
+
+class Case:
+    def __init__(self, img, log):
+        self.bad = []
+        if os.path.exists(log):
+            os.remove(log)
+        self.m = pl.Machine(img, log, wdt=True)
+        self.m.boot()
+
+    def expect(self, what, pat, text):
+        if not re.search(pat, text):
+            self.bad.append(what)
+
+    def test(self, cmd):
+        self.m.type("echo %s > /dev/healthtest" % cmd)
+
+    def crash(self, cmd, secs=40):
+        """type cmd, which ends the boot; return what the next one says"""
+        start = len(self.m.out)
+        self.m.type(cmd)
+        self.m.wait(BOOTED, secs, start)
+        self.m.boot(start)
+        return self.m.out[start:]
+
+    def quiet(self, secs):
+        """no reset for that long, and the shell answers afterwards"""
+        start = len(self.m.out)
+        time.sleep(secs)
+        self.expect("it still runs", rb"alive\n", self.m.run("echo al''ive"))
+        if re.search(BOOTED, self.m.out[start:]):
+            self.bad.append("a reset")
+
+    def health(self):
+        return self.m.run("cat /dev/health")
+
+    def crashlog(self):
+        return self.m.run("cat /dev/crashlog")
+
+
+def clean(c):
+    h = c.health()
+    c.expect("a normal boot", rb"boot=normal crashes=0 crash=none reset=0x1 cause='power on'", h)
+    c.expect("the watchdog on", rb"watchdog=on tick=4000 stall=60000", h)
+    c.expect("an empty /dev/crashlog", rb"/dev/crashlog; echo do''ne\ndone", c.crashlog())
+    c.expect("the stacks", rb"(?m)^ +\d+ uart +8192 +\d+$", c.m.run("cat /dev/stackstat"))
+
+
+def panic(c):
+    out = c.crash("echo panic > /dev/sysctl")
+    c.expect("the panic on the console", rb"panic: sysctl", out)
+    c.expect("the crash said at boot", rb"ended in a crash: panic: sysctl pc 0x4", out)
+    h = c.health()
+    c.expect("crash=last", rb"boot=normal crashes=1 crash=last reset=0x3", h)
+    c.expect("resetok=0 or no /dev/power", rb"resetok=0|does not exist",
+             c.m.run("cat /dev/power"))
+    log = c.crashlog()
+    for pat in (rb"crash: panic\n", rb"when: the last boot", rb"kernel: inferno \w+\n",
+                rb"message: sysctl\n", rb"proc: \d+ (?:dis|kdemoproc), stack free \d+", rb"stack: 0x4"):
+        c.expect("crashlog " + pat.decode(), pat, log)
+    # a restart on purpose is no crash, and keeps the record
+    out = c.crash("echo reboot > /dev/sysctl")
+    c.expect("reboot is clean", rb"\(software\), 0 crashes in a row\n", out)
+    c.expect("crash=old", rb"crashes=0 crash=old", c.health())
+    c.expect("the record is kept", rb"message: sysctl\n", c.crashlog())
+
+
+def trap(c):
+    c.crash("echo trap > /dev/healthtest")
+    log = c.crashlog()
+    for pat in (rb"crash: exception\n", rb"code: 0x0\n", rb"pc: 0x42", rb"regs: a0 0x4",
+                rb"a1 0x3[cf]", rb"stack: 0x4"):
+        c.expect("crashlog " + pat.decode(), pat, log)
+
+
+def stack(c):
+    """the guard of port/proc.c: the panic names the process, and is recorded"""
+    c.crash("echo stack > /dev/healthtest")
+    log = c.crashlog()
+    for pat in (rb"crash: panic\n", rb"message: kernel stack overflow: \d+ \w+"):
+        c.expect("crashlog " + pat.decode(), pat, log)
+
+
+def spin(c):
+    c.m.run("echo stall 4000 > /dev/healthtest")
+    c.crash("echo spin > /dev/healthtest")
+    log = c.crashlog()
+    for pat in (rb"crash: scheduler stalled\n", rb"proc: \d+ (dis|kdemoproc)", rb"pc: 0x42",
+                rb"progress: scheduler 4\d\d\d ms ago"):
+        c.expect("crashlog " + pat.decode(), pat, log)
+
+
+def mask(c):
+    out = c.crash("echo mask > /dev/healthtest")
+    c.expect("reset by the watchdog", rb"reset 0x7 \(watchdog\), 1 crashes", out)
+    log = c.crashlog()
+    for pat in (rb"crash: watchdog reset\n", rb"message: watchdog\n", rb"code: 0x7\n",
+                rb"proc: \d+ (dis|kdemoproc|scheduler)",
+                rb"during: test: masked\n", rb"uptime: [1-9]\d+ ms"):
+        c.expect("crashlog " + pat.decode(), pat, log)
+
+
+def vm(c):
+    c.m.run("echo stall 4000 > /dev/healthtest")
+    c.crash("echo vm > /dev/healthtest")
+    log = c.crashlog()
+    for pat in (rb"crash: Dis VM stalled\n", rb"progress: scheduler \d{1,3} ms ago, VM 4\d\d\d ms ago"):
+        c.expect("crashlog " + pat.decode(), pat, log)
+
+
+def busy(c):
+    """long work that advances: a held CPU, the VM computing, primes, sleep"""
+    c.m.run("echo stall 4000 > /dev/healthtest")
+    start = len(c.m.out)
+    c.expect("the work ends", rb"busy done", c.m.run("echo busy 10000 > /dev/healthtest"))
+    c.expect("the VM computes", rb"\n4.99995e\+09\n",
+             c.m.run("awk 'BEGIN{for(i=0; i<100000; i++) x+=i; print x}' </dev/null", 90))
+    c.expect("an RSA key", rb"\n +1 +11 +\d+\n", c.m.run("auth/rsagen -b 1024 | wc", 120))
+    c.quiet(2)
+    if re.search(BOOTED, c.m.out[start:]):
+        c.bad.append("a reset")
+    c.expect("the slowness is counted", rb"schedmax=\d+", c.health())
+
+
+def halt(c):
+    start = len(c.m.out)
+    c.m.type("echo halt > /dev/sysctl")
+    c.m.wait(rb"halted\n", 10, start)
+    time.sleep(12)
+    if re.search(BOOTED, c.m.out[start:]):
+        c.bad.append("halt did not stay halted")
+
+
+def loop(c):
+    for n in 1, 2:
+        c.expect("crash %d: normal" % n, rb"%d crashes in a row\n" % n,
+                 c.crash("echo panic > /dev/sysctl"))
+    c.expect("crash 3: safe", rb"3 crashes in a row: safe boot\n(?s:.*)sysinit: safe boot",
+             c.crash("echo panic > /dev/sysctl"))
+    c.expect("boot=safe", rb"boot=safe crashes=3", c.health())
+    c.expect("no JIT", rb"\n0", c.m.run("cat /dev/jit; echo"))
+    for n in 4, 5:
+        c.crash("echo panic > /dev/sysctl")
+    start = len(c.m.out)
+    c.m.type("echo panic > /dev/sysctl")
+    c.m.wait(rb"6 crashes in a row: safe boot(?s:.*)waiting 600 s", 40, start)
+
+
+def recover(c):
+    for n in 1, 2, 3:
+        c.crash("echo panic > /dev/sysctl")
+    c.expect("boot=safe", rb"boot=safe", c.health())
+    c.crash("echo reboot > /dev/sysctl")
+    c.expect("normal again", rb"boot=normal crashes=0 crash=old", c.health())
+
+
+def ota(c):
+    """a crash of an update on trial goes back at once, with the record"""
+    c.expect("slot 1 on trial", rb"running slot 1 .*on trial", c.m.out)
+    out = c.crash("echo panic > /dev/sysctl")
+    c.expect("back to slot 0", rb"running slot 0 ", out)
+    c.expect("the record", rb"message: sysctl\n", c.crashlog())
+
+
+CASES = [clean, panic, trap, stack, spin, mask, vm, busy, halt, loop, recover, ota]
+
+
+def slot1(img, src):
+    """the same system in slot 1, committed: otadata entry 0, seq 2, NEW"""
+    with open(img, "r+b") as f:
+        for off, part in (pl.OTA1, "kernel.bin"), (pl.ROOTFS1, "rootfs.img"):
+            f.seek(off)
+            with open(os.path.join(os.path.dirname(src), part), "rb") as g:
+                f.write(g.read())
+        for i, (seq, state) in enumerate(((2, 0), (1, 2))):	# NEW, VALID
+            s = struct.pack("<I", seq)
+            f.seek(OTADATA + i*0x1000)
+            f.write(s + b"\xff"*20 + struct.pack("<II", state, zlib.crc32(s, 0xFFFFFFFF)))
+
+
+def run(case, src, tmp):
+    img = os.path.join(tmp, case.__name__)
+    shutil.copyfile(src, img)
+    if case is ota:
+        slot1(img, src)
+    c = None
+    try:
+        c = Case(img, os.path.join(pl.SMOKE, "health-%s.log" % case.__name__))
+        case(c)
+    except SystemExit as e:
+        return case.__name__, (c.bad if c else []) + [str(e)]
+    c.m.kill()
+    os.remove(img)
+    return case.__name__, c.bad
+
+
+def main():
+    src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "out/faulttest/flash.bin")
+    cases = [c for c in CASES if len(sys.argv) < 3 or c.__name__ in sys.argv[2:]]
+    os.makedirs(pl.SMOKE, exist_ok=True)
+    fail = 0
+    with tempfile.TemporaryDirectory() as tmp, \
+         concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as ex:
+        for name, bad in ex.map(lambda c: run(c, src, tmp), cases):
+            print("healthtest: %s %s%s" % ("FAIL" if bad else "ok  ", name,
+                  ": " + "; ".join(bad) if bad else ""), flush=True)
+            fail += len(bad)
+    sys.exit(1 if fail else 0)
+
+
+if __name__ == "__main__":
+    main()

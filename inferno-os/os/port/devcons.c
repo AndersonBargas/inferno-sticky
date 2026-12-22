@@ -287,19 +287,27 @@ iprint(char *fmt, ...)
 	return n;
 }
 
+void	(*panichook)(char*, ulong);	/* message, pc of the panic */
+
 void
 panic(char *fmt, ...)
 {
 	int n;
 	va_list arg;
 	char buf[PRINTSIZE];
+	ulong pc;
 
+	pc = getcallerpc(&fmt);
 	setpanic();
 	kprintq.q = nil;
 	strcpy(buf, "panic: ");
 	va_start(arg, fmt);
 	n = vseprint(buf+strlen(buf), buf+sizeof(buf)-1, fmt, arg) - buf;
 	va_end(arg);
+	buf[n] = 0;
+	/* the port keeps a record before anything that may block */
+	if(panichook != nil)
+		panichook(buf+strlen("panic: "), pc);
 	buf[n] = '\n';
 	putstrn(buf, n+1);
 	spllo();

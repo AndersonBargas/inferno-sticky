@@ -18,6 +18,8 @@ the work tree live in `qemu/build/` and `qemu/build-src/`, both git-ignored.
 | patch 3 sha256 | `7145fdf3be80472e7a635bc896aa27612342084325cc5046c28cd11a605ebdfc` |
 | patch 4 | `patches/0004-esp32s3-cache-flush-translated-code.patch` |
 | patch 4 sha256 | `e58f006be0ceeeeaef92b36e5a0a7d6e780e85fbdfaca03f2bd1624304f17220` |
+| patch 5 | `patches/0005-esp32s3-timg-watchdog-reset.patch` |
+| patch 5 sha256 | `f78f104d4def161265dad2bfdeb1fa4adeb993e755da7d602ef9f1f2341ce4a2` |
 
 It is the same QEMU pin already installed in
 `.espressif/tools/qemu-xtensa/esp_develop_9.2.2_20260417` — but that binary does
@@ -64,6 +66,12 @@ Patches 3 and 4 fix bugs in the stock models:
     QEMU ran pieces of the old kernel and crashed.  The fix flushes the
     translated code when a flash page is mapped (silicon invalidates its
     cache at reset).
+
+Patch 5:
+
+11. `hw/xtensa/esp32s3.c` — the watchdogs of the timer groups were not wired to
+    a reset; now they reset the chip, and the reset cause tells which one did
+    (docs/health.md).  The RTC watchdog is still not modelled.
 
 None of this touches the firmware: the kernel is still the same Sticky binary,
 and the hardware build is unchanged.
