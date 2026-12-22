@@ -7,7 +7,7 @@
 | file | |
 |---|---|
 | `/dev/sd0data` | the card as a byte array; any offset, partial blocks are read-modify-write |
-| `/dev/sd0ctl` | read: `type=SDHC blocks=… size=…MB init=… rd=… wr=… err=…`; write `init` to re-probe |
+| `/dev/sd0ctl` | read: `type=SDHC blocks=… size=…MB init=… rd=… wr=… err=… back=… last=…` (`back`: errors a new init cured; `last`: the last failure); write `init` to re-probe |
 
 SPI mode by bit-bang: SCK GPIO13, MOSI GPIO14, MISO GPIO12, CS GPIO8, power
 SD_EN GPIO10 (already on: the panel needs it). SCK/MOSI are the e-ink panel's
