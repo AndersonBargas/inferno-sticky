@@ -23,7 +23,7 @@ old=
 grep -q oldlen "$OUT/src/ramfs.c" || old=-DOLDFS
 ${CC:-cc} $old -O1 -g -w -fno-builtin -fno-strict-aliasing -fplan9-extensions \
 	-fsanitize=address,undefined -fno-sanitize=alignment \
-	-o "$OUT/test" -I "$OUT/src" "$ROOT/scripts/test-datafs.c"
+	-o "$OUT/test" -I "$OUT/src" -I "$ROOT/scripts" "$ROOT/scripts/test-datafs.c"
 # the tests do not depend on each other
 pids=
 for t in $("$OUT/test" list); do

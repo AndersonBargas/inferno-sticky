@@ -55,7 +55,7 @@ not know the marks and may see an incomplete `/data`.
 - `scripts/test-datafs.sh`: `ramfs.c` on the host over a simulated NOR flash
   that loses power in every program and erase command, four ways each (nothing,
   all, half, a random mixture of bits), and again during the recovery.
-- `scripts/powerloss-qemu.py`: the kernel in QEMU, killed at several moments of
+- `scripts/powerloss-qemu.py data`: the kernel in QEMU, killed at several moments of
   a compaction.
 
 Both run in CI. Neither is a real chip losing power.
