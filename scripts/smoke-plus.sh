@@ -108,7 +108,7 @@ if [ -n "$ESPEMU_TOOLS" ]; then
 echo 80 100 > /dev/light
 echo 6 16 > /dev/idle
 cat /dev/light /dev/battery /dev/idle > '#c/cons'" \
-		boot metalio-plus-touch 90 --cosim-tcp "127.0.0.1:$PORT" &
+		boot metalio-plus-touch 115 --cosim-tcp "127.0.0.1:$PORT" &
 	# the key held since before the boot; then an empty battery
 	board metalio-plus-notouch $((PORT+1)) --no-touch --key 0.01:power:6000 \
 		--gauge cx2271 --battery 3050:-200 &
