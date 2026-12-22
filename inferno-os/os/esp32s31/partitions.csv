@@ -1,0 +1,5 @@
+# ESP32-S31 with 16 MB of flash.  The bootloader is at 0x2000 on this chip.
+# Name,   Type, SubType, Offset,   Size
+factory,  app,  factory, 0x10000,  0x300000
+rootfs0,  data, 0x40,    0x410000, 0xA00000
+data,     data, 0x41,    0xE10000, 0x1F0000

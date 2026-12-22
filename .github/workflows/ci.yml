@@ -9,6 +9,8 @@
 #   smoke         both images in that QEMU: the devkitc shell answers on
 #                 the UART; the Sticky boots straight into `wm' (toolbar,
 #                 menu, keyboard, Virgil; screendump as an artifact).
+#   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
+#                 QEMU, and the ESP32-S31 image, which is only linked.
 name: ci
 
 on:
@@ -186,4 +188,56 @@ jobs:
         with:
           name: smoke
           path: out/smoke/
+          retention-days: 14
+
+  riscv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TOOLCHAIN: esp-16.2.0_20261109
+      SHA256: 3d2c4207421b46e0b442ec294b4fed6ab8019f82e6d0c61d7e02b962c75cbcc0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain cache
+        id: rv
+        uses: actions/cache@v4
+        with:
+          path: rv
+          key: riscv32-esp-elf-${{ env.TOOLCHAIN }}
+
+      - name: Install riscv32-esp-elf
+        if: steps.rv.outputs.cache-hit != 'true'
+        run: |
+          f=riscv32-esp-elf-${TOOLCHAIN#esp-}-x86_64-linux-gnu.tar.xz
+          curl -fsSLO "https://github.com/espressif/crosstool-NG/releases/download/$TOOLCHAIN/$f"
+          echo "$SHA256  $f" | sha256sum -c
+          mkdir rv && tar -xJf "$f" -C rv && rm "$f"
+
+      - name: Host packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bison qemu-system-misc
+
+      - name: Limbo compiler and interpreter headers
+        run: STEPS="limbo headers" ./scripts/build-all.sh
+
+      - name: Kernel on QEMU virt (RV32)
+        run: |
+          export RISCV=$PWD/rv/riscv32-esp-elf/bin/riscv32-esp-elf-
+          ./scripts/smoke-riscv.sh
+
+      - name: ESP32-S31 image (link only, no emulator for it)
+        run: |
+          export RISCV=$PWD/rv/riscv32-esp-elf/bin/riscv32-esp-elf-
+          pipx install -q esptool==5.7.0
+          make -C inferno-os/os/esp32s31 rootfs
+          make -C inferno-os/os/esp32s31 -j"$(nproc)" image
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-riscv
+          path: out/smoke/
+          if-no-files-found: ignore
           retention-days: 14
