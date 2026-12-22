@@ -12,7 +12,7 @@
 #                 the out-of-memory tests on an image with failpoints
 #                 (scripts/faulttest-qemu.sh).
 #   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
-#                 QEMU, and the ESP32-S31 image, which is only linked.
+#                 QEMU, and the ESP32-S31 image on Espressif's emulator.
 name: ci
 
 on:
@@ -242,12 +242,18 @@ jobs:
           export RISCV=$PWD/rv/riscv32-esp-elf/bin/riscv32-esp-elf-
           ./scripts/smoke-riscv.sh
 
-      - name: ESP32-S31 image (link only, no emulator for it)
+      - name: ESP32-S31 image on Espressif's emulator
+        env:
+          EMU: esp-emu-1.6.0-x86_64-unknown-linux-gnu
+          EMU_SHA256: 702c6b3e10eeca2634c4a760cb7f03997a47cbf30c58fc155c95f7b610402dec
         run: |
+          curl -fsSLO "https://github.com/espressif/esp-emulator/releases/download/v1.6.0/$EMU.tar.gz"
+          echo "$EMU_SHA256  $EMU.tar.gz" | sha256sum -c
+          mkdir emu && tar -xzf "$EMU.tar.gz" -C emu
           export RISCV=$PWD/rv/riscv32-esp-elf/bin/riscv32-esp-elf-
+          export ESPEMU=$PWD/emu/$EMU/esp-emu
           pipx install -q esptool==5.7.0
-          make -C inferno-os/os/esp32s31 rootfs
-          make -C inferno-os/os/esp32s31 -j"$(nproc)" image
+          ./scripts/smoke-s31.sh
 
       - uses: actions/upload-artifact@v4
         if: always()

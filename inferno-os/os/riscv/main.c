@@ -30,6 +30,12 @@ char	*eve = "inferno";
 int	cflag;				/* no JIT yet: nojit.c */
 int	keepbroken;
 
+/*
+ * With a few hundred KB (an ESP32-S31 without its PSRAM) the shell is the
+ * init, and /net stays empty: attaching the IP stack takes 52 KB.
+ */
+static int	smallmem;
+
 static ulong	bank0bytes, bank1bytes;	/* xinit() rewrites npage0/1 */
 
 extern	void	quotefmtinstall(void);
@@ -50,9 +56,10 @@ confinit(void)
 	bank1bytes = conf.npage1*BY2PG;
 	conf.npage = conf.npage0 + conf.npage1;
 	mem = conf.npage*BY2PG;
+	smallmem = mem < 4*1024*1024;
 	conf.ialloc = mem/100;
 	/* a Proc costs ~3 KB, and its KSTACK once created */
-	conf.nproc = mem >= 4*1024*1024 ? 64 : 12;
+	conf.nproc = smallmem ? 12 : 64;
 	conf.nmach = 1;
 }
 
@@ -63,7 +70,7 @@ poolsizeinit(void)
 	int chunk;
 
 	nb = conf.npage*BY2PG;
-	chunk = nb >= 4*1024*1024 ? 64*1024 : 8*1024;
+	chunk = smallmem ? 8*1024 : 64*1024;
 	/*
 	 * Always a separate heapmem, however tight the memory: the Dis
 	 * collector walks it and takes every block for a Heap.  With one
@@ -156,16 +163,15 @@ initproc(void *arg)
 	bindat("#p", "/prog", MREPL);
 	bindat("#s", "/chan", MREPL);
 	bindat("#e", "/env", MREPL);
-#ifndef SMALLMEM
-	bindat("#I", "/net", MAFTER);
-#endif
+	if(!smallmem)
+		bindat("#I", "/net", MAFTER);
 	ramfsinit();
 	datafsinit();
 	bindat("#R", "/tmp", MREPL|MCREATE);
 	bindat("#P", "/data", MREPL|MCREATE);
 	bindat("#d", "/fd", MREPL);
 	kproc("uart", uartkproc, nil, 0);
-	disinit(rootfsfull ? INITMOD : FALLBACKMOD);
+	disinit(rootfsfull && !smallmem ? INITMOD : FALLBACKMOD);
 	panic("disinit returned");
 }
 

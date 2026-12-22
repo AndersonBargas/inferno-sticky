@@ -146,7 +146,7 @@ rootfs-console.h rootfs-full.c rootfs-full.h: | rootfs-console.c
 clean:
 	rm -rf os shared lib libs.a libinterp libtk libmemlayer libdraw libmemdraw \
 		libsec libmp libkeyring libkern libmath
-	rm -f *.o *.d .imgconf .kernrev errstr.h kernel.elf kernel.map kernel.bin rootfs.img \
+	rm -f *.o *.d .imgconf .kernrev errstr.h kernel.elf kernel.map kernel.bin partitions.bin flash.bin rootfs.img \
 		rootfs-console.[ch] rootfs-full.[ch]
 
 .PHONY: all rootfs clean FORCE

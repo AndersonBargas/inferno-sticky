@@ -57,7 +57,7 @@ expect() {
 }
 
 make -C "$K" rootfs >/dev/null
-build qemu-rv32-small POOLKB=375 INITMOD=/dis/sh.dis
+build qemu-rv32-small POOLKB=375
 build qemu-rv32
 
 boot qemu-rv32 40 <<'EOF' &
@@ -134,5 +134,5 @@ for L in qemu-rv32 qemu-rv32-small; do
 		FAIL=1
 	fi
 done
-[ "$FAIL" = 0 ] || { tail -40 "$SMOKE"/qemu-rv32.log "$SMOKE"/qemu-rv32-small.log >&2; exit 1; }
+[ "$FAIL" = 0 ] || { tail -n 40 "$SMOKE"/qemu-rv32.log "$SMOKE"/qemu-rv32-small.log >&2; exit 1; }
 echo "smoke: riscv ok"

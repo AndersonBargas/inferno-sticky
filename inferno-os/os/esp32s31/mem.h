@@ -5,7 +5,7 @@
  *
  *   0x2F000000  SRAM; the second stage bootloader sits from 0x2F07AFC0
  *   0x40000000  flash through the cache, 64 KB pages (64 MB window)
- *   0x50000000  PSRAM, same way; not set up yet
+ *   0x50000000  PSRAM, same way (psram.c)
  *   0x20000000  peripherals
  */
 #include "../riscv/mem-common.h"
@@ -14,6 +14,7 @@
 #define	SRAMTOP		0x2F07A000	/* page below the bootloader and ROM data */
 #define	FLASHBASE	0x40000000
 #define	FLASHPG		0x10000
+#define	PSRAMBASE	0x50000000
 #define	KTZERO		FLASHBASE
 
 /* our windows in the flash map, well after the kernel image */

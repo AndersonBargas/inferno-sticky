@@ -2,8 +2,8 @@
  * ESP32-S31: watchdogs, console, tick, interrupts and the flash window.
  * Register addresses are those of ESP-IDF's soc/esp32s31 (v6.1).
  *
- * NOT YET RUN ON A CHIP.  No emulator models the S31; ../qemu-rv32 tests
- * everything above this file.  One core, SRAM only.
+ * NOT YET RUN ON A CHIP, only on Espressif's emulator (docs/riscv.md).
+ * One core.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -102,9 +102,12 @@ static const Appdesc appdesc = {
 typedef char appdesccheck[sizeof(Appdesc) == 256 ? 1 : -1];
 
 char	machname[] = "esp32s31";
+static ulong	psramlen;
 static int	usbdead;		/* nobody reads the USB port */
 
 extern	char	_end[];
+extern	ulong	psraminit(void);	/* psram.c */
+extern	char	*psramstatus;
 extern	void	romsoftwarereset(void);	/* linker.ld */
 
 void
@@ -138,17 +141,19 @@ machearly(void)
 void
 machinit(void)
 {
+	print("psram: %lud MB, %s\n", psramlen/(1024*1024), psramstatus);
 }
 
-/* SRAM only: the octal PSRAM needs its controller set up first */
+/* the SRAM, and the PSRAM if there is one that works */
 void
 machmem(Conf *c)
 {
-	c->base0 = 0;
-	c->npage0 = 0;
+	psramlen = psraminit();
+	c->base0 = PSRAMBASE;
+	c->npage0 = psramlen/BY2PG;
 	c->base1 = PGROUND((ulong)_end);
 	c->npage1 = (SRAMTOP - c->base1)/BY2PG;
-	c->topofmem = SRAMTOP;
+	c->topofmem = psramlen ? PSRAMBASE+psramlen : SRAMTOP;
 }
 
 /* wait for room in the USB FIFO, but not for a host that is not there */

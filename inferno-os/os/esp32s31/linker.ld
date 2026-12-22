@@ -13,8 +13,11 @@ MEMORY
 	sram (rwx) : ORIGIN = 0x2F000000, LENGTH = 0x7A000
 }
 
-/* the ROM's entry (esp32s31.rom.ld) */
+/* the ROM's entries (esp32s31.rom.ld) */
 romsoftwarereset = 0x2f800094;
+romspiconfig = 0x2f80011c;
+romspistart = 0x2f800120;
+romspimode = 0x2f800124;
 
 SECTIONS
 {

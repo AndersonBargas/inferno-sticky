@@ -13,7 +13,7 @@ MACH_OBJ = machine.o conf.o rootfs-console.o rootfs-full.o
 # make POOLKB=n: leave only n KB to the allocator (352 is about what the
 # ESP32-S31 has with its SRAM alone)
 ifdef POOLKB
-MACH_CFLAGS += -DPOOLKB=$(POOLKB) -DSMALLMEM=1
+MACH_CFLAGS += -DPOOLKB=$(POOLKB)
 endif
 
 include ../riscv/riscv.mk

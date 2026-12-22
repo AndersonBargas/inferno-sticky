@@ -1,8 +1,6 @@
 /*
  * Device table of an RV32 machine with a console and no display.  A
- * machine with more puts its own conf.c in its directory.  SMALLMEM (a
- * machine with only a few hundred KB) leaves the IP stack out: attaching
- * it takes 52 KB, and without it the shell fits.
+ * machine with more puts its own conf.c in its directory.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -29,13 +27,10 @@ Dev *devtab[] =
 	&dupdevtab,	/* #d: /fd */
 	&ssldevtab,	/* #D: SSL record layer */
 	&pipedevtab,	/* #|: pipes */
-#ifndef SMALLMEM
 	&ipdevtab,	/* #I: IP stack, on /net */
-#endif
 	nil
 };
 
-#ifndef SMALLMEM
 extern void loopbackmediumlink(void);
 extern void netdevmediumlink(void);
 extern void tcpinit(Fs*), udpinit(Fs*), ipifcinit(Fs*), icmpinit(Fs*), icmp6init(Fs*);
@@ -48,13 +43,10 @@ void (*ipprotoinit[])(Fs*) = {
 	icmp6init,
 	nil
 };
-#endif
 
 void
 links(void)
 {
-#ifndef SMALLMEM
 	loopbackmediumlink();
 	netdevmediumlink();
-#endif
 }
