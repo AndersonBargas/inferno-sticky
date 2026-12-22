@@ -67,6 +67,11 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   compilado ou interpretado, e que nada fica alocado depois de 200 cargas.
   Por fim roda o `jitcheck` compilado e interpretado.
 
+- **Queda de energia no `/data`** ([`datafs.md`](datafs.md)):
+  `scripts/test-datafs.sh` roda o `ramfs.c` no host sobre uma flash simulada
+  e corta a energia em cada comando dela; `scripts/powerloss-qemu.py` mata o
+  QEMU no meio de um `compact` e confere os arquivos no boot seguinte.
+
 ## Caminho do fonte dentro do `.dis`
 
 O compilador grava no fim de cada `.dis` o caminho do fonte `.b`. Antes ele
