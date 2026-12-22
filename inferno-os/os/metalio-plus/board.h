@@ -23,6 +23,10 @@
 /* TPS65185, the panel's supplies; its control pins are on the expander */
 #define	BOARD_TPS_ADDR		0x68
 
+/* FT6336U touch controller; its reset is on the expander */
+#define	BOARD_TOUCH_ADDR	0x38
+#define	BOARD_TOUCH_INT		5
+
 /* TCA9555 expander, port 0 */
 #define	XVCOM			(1<<0)	/* TPS65185 VCOM_CTRL */
 #define	XPWRUP			(1<<1)	/* TPS65185 PWRUP */

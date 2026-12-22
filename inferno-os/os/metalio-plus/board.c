@@ -152,14 +152,32 @@ epdpoweroff(void)
 	xset(0, XWAKEUP);
 }
 
+/*
+ * The line also resets the 4G modem and the camera: only for the start,
+ * before either is in use.
+ */
+int
+touchreset(void)
+{
+	if(xaddr == 0 || xwrite(Xout+1, XRAIL) < 0)
+		return -1;
+	tsleep(&up->sleep, return0, nil, 10);
+	if(xwrite(Xout+1, XTOUCHRST|XRAIL) < 0)
+		return -1;
+	tsleep(&up->sleep, return0, nil, 300);
+	return 0;
+}
+
 /* from the first process, before the first Dis module */
 void
 boardinit(void)
 {
 	i2cinit(BOARD_I2C_SDA, BOARD_I2C_SCL);
+	tsleep(&up->sleep, return0, nil, 10);	/* the bus rises */
 	if(xinit9555() < 0)
 		print("board: no I/O expander: the panel stays off\n");
 	else
 		print("board: I/O expander at %#x\n", xaddr);
 	epdinit();
+	touchinit();
 }

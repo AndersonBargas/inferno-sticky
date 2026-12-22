@@ -3,8 +3,10 @@
 # Espressif's emulator, with the board's I2C devices and without them.
 #
 #   RISCV=/path/bin/riscv32-esp-elf- [ESPEMU=esp-emu] [ESPTOOL=esptool] \
-#	[BOOTLOADER=bootloader.bin] ./scripts/smoke-plus.sh
+#	[BOOTLOADER=bootloader.bin] [ESPEMU_TOOLS=dir] ./scripts/smoke-plus.sh
 #
+# ESPEMU_TOOLS is tools/ of the emulator's sources: with it the board's chips
+# are those of plus-board.py, which also touches the screen.
 # As scripts/smoke-s31.sh.  The emulator runs the panel's scan (LCD, DMA,
 # RMT and their interrupts) but has no panel: the picture checked is the one
 # in memory.  The logs go to out/smoke/metalio-plus*.log, the screen to
@@ -17,6 +19,8 @@ SMOKE=$ROOT/out/smoke
 OUT=$ROOT/out/metalio-plus
 ESPEMU=${ESPEMU:-esp-emu}
 BOOTLOADER=${BOOTLOADER:-}
+ESPEMU_TOOLS=${ESPEMU_TOOLS:-}
+PORT=${PORT:-5631}
 mkdir -p "$SMOKE" "$OUT"
 command -v "$ESPEMU" >/dev/null || { echo "smoke: no $ESPEMU" >&2; exit 1; }
 
@@ -55,8 +59,24 @@ expect() {
 	fi
 }
 
+# board <name> <port> [options]: plus-board.py for that boot
+board() {
+	name=$1
+	port=$2
+	shift 2
+	python3 "$ROOT/scripts/plus-board.py" "$ESPEMU_TOOLS" "$port" "$@" \
+		>"$SMOKE/$name-board.log" 2>&1 || true
+}
+
 boot metalio-plus 40 --cosim-board "$K/emulator.json" &
 boot metalio-plus-bare 40 &
+if [ -n "$ESPEMU_TOOLS" ]; then
+	# the start menu, and "shell" in it
+	board metalio-plus-touch "$PORT" --tap 14:30:1184 --tap 18:50:876 &
+	boot metalio-plus-touch 45 --cosim-tcp "127.0.0.1:$PORT" &
+	board metalio-plus-notouch $((PORT+1)) --no-touch &
+	boot metalio-plus-notouch 25 --cosim-tcp "127.0.0.1:$((PORT+1))" &
+fi
 wait
 
 L=metalio-plus
@@ -76,11 +96,27 @@ L=metalio-plus-bare
 expect $L "says there is no expander"	'^board: no I/O expander'
 expect $L "the toolbar is up"		'toolbar: menu'
 
-for L in metalio-plus metalio-plus-bare; do
+LOGS="metalio-plus metalio-plus-bare"
+if [ -n "$ESPEMU_TOOLS" ]; then
+	LOGS="$LOGS metalio-plus-touch metalio-plus-notouch"
+	L=metalio-plus-touch
+	expect $L "touch controller"	'^touch: FT6336U$'
+	expect $L "a tap reaches wm"	'wm: touch down x=15 y=592'
+	expect $L "a tap on the menu"	'wm: touch down x=25 y=438'
+	expect $L "a program opens"	'wm: join client id=2'
+	expect $L-board "supplies and resets in order"	'^board: ok$'
+	python3 "$ROOT/scripts/fbdump2png.py" "$SMOKE/$L.log" "$SMOKE/$L.png" || true
+	L=metalio-plus-notouch
+	expect $L "says there is no touch"	'^touch: no answer: it stays off$'
+	expect $L "the toolbar is up"	'toolbar: menu'
+	expect $L-board "supplies in order"	'^board: ok$'
+fi
+
+for L in $LOGS; do
 	if grep -En 'panic|RISC-V exception|link typecheck|Broken|the scan stopped|epd: power|[1-9][0-9]* underruns' "$SMOKE/$L.log" >&2; then
 		echo "smoke: FAIL $L: error lines in the log" >&2
 		FAIL=1
 	fi
 done
-[ "$FAIL" = 0 ] || { grep -hv '^[0-9]*x' "$SMOKE"/metalio-plus.log "$SMOKE"/metalio-plus-bare.log | tail -n 80 >&2; exit 1; }
+[ "$FAIL" = 0 ] || { grep -hv '^[0-9]*x' "$SMOKE"/metalio-plus*.log | tail -n 80 >&2; exit 1; }
 echo "smoke: metalio-plus ok"
