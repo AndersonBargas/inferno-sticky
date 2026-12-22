@@ -179,6 +179,7 @@ int	flashrgnerase(ulong, ulong, ulong, ulong);
 /* ota.c: A/B slots, /dev/ota* */
 void	otainit(void);
 void	otastart(void);
+char*	otabusy(void);		/* why the device must not sleep now, or nil */
 int	flashrgnprog(ulong, ulong, ulong, void*, ulong);
 int	flashrgnread(ulong, ulong, ulong, void*, ulong);
 extern int	flashwrok;
@@ -339,6 +340,9 @@ char*	buzzermode(void);
 int	buzzersetmode(char*);
 int	sensorsinit(void);
 extern int	rtcok, thok, imuok;
+enum { Srtc, Sth, Simu };
+int	sensorready(int);	/* probes again, with a backoff, one that is missing */
+void	sensorlost(int);
 
 /*
  * bq27220.c: BQ27220 fuel gauge at 0x55 (I2C0, GPIO0/1).  One read fills
