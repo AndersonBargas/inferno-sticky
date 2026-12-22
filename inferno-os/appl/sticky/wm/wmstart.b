@@ -66,8 +66,11 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	sdmount();
 	# the services set to start at boot (module/services.m); after the
 	# card, where their packages may live.  Those that need the network
-	# wait for it in the background.
-	run("/dis/service.dis", "service" :: "boot" :: nil);
+	# wait for it in the background.  Not in a safe boot (docs/health.md).
+	if(safeboot())
+		sys->print("wmstart: safe boot: no services\n");
+	else
+		run("/dis/service.dis", "service" :: "boot" :: nil);
 
 	wm = load Wm "/dis/wm/wm.dis";
 	if(wm == nil) {
@@ -76,6 +79,17 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	}
 	sys->print("wmstart: wm + %s\n", client);
 	wm->init(ctxt, "wm" :: client :: nil);
+}
+
+# the kernel crashed several times in a row: /dev/health starts with boot=safe
+safeboot(): int
+{
+	fd := sys->open("/dev/health", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	b := array[9] of byte;
+	n := sys->read(fd, b, len b);
+	return n == len b && string b == "boot=safe";
 }
 
 settheme()

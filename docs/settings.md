@@ -41,12 +41,15 @@ The kernel's first Dis module is `/dis/sysinit.dis`
 4. runs `/dis/wm/wmstart.dis`, or `/dis/sh.dis` on an image with no window
    system (the DevKitC).
 
+A safe boot, after three crashes in a row ([health.md](health.md)), applies
+none of it.
+
 The boot log says `sysinit: /data/config applied`, or prints one line per
 setting a ctl file refused.
 
 | setting | written to | notes |
 |---|---|---|
-| `power=saver\|balanced\|performance` | `/dev/power`: `profile <p>` | skipped when `/dev/power` says `resetok=0` (the last reset was a watchdog, a brownout or a clock/power glitch), so a profile that does not hold on a unit cannot put it in a reset loop |
+| `power=saver\|balanced\|performance` | `/dev/power`: `profile <p>` | skipped when `/dev/power` says `resetok=0` (the last boot ended in a crash, a watchdog, a brownout or a clock/power glitch), so a profile that does not hold on a unit cannot put it in a reset loop |
 | `cpu=80\|160\|240` | `/dev/power`: `cpu <n>` | only the CPU; skipped like `power` |
 | `autosleep=<s>\|off`, `sleepmode=…`, `sleepio=…`, `powerkey=…` | `/dev/power` | [light-sleep.md](light-sleep.md) |
 | `scale=1\|2` | `/dev/epdctl`: `scale <n>` | before the screen is attached |

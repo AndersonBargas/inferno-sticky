@@ -343,9 +343,9 @@ main(void)
 	/* (D/IRAM alias probe removed: it read 0x40390000, the IRAM window --
 	 * data access there is risky on silicon.) */
 	uartputc(']');
-	/* disarm the watchdogs the ROM/bootloader leaves armed */
-	*(volatile ulong*)(0x60008000 + 0xB0) = 0x50D83AA1;	/* RTC WDT wprotect */
-	*(volatile ulong*)(0x60008000 + 0x98) = 0;		/* RTC WDTCONFIG0 */
+	/* of the watchdogs the ROM/bootloader leaves armed, the RTC one goes
+	 * on with a longer limit, for the boot (health.c), and TIMG0's stops */
+	healthboot();
 	*(volatile ulong*)(0x6001F000 + 0x64) = 0x50D83AA1;	/* TIMG0 WDT wprotect */
 	*(volatile ulong*)(0x6001F000 + 0x48) = 0;		/* TIMG0 WDTCONFIG0 */
 	uartputc('1'); uartputc('\n');
@@ -433,6 +433,7 @@ main(void)
 	/* a fault that killed the console last boot left a record in RTC
 	 * memory (intr.c); print it before anything can fault again */
 	faultrecprint();
+	healthinit();
 
 #ifdef WIFI
 	/* WiFi shim (round 71, see docs/port-plan.md §70): builds the 120-slot
@@ -508,9 +509,9 @@ main(void)
 void
 exit(int inpanic)
 {
-	USED(inpanic);
-	for(;;)
-		;
+	if(inpanic)
+		crashreset();
+	reboot();
 }
 
 /*
@@ -527,11 +528,21 @@ reboot(void)
 		;
 }
 
+/*
+ * Stop on purpose (/dev/sysctl halt): no watchdog brings it back, except
+ * the one of a trial boot nobody confirmed (ota.c).
+ */
 void
 halt(void)
 {
+	print("halted\n");
+	delay(50);		/* the console sends it */
+	splhi();
+	wdtpause();
+	if(!otaontrial())
+		rwdtoff();
 	for(;;)
-		;
+		__asm__ __volatile__("waiti 15" ::: "memory");
 }
 
 void
@@ -607,6 +618,9 @@ kdemoproc(void *arg)
 	/* OTA (#O): /dev/ota, /dev/otactl, /dev/otakernel, /dev/otarootfs */
 	if(kbind("#O", "/dev", MAFTER) < 0)
 		print("bind #O /dev: %s\n", up->env->errstr);
+	/* health (#h): /dev/health, /dev/crashlog, /dev/stackstat */
+	if(kbind("#h", "/dev", MAFTER) < 0)
+		print("bind #h /dev: %s\n", up->env->errstr);
 	otastart();
 #ifdef BLE
 	/* Bluetooth LE (#b): /dev/hci, /dev/hcictl; off until "on" */
@@ -614,6 +628,7 @@ kdemoproc(void *arg)
 		print("bind #b /dev: %s\n", up->env->errstr);
 #endif
 	kproc("uart", uartkproc, nil, 0);
+	healthstart();
 	/* light sleep after a while without input, when autosleep is set */
 	kproc("sleep", sleepkproc, nil, 0);
 	/* the board's devices: power button, panel, touch, sensors, buttons
@@ -682,6 +697,7 @@ kprocchild(Proc *p, void (*func)(void*), void *arg)
 	 * (PSRAM), gave a double exception inside _WindowOverflow8 -- while
 	 * the same call from the boot stack (aligned) worked.
 	 */
+	stackpaint(p);		/* health.c: how much of it gets used */
 	sp = (ulong*)((((ulong)p->kstack + KSTACK) & ~15UL) - 16);
 	sp[0] = (ulong)func;
 	sp[1] = (ulong)arg;

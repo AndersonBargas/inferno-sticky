@@ -154,9 +154,10 @@ So a trial ends in one of these ways:
 |---|---|
 | `echo confirm >/dev/otactl` | the entry becomes `VALID`; the new slot stays |
 | no confirm before the deadline | a kproc reboots; the bootloader goes back |
-| power cut, reset or crash during the trial | the bootloader goes back at the next boot |
+| power cut or reset during the trial | the bootloader goes back at the next boot |
+| crash or hang seen by the kernel | the kernel records it and resets at once ([health.md](health.md)); the bootloader goes back |
 | the kernel hangs before `main` | the bootloader's RTC watchdog (9 s) resets it; the bootloader goes back |
-| the kernel hangs later in the trial | the RTC watchdog, armed for the deadline plus 2 min, resets it |
+| anything else that hangs later in the trial | the RTC watchdog, armed for the deadline plus 2 min, resets it |
 | the root FS is not the one built with the kernel | the kernel marks the slot `INVALID` and reboots at once |
 | `echo rollback >/dev/otactl` | marks the trial slot `INVALID` and reboots into the old one |
 

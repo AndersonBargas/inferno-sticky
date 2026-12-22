@@ -77,7 +77,7 @@ retries cover that.
 `/dev/power` changes are immediate and volatile: the kernel reads no file.
 At boot sysinit writes `power=` from `/data/config` to it
 ([settings.md](settings.md)), unless `/dev/power` says `resetok=0`: a boot
-after a watchdog, a brownout or a clock or power glitch (`reset=` is the cause)
+after a crash, a watchdog, a brownout or a clock or power glitch (`reset=` is the cause)
 ignores the saved profile and stays on `balanced`, so a profile that does not
 hold on a given unit cannot put it in a reset loop.
 

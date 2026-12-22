@@ -17,6 +17,9 @@ implement Sysinit;
 #   4. runs /dis/wm/wmstart.dis, or /dis/sh.dis when the image has no
 #      window system (the DevKitC), with the same arguments.
 #
+# A safe boot (the kernel crashed several times in a row, /dev/health,
+# docs/health.md) skips 2: a setting may be what brings it down.
+#
 #   sysinit [module [args...]]	another module than wmstart for 4
 #
 include "sys.m";
@@ -45,7 +48,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	sys = load Sys Sys->PATH;
 
 	ndblocal();
-	settings();
+	if(safeboot())
+		sys->print("sysinit: safe boot: /data/config not applied\n");
+	else
+		settings();
 	if(exists("#i") && sys->bind("#i", "/dev", Sys->MAFTER) < 0)
 		sys->print("sysinit: bind #i /dev: %r\n");
 
@@ -99,6 +105,17 @@ ndblocal()
 	}
 	sys->fprint(fd, "# %s -- this unit's network settings (ndb(6), attrdb)\n", Ndblocal);
 	sys->fprint(fd, "# /lib/ndb/local reads this file first: what is here wins.\n");
+}
+
+# the kernel says boot=safe or boot=normal first thing
+safeboot(): int
+{
+	fd := sys->open("/dev/health", Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	b := array[9] of byte;
+	n := sys->read(fd, b, len b);
+	return n == len b && string b == "boot=safe";
 }
 
 exists(f: string): int

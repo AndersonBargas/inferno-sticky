@@ -219,13 +219,14 @@ profinit(void)
  * soc/reset_reasons.h in IDF.  /dev/power shows it as reset= and
  * resetok=: sysinit applies the saved profile only after a normal start
  * (power on, software reset, USB reset), so a profile that does not hold
- * on a unit cannot put it in a reset loop.
+ * on a unit cannot put it in a reset loop.  The reset after a crash is a
+ * software one too: lastbad (health.c) tells it apart.
  */
 enum {
 	RTC_RESET_STATE	= 0x60008038,
 };
 
-static int
+int
 resetcause(void)
 {
 	return *(volatile ulong*)RTC_RESET_STATE & 0x3F;
@@ -234,6 +235,8 @@ resetcause(void)
 static int
 resetnormal(int c)
 {
+	if(lastbad)
+		return 0;
 	switch(c){
 	case 0x01:	/* power on */
 	case 0x03:	/* RTC_CNTL_SW_SYS_RST */

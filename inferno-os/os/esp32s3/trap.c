@@ -63,35 +63,37 @@ exchandler(Ureg *ur)
 	int cause;
 	ulong epc, vaddr;
 
+	excmoff();
 	if(ur == nil){
 		uartputc('!');
 		uartputc('n');
 		uartputc('i');
 		uartputc('l');
 		uartputc('\n');
-		for(;;)
-			;
+		crashrecord(CrashTrap, 0, 0, 0, 0, nil, "no frame");
+		crashreset();
 	}
 	cause = ur->cause;
 	epc = ur->pc;
 	vaddr = ur->vaddr;
 
 	/*
-	 * WiFi bring-up (round 17): this handler's output never reached the
-	 * USB console and the CPU spun here until the watchdog reset.  When
-	 * a fault is set to reboot, keep the registers and the fault record
-	 * in RTC memory and reset now; the next boot prints them.  Code
-	 * 0x80+cause in the record.
+	 * The record in RTC memory comes first (health.c): this handler's
+	 * output may never reach the USB console.  In the radio's bring-up
+	 * (WiFi round 17) the window state matters too: fatalfault() keeps
+	 * it in the fault record, with code 0x80+cause, and resets.
 	 */
-	if(faultreboot){
+	{
 		ulong a[16];
 
 		a[0] = ur->a0; a[1] = ur->a1; a[2] = ur->a2; a[3] = ur->a3;
 		a[4] = ur->a4; a[5] = ur->a5; a[6] = ur->a6; a[7] = ur->a7;
 		a[8] = ur->a8; a[9] = ur->a9; a[10] = ur->a10; a[11] = ur->a11;
 		a[12] = ur->a12; a[13] = ur->a13; a[14] = ur->a14; a[15] = ur->a15;
+		crashrecord(CrashTrap, cause, epc, vaddr, ur->ps, a, nil);
 		faultregs(epc, ur->ps, a);
-		fatalfault(0x80 | cause, epc, vaddr, ur->a0);
+		if(radioinit)
+			fatalfault(0x80 | cause, epc, vaddr, ur->a0);
 	}
 
 	/* Marker on the UART *before* print: print() is silent before
@@ -139,6 +141,5 @@ exchandler(Ureg *ur)
 	case 28: print("  (load prohibited)\n"); break;
 	case 29: print("  (store prohibited)\n"); break;
 	}
-	for(;;)
-		;
+	crashreset();
 }

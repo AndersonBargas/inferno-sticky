@@ -315,18 +315,23 @@ rgnok(ulong base, ulong len, ulong off, ulong n)
 static int
 rgnerase(int marks, ulong base, ulong len, ulong off, ulong n)
 {
-	ulong a;
+	ulong a, st;
 
 	if(n == 0 || !rgnok(base, len, off, n))
 		return -1;
 	if(base % SECTORSIZE || off % SECTORSIZE || n % SECTORSIZE)
 		return -1;
 	flashlock(marks);
+	healthop("flash erase");
 	for(a = off; a < off+n; a += SECTORSIZE){
+		st = flashwipstall;
 		flashcmd(MODE_SLOWRD, CMD_WREN, 8, 0, 0, 0, nil, 0, nil, 0, 1);
 		flashcmd(MODE_SLOWRD, CMD_SE, 8, base + a, 24, 0,
 			nil, 0, nil, 0, 1);
+		if(flashwipstall == st)
+			healthprogress();	/* a sector done, up to 0.4 s of it */
 	}
+	healthop(nil);
 	flashunlock();
 	return 0;
 }

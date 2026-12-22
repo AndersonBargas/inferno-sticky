@@ -301,7 +301,9 @@ endif
 # out, never in a release.  At boot the pools are refused their arenas
 # (poolfaulttest, port/alloc.c); `echo fail N > /dev/jit' makes the Nth
 # allocation of the next module the JIT compiles fail (jitfault.dis).
-# scripts/faulttest-qemu.sh builds with it and runs both.
+# scripts/faulttest-qemu.sh builds with it and runs both.  It also puts
+# /dev/healthtest in (health.c), which hangs and crashes the kernel for
+# scripts/healthtest-qemu.py.
 ifdef FAULTTEST
 CFLAGS += -DFAULTTEST=$(FAULTTEST)
 endif
@@ -535,7 +537,7 @@ wtest.o: wtest.c
 
 # SoC objects; the board Makefile lists its own in BOARDOBJ (board.o,
 # conf.o, the root FS tables and its drivers).
-SOCOBJ = boarddef.o jitmem.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o perf.o profile.o sleep.o psram.o flash.o flashwr.o ota.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
+SOCOBJ = boarddef.o jitmem.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o health.o perf.o profile.o sleep.o psram.o flash.o flashwr.o ota.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
 AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 
 # iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot

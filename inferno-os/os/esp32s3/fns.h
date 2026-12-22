@@ -14,6 +14,7 @@ void	clockintr(Ureg*, void*);
 ulong	clockus(void);
 extern	int	clockpreempt, clockirqtrace, clockok;
 extern	ulong	clockirqs, clocklost, clockps0;
+uvlong	clockus64(void);		/* us since boot */
 void	dumpregs(Ureg*);
 void	dumpproc(Proc*);
 void	excp(Ureg*);
@@ -59,6 +60,8 @@ extern int clockmhz;
 ulong	clockuptimems(void);		/* ms since clockinit (uptime of /dev/power) */
 uvlong	clockst(void);			/* raw SYSTIMER count, 16 MHz */
 void	clockadvance(uvlong);		/* add the us of a light sleep to m->ticks */
+void	wdtarm(int);
+void	wdtfeed(void);
 int	wdtpause(void);
 void	wdtresume(int);
 
@@ -268,7 +271,6 @@ void	wintestkproc(void*);
 extern	int	wintestfail;
 
 void	watchdog(void);
-void	wdtarm(void);
 void	faultregs(ulong, ulong, ulong*);
 void	kproctramp(void);
 extern void (*screenputs)(char*, int);
@@ -408,7 +410,35 @@ void	idlehands(void);	/* clock.c: waiti until the next interrupt (IDLEWAIT) */
 #define	procrestore(p)	USED(p)
 #define	procsave(p)	USED(p)
 int	faultrecprint(void);
-extern	int	faultreboot, faultrecseen, *faultslot, *faultprofn, faultprofsz;
+/* health.c: watchdog, crash record, safe boot (docs/health.md) */
+enum {
+	CrashPanic,
+	CrashTrap,		/* exception with a register frame (trap.c) */
+	CrashVector,		/* levels 2..7, double exception (intr.c) */
+	CrashSched,		/* nobody made progress */
+	CrashVm,		/* the Dis VM did not */
+	CrashReset,		/* the watchdog, with no code left running */
+};
+void	healthboot(void);
+void	healthinit(void);
+void	healthstart(void);
+void	healthtick(Ureg*);
+void	healthrun(void);
+void	healthprogress(void);
+void	healthop(char*);
+ulong	excmoff(void);			/* intr.c */
+void	crashrecord(int, ulong, ulong, ulong, ulong, ulong*, char*);
+void	crashreset(void);
+void	hardreset(void);
+char*	resetname(int);
+ulong	stackfree(Proc*);
+void	stackpaint(Proc*);
+extern	int	safeboot, radioskip, radioinit, lastbad;
+int	resetcause(void);		/* profile.c */
+void	rwdtarm(ulong);			/* ota.c: the RTC watchdog, seconds */
+void	rwdtoff(void);
+int	otaontrial(void);
+extern	int	faultrecseen, *faultslot, *faultprofn, faultprofsz;
 extern	ulong	*faultprofbuf;
 /* jitmem.c */
 int	isjitmem(void*);
