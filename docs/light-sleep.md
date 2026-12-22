@@ -132,7 +132,12 @@ Autosleep does nothing:
 - on external power (the gauge says charging, full or idle): the battery is
   what sleep saves, and the USB console would go quiet;
 - in the first minute after boot;
-- while a sleep is already in progress.
+- while a sleep is already in progress;
+- while a system update is being written, or a trial boot waits for its
+  `confirm` (`echo sleep` is refused too).
+
+A sleep that is refused, or that the chip rejects, is tried again after
+another N seconds without input.
 
 Anything that has to keep running (a 9P export, a Cloudflare tunnel, a long
 copy) stops while the device sleeps and resumes after it: the network

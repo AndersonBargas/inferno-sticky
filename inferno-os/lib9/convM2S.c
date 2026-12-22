@@ -181,7 +181,7 @@ convM2S(uchar *ap, uint nap, Fcall *f)
 		p += BIT64SZ;
 		f->count = GBIT32(p);
 		p += BIT32SZ;
-		if(p+f->count > ep)
+		if(f->count > ep-p)	/* p+count can wrap */
 			return 0;
 		f->data = (char*)p;
 		p += f->count;
@@ -274,7 +274,7 @@ convM2S(uchar *ap, uint nap, Fcall *f)
 			return 0;
 		f->count = GBIT32(p);
 		p += BIT32SZ;
-		if(p+f->count > ep)
+		if(f->count > ep-p)	/* p+count can wrap */
 			return 0;
 		f->data = (char*)p;
 		p += f->count;

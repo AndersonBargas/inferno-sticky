@@ -17,7 +17,7 @@
  *   /dev/sd0data   the card as a byte array (reads and writes at any
  *                  offset; partial blocks are read-modify-write)
  *   /dev/sd0ctl    reading: "type=SDHC blocks=… size=…MB init=… rd=…
- *                  wr=… err=…"; writing "init" re-probes the card
+ *                  wr=… err=… back=… last=…"; writing "init" re-probes the card
  *
  * The card is probed on the first open (or "init"), not at boot: no
  * boot time spent without a card, and a card inserted later works.
@@ -46,6 +46,7 @@ enum {
 	CMD0	= 0,		/* GO_IDLE_STATE */
 	CMD8	= 8,		/* SEND_IF_COND */
 	CMD9	= 9,		/* SEND_CSD */
+	CMD10	= 10,		/* SEND_CID */
 	CMD12	= 12,
 	CMD16	= 16,		/* SET_BLOCKLEN */
 	CMD17	= 17,		/* READ_SINGLE_BLOCK */
@@ -86,6 +87,10 @@ struct Card {
 	int	slow;		/* half-period delay in us (init: ~200 kHz) */
 	char	*why;		/* last init failure */
 	ulong	nread, nwrite, nerr, ninit;
+	ulong	nback;		/* errors that a new init cured */
+	uchar	id[32];		/* CSD and CID of the last card */
+	ulong	gen;		/* counts the cards seen: qid.vers of an open sd0data */
+	char	*last;		/* last request that failed (sd0ctl) */
 	uchar	buf[BSIZE];
 };
 
@@ -230,7 +235,7 @@ csdblocks(uchar *csd)
 static int
 cardinit(void)
 {
-	uchar r7[4], csd[16];
+	uchar r7[4], csd[16], id[32];
 	int i, r;
 	ulong t;
 
@@ -305,6 +310,16 @@ cardinit(void)
 		return -1;
 	}
 	deselect();
+	memset(id, 0, sizeof id);
+	memmove(id, csd, sizeof csd);
+	r = command(CMD10, 0);
+	if(r != 0 || readdata(id+16, 16) < 0)
+		memset(id+16, 0, 16);	/* known by the CSD alone */
+	deselect();
+	if(card.gen == 0 || memcmp(id, card.id, sizeof id) != 0){
+		memmove(card.id, id, sizeof id);
+		card.gen++;
+	}
 	card.blocks = csdblocks(csd);
 	card.why = nil;
 	card.ok = 1;
@@ -381,6 +396,20 @@ cardunlock(void)
 	qunlock(&card);
 }
 
+static void
+sderror(char *s)
+{
+	card.last = s;
+	error(s);
+}
+
+static void
+samecard(ulong gen)
+{
+	if(gen != card.gen)
+		sderror("sd: the card was changed");
+}
+
 /* probe the card if needed; called with the locks held, raises on failure */
 static void
 ensurecard(void)
@@ -388,7 +417,25 @@ ensurecard(void)
 	if(card.ok)
 		return;
 	if(cardinit() < 0)
-		error(card.why ? card.why : "sd: init failed");
+		sderror(card.why ? card.why : "sd: init failed");
+}
+
+/*
+ * A block that failed: the card may have been pulled out and put back,
+ * or have lost its state in a supply glitch, and nothing but an init
+ * brings it back (before, only `echo init').  Once per request.  A write
+ * is repeated whole, which is harmless.  When another card answers, what
+ * the caller has in mind (the FAT dossrv holds) is not on it: the files
+ * open since before keep failing, and a new open sees the new card.
+ */
+static void
+recover(ulong gen, int *tried)
+{
+	if((*tried)++)
+		sderror(Eio);
+	card.ok = 0;
+	ensurecard();
+	samecard(gen);
 }
 
 /* open and "init": probe under the locks */
@@ -445,7 +492,10 @@ sdopen(Chan *c, int omode)
 {
 	if((ulong)c->qid.path == Qdata)
 		probe(0);
-	return devopen(c, omode, sdtab, nelem(sdtab), devgen);
+	c = devopen(c, omode, sdtab, nelem(sdtab), devgen);
+	if((ulong)c->qid.path == Qdata)
+		c->qid.vers = card.gen;
+	return c;
 }
 
 static void
@@ -454,11 +504,12 @@ sdclose(Chan*)
 }
 
 static long
-sdrdwr(int write, void *a, long n, vlong off)
+sdrdwr(int write, ulong gen, void *a, long n, vlong off)
 {
 	uchar *p;
 	uvlong lba;
 	long done, k, o;
+	int r, tried;
 
 	if(off < 0)
 		error(Ebadarg);
@@ -468,8 +519,10 @@ sdrdwr(int write, void *a, long n, vlong off)
 		nexterror();
 	}
 	ensurecard();
+	samecard(gen);
 	p = a;
 	done = 0;
+	tried = 0;
 	while(done < n){
 		lba = (off + done) / BSIZE;
 		if(lba >= card.blocks)
@@ -479,28 +532,32 @@ sdrdwr(int write, void *a, long n, vlong off)
 		if(k > n - done)
 			k = n - done;
 		if(!write){
-			if(o == 0 && k == BSIZE){
-				if(readblock(lba, p + done) < 0)
-					error(Eio);
-			}else{
-				if(readblock(lba, card.buf) < 0)
-					error(Eio);
-				memmove(p + done, card.buf + o, k);
+			if(o == 0 && k == BSIZE)
+				r = readblock(lba, p + done);
+			else{
+				r = readblock(lba, card.buf);
+				if(r == 0)
+					memmove(p + done, card.buf + o, k);
 			}
 		}else{
-			if(o == 0 && k == BSIZE){
-				if(writeblock(lba, p + done) < 0)
-					error(Eio);
-			}else{
-				if(readblock(lba, card.buf) < 0)
-					error(Eio);
-				memmove(card.buf + o, p + done, k);
-				if(writeblock(lba, card.buf) < 0)
-					error(Eio);
+			if(o == 0 && k == BSIZE)
+				r = writeblock(lba, p + done);
+			else{
+				r = readblock(lba, card.buf);
+				if(r == 0){
+					memmove(card.buf + o, p + done, k);
+					r = writeblock(lba, card.buf);
+				}
 			}
+		}
+		if(r < 0){
+			recover(gen, &tried);
+			continue;	/* the same block again */
 		}
 		done += k;
 	}
+	if(tried)
+		card.nback++;
 	poperror();
 	cardunlock();
 	return done;
@@ -515,12 +572,13 @@ sdread(Chan *c, void *a, long n, vlong off)
 	case Qdir:
 		return devdirread(c, a, n, sdtab, nelem(sdtab), devgen);
 	case Qdata:
-		return sdrdwr(0, a, n, off);
+		return sdrdwr(0, c->qid.vers, a, n, off);
 	case Qctl:
 		if(card.ok)
-			snprint(buf, sizeof buf, "type=%s blocks=%llud size=%lludMB init=%lud rd=%lud wr=%lud err=%lud\n",
+			snprint(buf, sizeof buf, "type=%s blocks=%llud size=%lludMB init=%lud rd=%lud wr=%lud err=%lud back=%lud last=%s\n",
 				card.hc ? "SDHC" : card.v2 ? "SDv2" : "SDv1", card.blocks,
-				card.blocks >> 11, card.ninit, card.nread, card.nwrite, card.nerr);
+				card.blocks >> 11, card.ninit, card.nread, card.nwrite, card.nerr,
+				card.nback, card.last ? card.last : "-");
 		else
 			snprint(buf, sizeof buf, "type=none init=%lud why=%s\n",
 				card.ninit, card.why ? card.why : "not initialised");
@@ -535,7 +593,7 @@ sdwrite(Chan *c, void *a, long n, vlong off)
 {
 	switch((ulong)c->qid.path){
 	case Qdata:
-		return sdrdwr(1, a, n, off);
+		return sdrdwr(1, c->qid.vers, a, n, off);
 	case Qctl:
 		if(n >= 4 && strncmp(a, "init", 4) == 0){
 			probe(1);

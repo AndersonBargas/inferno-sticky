@@ -161,7 +161,7 @@ sbattery(int *v)
 static int
 sth(int *v)
 {
-	if(!thok || thread(&v[0], &v[1]) < 0)
+	if(!sensorready(Sth) || thread(&v[0], &v[1]) < 0)
 		return -1;
 	return 0;
 }
@@ -169,8 +169,12 @@ sth(int *v)
 static int
 simu(int *v)
 {
-	if(!imuok || imuread(&v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) < 0)
+	if(!sensorready(Simu))
 		return -1;
+	if(imuread(&v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) < 0){
+		sensorlost(Simu);
+		return -1;
+	}
 	return 0;
 }
 

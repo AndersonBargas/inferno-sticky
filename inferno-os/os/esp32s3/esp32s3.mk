@@ -306,7 +306,8 @@ endif
 # out, never in a release.  At boot the pools are refused their arenas
 # (poolfaulttest, port/alloc.c); `echo fail N > /dev/jit' makes the Nth
 # allocation of the next module the JIT compiles fail (jitfault.dis).
-# scripts/faulttest-qemu.sh builds with it and runs both.
+# A kproc breaks the scheduler and the stacks on purpose (port/faulttest.c).
+# scripts/faulttest-qemu.sh builds with it and runs them all.
 ifdef FAULTTEST
 CFLAGS += -DFAULTTEST=$(FAULTTEST)
 endif
@@ -418,6 +419,9 @@ endif
 PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache netif netaux dial $(BOARDPORT)
 ifneq ($(KEYRING),0)
 PORT += devssl
+endif
+ifdef FAULTTEST
+PORT += faulttest
 endif
 
 TK_OBJ = $(patsubst $(ROOT)/libtk/%.c,libtk/%.o,$(wildcard $(ROOT)/libtk/*.c))

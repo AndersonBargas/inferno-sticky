@@ -173,6 +173,8 @@ Fgrp*		newfgrp(Fgrp*);
 Mount*		newmount(Mhead*, Chan*, int, char*);
 Pgrp*		newpgrp(void);
 Proc*		newproc(void);
+int		nprocs(void);
+void		stackcheck(Proc*);
 char*		nextelem(char*, char*);
 void		nexterror(void);
 Cname*		newcname(char*);

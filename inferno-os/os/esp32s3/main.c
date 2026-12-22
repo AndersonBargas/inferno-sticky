@@ -620,6 +620,13 @@ kdemoproc(void *arg)
 	kproc("uart", uartkproc, nil, 0);
 	/* light sleep after a while without input, when autosleep is set */
 	kproc("sleep", sleepkproc, nil, 0);
+#ifdef FAULTTEST
+	{
+		extern void kernfaulttest(void*);
+
+		kproc("faulttest", kernfaulttest, nil, 0);
+	}
+#endif
 	/* the board's devices: power button, panel, touch, sensors, buttons
 	 * (os/<board>/board.c) */
 	boardinit();
@@ -653,8 +660,9 @@ kdemoproc(void *arg)
  * kproctramp (l.s) calls this when a kproc function returns.  Before, that
  * path was `j 1b': a silent full-CPU spin (interrupts enabled, no
  * preemption) that kills the console and looks exactly like a kernel hang.
- * A kproc must never return; if one does, park it (sleep) and name it --
- * the system stays alive and the next log line says which function it was.
+ * A kproc must not return; if one does, name it and end it with pexit, so
+ * its slot in the process table (64 of them) is not lost.  fn is not
+ * printed: it comes from the stack slot the function reused.
  */
 void
 kprocreturn(void *fn)
@@ -664,10 +672,8 @@ kprocreturn(void *fn)
 		for(;;)
 			delay(100);
 	}
-	print("kproc: %s returned (fn=%p); halted (bug: a kproc must not return)\n",
-		up->text, fn);
-	for(;;)
-		sleep(&up->sleep, return0, nil);
+	print("kproc: %s returned; process ended\n", up->text);
+	pexit("", 0);
 }
 
 /*

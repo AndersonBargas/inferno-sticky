@@ -9,7 +9,7 @@
 #   smoke         both images in that QEMU: the devkitc shell answers on
 #                 the UART; the Sticky boots straight into `wm' (toolbar,
 #                 menu, keyboard, Virgil; screendump as an artifact); then
-#                 the out-of-memory tests on an image with failpoints
+#                 the out-of-memory and fault tests on an image with failpoints
 #                 (scripts/faulttest-qemu.sh).
 #   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
 #                 QEMU, and the ESP32-S31 image on Espressif's emulator.
@@ -42,6 +42,9 @@ jobs:
 
       - name: Refresh log parser (epdstats.py)
         run: python3 scripts/test-epdstats.py
+
+      - name: I2C, touch and microSD drivers on the host, with faults
+        run: ./scripts/test-bus.sh
 
       - name: Power loss on /data (ramfs.c on a simulated flash)
         run: ./scripts/test-datafs.sh

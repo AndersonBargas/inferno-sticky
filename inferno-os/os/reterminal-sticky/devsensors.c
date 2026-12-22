@@ -61,7 +61,8 @@
  *                 SYSTIMER; cpu = busy over the last beat; vm = Dis VM
  *                 idle since boot, as the beat line), then one line per
  *                 process: pid, name, state, CPU ms run (measured at
- *                 every switch; clock.c cpuin/cpuout, proc.c procstat)
+ *                 every switch; clock.c cpuin/cpuout, proc.c procstat),
+ *                 most kernel stack ever used, in bytes
  *   /dev/log      o console do kernel (anel de 16 KB, ver klog.c): ler e'
  *                 acompanhar ao vivo (bloqueia quando nao ha' nada novo);
  *                 escrever injeta uma linha.  /dev/logctl: "clear" zera,
@@ -274,33 +275,118 @@ kprocsread(void *a, long n, vlong off)
 	return n;
 }
 
+/*
+ * The chips of the sensor bus.  One that did not answer at boot, or
+ * stopped, is probed again by whoever reads its file: after REPROBEMIN,
+ * then twice as long after each failure, up to REPROBEMAX.  Between tries
+ * the file says "absent" without touching the bus.  "rescan" probes now.
+ */
+enum {
+	REPROBEMIN	= 5000,		/* ms */
+	REPROBEMAX	= 300000,
+};
+
+typedef struct Sensor Sensor;
+struct Sensor {
+	char	*name;
+	int	*ok;
+	int	(*init)(void);
+	QLock	lk;
+	ulong	last;		/* uptime of the last failed probe */
+	ulong	wait;		/* 0: probe at the next read */
+};
+
+static Sensor sensors[] = {
+	[Srtc]	{ "rtc", &rtcok, rtcinit },
+	[Sth]	{ "th", &thok, thinit },
+	[Simu]	{ "imu", &imuok, imuinit },
+};
+
+static int
+sensorprobe(Sensor *s)
+{
+	*s->ok = s->init() == 0;
+	if(*s->ok){
+		s->wait = 0;
+		return 1;
+	}
+	s->last = clockuptimems();
+	s->wait = s->wait == 0 ? REPROBEMIN : 2*s->wait;
+	if(s->wait > REPROBEMAX)
+		s->wait = REPROBEMAX;
+	return 0;
+}
+
+int
+sensorready(int i)
+{
+	Sensor *s;
+	int r;
+
+	s = &sensors[i];
+	if(*s->ok)
+		return 1;
+	if(!canqlock(&s->lk))
+		return 0;		/* somebody is probing it */
+	r = *s->ok;
+	if(!r && (s->wait == 0 || clockuptimems() - s->last >= s->wait)){
+		r = sensorprobe(s);
+		if(r)
+			print("sensors: %s is back\n", s->name);
+	}
+	qunlock(&s->lk);
+	return r;
+}
+
+/* its settings may be gone (the IMU's are): set it up again before the next use */
+void
+sensorlost(int i)
+{
+	*sensors[i].ok = 0;
+}
+
+static void
+sensorsprobe(void)
+{
+	int i;
+
+	for(i = 0; i < nelem(sensors); i++){
+		qlock(&sensors[i].lk);
+		sensors[i].wait = 0;
+		sensorprobe(&sensors[i]);
+		qunlock(&sensors[i].lk);
+	}
+}
+
 static long
 sensorsread(Chan *c, void *a, long n, vlong off)
 {
 	char buf[320];
-	char st[320];		/* I2CSTATMAX em i2c.c */
+	char st[512];		/* i2cstatstr is the longest */
 	int f, m, r;
 
 	switch((ulong)c->qid.path){
 	case Qdir:
 		return devdirread(c, a, n, sensorstab, nelem(sensorstab), devgen);
 	case Qrtc:
-		if(!rtcok)
+		if(!sensorready(Srtc))
 			error("rtc absent");
 		if((r = rtcstr(buf, sizeof buf)) < 0)
 			i2cerror("rtc", r);
 		break;
 	case Qth:
-		if(!thok)
+		if(!sensorready(Sth))
 			error("th absent");
 		if((r = thstr(buf, sizeof buf)) < 0)
 			i2cerror("th", r);
 		break;
 	case Qimu:
-		if(!imuok)
+		if(!sensorready(Simu))
 			error("imu absent");
-		if((r = imustr(buf, sizeof buf)) < 0)
+		if((r = imustr(buf, sizeof buf)) < 0){
+			sensorlost(Simu);
 			i2cerror("imu", r);
+		}
 		break;
 	case Qbattery:
 		/*
@@ -395,9 +481,7 @@ i2cctl(char *cmd)
 	if(strncmp(cmd, "rescan", 6) == 0){
 		print("i2cctl: rescanning the sensor bus\n");
 		i2crevive(I2CSENS);
-		rtcok = rtcinit() == 0;
-		thok = thinit() == 0;
-		imuok = imuinit() == 0;
+		sensorsprobe();
 		bq27220init();
 		i2cscan();
 		print("i2cctl: rtc=%d th=%d imu=%d bq=%d\n", rtcok, thok, imuok, bqok);
@@ -548,7 +632,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 	USED(off);
 	switch((ulong)c->qid.path){
 	case Qrtc:
-		if(!rtcok)
+		if(!sensorready(Srtc))
 			error("rtc absent");
 		if(n >= (long)sizeof buf)
 			n = sizeof buf - 1;
@@ -795,7 +879,7 @@ sensorsinit(void)
 
 	i2cinit();
 	i2crevive(I2CSENS);		/* probes comecam de uma tabela limpa */
-	rtcok = rtcinit() == 0;
+	sensorprobe(&sensors[Srtc]);
 	/*
 	 * Round 85: a hora do PCF8563 vira o relogio de parede do kernel
 	 * (/dev/time).  Antes o /dev/time comecava em zero -- a regua da
@@ -813,8 +897,8 @@ sensorsinit(void)
 	settod((vlong)TODTEST);
 	print("rtc: TODTEST settod(%d) -- wall clock without the chip\n", TODTEST);
 #endif
-	thok = thinit() == 0;
-	imuok = imuinit() == 0;
+	sensorprobe(&sensors[Sth]);
+	sensorprobe(&sensors[Simu]);
 	/*
 	 * Round 83: o gauge BQ27220 (0x55) entra no mesmo barramento e na
 	 * mesma passada do boot.  Nao imprime nada quando existe (a linha
