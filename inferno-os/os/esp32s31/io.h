@@ -16,6 +16,7 @@ enum {
 enum {
 	Sigi2c1scl	= 70,
 	Sigi2c1sda	= 71,
+	Sigledc0	= 126,		/* and the next, for its channels */
 	Siglcdpclk	= 149,
 	Siglcdde	= 151,
 	Siglcdhsync	= 152,

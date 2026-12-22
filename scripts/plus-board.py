@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """The Metalio E-Ink4 Plus around the chip, for esp-emu --cosim-tcp:
-the TCA9555 expander, the TPS65185 supply and the FT6336U touch controller.
+the TCA9555 expander with its keys, the TPS65185 supply, the FT6336U touch
+controller and the front light.
 
-    plus-board.py TOOLS PORT [--no-touch] [--tap SECONDS:X:Y ...]
+    plus-board.py TOOLS PORT [--no-touch] [--tap SECONDS:X:Y[:MS] ...]
+                  [--key SECONDS:NAME[:MS] ...]
 
 TOOLS is the tools/ directory of github.com/espressif/esp-emulator, which has
-the protocol.  X and Y are panel pixels, held upright: 684x1216.  A tap lasts
-150 ms.  At the end it prints what the firmware did wrong, or `board: ok'.
+the protocol.  X and Y are panel pixels, held upright: 684x1216.  A tap or a
+key (volup, voldown, power) lasts 150 ms, or MS; home, back and next are taps
+at 100, 200 and 300:1600.  SECONDS are of the emulated clock, from the start,
+or written +SECONDS from when the firmware sets the light to warm only, which
+a test does when it is ready for them.  It prints what the light does, and at the end what
+the firmware did wrong, or `board: ok'.
 """
 import argparse
 import sys
@@ -17,15 +23,18 @@ ap.add_argument("tools")
 ap.add_argument("port", type=int)
 ap.add_argument("--no-touch", action="store_true")
 ap.add_argument("--tap", action="append", default=[])
+ap.add_argument("--key", action="append", default=[])
 args = ap.parse_args()
 sys.path.insert(0, args.tools)
 from cosim_tcp import wire                          # noqa: E402
 from cosim_tcp.device import Device, Session        # noqa: E402
 
-SDA, SCL, INT, XOE = 0, 1, 5, 18
+SDA, SCL, XINT, INT, COOL, WARM, XOE = 0, 1, 2, 5, 6, 7, 18
 EXPANDER, TPS, TOUCH = 0x20, 0x68, 0x38
 VCOM, PWRUP, WAKEUP = 1, 2, 4                       # port 0
 TOUCHRST = 4                                        # port 1
+KEYS = {"volup": 1, "voldown": 2, "power": 0x80}
+MAXDUTY = 0.10                                      # of each LED, by the maker
 MS = 1000000
 
 
@@ -35,7 +44,7 @@ class Board(Device):
     def __init__(self):
         super().__init__(args)
         self.reg = {
-            EXPANDER: {2: 0xFF, 3: 0xFF, 6: 0xFF, 7: 0xFF},
+            EXPANDER: {1: 0xFF, 2: 0xFF, 3: 0xFF, 6: 0xFF, 7: 0xFF},
             TPS: {0x10: 0x65},
             TOUCH: {0xA3: 0x64, 0x9F: 0x26, 0xA4: 1},
         }
@@ -44,15 +53,29 @@ class Board(Device):
         self.wrong = []
         self.powered = 0
         self.reset_at = None                        # when touch left reset
-        self.events = []                            # (ns, point or None)
+        self.unread = set()                         # expander ports changed
+        self.light = {COOL: 0.0, WARM: 0.0}
+        self.events = []                            # (ns, what, value)
+        self.later = []                             # the same, for +SECONDS
         for t in args.tap:
-            at, x, y = t.split(":")
-            at = int(float(at)*1000)*MS
-            self.events += [(at, (int(x), int(y))), (at + 150*MS, None)]
+            at, x, y, *ms = t.split(":")
+            self.press(at, ms, self.touch, (int(x), int(y)), None)
+        for t in args.key:
+            at, name, *ms = t.split(":")
+            self.press(at, ms, self.key, (KEYS[name], True), (KEYS[name], False))
         self.events.sort(key=lambda e: e[0])
+        self.later.sort(key=lambda e: e[0])
+
+    def press(self, at, ms, what, on, off):
+        events = self.later if at[0] == "+" else self.events
+        at = int(float(at)*1000)*MS
+        events += [(at, what, on), (at + int(*ms or [150])*MS, what, off)]
 
     def claims(self):
-        return [wire.gpio_claim(1 << INT, 1 << XOE)] + [
+        pwm = wire.field(3, wire.varint(1 << COOL | 1 << WARM))
+        gpio = wire.field(1, wire.varint(1 << INT | 1 << XINT)) \
+            + wire.field(2, wire.varint(1 << XOE)) + pwm
+        return [wire.ld(1, gpio)] + [
             wire.i2c_claim(a, SCL, SDA) for a in self.reg
             if a != TOUCH or not args.no_touch]
 
@@ -65,19 +88,48 @@ class Board(Device):
 
     def start(self, now):
         self.bus.drive(INT, 1)
+        self.bus.drive(XINT, 1)
 
     def tick(self, now):
         while self.events and self.events[0][0] <= now:
-            _, point = self.events.pop(0)
-            r = self.reg[TOUCH]
-            if point:
-                x, y = point
-                r.update({2: 1, 3: 2 << 6 | x >> 8, 4: x & 0xFF, 5: y >> 8, 6: y & 0xFF})
-            else:
-                r.update({2: 0, 3: 1 << 6 | r[3] & 0xF})
-            if r[0xA4] != 0:
-                self.bad("a touch, and INT was not set up")
-            self.bus.drive(INT, 0 if point else 1)
+            _, what, value = self.events.pop(0)
+            what(value)
+
+    def touch(self, point):
+        r = self.reg[TOUCH]
+        if point:
+            x, y = point
+            r.update({2: 1, 3: 2 << 6 | x >> 8, 4: x & 0xFF, 5: y >> 8, 6: y & 0xFF})
+        else:
+            r.update({2: 0, 3: 1 << 6 | r[3] & 0xF})
+        if r[0xA4] != 0:
+            self.bad("a touch, and INT was not set up")
+        self.bus.drive(INT, 0 if point else 1)
+
+    def key(self, value):
+        bit, down = value
+        r = self.reg[EXPANDER]
+        self.inputs(1, r[1] & ~bit if down else r[1] | bit)
+
+    def inputs(self, port, v):
+        """The expander's inputs: INT is low until the changed port is read."""
+        r = self.reg[EXPANDER]
+        if r.get(port, 0) != v:
+            r[port] = v
+            self.unread.add(port)
+            self.bus.drive(XINT, 0)
+
+    def pwm(self, pin, period, high):
+        duty = high/period if period else 0.0
+        if duty == self.light[pin]:
+            return
+        self.light[pin] = duty
+        if duty > MAXDUTY:
+            self.bad(f"front light at {duty:.0%}")
+        print(f"light: cool {self.light[COOL]:.1%} warm {self.light[WARM]:.1%}", flush=True)
+        if self.light[COOL] == 0 and self.light[WARM] > 0:
+            self.events += [(self.bus.now + at, *e) for at, *e in self.later]
+            self.later = []
 
     def gpio(self, pin, level):
         if pin == XOE and level != self.xoe:
@@ -105,10 +157,15 @@ class Board(Device):
             if t.addr == EXPANDER:
                 self.expander(*before)
         if t.addr == EXPANDER:
-            reg[0] = 0x80 if self.pins(0) & PWRUP else 0
+            self.inputs(0, 0x80 if self.pins(0) & PWRUP else 0)
         reg_pg = self.reg[TPS]
         reg_pg[0x0F] = 0xFA if self.rails() else 0
-        out = bytes(reg.get(self.ptr[t.addr] + i, 0) for i in range(t.read_len))
+        got = range(self.ptr[t.addr], self.ptr[t.addr] + t.read_len)
+        out = bytes(reg.get(i, 0) for i in got)
+        if t.addr == EXPANDER and self.unread:
+            self.unread -= set(got)
+            if not self.unread:
+                self.bus.drive(XINT, 1)
         return True, out
 
     def expander(self, p0, p1):
@@ -124,16 +181,25 @@ class Board(Device):
     def closed(self):
         if not self.powered:
             self.wrong.append("the panel never had supplies")
-        if self.events:
+        if self.events or self.later:
             self.wrong.append("the emulator left before the last tap")
         for w in self.wrong:
             print("board:", w)
         print("board: ok" if not self.wrong else "board: FAIL", flush=True)
 
 
+class Bus(Session):
+    def frame(self, topic, payload):
+        super().frame(topic, payload)
+        state = wire.decode(payload).get(12)        # PwmState
+        if state is not None:
+            state = wire.decode(state)
+            self.each("pwm", state[1], state.get(2, 0), state.get(3, 0))
+
+
 for i in range(100):
     try:
-        session = Session(args.port, [Board()])
+        session = Bus(args.port, [Board()])
         break
     except OSError:
         time.sleep(0.05)

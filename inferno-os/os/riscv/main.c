@@ -179,6 +179,9 @@ initproc(void *arg)
 #ifdef DISPLAY
 	bindat("#m", "/dev", MAFTER);	/* sysinit binds #i */
 #endif
+#ifdef BOARDDEV
+	bindat("#B", "/dev", MAFTER);
+#endif
 	kproc("uart", uartkproc, nil, 0);
 	boardinit();
 	disinit(rootfsfull && !smallmem ? INITMOD : FALLBACKMOD);

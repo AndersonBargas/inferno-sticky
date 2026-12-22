@@ -6,7 +6,7 @@
 #	[BOOTLOADER=bootloader.bin] [ESPEMU_TOOLS=dir] ./scripts/smoke-plus.sh
 #
 # ESPEMU_TOOLS is tools/ of the emulator's sources: with it the board's chips
-# are those of plus-board.py, which also touches the screen.
+# are those of plus-board.py, which also touches the screen and the keys.
 # As scripts/smoke-s31.sh.  The emulator runs the panel's scan (LCD, DMA,
 # RMT and their interrupts) but has no panel: the picture checked is the one
 # in memory.  The logs go to out/smoke/metalio-plus*.log, the screen to
@@ -35,17 +35,33 @@ command -v "$ESPEMU" >/dev/null || { echo "smoke: no $ESPEMU" >&2; exit 1; }
 	exit 1
 }
 
-# boot <name> <seconds> [emulator options]; ^P asks for the screen
+# boot <name> <seconds> [emulator options]; ^P asks for the screen.  With
+# TYPE, what to type once a window opens
 boot() {
 	name=$1
 	secs=$2
 	shift 2
 	cp "$K/flash.bin" "$OUT/$name.bin"
-	(sleep $((secs-8)); printf '\020'; sleep 6) |
+	(
+		if [ -n "${TYPE:-}" ]; then
+			i=0
+			until grep -q 'wm: join client id=2' "$SMOKE/$name.log" || [ $i -ge $((secs-20)) ]; do
+				sleep 1
+				i=$((i+1))
+			done
+			sleep 3
+			printf '%s\n' "$TYPE"
+			sleep $((secs-11-i))
+		else
+			sleep $((secs-8))
+		fi
+		printf '\020'
+		sleep 6
+	) |
 		"$ESPEMU" --chip esp32s31 --psram-size 16M --timeout "${secs}s" \
 		$([ -n "$BOOTLOADER" ] || echo --skip-rom --skip-bootloader) \
 		--firmware "$OUT/$name.bin" "$@" 2>&1 |
-		tr -d '\r' | grep -v 'write8 unmapped 0x0000' >"$SMOKE/$name.log" || true
+		sed -u -e 's/\r//g' -e '/write8 unmapped 0x0000/d' >"$SMOKE/$name.log" || true
 }
 
 FAIL=0
@@ -71,9 +87,15 @@ board() {
 boot metalio-plus 40 --cosim-board "$K/emulator.json" &
 boot metalio-plus-bare 40 &
 if [ -n "$ESPEMU_TOOLS" ]; then
-	# the start menu, and "shell" in it
-	board metalio-plus-touch "$PORT" --tap 14:30:1184 --tap 18:50:876 &
-	boot metalio-plus-touch 45 --cosim-tcp "127.0.0.1:$PORT" &
+	# hold home; the start menu, and "shell" in it; and once the shell has
+	# the keys: volume, power, next
+	board metalio-plus-touch "$PORT" --tap 14:30:1184 --tap 18:50:876 \
+		--tap 11.5:100:1600:900 \
+		--key +2:volup --key +3:power:1000 --tap +5:300:1600 &
+	TYPE="cat /dev/buttons > '#c/cons' &
+echo 80 100 > /dev/light
+cat /dev/light > '#c/cons'" \
+		boot metalio-plus-touch 75 --cosim-tcp "127.0.0.1:$PORT" &
 	board metalio-plus-notouch $((PORT+1)) --no-touch &
 	boot metalio-plus-notouch 25 --cosim-tcp "127.0.0.1:$((PORT+1))" &
 fi
@@ -104,6 +126,12 @@ if [ -n "$ESPEMU_TOOLS" ]; then
 	expect $L "a tap reaches wm"	'wm: touch down x=15 y=592'
 	expect $L "a tap on the menu"	'wm: touch down x=25 y=438'
 	expect $L "a program opens"	'wm: join client id=2'
+	expect $L-board "holding home lights the panel"	'^light: cool 3\.9% warm 3\.9%$'
+	expect $L "/dev/light"		'^80 100$'
+	expect $L-board "warm light only"	'^light: cool 0\.0% warm 7\.9%$'
+	expect $L "volume key"		'volup up$'
+	expect $L "power key, held"	'power long$'
+	expect $L "key under the panel"	'next up$'
 	expect $L-board "supplies and resets in order"	'^board: ok$'
 	python3 "$ROOT/scripts/fbdump2png.py" "$SMOKE/$L.log" "$SMOKE/$L.png" || true
 	L=metalio-plus-notouch
