@@ -69,8 +69,11 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
 
 - **Queda de energia no `/data`** ([`datafs.md`](datafs.md)):
   `scripts/test-datafs.sh` roda o `ramfs.c` no host sobre uma flash simulada
-  e corta a energia em cada comando dela; `scripts/powerloss-qemu.py` mata o
+  e corta a energia em cada comando dela; `scripts/powerloss-qemu.py data` mata o
   QEMU no meio de um `compact` e confere os arquivos no boot seguinte.
+- **Queda de energia numa atualização** ([`ota.md`](ota.md)):
+  `scripts/test-ota.sh` e `scripts/powerloss-qemu.py ota` fazem o mesmo com a
+  troca de slot, do download ao `confirm`.
 
 ## Caminho do fonte dentro do `.dis`
 
