@@ -15,11 +15,23 @@ enum {
 void	epdwant(uchar*, uchar*, int, int, int, int*);
 int	epddrive(uchar*, uchar*, uchar*);
 
+/* keys.c */
+enum { Khome, Kback, Knext, Kvolup, Kvoldown, Kpower, Nkey };
+void	keysinit(void);
+void	keyset(int, int);
+
+/* light.c: brightness and warmth, 0 to 100 */
+void	lightinit(void);
+void	lightset(int, int);
+void	lightget(int*, int*);
+void	lighttoggle(void);
+
 /* touch.c */
 void	touchinit(void);
 
 /* board.c */
 int	touchreset(void);
+int	xread(uchar*);			/* the expander's inputs, two ports */
 int	epdpoweron(void);
 void	epdpoweroff(void);
 

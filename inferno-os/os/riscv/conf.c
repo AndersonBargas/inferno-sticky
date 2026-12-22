@@ -15,6 +15,10 @@ extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab,
 	envdevtab, ramfsdevtab, datafsdevtab, mntdevtab, ssldevtab, ipdevtab,
 	drawdevtab, pointerdevtab;
 
+#ifdef BOARDDEV
+extern Dev BOARDDEV;
+#endif
+
 Dev *devtab[] =
 {
 	&consdevtab,
@@ -24,6 +28,9 @@ Dev *devtab[] =
 #ifdef DISPLAY
 	&drawdevtab,	/* #i: /dev/draw */
 	&pointerdevtab,	/* #m: /dev/pointer */
+#endif
+#ifdef BOARDDEV
+	&BOARDDEV,	/* #B: the board's own */
 #endif
 	&ramfsdevtab,	/* #R: RAM FS, on /tmp */
 	&datafsdevtab,	/* #P: /data (empty and read-only without flash writes) */

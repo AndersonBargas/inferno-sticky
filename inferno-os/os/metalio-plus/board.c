@@ -90,6 +90,14 @@ xset(int on, int off)
 	return xwrite(Xout, xport0);
 }
 
+int
+xread(uchar *p)
+{
+	if(xaddr == 0)
+		return -1;
+	return i2crd(xaddr, Xin, p, 2);
+}
+
 static char*
 poweron(void)
 {
@@ -179,5 +187,7 @@ boardinit(void)
 	else
 		print("board: I/O expander at %#x\n", xaddr);
 	epdinit();
+	lightinit();
 	touchinit();
+	keysinit();
 }

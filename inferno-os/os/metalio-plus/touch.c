@@ -6,7 +6,8 @@
  * Idlems all the same, should the pin fail.
  *
  * The three keys printed under the panel (home, back, next) are touches
- * too, at y = 1600, off the panel: they are left for the driver of keys.
+ * too, at y = 1600, off the panel.  A touch belongs to where it began: one
+ * that began on a key never moves the pointer, nor the reverse.
  */
 #include "u.h"
 #include "../port/lib.h"
@@ -33,14 +34,18 @@ enum {
 	Tickms		= 10,
 	Idlems		= 200,
 	Maxerr		= 5,		/* reads lost before the finger counts as up */
+
+	Keyy		= 1600,
+	Keyx		= 100,		/* home; back and next at 200 and 300 */
+	Keytol		= 30,
 };
 
-/* the point in pixels of the screen; 0 if there is none, -1 if the read failed */
+/* 1 and the point, as the chip has it; 0 if there is none; -1 if the read failed */
 static int
 touchread(int *x, int *y)
 {
 	uchar b[5];
-	int n, ev, tx, ty;
+	int n, ev;
 
 	if(i2crd(BOARD_TOUCH_ADDR, Rstatus, b, sizeof b) < 0)
 		return -1;
@@ -50,11 +55,18 @@ touchread(int *x, int *y)
 	ev = b[1]>>6;
 	if(n == 0 || ev != Edown && ev != Econtact)
 		return 0;
+	*x = (b[1]&0xF)<<8 | b[2];
+	*y = (b[3]&0xF)<<8 | b[4];
+	return 1;
+}
+
+/* the point to the screen; -1 off the panel */
+static int
+toscreen(int tx, int ty, int *x, int *y)
+{
 	/* upright: x along the panel's rows of gates, y along its lines */
-	tx = (b[1]&0xF)<<8 | b[2];
-	ty = (b[3]&0xF)<<8 | b[4];
 	if(tx >= Ph || ty >= Pw)
-		return 0;
+		return -1;
 #if BOARD_PORTRAIT
 	*x = tx/BOARD_SCALE;
 	*y = ty/BOARD_SCALE;
@@ -62,7 +74,20 @@ touchread(int *x, int *y)
 	*x = ty/BOARD_SCALE;
 	*y = (Ph-1-tx)/BOARD_SCALE;
 #endif
-	return 1;
+	return 0;
+}
+
+/* the key printed at a point, or -1 */
+static int
+tokey(int tx, int ty)
+{
+	int i;
+
+	if(abs(ty - Keyy) <= Keytol)
+		for(i = 0; i < 3; i++)
+			if(abs(tx - Keyx*(i+1)) <= Keytol)
+				return Khome+i;
+	return -1;
 }
 
 /* reset and check the chip */
@@ -89,7 +114,7 @@ static void
 touchproc(void *a)
 {
 	char *e;
-	int r, x, y, down, nerr, idle;
+	int r, tx, ty, x, y, down, key, nerr, idle;
 
 	USED(a);
 	e = setup();
@@ -100,6 +125,7 @@ touchproc(void *a)
 	print("touch: FT6336U\n");
 	x = y = 0;
 	down = 0;
+	key = -1;
 	nerr = 0;
 	idle = 0;
 	for(;;){
@@ -110,7 +136,7 @@ touchproc(void *a)
 				continue;
 		}
 		idle = 0;
-		r = touchread(&x, &y);
+		r = touchread(&tx, &ty);
 		if(r < 0){
 			if(++nerr == Maxerr)
 				print("touch: no answer\n");
@@ -122,8 +148,20 @@ touchproc(void *a)
 				print("touch: back\n");
 			nerr = 0;
 		}
-		if(r || down)
-			mousetrack(r, x, y, 0);
+		if(r && !down){
+			key = tokey(tx, ty);
+			if(key >= 0)
+				keyset(key, 1);
+		}
+		if(key >= 0){
+			if(!r){
+				keyset(key, 0);
+				key = -1;
+			}
+		}else if(r && toscreen(tx, ty, &x, &y) == 0)
+			mousetrack(1, x, y, 0);
+		else if(!r && down)
+			mousetrack(0, x, y, 0);
 		down = r;
 	}
 }

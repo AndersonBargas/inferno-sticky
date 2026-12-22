@@ -27,7 +27,13 @@
 #define	BOARD_TOUCH_ADDR	0x38
 #define	BOARD_TOUCH_INT		5
 
-/* TCA9555 expander, port 0 */
+/* front light, LED drivers that take a PWM */
+#define	BOARD_LIGHT_COOL	6
+#define	BOARD_LIGHT_WARM	7
+
+/* TCA9555 expander */
+#define	BOARD_XINT		2	/* low: an input changed */
+/* port 0 */
 #define	XVCOM			(1<<0)	/* TPS65185 VCOM_CTRL */
 #define	XPWRUP			(1<<1)	/* TPS65185 PWRUP */
 #define	XWAKEUP			(1<<2)	/* TPS65185 WAKEUP */
@@ -35,10 +41,13 @@
 #define	XAMP			(1<<4)	/* speaker amplifier */
 #define	XSCREEN			(1<<5)	/* supply of the screen and camera */
 #define	XPWRGOOD		(1<<7)	/* in: TPS65185 PWR_GOOD */
-/* port 1; the keys are inputs */
+/* port 1; the keys are inputs, low when down */
+#define	XVOLUP			(1<<0)
+#define	XVOLDOWN		(1<<1)
 #define	XTOUCHRST		(1<<2)	/* reset of touch, 4G and camera, low */
 #define	XOFFPULSE		(1<<3)	/* pulses here turn the board off */
 #define	XRAIL			(1<<4)	/* supply of 4G, Bluetooth and speaker */
+#define	XPOWER			(1<<7)
 
 /* the screen: PORTRAIT is 684x1216, as the case and its keys ask */
 #define	BOARD_PORTRAIT		1
