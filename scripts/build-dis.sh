@@ -49,6 +49,8 @@ test/chtest.b                             rootimg/dis/chtest.dis
 test/hello.b                              rootimg/dis/hello.dis
 test/floattest.b                          rootimg/dis/floattest.dis
 test/loadtest.b                           rootimg/dis/loadtest.dis
+test/jitfault.b                           rootimg/dis/jitfault.dis
+test/jitvictim.b                          rootimg/dis/jitvictim.dis
 test/spawntest.b                          rootimg/dis/spawntest.dis
 test/ssltest.b                            rootimg/dis/ssltest.dis
 lib/aan.b                                 rootimg/dis/lib/aan.dis

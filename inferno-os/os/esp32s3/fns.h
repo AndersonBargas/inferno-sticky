@@ -414,3 +414,4 @@ void*	jitexec(void*, ulong);
 void*	jitdata(void*);
 ulong	jitibus(void*);
 void	jittest(void);
+void	poolfaulttest(void);
