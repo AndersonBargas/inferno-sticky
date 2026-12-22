@@ -89,15 +89,17 @@ boot metalio-plus 40 --cosim-board "$K/emulator.json" &
 boot metalio-plus-bare 40 &
 if [ -n "$ESPEMU_TOOLS" ]; then
 	# hold home; the start menu, and "shell" in it; and once the shell has
-	# the keys: volume, power, next, and power held to turn it off
+	# the keys: volume, which wakes it, power, next, and power held to
+	# turn it off; and it turns itself off
 	board metalio-plus-touch "$PORT" --tap 14:30:1184 --tap 18:50:876 \
 		--tap 11.5:100:1600:900 \
-		--key +2:volup --key +3:power:1000 --tap +5:300:1600 \
-		--key +7:power:3500 &
+		--key +8:volup --key +9:power:1000 --tap +11:300:1600 \
+		--key +13:power:3500 &
 	TYPE="cat /dev/buttons > '#c/cons' &
 echo 80 100 > /dev/light
-cat /dev/light /dev/battery > '#c/cons'" \
-		boot metalio-plus-touch 85 --cosim-tcp "127.0.0.1:$PORT" &
+echo 6 16 > /dev/idle
+cat /dev/light /dev/battery /dev/idle > '#c/cons'" \
+		boot metalio-plus-touch 90 --cosim-tcp "127.0.0.1:$PORT" &
 	# the key held since before the boot; then an empty battery
 	board metalio-plus-notouch $((PORT+1)) --no-touch --key 0.01:power:6000 \
 		--gauge cx2271 --battery 3050:-200 &
@@ -133,14 +135,19 @@ if [ -n "$ESPEMU_TOOLS" ]; then
 	expect $L-board "holding home lights the panel"	'^light: cool 3\.9% warm 3\.9%$'
 	expect $L "/dev/light"		'^80 100$'
 	expect $L-board "warm light only"	'^light: cool 0\.0% warm 7\.9%$'
+	expect $L "/dev/idle"		'^6 16 awake [0-9]+MHz$'
+	expect $L "unused, it dozes"	'^idle: dozing at 40 MHz$'
+	expect $L "a key wakes it"	'^idle: awake at [0-9]+ MHz$'
+	expect $L "unused, it turns off"	'^idle: 1[67] s without use: turning off$'
 	expect $L "volume key"		'volup up$'
 	expect $L "power key, held"	'power long$'
 	expect $L "key under the panel"	'next up$'
 	expect $L "/dev/battery"	'^voltage=3900mV percent=78% current=-150mA status=discharging$'
 	expect $L "power key turns it off"	'^power: turning off$'
 	expect $L "the panel goes white"	'^epd: white$'
-	[ "$(grep -c '^epd: white$' "$SMOKE/$L.log")" -le 1 ] || {
-		echo "smoke: FAIL $L: the panel went white more than once" >&2
+	[ "$(grep -c '^epd: white$' "$SMOKE/$L.log")" -le \
+		"$(grep -c '^power: turning off$' "$SMOKE/$L.log")" ] || {
+		echo "smoke: FAIL $L: the panel went white too often" >&2
 		FAIL=1
 	}
 	expect $L-board "with the pulses of the maker's"	'^board: off$'

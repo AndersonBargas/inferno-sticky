@@ -7,6 +7,8 @@
  *			write may leave out the second
  *	/dev/battery	voltage, charge, current and what it is doing
  *	/dev/poweroff	`now' turns the board off
+ *	/dev/idle	seconds without use to doze and to turn off, 0 for
+ *			never; and whether it dozes, and the CPU's clock
  *
  * Volume and power are on the expander, active low, and its INT pin is low
  * while an input has changed since it was read.  Home, back and next are
@@ -38,6 +40,7 @@ enum {
 	Qlight,
 	Qbattery,
 	Qoff,
+	Qidle,
 };
 
 typedef struct Key Key;
@@ -81,6 +84,7 @@ static Dirtab plustab[] = {
 	"light",	{Qlight},		0,	0666,
 	"battery",	{Qbattery},		0,	0444,
 	"poweroff",	{Qoff},			0,	0222,
+	"idle",		{Qidle},		0,	0666,
 };
 
 static void
@@ -119,6 +123,7 @@ keyset(int k, int down)
 	p = &keys[k];
 	if(p->down == down)
 		return;
+	used();
 	p->since = TK2MS(MACHP(0)->ticks);
 	p->islong = 0;
 	p->down = down;
@@ -247,6 +252,9 @@ plusread(Chan *c, void *a, long n, vlong off)
 		lightget(&b, &w);
 		snprint(s, sizeof s, "%d %d\n", b, w);
 		return readstr(off, a, n, s);
+	case Qidle:
+		idlefmt(s, sizeof s);
+		return readstr(off, a, n, s);
 	case Qbattery:
 		if(batteryfmt(s, sizeof s) < 0)
 			error("no battery gauge");
@@ -277,10 +285,11 @@ static long
 pluswrite(Chan *c, void *a, long n, vlong off)
 {
 	char s[32], *f[3];
-	int nf, i, v[2];
+	int nf, i, v[2], isidle;
 
 	USED(off);
-	if((ulong)c->qid.path != Qlight && (ulong)c->qid.path != Qoff)
+	isidle = (ulong)c->qid.path == Qidle;
+	if((ulong)c->qid.path != Qlight && (ulong)c->qid.path != Qoff && !isidle)
 		error(Eperm);
 	if(n >= sizeof s)
 		error(Ebadarg);
@@ -293,15 +302,18 @@ pluswrite(Chan *c, void *a, long n, vlong off)
 		poweroff();
 		return n;
 	}
-	if(nf < 1 || nf > 2)
+	if(nf < 1 || nf > 2 || isidle && nf != 2)
 		error(Ebadarg);
 	lightget(&v[0], &v[1]);
 	for(i = 0; i < nf; i++){
 		v[i] = atoi(f[i]);
-		if(f[i][0] < '0' || f[i][0] > '9' || v[i] > 100)
+		if(f[i][0] < '0' || f[i][0] > '9' || v[i] > (isidle ? 7*24*3600 : 100))
 			error(Ebadarg);
 	}
-	lightset(v[0], v[1]);
+	if(isidle)
+		idleset(v[0], v[1]);
+	else
+		lightset(v[0], v[1]);
 	return n;
 }
 

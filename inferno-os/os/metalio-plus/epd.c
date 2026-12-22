@@ -274,8 +274,11 @@ lcdinit(void)
 static int
 poweron(void)
 {
-	if(epdpoweron() < 0)
+	idlepanel(1);
+	if(epdpoweron() < 0){
+		idlepanel(0);
 		return -1;
+	}
 	gpioset(BOARD_EPD_XOE, 1);
 	gpioset(BOARD_EPD_MODE, 1);
 	return 0;
@@ -288,6 +291,7 @@ suppliesoff(void)
 	gpioset(BOARD_EPD_MODE, 0);
 	microdelay(12);
 	epdpoweroff();
+	idlepanel(0);
 }
 
 /* take the glass to the plane p */

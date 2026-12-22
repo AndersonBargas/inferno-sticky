@@ -66,6 +66,7 @@ static struct {
 
 static int	gauge;				/* its address, 0: none */
 static int	charger;			/* it answered and was set up */
+static int	cable = 1;
 
 static int
 wr1(int addr, int reg, int v)
@@ -188,6 +189,7 @@ batproc(void *a)
 	nfail = nlow = 0;
 	for(;; tsleep(&up->sleep, return0, nil, Samplems)){
 		st = rd1(BOARD_CHARGER_ADDR, Cstatus);
+		cable = st < 0 || (st & 7) != 0;
 		if(st < 0)
 			charger = 0;
 		else if(!charger && chargerinit() == 0){
@@ -231,7 +233,7 @@ batproc(void *a)
 		was = charging;
 
 		/* only without a cable, and only if the charger can say so */
-		if(mv <= Cutmv && !charging && st >= 0 && (st & 7) == 0){
+		if(mv <= Cutmv && !charging && !cable){
 			if(++nlow == Nfail){
 				print("battery: %d mV: turning off\n", mv);
 				poweroff();
@@ -259,6 +261,12 @@ batteryfmt(char *s, int n)
 	snprint(s, n, "voltage=%dmV percent=%d%% current=%dmA status=%s\n",
 		mv, (p+5)/10, ma, st);
 	return 0;
+}
+
+int
+oncable(void)
+{
+	return cable;
 }
 
 void
