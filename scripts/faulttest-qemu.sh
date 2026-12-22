@@ -1,5 +1,5 @@
 #!/bin/sh
-# Out-of-memory tests in QEMU, with a kernel built with failpoints
+# Out-of-memory and fault tests in QEMU, with a kernel built with failpoints
 # (FAULTTEST=1, see os/esp32s3/esp32s3.mk; never in a release).
 #
 #   ./scripts/faulttest-qemu.sh build   # out/faulttest/flash.bin (needs scripts/env.sh)
@@ -15,6 +15,12 @@
 #              or not, and nothing may stay allocated.
 #   jitcheck   (appl/bench/jitcheck.b) compiled and then interpreted
 #              (echo 0 > /dev/jit): the regression test of the JIT.
+#
+#   kerntest   in the kernel (os/port/faulttest.c): a clock tick inside
+#              lock(), kernel processes that end by mistake, the stack
+#              guard and high-water mark, a broken heap header.
+#   styxfault  (appl/test/styxfault.b): broken peers on both sides of a
+#              9P connection.
 #
 # `build' needs the boot loader and the .dis of scripts/build-all.sh.
 # The log goes to out/smoke/faulttest.log.
@@ -59,7 +65,9 @@ rm -f "$LOG"
 	sleep 15
 	printf 'echo 0 > /dev/jit; jitcheck\n'
 	sleep 30
-) | "$ROOT/scripts/runqemu.sh" "$IMG" 85 2>&1 | tr -d '\r' >"$LOG" || true
+	printf 'echo 1 > /dev/jit; styxfault\n'
+	sleep 40
+) | "$ROOT/scripts/runqemu.sh" "$IMG" 125 2>&1 | tr -d '\r' >"$LOG" || true
 
 FAIL=0
 expect() {
@@ -79,7 +87,9 @@ expect "jitcheck compiled"                  1 '^jitcheck: all ok$'
 # raises nothing (docs/dis-jit.md): that check, and only that one, fails
 expect "jitcheck interpreted"               1 '^jitcheck: 1 FAILED$'
 expect "jitcheck interpreted: only the nil" 1 '^FAIL nil:'
-if grep -E 'FAIL|panic|Broken:|link typecheck' "$LOG" |
+expect "scheduler, kprocs, stacks, heap"    1 'kerntest: all ok$'
+expect "broken 9P peers"                    1 '^styxfault: all ok$'
+if grep -E 'FAIL|panic|lock loop|no procs|Broken:|link typecheck' "$LOG" |
    grep -Ev '^FAIL nil:|^jitcheck: 1 FAILED$' >&2; then
 	echo "faulttest: FAIL the log has failures" >&2
 	FAIL=1
