@@ -4,7 +4,8 @@
 #   make rootfs && make image     -> kernel.bin (IDF application image)
 #   make flash [BOOTLOADER=file]  -> flash.bin (the whole flash)
 
-BOARDOBJ = board.o i2c.o gpio.o epd.o epdimg.o screen.o touch.o keys.o light.o
+BOARDOBJ = board.o i2c.o gpio.o epd.o epdimg.o screen.o touch.o keys.o light.o \
+	battery.o power.o
 BOARD_CFLAGS = -DDISPLAY -DBOARDDEV=plusdevtab
 MACHPORT = devdraw devpointer
 

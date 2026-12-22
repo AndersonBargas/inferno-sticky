@@ -74,7 +74,7 @@ i2cinit(int sda, int scl)
 	I2C(Rstartsetup) = Half-1;
 	I2C(Rstophold) = Half-1;
 	I2C(Rstopsetup) = Half-1;
-	I2C(Rtimeout) = Ton | 12;		/* 2^12 cycles: ten bits */
+	I2C(Rtimeout) = Ton | 19;		/* 2^19 cycles, 13 ms: chips may hold SCL */
 	I2C(Rfilter) = 1<<9 | 1<<8 | 7<<4 | 7;
 	I2C(Rctl) = Cmaster | Cupdate;
 	gpiood(sda, Sigi2c1sda);
@@ -112,12 +112,12 @@ i2cxfer(int addr, uchar *w, int nw, uchar *r, int nr)
 		st = I2C(Rintraw);
 		if(st & Idone)
 			break;
-		if(machus() - t > 20000)	/* a full FIFO takes 3 ms */
+		if(machus() - t > 50000)	/* a full FIFO takes 3 ms */
 			st = Itimeout;
 	}while((st & (Iarblost|Itimeout|Inack)) == 0);
 	if(st & (Iarblost|Itimeout|Inack)){
 		/* after a NACK the controller still sends the stop */
-		while((I2C(Rintraw) & Idone) == 0 && machus() - t < 20000)
+		while((I2C(Rintraw) & Idone) == 0 && machus() - t < 50000)
 			;
 		I2C(Rctl) = Cmaster | Cfsmreset | Cupdate;
 		return -1;

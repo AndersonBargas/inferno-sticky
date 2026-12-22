@@ -1,10 +1,11 @@
 # Metalio E-Ink4 Plus
 
 > **Resumo em português.** `os/metalio-plus/` é a placa: ESP32-S31, e-paper
-> de 4,7", toque, teclas e luz frontal. O `wm` abre no emulador da Espressif
+> de 4,7", toque, teclas, luz frontal e bateria. O `wm` abre no emulador da Espressif
 > e responde a toques e teclas simulados, e o driver faz a varredura do
 > painel nele, mas o emulador **não tem painel**: nada disto rodou no
-> aparelho. O 4G, a câmera e a bateria ainda não têm driver.
+> aparelho. Segurar power por 3 s desliga. O 4G e a câmera ainda não têm
+> driver.
 
 The board is an ESP32-S31 (see [`riscv.md`](riscv.md)) with an E0470A14
 e-paper panel, 1216x684, without a controller: the chip makes the waveform.
@@ -34,8 +35,10 @@ keys (`--key SECONDS:NAME`).
 | `epd.c` | the scan, and the process that updates the panel |
 | `epdimg.c` | screen to panel: turn, scale, dither, bus lines; tested on the host by `scripts/test-epdimg.sh` |
 | `touch.c` | FT6336U touch controller, to `/dev/pointer` |
-| `keys.c` | the keys, and `#B`: `/dev/buttons` and `/dev/light` |
+| `keys.c` | the keys, and `#B`: `/dev/buttons`, `/dev/light`, `/dev/battery`, `/dev/poweroff` |
 | `light.c` | the front light |
+| `battery.c` | the battery's gauge and the charger |
+| `power.c` | turning the board off |
 | `screen.c` | the memory `devdraw` draws on |
 
 The pins, times and supply sequence were read in the maker's firmware
@@ -73,8 +76,8 @@ read of `/dev/buttons` waits for an event: `volup down`, `volup long` (held
 700 ms), `volup up`.
 
 While nobody reads it, back and next type `Pgup` and `Pgdown`, and holding
-home turns the light on or off.  Volume and power do nothing else yet: the
-power key does **not** turn the device off.  The BOOT key is not read.
+home turns the light on or off.  Holding power for 3 s always turns the
+board off.  Volume does nothing else yet.  The BOOT key is not read.
 
 ## Front light
 
@@ -87,6 +90,33 @@ echo 40 80 > /dev/light    # and warmth: 0 is cool, 100 warm
 driver allows no more.  The light starts off, and the setting is not kept
 over a restart.
 
+## Battery
+
+```sh
+cat /dev/battery           # voltage=3900mV percent=78% current=-150mA status=discharging
+echo now > /dev/poweroff
+```
+
+The board comes with one of two gauges, a BQ27220 or a CX2271, and the driver
+finds which.  The percentage comes from the voltage, by the maker's discharge
+curve; while charging it is a straight line, so it jumps when the cable goes in
+or out.
+
+Of the charger (CX25601N) only the current is set: 960 mA, for the cell and
+for the input, and no watchdog.  The maker uses 1000 mA, which the chip rounds
+the same way, and also raises the charge voltage to 4.4 V; here it stays as
+the chip has it, so a full charge may hold a little less.
+
+## Turning off
+
+The light goes out, the panel goes white, and once the key is up the pin that
+the supply's controller watches gets the maker's 15 pulses, up to three times.
+If the board is still on after that, the screen and the light come back.  The
+same happens by itself at 3.1 V without a cable.  A press that began before
+the boot does not count.
+
+There is no sleep yet: until it is off, the board uses its full current.
+
 ## Tested, and not
 
 On the emulator: the supplies come up and go down in order and never without
@@ -94,7 +124,10 @@ the outputs disabled; each scan has 693 gate pulses of 15.9 us, none cut
 short; the picture sent equals the screen, pixel by pixel; without an
 expander, a TPS65185 answer, PWR_GOOD, a rail or PSRAM the panel stays off
 and the system runs.  Two simulated taps open the start menu and a shell,
-the keys give their events, and the light gets the duty asked for.  Without the touch chip the system runs.
+the keys give their events, and the light gets the duty asked for.
+Both gauges are read, and the board is told to turn off, by the key and by an
+empty battery, with the supplies and the light already off.  Without the touch
+chip the system runs.
 
 Only the device can show:
 
@@ -104,6 +137,8 @@ Only the device can show:
 - VCOM: -1.2 V is their default, and panels differ;
 - whether a touch lands where the finger is, and on the keys;
 - how bright the light is;
+- whether the pulses turn it off, with and without a cable;
+- the sign of the current, and how far the percentage is from the truth;
 - which hardware revision it is.  On 1.2, `XSTL` and `MODE` are other pins.
 
 Before the first boot on a device, save its flash

@@ -19,6 +19,7 @@ int	epddrive(uchar*, uchar*, uchar*);
 enum { Khome, Kback, Knext, Kvolup, Kvoldown, Kpower, Nkey };
 void	keysinit(void);
 void	keyset(int, int);
+int	keydown(int);
 
 /* light.c: brightness and warmth, 0 to 100 */
 void	lightinit(void);
@@ -26,18 +27,28 @@ void	lightset(int, int);
 void	lightget(int*, int*);
 void	lighttoggle(void);
 
+/* battery.c */
+void	batteryinit(void);
+int	batteryfmt(char*, int);
+
+/* power.c */
+void	poweroff(void);			/* returns at once */
+
 /* touch.c */
 void	touchinit(void);
 
 /* board.c */
 int	touchreset(void);
 int	xread(uchar*);			/* the expander's inputs, two ports */
+void	offpulse(int);			/* the pin that turns the board off */
 int	epdpoweron(void);
 void	epdpoweroff(void);
 
 /* epd.c */
 void	epdinit(void);
 void	epddirty(int, int, int, int);
+void	epdhalt(void);			/* white, and no supplies */
+void	epdresume(void);
 
 /* screen.c */
 uchar*	screenfb(int*, int*, int*);

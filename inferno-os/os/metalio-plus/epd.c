@@ -282,7 +282,7 @@ poweron(void)
 }
 
 static void
-poweroff(void)
+suppliesoff(void)
 {
 	gpioset(BOARD_EPD_XOE, 0);
 	gpioset(BOARD_EPD_MODE, 0);
@@ -365,11 +365,53 @@ epddirty(int x0, int y0, int x1, int y1)
 	wakeup(&dirty.r);
 }
 
+static struct {
+	Rendez	r;
+	int	set;
+	int	done;
+} stopped;
+
 static int
 isdirty(void *a)
 {
 	USED(a);
-	return dirty.set;
+	return dirty.set || stopped.set;
+}
+
+static int
+ishalted(void *a)
+{
+	USED(a);
+	return stopped.done;
+}
+
+static int
+isresumed(void *a)
+{
+	USED(a);
+	return !stopped.set;
+}
+
+/* leave the panel white and without supplies, until epdresume */
+void
+epdhalt(void)
+{
+	if(!epdok)
+		return;
+	stopped.done = 0;
+	stopped.set = 1;
+	wakeup(&dirty.r);
+	tsleep(&stopped.r, ishalted, nil, 15000);
+}
+
+void
+epdresume(void)
+{
+	if(!epdok)
+		return;
+	stopped.set = 0;
+	wakeup(&dirty.r);
+	epddirty(0, 0, Pw, Ph);
 }
 
 static void
@@ -406,12 +448,27 @@ epdproc(void *a)
 			sleep(&dirty.r, isdirty, nil);
 		else
 			tsleep(&dirty.r, isdirty, nil, Offms);
+		if(stopped.set){
+			if(on || poweron() == 0){
+				memset(want, 0xFF, Prow*Ph);
+				known = (known ? drive(want) : wipe()) == 0;
+				suppliesoff();
+				if(known)
+					print("epd: white\n");
+			}
+			on = 0;
+			stopped.done = 1;
+			wakeup(&stopped.r);
+			while(!isresumed(nil))		/* drawing wakes it too */
+				sleep(&dirty.r, isresumed, nil);
+			continue;
+		}
 		if(!dirty.set){
 			if(nupdate >= Ncleanafter){
 				known = clean() == 0;
 				nupdate = 0;
 			}
-			poweroff();
+			suppliesoff();
 			on = 0;
 			continue;
 		}
