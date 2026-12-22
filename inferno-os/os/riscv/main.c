@@ -188,13 +188,13 @@ initproc(void *arg)
 	panic("disinit returned");
 }
 
-/* a kproc must not return: park it and say which one it was */
+/* a kproc must not return: say which one did, and give its slot back */
 void
 kprocreturn(void *fn)
 {
-	print("kproc: %s returned (fn=%p); halted\n", up->text, fn);
-	for(;;)
-		sleep(&up->sleep, return0, nil);
+	USED(fn);	/* the stack slot it comes from was reused by now */
+	print("kproc: %s returned; process ended\n", up->text);
+	pexit("", 0);
 }
 
 /* leave func and arg where kproctramp (l.S) takes them */

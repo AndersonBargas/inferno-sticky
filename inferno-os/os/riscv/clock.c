@@ -49,6 +49,7 @@ clocktick(Ureg *ur)
 	m->ticks++;
 	if(m->proc != nil)
 		m->proc->pc = ur->pc;
+	stackcheck(m->proc);
 	checkalarms();
 	if(canlock(&clock0lock)){
 		for(lp = clock0link; lp != nil; lp = lp->link)
