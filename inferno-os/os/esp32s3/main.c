@@ -415,6 +415,9 @@ main(void)
 #ifdef JITTEST
 	jittest();
 #endif
+#ifdef FAULTTEST
+	poolfaulttest();
+#endif
 #ifdef WINTEST
 	/* synthetic register-window test: 24 nested call8 on top of
 	 * psram_romcall (with the clock still masked).

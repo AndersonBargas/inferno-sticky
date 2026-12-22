@@ -8,7 +8,9 @@
 #                 cached by the hash of the patches and qemu/build.sh.
 #   smoke         both images in that QEMU: the devkitc shell answers on
 #                 the UART; the Sticky boots straight into `wm' (toolbar,
-#                 menu, keyboard, Virgil; screendump as an artifact).
+#                 menu, keyboard, Virgil; screendump as an artifact); then
+#                 the out-of-memory tests on an image with failpoints
+#                 (scripts/faulttest-qemu.sh).
 #   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
 #                 QEMU, and the ESP32-S31 image, which is only linked.
 name: ci
@@ -92,6 +94,14 @@ jobs:
           [ "$free" -ge 8192 ] || { echo "less than 8 KB of DRAM left with the release flags"; exit 1; }
           git status --short
 
+      # A third image, with the failpoints of FAULTTEST=1 (never in a
+      # release): the smoke job runs it (scripts/faulttest-qemu.sh).
+      - name: Fault-test image (FAULTTEST=1)
+        run: |
+          . ./scripts/env.sh
+          ./scripts/faulttest-qemu.sh build > /tmp/faulttest.log 2>&1 || { tail -50 /tmp/faulttest.log; exit 1; }
+          git status --short
+
       - name: Summary
         if: always()
         run: |
@@ -112,6 +122,7 @@ jobs:
           path: |
             out/reterminal-sticky/
             out/esp32s3-devkitc/
+            out/faulttest/
             out/bootloader/bootloader/bootloader.bin
             out/host/limbo
             out/host/build-dis.log
@@ -182,6 +193,10 @@ jobs:
       - name: Smoke test, reterminal-sticky (boot into wm)
         if: success() || failure()
         run: ./scripts/smoke-qemu.sh reterminal-sticky
+
+      - name: Out-of-memory tests (pools, JIT), failpoint image
+        if: success() || failure()
+        run: ./scripts/faulttest-qemu.sh run
 
       - uses: actions/upload-artifact@v4
         if: always()

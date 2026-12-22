@@ -189,6 +189,9 @@ static	int	pass;
 static	Module*	mod;
 static	ulong*	patch;
 static	uchar*	tinit;
+static	Type**	tdone;		/* types given code by this compilation */
+static	int	ntdone;
+static	ulong*	tb;		/* block of the type being compiled */
 static	ulong	macro[NMACRO];
 static	uchar	macused[NMACRO];	/* pass 0: which macros the module calls */
 static	int	inmacro;
@@ -239,6 +242,47 @@ struct
 };
 
 int	jitstats[4];	/* modules compiled, refused, failed; bytes of code */
+
+/*
+ * FAULTTEST: `echo fail N > /dev/jit' makes the Nth allocation of the
+ * next compilation fail (the ones after it are not touched), so each
+ * place where the compiler can run out of memory is reached in turn.
+ * /dev/jit then also reads the counters jitfault.dis checks.
+ */
+#ifdef FAULTTEST
+int	jitfailat;		/* armed for the next xcompile */
+static	int	jitfailn;	/* the allocation to fail in this one */
+static	int	jitallocn;
+static	int	jitfired;	/* failures injected so far */
+static	int	ncode;		/* live blocks of codealloc */
+
+static int
+jitfault(void)
+{
+	if(jitfailn == 0 || ++jitallocn != jitfailn)
+		return 0;
+	jitfired++;
+	return 1;
+}
+
+static void*
+jmalloc(ulong n)
+{
+	if(jitfault())
+		return nil;
+	return malloc(n);
+}
+
+int
+jitfaultstat(char *buf, int n)
+{
+	return snprint(buf, n, " %d %d %d %d %d", jitstats[0], jitstats[1],
+		jitstats[2], jitfired, ncode);
+}
+#else
+#define	jitfault()	0
+#define	jmalloc(n)	malloc(n)
+#endif
 
 static void
 urk(char *s)
@@ -1673,8 +1717,8 @@ pagealloc(int np)
 		}
 	}
 	n = np > Arenapages ? np : Arenapages;
-	a = malloc(sizeof(*a) + n*sizeof(a->run[0]));
-	mem = malloc(n*CODEPAGE + CODEPAGE-1);
+	a = jmalloc(sizeof(*a) + n*sizeof(a->run[0]));
+	mem = jmalloc(n*CODEPAGE + CODEPAGE-1);
 	if(a == nil || mem == nil || !isjitmem(mem)){
 		free(a);
 		free(mem);
@@ -1732,9 +1776,8 @@ struct Codepage
 
 static Codepage *codepages;
 
-/* n bytes of executable memory, CODEUNIT aligned, or nil */
 static void*
-codealloc(ulong n)
+codealloc1(ulong n)
 {
 	Codepage *c;
 	uvlong m;
@@ -1748,7 +1791,7 @@ codealloc(ulong n)
 		for(i = 0; i+k <= NUNIT; i++)
 			if((c->used & (m<<i)) == 0)
 				goto found;
-	c = malloc(sizeof(*c));
+	c = jmalloc(sizeof(*c));
 	if(c == nil)
 		return nil;
 	memset(c, 0, sizeof(*c));
@@ -1766,6 +1809,22 @@ found:
 	return c->page + i*CODEUNIT;
 }
 
+/* n bytes of executable memory, CODEUNIT aligned, or nil */
+static void*
+codealloc(ulong n)
+{
+	void *p;
+
+	if(jitfault())
+		return nil;
+	p = codealloc1(n);
+#ifdef FAULTTEST
+	if(p != nil)
+		ncode++;
+#endif
+	return p;
+}
+
 static void
 codefree(void *p)
 {
@@ -1774,6 +1833,9 @@ codefree(void *p)
 
 	if(p == nil)
 		return;
+#ifdef FAULTTEST
+	ncode--;
+#endif
 	for(l = &codepages; (c = *l) != nil; l = &c->next){
 		if(c->page != (uchar*)((ulong)p & ~(CODEPAGE-1)))
 			continue;
@@ -1933,7 +1995,7 @@ jitpcpack(ulong *t, int n)
 			nb++;
 		nb++;
 	}
-	h = malloc((2 + 2*nblk)*sizeof(ulong) + nb);
+	h = jmalloc((2 + 2*nblk)*sizeof(ulong) + nb);
 	if(h == nil)
 		return nil;
 	h[0] = n;
@@ -2491,6 +2553,7 @@ typecom(Type *t)
 		mod = om;
 		error(exNomem);
 	}
+	tb = b;
 	litbase = b;
 	litmax = nl;
 	b[nl] = 4*nl + 4;
@@ -2509,6 +2572,8 @@ typecom(Type *t)
 	jitexec(b, 4*nl + 4 + n);
 	t->initialize = (void*)(ibase+ioff);
 	t->destroy = (void*)(ibase+doff);
+	tb = nil;
+	tdone[ntdone++] = t;
 	mod = om;
 }
 
@@ -2607,24 +2672,56 @@ gencode(Module *m, int size)
 }
 
 /*
+ * A module is compiled all or nothing.  Until the last allocation has
+ * succeeded nothing of the module points at the new code: the links,
+ * the exception and case tables and the entry are rewritten only then
+ * (the "commit" in xcompile), by code that cannot fail.  The types are
+ * the exception, since typecom publishes each as it goes; tdone lists
+ * them, and xcompileundo takes their code back, as their destructors
+ * call MacFRP in the module's code, which is freed.
+ *
+ * It used to rewrite each link before compiling its frame type: when a
+ * type found no memory the module stayed interpreted with links that
+ * were addresses in freed code, taken for Dis instructions at the next
+ * call.
+ */
+static ulong *xb;
+
+static void
+xcompileundo(void)
+{
+	Type *t;
+
+	while(ntdone > 0){
+		t = tdone[--ntdone];
+		freecode(t->initialize);
+		t->initialize = 0;
+		t->destroy = 0;
+	}
+	codefree(tb);
+	codefree(xb);
+	free(tdone);
+	free(patch);
+	free(tinit);
+	tb = nil;
+	xb = nil;
+	tdone = nil;
+	patch = nil;
+	tinit = nil;
+	mod = nil;
+}
+
+/*
  * Called by compile() in os/esp32s3/jitmem.c, which catches the
  * errors (urk, exNomem): failed is then called to clean up and the
  * module stays interpreted.
  */
-static ulong *xb;
-
 void
 xcompilefailed(Module *m, char *why)
 {
 	jitstats[2]++;
 	print("jit: %s: not compiled: %s\n", m->name, why);
-	codefree(xb);
-	free(patch);
-	free(tinit);
-	xb = nil;
-	patch = nil;
-	tinit = nil;
-	mod = nil;
+	xcompileundo();
 }
 
 int
@@ -2632,18 +2729,33 @@ xcompile(Module *m, int size, Modlink *ml)
 {
 	Link *l;
 	Modl *e;
-	int i;
-	ulong n, *b, total, mibase;
+	int i, nt;
+	ulong n, *b, total, mibase, *pctab;
 	char *why;
 
+#ifdef FAULTTEST
+	jitfailn = jitfailat;
+	jitfailat = 0;
+	jitallocn = 0;
+#endif
 	b = nil;
 	xb = nil;
-	patch = mallocz((size+1)*sizeof(*patch), 0);
-	tinit = mallocz(m->ntype*sizeof(*tinit)+1, 1);
-	if(patch == nil || tinit == nil){
+	tb = nil;
+	ntdone = 0;
+	/* at most one type a link and one a type descriptor get code */
+	nt = m->ntype;
+	for(l = m->ext; l->name; l++)
+		nt++;
+	if(ml != nil)
+		nt += ml->nlinks;
+	patch = jmalloc((size+1)*sizeof(*patch));
+	tinit = jmalloc(m->ntype*sizeof(*tinit)+1);
+	tdone = jmalloc((nt+1)*sizeof(*tdone));
+	if(patch == nil || tinit == nil || tdone == nil){
 		why = "no memory";
 		goto bad;
 	}
+	memset(tinit, 0, m->ntype*sizeof(*tinit)+1);
 	preamble();
 
 	/* pass 0: sizes and literal count, at a provisional address */
@@ -2695,33 +2807,42 @@ xcompile(Module *m, int size, Modlink *ml)
 	jitprof(m, n, litmax);
 #endif
 
+	/* what is left that can fail: the types' code (and the pc table) */
 	frpaddr = RELPC(macro[MacFRP]);
 	mibase = ibase;
-	for(l = m->ext; l->name; l++){
-		l->u.pc = (Inst*)(mibase+patch[l->u.pc-m->prog]);
+	for(l = m->ext; l->name; l++)
 		typecom(l->frame);
-	}
-	if(ml != nil){
-		e = &ml->links[0];
-		for(i = 0; i < ml->nlinks; i++){
-			e->u.pc = (Inst*)(mibase+patch[e->u.pc-m->prog]);
-			typecom(e->frame);
-			e++;
-		}
-	}
+	if(ml != nil)
+		for(i = 0; i < ml->nlinks; i++)
+			typecom(ml->links[i].frame);
 	for(i = 0; i < m->ntype; i++){
 		if(tinit[i] != 0)
 			typecom(m->type[i]);
 	}
-	xb = nil;
-	patchex(m, patch);
+	/* native offset of each Dis pc, packed: debug, prof (jitpcfind) */
+	pctab = jitpcpack(patch, size+1);	/* nil: the module runs without */
+
+	/* commit: from here on nothing fails */
 	ibase = mibase;
+	for(l = m->ext; l->name; l++)
+		l->u.pc = (Inst*)(mibase+patch[l->u.pc-m->prog]);
+	if(ml != nil){
+		e = &ml->links[0];
+		for(i = 0; i < ml->nlinks; i++){
+			e->u.pc = (Inst*)(mibase+patch[e->u.pc-m->prog]);
+			e++;
+		}
+	}
+	patchex(m, patch);
 	reloctables(m, size, mibase);
 	m->entry = (Inst*)RELPC(patch[m->entry-m->prog]);
-	/* native offset of each Dis pc, packed: debug, prof (jitpcfind) */
-	m->pctab = jitpcpack(patch, size+1);
+	m->pctab = pctab;
+	xb = nil;
+	ntdone = 0;
+	free(tdone);
 	free(patch);
 	free(tinit);
+	tdone = nil;
 	patch = nil;
 	tinit = nil;
 	free(m->prog);
@@ -2740,12 +2861,6 @@ bad:
 	jitstats[2]++;
 	print("jit: %s: not compiled: %s\n", m->name, why);
 refused:
-	codefree(b);
-	free(patch);
-	free(tinit);
-	xb = nil;
-	patch = nil;
-	tinit = nil;
-	mod = nil;
+	xcompileundo();
 	return 0;
 }

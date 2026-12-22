@@ -12,6 +12,7 @@ para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
 ./qemu/build.sh                           # QEMU com os patches (uma vez)
 ./scripts/smoke-qemu.sh esp32s3-devkitc
 ./scripts/smoke-qemu.sh reterminal-sticky
+./scripts/faulttest-qemu.sh               # imagem com FAULTTEST=1: falta de memória provocada
 ```
 
 ## O que o build faz
@@ -55,6 +56,16 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
     sai um screendump em `out/smoke/`.
   - Os dois falham com `panic`, `link typecheck`, `Broken:`, `exception`
     ou `fatal` no log da UART.
+- **Falta de memória provocada** (`scripts/faulttest-qemu.sh`): uma terceira
+  imagem da `esp32s3-devkitc`, compilada com `FAULTTEST=1`, tem pontos de
+  falha que uma release nunca leva. No boot, o `pooltest` nega aos três pools
+  as arenas que eles pedem (pelo ponto de falha e com o `xalloc` de fato
+  esgotado) e confere que `arenasize` e `nbrk` não mudam e que o pool volta a
+  crescer quando a memória é devolvida. No shell, o `jitfault` faz o JIT
+  falhar em cada uma das suas alocações, uma por vez
+  (`echo fail N > /dev/jit`), e confere que o módulo responde certo,
+  compilado ou interpretado, e que nada fica alocado depois de 200 cargas.
+  Por fim roda o `jitcheck` compilado e interpretado.
 
 ## Caminho do fonte dentro do `.dis`
 
@@ -78,7 +89,7 @@ esptool e do Python saem do mesmo `tools.json` da IDF que a imagem usa.
 |---|---|
 | `build` | `build-all.sh` com a IDF do cache, `check-tree.sh`, segunda compilação do kernel com comparação de sha256; publica `images` (kernels, rootfs, flash, bootloader, limbo, logs) |
 | `qemu` | compila o QEMU da Espressif com `qemu/patches`; fica em cache pelo hash dos patches e do `qemu/build.sh` (a primeira vez leva uns 15 min) |
-| `smoke` | QEMU do cache + imagens do `build`: smoke das duas placas; publica os logs e o screendump |
+| `smoke` | QEMU do cache + imagens do `build`: smoke das duas placas e os testes de falta de memória (`faulttest-qemu.sh run`); publica os logs e o screendump |
 
 ## Montar o mesmo ambiente sem Docker
 
