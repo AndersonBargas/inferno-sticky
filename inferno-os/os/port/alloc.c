@@ -267,6 +267,27 @@ poolsummary(void)
 	print("\n");
 }
 
+/*
+ * A new arena for a pool.  With FAULTTEST the next brkfail requests are
+ * refused, as xalloc does when it has run dry (poolfaulttest, below).
+ */
+#ifdef FAULTTEST
+static int brkfail;
+
+static void*
+poolbrk(Pool *p, ulong n)
+{
+	USED(p);
+	if(brkfail > 0){
+		brkfail--;
+		return nil;
+	}
+	return xalloc(n);
+}
+#else
+#define	poolbrk(p, n)	xalloc(n)
+#endif
+
 void*
 poolalloc(Pool *p, ulong asize)
 {
@@ -362,8 +383,15 @@ poolalloc(Pool *p, ulong asize)
 	}
 
 	p->nbrk++;
-	t = xalloc(alloc);
+	t = poolbrk(p, alloc);
 	if(t == nil) {
+		/*
+		 * No arena came, so none is charged: left in arenasize, each
+		 * failure took a chunk off what the pool may still grow by,
+		 * and after enough of them (xalloc runs dry long before the
+		 * pools' limits add up) it refused to grow with memory free.
+		 */
+		p->arenasize -= alloc;
 		p->nbrk--;
 		iunlock(&p->l);
 		return nil;
@@ -1165,3 +1193,125 @@ poolinit(void)
 {
 	debugkey('m', "memory pools", poolsummary, 0);
 }
+
+#ifdef FAULTTEST
+/*
+ * Boot self-test (make FAULTTEST=1): a pool whose arena request is
+ * refused must be left as it was, and grow again once there is memory.
+ *
+ *	1. Nfail refused growths in a row;
+ *	2. one more with the arena cut short by the pool's limit;
+ *	3. one refused by xalloc itself, with all its memory taken;
+ *	4. the memory given back: the pool must now grow.
+ *
+ * Before the fix each refusal stayed in arenasize, and step 4 failed
+ * with "arena too large".
+ */
+enum {
+	Tsize	= 512*1024,	/* larger than any free block this early */
+	Tfail	= 64,
+	Thog	= 128*1024,
+	Nhog	= 256,
+};
+
+static int
+poolsame(Pool *p, char *what, ulong arena, int nbrk)
+{
+	if(p->arenasize == arena && p->nbrk == nbrk)
+		return 1;
+	print("pooltest: %s: %s: arenasize %lud -> %lud, nbrk %d -> %d: FAILED\n",
+		p->name, what, arena, p->arenasize, nbrk, p->nbrk);
+	return 0;
+}
+
+static void
+tfree(Pool *p, void *v)
+{
+	if(v != nil)
+		poolfree(p, v);
+}
+
+static int
+poolfault1(Pool *p)
+{
+	static void *hog[Nhog];
+	ulong arena, maxsize;
+	int i, nbrk, chunk, nhog, ok;
+	void *v;
+
+	arena = p->arenasize;
+	nbrk = p->nbrk;
+	if(p->maxsize < arena + 2*Tsize){
+		print("pooltest: %s: limit %lud too small, skipped\n", p->name, p->maxsize);
+		return 1;
+	}
+	ok = 1;
+
+	brkfail = Tfail;
+	for(i = 0; i < Tfail; i++){
+		v = poolalloc(p, Tsize);
+		if(v != nil){
+			/* a free block that large: nothing was asked of xalloc */
+			tfree(p, v);
+			brkfail = 0;
+			print("pooltest: %s: has %d bytes free, skipped\n", p->name, Tsize);
+			return 1;
+		}
+	}
+	ok &= poolsame(p, "refused growth", arena, nbrk);
+
+	chunk = p->chunk;
+	maxsize = p->maxsize;
+	p->chunk = 2*Tsize;
+	p->maxsize = p->arenasize + Tsize + 4096;
+	brkfail = 1;
+	v = poolalloc(p, Tsize);
+	p->chunk = chunk;
+	p->maxsize = maxsize;
+	if(v != nil || brkfail != 0){
+		print("pooltest: %s: capped growth was not refused: FAILED\n", p->name);
+		brkfail = 0;
+		ok = 0;
+	}
+	tfree(p, v);
+	ok &= poolsame(p, "refused capped growth", arena, nbrk);
+
+	for(nhog = 0; nhog < Nhog; nhog++)
+		if((hog[nhog] = xallocz(Thog, 0)) == nil)
+			break;
+	v = poolalloc(p, Tsize);
+	if(v != nil || nhog == Nhog){
+		print("pooltest: %s: xalloc still had memory after %d KB\n", p->name, nhog*(Thog/1024));
+		tfree(p, v);
+	}else
+		ok &= poolsame(p, "xalloc out of memory", arena, nbrk);
+	while(nhog > 0)
+		xfree(hog[--nhog]);
+
+	v = poolalloc(p, Tsize);
+	if(v == nil){
+		print("pooltest: %s: no growth with the memory back (arenasize %lud, limit %lud): FAILED\n",
+			p->name, p->arenasize, p->maxsize);
+		ok = 0;
+	}else if(p->nbrk != nbrk+1 || p->arenasize <= arena){
+		print("pooltest: %s: grew without an arena: FAILED\n", p->name);
+		ok = 0;
+	}
+	tfree(p, v);
+	if(ok)
+		print("pooltest: %s: ok (%d refusals, arenasize %lud, nbrk %d)\n",
+			p->name, Tfail+2, arena, nbrk);
+	return ok;
+}
+
+void
+poolfaulttest(void)
+{
+	int i, ok;
+
+	ok = 1;
+	for(i = 0; i < table.n; i++)
+		ok &= poolfault1(&table.pool[i]);
+	print("pooltest: %s\n", ok ? "all ok" : "FAILED");
+}
+#endif

@@ -139,15 +139,25 @@ old entry intact. The bootloader turns `NEW` into `PENDING_VERIFY` when it
 boots it, and if the entry is still `PENDING_VERIFY` at the next boot it
 marks it `ABORTED` and boots the other slot.
 
+The CRC of an entry covers only its sequence number, so the kernel never
+leaves an entry valid while it changes it: the CRC is put to zero before the
+erase and written last. The bootloader is not as careful with `NEW` →
+`PENDING_VERIFY` → `ABORTED`: a power cut inside one of its writes can leave a
+valid entry with a state that means nothing, which it would boot for good. The
+kernel sees that at boot, drops the entry and goes back to the other slot.
+`cancel`, and writing over a slot already committed, drop the entry of the
+commit and never touch the one of the running slot.
+
 So a trial ends in one of these ways:
 
 | What happens | Result |
 |---|---|
 | `echo confirm >/dev/otactl` | the entry becomes `VALID`; the new slot stays |
 | no confirm before the deadline | a kproc reboots; the bootloader goes back |
-| power cut, reset or crash during the trial | the bootloader goes back at the next boot |
+| power cut or reset during the trial | the bootloader goes back at the next boot |
+| crash or hang seen by the kernel | the kernel records it and resets at once ([health.md](health.md)); the bootloader goes back |
 | the kernel hangs before `main` | the bootloader's RTC watchdog (9 s) resets it; the bootloader goes back |
-| the kernel hangs later in the trial | the RTC watchdog, armed for the deadline plus 2 min, resets it |
+| anything else that hangs later in the trial | the RTC watchdog, armed for the deadline plus 2 min, resets it |
 | the root FS is not the one built with the kernel | the kernel marks the slot `INVALID` and reboots at once |
 | `echo rollback >/dev/otactl` | marks the trial slot `INVALID` and reboots into the old one |
 
@@ -180,6 +190,19 @@ An old bootloader (built before `mkbootloader.sh` enabled rollback) still
 boots the A/B table, but never moves an entry out of `NEW`; the kernel
 notices and says so on the console (`o bootloader nao tem rollback`). The
 deadline reboot then has nothing to go back to, so flash the new bootloader.
+
+## Power loss tests
+
+- `scripts/test-ota.sh`: `ota.c` on the host over a simulated flash that loses
+  power in every program and erase command, of the kernel and of a model of the
+  bootloader, in every step of an update, from either slot. What boots has to
+  be a whole system, the new one only on trial until it is confirmed, `/data`
+  the same, and the next update has to work.
+- `scripts/powerloss-qemu.py ota`: the kernel and the bootloader in QEMU, killed
+  while the slot is written, checked, committed, cancelled, tried, confirmed and
+  rolled back.
+
+Both run in CI. Neither is a real chip losing power.
 
 ## Measured in QEMU
 

@@ -115,10 +115,11 @@ int	clockirqtrace;		/* prints `irq: N' once per second */
 ulong	clockirqs;		/* clock ISRs since boot */
 
 /*
- * Hang finder (WiFi bring-up): wdtarm() starts the TIMG0 MWDT with a
- * ~2 s system-reset stage; every clock tick feeds it.  If the CPU stops
- * taking clock interrupts (spinning with interrupts masked) the chip
- * resets and the ROM banner prints "Saved PC" of the stuck CPU.
+ * The hardware watchdog of normal running: wdtarm() starts the TIMG0 MWDT
+ * with a system-reset stage of ms.  healthtick() (health.c) feeds it from
+ * the clock tick while the system makes progress; if the CPU stops taking
+ * clock interrupts the chip resets, and the ROM banner prints "Saved PC"
+ * of the stuck CPU.
  */
 enum {
 	TIMG0		= 0x6001F000,
@@ -130,23 +131,24 @@ enum {
 	WDTKEY		= 0x50D83AA1,
 };
 #define TG(o)	(*(volatile ulong*)(TIMG0 + (o)))
-static int wdton;
+static int wdton, wdtms;
 
 void
-wdtarm(void)
+wdtarm(int ms)
 {
 	TG(WDTWPROTECT) = WDTKEY;
 	TG(WDTCONFIG0) = 0;
 	TG(WDTCONFIG1) = 40000UL << 16;		/* 80 MHz / 40000: 0.5 ms a tick */
-	TG(WDTCONFIG2) = 4000;			/* stage 0 after ~2 s */
+	TG(WDTCONFIG2) = 2*ms;			/* stage 0 */
 	TG(WDTFEED) = 1;
 	TG(WDTCONFIG0) = (1UL<<31) | (3UL<<29) | (7UL<<18) | (7UL<<15);	/* EN, stage0 = reset system */
 	TG(WDTCONFIG0) |= 1UL<<22;		/* conf_update_en */
 	TG(WDTWPROTECT) = 0;
 	wdton = 1;
+	wdtms = ms;
 }
 
-static void
+void
 wdtfeed(void)
 {
 	TG(WDTWPROTECT) = WDTKEY;
@@ -155,7 +157,7 @@ wdtfeed(void)
 }
 
 /*
- * Light sleep (sleep.c): the hang finder must not reset the chip while
+ * Light sleep (sleep.c): the watchdog must not reset the chip while
  * the CPU is stopped on purpose.  wdtpause returns whether it was on.
  */
 int
@@ -174,7 +176,7 @@ void
 wdtresume(int on)
 {
 	if(on)
-		wdtarm();
+		wdtarm(wdtms);
 }
 ulong	clocklost;		/* ticks that arrived late (accumulated pending) */
 ulong	clockps0;		/* PS at first initialisation (WOE/INTLEVEL) */
@@ -318,8 +320,6 @@ clockintr(Ureg *ur, void *arg)
 	/* the pending belongs to COMP0 itself: clear it before anything else */
 	stset(STINT_CLR, 1);
 	clockirqs++;
-	if(wdton)
-		wdtfeed();
 
 	/* delay: if the counter moved more than one period, the pending
 	 * accumulated (slow handler or masked interrupt).  The first ISR
@@ -337,12 +337,14 @@ clockintr(Ureg *ur, void *arg)
 	m->ticks++;
 	if(m->proc != nil)
 		m->proc->pc = ur->pc;
+	stackcheck(m->proc);
 #ifdef WIFI
 	if(wifi_prof_on)		/* WIFIPROF: raw PC ring (round 79) */
 		wifi_prof_tick(ur);
 #endif
 
 	checkalarms();
+	healthtick(ur);
 
 	if(canlock(&clock0lock)){
 		for(lp = clock0link; lp != nil; lp = lp->link)

@@ -12,6 +12,8 @@ para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
 ./qemu/build.sh                           # QEMU com os patches (uma vez)
 ./scripts/smoke-qemu.sh esp32s3-devkitc
 ./scripts/smoke-qemu.sh reterminal-sticky
+./scripts/faulttest-qemu.sh               # imagem com FAULTTEST=1: falta de memória provocada
+python3 scripts/healthtest-qemu.py        # a mesma imagem: travamentos e quedas do kernel
 ```
 
 ## O que o build faz
@@ -55,6 +57,33 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
     sai um screendump em `out/smoke/`.
   - Os dois falham com `panic`, `link typecheck`, `Broken:`, `exception`
     ou `fatal` no log da UART.
+- **Falta de memória provocada** (`scripts/faulttest-qemu.sh`): uma terceira
+  imagem da `esp32s3-devkitc`, compilada com `FAULTTEST=1`, tem pontos de
+  falha que uma release nunca leva. No boot, o `pooltest` nega aos três pools
+  as arenas que eles pedem (pelo ponto de falha e com o `xalloc` de fato
+  esgotado) e confere que `arenasize` e `nbrk` não mudam e que o pool volta a
+  crescer quando a memória é devolvida. No shell, o `jitfault` faz o JIT
+  falhar em cada uma das suas alocações, uma por vez
+  (`echo fail N > /dev/jit`), e confere que o módulo responde certo,
+  compilado ou interpretado, e que nada fica alocado depois de 200 cargas.
+  Depois roda o `jitcheck` compilado e interpretado. A mesma imagem quebra
+  de propósito o escalonador, as pilhas e o heap (`kerntest`) e põe pares 9P
+  defeituosos dos dois lados de uma conexão (`styxfault`):
+  [`stability.md`](stability.md).
+- **I2C, touch e microSD com falhas** (`scripts/test-bus.sh`): os drivers no
+  host contra escravos e um cartão simulados, que somem, travam o barramento
+  e voltam.
+
+- **Queda de energia no `/data`** ([`datafs.md`](datafs.md)):
+  `scripts/test-datafs.sh` roda o `ramfs.c` no host sobre uma flash simulada
+  e corta a energia em cada comando dela; `scripts/powerloss-qemu.py data` mata o
+  QEMU no meio de um `compact` e confere os arquivos no boot seguinte.
+- **Queda de energia numa atualização** ([`ota.md`](ota.md)):
+  `scripts/test-ota.sh` e `scripts/powerloss-qemu.py ota` fazem o mesmo com a
+  troca de slot, do download ao `confirm`.
+- **Travamentos e quedas do kernel** ([`health.md`](health.md)):
+  `scripts/healthtest-qemu.py` trava e derruba a imagem com `FAULTTEST=1` de
+  12 jeitos e confere o watchdog, o registro da falha e o boot seguro.
 
 ## Caminho do fonte dentro do `.dis`
 
@@ -78,7 +107,7 @@ esptool e do Python saem do mesmo `tools.json` da IDF que a imagem usa.
 |---|---|
 | `build` | `build-all.sh` com a IDF do cache, `check-tree.sh`, segunda compilação do kernel com comparação de sha256; publica `images` (kernels, rootfs, flash, bootloader, limbo, logs) |
 | `qemu` | compila o QEMU da Espressif com `qemu/patches`; fica em cache pelo hash dos patches e do `qemu/build.sh` (a primeira vez leva uns 15 min) |
-| `smoke` | QEMU do cache + imagens do `build`: smoke das duas placas; publica os logs e o screendump |
+| `smoke` | QEMU do cache + imagens do `build`: smoke das duas placas e os testes de falta de memória (`faulttest-qemu.sh run`), de travamento (`healthtest-qemu.py`) e de queda de energia (`powerloss-qemu.py`); publica os logs e o screendump |
 
 O teste de resistência (`scripts/soak-qemu.py`, horas no QEMU abrindo e
 fechando programas e medindo a memória em repouso) fica fora do `ci`, para

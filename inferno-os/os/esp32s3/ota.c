@@ -49,6 +49,7 @@
  *     'RFS1' header and the sum of its data) before any otadata write;
  *   - an otadata entry is written to the sector that does NOT hold the
  *     active entry, so a power cut in the middle leaves the old entry;
+ *     no entry is valid while it is being written or erased (selwrite);
  *   - on a trial boot whose root FS is refused (kernel and root FS from
  *     different builds), the kernel marks the slot INVALID and reboots
  *     into the other one at once;
@@ -252,7 +253,29 @@ selread(void)
 }
 
 /*
+ * Entry i counts no more, from one 4-byte program on: with the CRC at zero
+ * neither the bootloader nor selvalid() takes it.  An erase does not do for
+ * that: a power loss in the middle may leave the entry valid and only its
+ * state changed.
+ */
+static int
+selkill(int i)
+{
+	uchar b[4], rb[4];
+
+	memset(b, 0, sizeof b);
+	if(flashrgnprog(ota.seloff, ota.sellen, i*SECTOR + 28, b, sizeof b) < 0 ||
+	   flashrgnread(ota.seloff, ota.sellen, i*SECTOR + 28, rb, sizeof rb) < 0 ||
+	   memcmp(b, rb, sizeof b) != 0)
+		return -1;
+	ota.sel[i].crc = 0;
+	return 0;
+}
+
+/*
  * Write entry `s' into sector i of otadata (erase, program, read back).
+ * The CRC covers only the sequence number, so the state goes first and the
+ * CRC last: cut anywhere, the entry is not valid yet.
  */
 static int
 selwrite(int i, Otasel *s)
@@ -263,9 +286,12 @@ selwrite(int i, Otasel *s)
 	memmove(b+4, s->label, LABELSIZE);
 	put32(b+24, s->state);
 	put32(b+28, s->crc);
+	if(selvalid(&ota.sel[i]) && selkill(i) < 0)
+		return -1;
 	if(flashrgnerase(ota.seloff, ota.sellen, i*SECTOR, SECTOR) < 0)
 		return -1;
-	if(flashrgnprog(ota.seloff, ota.sellen, i*SECTOR, b, SELSIZE) < 0)
+	if(flashrgnprog(ota.seloff, ota.sellen, i*SECTOR, b, 28) < 0 ||
+	   flashrgnprog(ota.seloff, ota.sellen, i*SECTOR + 28, b+28, 4) < 0)
 		return -1;
 	if(flashrgnread(ota.seloff, ota.sellen, i*SECTOR, rb, SELSIZE) < 0)
 		return -1;
@@ -276,8 +302,9 @@ selwrite(int i, Otasel *s)
 }
 
 /*
- * Change the state of entry i in place (the CRC covers only the seq).
- * It is what IDF does for confirm/invalidate.
+ * Change the state of entry i in place.  It is what IDF does for
+ * confirm/invalidate.  A power loss in the middle loses the entry, and the
+ * bootloader goes to the other slot.
  */
 static int
 selstate(int i, ulong state)
@@ -350,11 +377,24 @@ otherbootable(void)
 }
 
 /*
+ * The bootloader rewrites an entry to change its state (trial, aborted) in
+ * one program, and a power loss there can leave it valid with a state that
+ * is none: it would boot this slot for good, unconfirmed.
+ */
+static int
+seltorn(Otasel *s)
+{
+	if(s->state == StUndef)		/* IDF's tools write that; we do not */
+		return memcmp(s->label, "inferno", 7) == 0;
+	return s->state > StAborted;
+}
+
+/*
  * RTC watchdog: armed for a trial boot, as a backstop to the deadline
  * kproc (a hung kernel does not run kprocs).  Stage 0 resets the system;
  * the bootloader then finds the entry still PENDING_VERIFY and aborts it.
  */
-static void
+void
 rwdtarm(ulong secs)
 {
 	*(volatile ulong*)RWDTWPROTECT = RWDTKEY;
@@ -368,12 +408,19 @@ rwdtarm(ulong secs)
 	*(volatile ulong*)RWDTWPROTECT = 0;
 }
 
-static void
+void
 rwdtoff(void)
 {
 	*(volatile ulong*)RWDTWPROTECT = RWDTKEY;
 	*(volatile ulong*)RWDTCONFIG0 = 0;
 	*(volatile ulong*)RWDTWPROTECT = 0;
+}
+
+/* the RTC watchdog holds the deadline of a trial: health.c leaves it alone */
+int
+otaontrial(void)
+{
+	return ota.trial && ota.deadline != 0;
 }
 
 /*
@@ -427,7 +474,15 @@ Off:
 		s = &ota.sel[ota.active];
 		if(selslot(s) != ota.run)
 			ota.fallback = 1;
-		else if(s->state == StPending || s->state == StNew){
+		else if(seltorn(s) && otherbootable()){
+			print("ota: the trial of slot %d was cut by a power loss; going back to slot %d\n",
+				ota.run, !ota.run);
+			if(selkill(ota.active) == 0){
+				delay(100);
+				reboot();
+			}
+			print("ota: cannot write otadata\n");
+		}else if(s->state == StPending || s->state == StNew){
 			ota.trial = 1;
 			ota.nortb = s->state == StNew;
 			ota.deadline = seltrial(s);
@@ -495,6 +550,21 @@ otatrialproc(void *a)
 			reboot();
 		}
 	}
+}
+
+/*
+ * For sleep.c.  A slot open for writing would lose its download (the
+ * network stops), and the deadline of a trial boot counts uptime, which
+ * includes the time slept: the device would wake up only to go back.
+ */
+char*
+otabusy(void)
+{
+	if(ota.w[0].open || ota.w[1].open)
+		return "sleep: a system update is being written";
+	if(ota.trial && ota.deadline != 0)
+		return "sleep: trial boot not confirmed yet (echo confirm >/dev/otactl)";
+	return nil;
 }
 
 /*
@@ -694,13 +764,17 @@ okerror(void)
 
 /*
  * Undo a commit that has not booted: the running slot becomes the active
- * entry again.
+ * entry again.  Its own entry is still in the other sector, so dropping the
+ * one of the commit is enough, and is safe at any point.
  */
 static void
 unstage(void)
 {
 	if(ota.active >= 0 && selslot(&ota.sel[ota.active]) != ota.run){
-		if(selselect(ota.run, StValid, 0) < 0)
+		if(selkill(ota.active) < 0 || selread() < 0)
+			error("ota: cannot write otadata");
+		if((ota.active < 0 || selslot(&ota.sel[ota.active]) != ota.run) &&
+		   selselect(ota.run, StValid, 0) < 0)
 			error("ota: cannot write otadata");
 	}
 	ota.staged = 0;

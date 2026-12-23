@@ -379,8 +379,8 @@ intrdecputs(ulong v)
  * It survives the software system reset, so a fault that also kills the console (the USB-Serial-
  * JTAG stops sending mid-line) can still be read at the next boot.
  * fatalfault() fills it first, before any output; faultrecprint() prints
- * and clears it at boot.  When `faultreboot` is set the fault resets the
- * chip after printing instead of spinning.
+ * and clears it at boot.  Every fault resets the chip after printing; the
+ * record that any kind of crash leaves, for /dev/crashlog, is in health.c.
  */
 enum {
 	FRECBASE	= 0x600FF000,
@@ -403,7 +403,6 @@ struct Frec {
 	ulong	spill[NFSPILL][4];		/* top entries: wb, pc, a0, a1 */
 	ulong	sum;
 };
-int	faultreboot;
 int	faultrecseen;
 int	*faultslot;			/* wifi: last vtable slot */
 ulong	*faultprofbuf;			/* wifi: PC profile ring */
@@ -581,14 +580,31 @@ faultrecprint(void)
 	return 1;
 }
 
+/*
+ * An exception enters with PS.EXCM set, and while it is, the hardware
+ * loops the compiler uses run once.  Clear it, with every interrupt
+ * masked; returns the PS there was.  First thing in a C handler.
+ */
+ulong
+excmoff(void)
+{
+	ulong ps;
+
+	asm volatile("rsr %0, ps" : "=r"(ps));
+	asm volatile("wsr %0, ps; rsync" :: "r"((ps & ~0x1FUL) | 15));
+	return ps;
+}
+
 void
 fatalfault(int code, ulong epc, ulong vaddr, ulong depc)
 {
 	ulong ps, wb, ws;
 
-	asm volatile("rsr %0, ps" : "=r"(ps));
+	ps = excmoff();
 	asm volatile("rsr %0, windowbase" : "=r"(wb));
 	asm volatile("rsr %0, windowstart" : "=r"(ws));
+	if((code & 0x80) == 0)		/* else exchandler already did it */
+		crashrecord(CrashVector, code, code == 0x7f ? depc : epc, vaddr, ps, nil, nil);
 	{
 		static int infault;
 
@@ -636,12 +652,5 @@ fatalfault(int code, ulong epc, ulong vaddr, ulong depc)
 	intrputs(" stuck=");
 	intrdecputs(intrstuck);
 	intrputs("\n");
-	if(faultreboot){
-		/* give the console time to drain, then RTC_CNTL_SW_SYS_RST;
-		 * the record above is printed at the next boot */
-		microdelay(500000);
-		*(volatile ulong*)0x60008000 |= 1UL<<31;
-	}
-	for(;;)
-		;
+	crashreset();
 }

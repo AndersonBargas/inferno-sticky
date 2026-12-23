@@ -60,6 +60,8 @@ internal DRAM alone.
 ## Other SoCs
 
 ESP32 and ESP32-S2 are Xtensa like the S3: a new SoC directory next to
-`os/esp32s3/` reusing most of it.  ESP32-C3, C6 and H2 are RISC-V: that
-is a new architecture for this kernel (traps, context switch, `l.s`,
-toolchain), not only a new board.
+`os/esp32s3/` reusing most of it.  RISC-V chips use the architecture code
+in `os/riscv/`, with `os/qemu-rv32/` (QEMU's `virt`, the test bed),
+`os/esp32s31/` (the SoC) and `os/metalio-plus/` (a board on it).  The last
+two have only run on an emulator.  See [`riscv.md`](riscv.md) and
+[`metalio-plus.md`](metalio-plus.md).

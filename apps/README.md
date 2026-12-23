@@ -45,6 +45,72 @@ already there. The `run` module is started like any `wm` program, with
 Bump `version` when the app changes; the catalog also carries the
 package's SHA-256, so Virgil offers *Update* whenever the bytes change.
 
+## Services
+
+A service is a package that runs in the background instead of opening a
+window: a tunnel, a server, a bridge. Beside its `app` file (which then has
+no `run` line) it has a `service.json`, which says how it runs and what the
+user has to set:
+
+```json
+{
+	"run": "cftunnel -t $token inferno_wm",
+	"start": "manual",
+	"after": "net",
+	"status": "/tmp/cftunnel",
+	"fields": [
+		{
+			"name": "Token",
+			"label": "Tunnel token",
+			"type": "string",
+			"secret": true,
+			"regex": "^eyJ[A-Za-z0-9+/=_-]+$",
+			"required": true
+		}
+	]
+}
+```
+
+* `run` is the command: a module under `/dis` and its arguments. A word
+  `$key` becomes the value of that field; a `[group]` is left out when a
+  field in it is not set.
+* `start` is `manual` or `auto`: what a fresh install does at boot, until
+  the user chooses. `after: "net"` waits for an IP address at boot.
+* `status` names a file the service writes while it runs, one short fact
+  per line; Virgil shows the lines on the service's page (a `pid N` line is
+  left out).
+* `fields` are the settings. Each has a `name`; its key, in `run` and in the
+  configuration, is the name in lower case (`Token` is `$token`). `label` is
+  what Virgil shows (the name when absent), `type` is `string`, `secret`
+  hides what is typed, `regex` is what a value has to match, and a
+  `required` field has to be set before the service starts. Virgil builds
+  the service's page from this list: one row per field, and a page with an
+  entry and the keyboard to set it. Nothing in Virgil knows any one service.
+
+`mkapps.py` checks the file (the regexes compile, every `$key` in `run` is a
+field) and packs it at the top of the package; the package's `run` opens the
+service's page (`wm/virgil svc <name>`), so the start menu and *Apps → Open*
+lead there.
+
+On the Sticky ([`module/services.m`](../inferno-os/module/services.m),
+`/dis/lib/services.dis`):
+
+* **Virgil → Services** lists the installed services, running or not. A
+  service's page has *Start* / *Stop*, *Start at boot*, its fields and
+  *Package* (version, update, remove). *Get services* is the catalog.
+* What the user set is in `/data/config`, the system's attribute file, one
+  entry per service: `service=cftunnel token=eyJ... start=auto`. The entry
+  is the service's own, so two services may both have a `token`. It is
+  apart from the package: an update, a reinstall or *Remove* keeps it.
+* `service` is the same from a shell: `service` (list), `service start|stop|
+  restart|status <name>`, `service auto|manual <name>`, `service set <name>
+  <key> [value]` (checked against the field's `regex` like in Virgil).
+* At boot `wm/wmstart` runs `service boot`: every service set to start at
+  boot is started, those with `after net` once an interface has an address.
+* A service runs like an app: a namespace of its own with its `dis/` after
+  the system's `/dis`, its folder as the current directory, and a process
+  group of its own, which *Stop* kills (its id is in `/tmp/svc/<name>`).
+
 ## Packages and the catalog
 
 [`scripts/mkapps.py`](../scripts/mkapps.py) compiles each `dis` line with
@@ -80,6 +146,7 @@ newest **system** release, which the updater reads.
     A copy of the app left in `/data` is removed.
   * `/data/apps/<name>/` otherwise. `/data` is small: it is mirrored in
     RAM (`os/esp32s3/ramfs.c`), with at most 256 KB per file, 1 MB of data
+    (some 900 KB in practice, see [`docs/datafs.md`](../docs/datafs.md))
     and 128 files and folders in all, shared with the Wi-Fi, keys and
     settings. Virgil refuses a package over 1 MB or a file over 256 KB
     there, and says the app needs a card. Keep small apps to tens of KB.
@@ -116,6 +183,10 @@ Stopwatch.
 
 Charon, the web browser ([`docs/charon.md`](../docs/charon.md)), left the
 image for this catalog (300 KB of dis, so it fits in `/data`).
+
+cftunnel, the Cloudflare Tunnel client
+([`docs/cftunnel.md`](../docs/cftunnel.md)), left it too, as the first
+service.
 
 Written for the Sticky: Music ([`music/`](music/README.md)), an MP3
 player that plays through the computer's speakers when the Sticky runs

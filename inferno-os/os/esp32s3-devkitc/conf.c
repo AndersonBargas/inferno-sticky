@@ -15,7 +15,7 @@
 #include "../port/error.h"
 
 extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab, srvdevtab,
-	envdevtab, ramfsdevtab, datafsdevtab, otadevtab, mntdevtab, uartdevtab;
+	envdevtab, ramfsdevtab, datafsdevtab, otadevtab, healthdevtab, mntdevtab, uartdevtab;
 #ifdef KEYRING
 extern Dev ssldevtab;
 #endif
@@ -29,6 +29,7 @@ Dev *devtab[] =
 	&ramfsdevtab,	/* #R: RAM FS (the boot mounts it on /tmp) */
 	&datafsdevtab,	/* #P: log-structured FS on the `data' partition (/data) */
 	&otadevtab,	/* #O: OTA, /dev/ota* (A/B slots, ota.c) */
+	&healthdevtab,	/* #h: /dev/health, /dev/crashlog, /dev/stackstat (health.c) */
 	&rootdevtab,
 	&XXXdevtab,
 	&uartdevtab,	/* #t: /dev/eia0, UART0 (the USB-C port) as a raw line */

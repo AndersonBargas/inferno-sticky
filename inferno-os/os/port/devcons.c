@@ -10,6 +10,10 @@
 #include	"keyboard.h"
 
 extern int cflag;
+#ifdef FAULTTEST
+extern int jitfailat;
+extern int jitfaultstat(char*, int);
+#endif
 extern int keepbroken;
 
 void	(*serwrite)(char *, int);
@@ -283,19 +287,27 @@ iprint(char *fmt, ...)
 	return n;
 }
 
+void	(*panichook)(char*, ulong);	/* message, pc of the panic */
+
 void
 panic(char *fmt, ...)
 {
 	int n;
 	va_list arg;
 	char buf[PRINTSIZE];
+	ulong pc;
 
+	pc = getcallerpc(&fmt);
 	setpanic();
 	kprintq.q = nil;
 	strcpy(buf, "panic: ");
 	va_start(arg, fmt);
 	n = vseprint(buf+strlen(buf), buf+sizeof(buf)-1, fmt, arg) - buf;
 	va_end(arg);
+	buf[n] = 0;
+	/* the port keeps a record before anything that may block */
+	if(panichook != nil)
+		panichook(buf+strlen("panic: "), pc);
 	buf[n] = '\n';
 	putstrn(buf, n+1);
 	spllo();
@@ -1044,6 +1056,10 @@ consread(Chan *c, void *buf, long n, vlong offset)
 
 	case Qjit:
 		snprint(tmp, sizeof(tmp), "%d", cflag);
+#ifdef FAULTTEST
+		/* compiled, refused, failed, failures injected, live code blocks */
+		jitfaultstat(tmp+strlen(tmp), sizeof(tmp)-strlen(tmp));
+#endif
 		return readstr(offset, buf, n, tmp);
 
 	case Qnull:
@@ -1233,6 +1249,15 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 			n = sizeof(buf)-1;
 		strncpy(buf, va, n);
 		buf[n] = '\0';
+#ifdef FAULTTEST
+		if(strncmp(buf, "fail ", 5) == 0){
+			x = atoi(buf+5);
+			if(x < 0)
+				error(Ebadarg);
+			jitfailat = x;
+			return n;
+		}
+#endif
 		x = atoi(buf);
 		if(x < 0 || x > 9)
 			error(Ebadarg);

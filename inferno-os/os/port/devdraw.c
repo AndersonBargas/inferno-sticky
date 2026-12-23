@@ -411,7 +411,11 @@ dstflush(Memimage *dst, Rectangle r)
 {
 	Memlayer *l;
 
-	if(dst == screenimage || dst->data == screenimage->data){
+	/*
+	 * Uma janela sem salvamento tambem aponta para os dados da tela, mas
+	 * r esta' nas coordenadas dela: essa desce pelo delta, abaixo.
+	 */
+	if(dst == screenimage || dst->layer == nil && dst->data == screenimage->data){
 		/*
 		 * Escrita na imagem da tela.  Num port com softscreen o
 		 * flushrect so' e' empurrado no 'v' (flushimage) do cliente,

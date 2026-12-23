@@ -14,6 +14,7 @@ void	clockintr(Ureg*, void*);
 ulong	clockus(void);
 extern	int	clockpreempt, clockirqtrace, clockok;
 extern	ulong	clockirqs, clocklost, clockps0;
+uvlong	clockus64(void);		/* us since boot */
 void	dumpregs(Ureg*);
 void	dumpproc(Proc*);
 void	excp(Ureg*);
@@ -59,6 +60,8 @@ extern int clockmhz;
 ulong	clockuptimems(void);		/* ms since clockinit (uptime of /dev/power) */
 uvlong	clockst(void);			/* raw SYSTIMER count, 16 MHz */
 void	clockadvance(uvlong);		/* add the us of a light sleep to m->ticks */
+void	wdtarm(int);
+void	wdtfeed(void);
 int	wdtpause(void);
 void	wdtresume(int);
 
@@ -88,6 +91,9 @@ void	epdsetquiet(int);	/* base silence window (energy profile) */
 void	epdcleansoon(void);	/* next refresh is a grey full */
 void	epdsetdither(int);	/* grey dithered in the fast partial, or true grey */
 extern	int	epddither;
+extern	int	epdreinf;	/* re-drive every B/W pixel each N real partials (epd.c) */
+extern	int	epdmaxwait;	/* ms a pending drawing may wait for quiet (epd.c) */
+void	epdsetmaxwait(int);
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);
 extern	volatile int epdphase, epdabort;
@@ -176,6 +182,7 @@ int	flashrgnerase(ulong, ulong, ulong, ulong);
 /* ota.c: A/B slots, /dev/ota* */
 void	otainit(void);
 void	otastart(void);
+char*	otabusy(void);		/* why the device must not sleep now, or nil */
 int	flashrgnprog(ulong, ulong, ulong, void*, ulong);
 int	flashrgnread(ulong, ulong, ulong, void*, ulong);
 extern int	flashwrok;
@@ -265,7 +272,6 @@ void	wintestkproc(void*);
 extern	int	wintestfail;
 
 void	watchdog(void);
-void	wdtarm(void);
 void	faultregs(ulong, ulong, ulong*);
 void	kproctramp(void);
 extern void (*screenputs)(char*, int);
@@ -336,6 +342,9 @@ char*	buzzermode(void);
 int	buzzersetmode(char*);
 int	sensorsinit(void);
 extern int	rtcok, thok, imuok;
+enum { Srtc, Sth, Simu };
+int	sensorready(int);	/* probes again, with a backoff, one that is missing */
+void	sensorlost(int);
 
 /*
  * bq27220.c: BQ27220 fuel gauge at 0x55 (I2C0, GPIO0/1).  One read fills
@@ -405,7 +414,34 @@ void	idlehands(void);	/* clock.c: waiti until the next interrupt (IDLEWAIT) */
 #define	procrestore(p)	USED(p)
 #define	procsave(p)	USED(p)
 int	faultrecprint(void);
-extern	int	faultreboot, faultrecseen, *faultslot, *faultprofn, faultprofsz;
+/* health.c: watchdog, crash record, safe boot (docs/health.md) */
+enum {
+	CrashPanic,
+	CrashTrap,		/* exception with a register frame (trap.c) */
+	CrashVector,		/* levels 2..7, double exception (intr.c) */
+	CrashSched,		/* nobody made progress */
+	CrashVm,		/* the Dis VM did not */
+	CrashReset,		/* the watchdog, with no code left running */
+};
+void	healthboot(void);
+void	healthinit(void);
+void	healthstart(void);
+void	healthtick(Ureg*);
+void	healthrun(void);
+void	healthprogress(void);
+void	healthop(char*);
+ulong	excmoff(void);			/* intr.c */
+void	crashrecord(int, ulong, ulong, ulong, ulong, ulong*, char*);
+void	crashreset(void);
+void	hardreset(void);
+char*	resetname(int);
+ulong	stackfree(Proc*);
+extern	int	safeboot, radioskip, radioinit, lastbad;
+int	resetcause(void);		/* profile.c */
+void	rwdtarm(ulong);			/* ota.c: the RTC watchdog, seconds */
+void	rwdtoff(void);
+int	otaontrial(void);
+extern	int	faultrecseen, *faultslot, *faultprofn, faultprofsz;
 extern	ulong	*faultprofbuf;
 /* jitmem.c */
 int	isjitmem(void*);
@@ -413,3 +449,4 @@ void*	jitexec(void*, ulong);
 void*	jitdata(void*);
 ulong	jitibus(void*);
 void	jittest(void);
+void	poolfaulttest(void);

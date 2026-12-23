@@ -170,7 +170,12 @@ static Chan*
 pointeropen(Chan* c, int omode)
 {
 	c = devopen(c, omode, pointertab, nelem(pointertab), devgen);
-	if((ulong)c->qid.path == Qpointer){
+	/*
+	 * A write-only open only injects events (pointerwrite: a remote
+	 * screen, a test), so it does not take the reader's place: the
+	 * window system keeps the one read open.
+	 */
+	if((ulong)c->qid.path == Qpointer && c->mode != OWRITE){
 		if(waserror()){
 			c->flag &= ~COPEN;
 			nexterror();
@@ -198,6 +203,8 @@ pointerclose(Chan* c)
 		return;
 	switch((ulong)c->qid.path){
 	case Qpointer:
+		if(c->mode == OWRITE)
+			break;	/* took no reference (pointeropen) */
 		qlock(&mouse.q);
 		if(decref(&mouse.ref) == 0)
 			cursordisable();

@@ -343,9 +343,9 @@ main(void)
 	/* (D/IRAM alias probe removed: it read 0x40390000, the IRAM window --
 	 * data access there is risky on silicon.) */
 	uartputc(']');
-	/* disarm the watchdogs the ROM/bootloader leaves armed */
-	*(volatile ulong*)(0x60008000 + 0xB0) = 0x50D83AA1;	/* RTC WDT wprotect */
-	*(volatile ulong*)(0x60008000 + 0x98) = 0;		/* RTC WDTCONFIG0 */
+	/* of the watchdogs the ROM/bootloader leaves armed, the RTC one goes
+	 * on with a longer limit, for the boot (health.c), and TIMG0's stops */
+	healthboot();
 	*(volatile ulong*)(0x6001F000 + 0x64) = 0x50D83AA1;	/* TIMG0 WDT wprotect */
 	*(volatile ulong*)(0x6001F000 + 0x48) = 0;		/* TIMG0 WDTCONFIG0 */
 	uartputc('1'); uartputc('\n');
@@ -415,6 +415,9 @@ main(void)
 #ifdef JITTEST
 	jittest();
 #endif
+#ifdef FAULTTEST
+	poolfaulttest();
+#endif
 #ifdef WINTEST
 	/* synthetic register-window test: 24 nested call8 on top of
 	 * psram_romcall (with the clock still masked).
@@ -430,6 +433,7 @@ main(void)
 	/* a fault that killed the console last boot left a record in RTC
 	 * memory (intr.c); print it before anything can fault again */
 	faultrecprint();
+	healthinit();
 
 #ifdef WIFI
 	/* WiFi shim (round 71, see docs/port-plan.md §70): builds the 120-slot
@@ -505,9 +509,9 @@ main(void)
 void
 exit(int inpanic)
 {
-	USED(inpanic);
-	for(;;)
-		;
+	if(inpanic)
+		crashreset();
+	reboot();
 }
 
 /*
@@ -524,11 +528,21 @@ reboot(void)
 		;
 }
 
+/*
+ * Stop on purpose (/dev/sysctl halt): no watchdog brings it back, except
+ * the one of a trial boot nobody confirmed (ota.c).
+ */
 void
 halt(void)
 {
+	print("halted\n");
+	delay(50);		/* the console sends it */
+	splhi();
+	wdtpause();
+	if(!otaontrial())
+		rwdtoff();
 	for(;;)
-		;
+		__asm__ __volatile__("waiti 15" ::: "memory");
 }
 
 void
@@ -604,6 +618,9 @@ kdemoproc(void *arg)
 	/* OTA (#O): /dev/ota, /dev/otactl, /dev/otakernel, /dev/otarootfs */
 	if(kbind("#O", "/dev", MAFTER) < 0)
 		print("bind #O /dev: %s\n", up->env->errstr);
+	/* health (#h): /dev/health, /dev/crashlog, /dev/stackstat */
+	if(kbind("#h", "/dev", MAFTER) < 0)
+		print("bind #h /dev: %s\n", up->env->errstr);
 	otastart();
 #ifdef BLE
 	/* Bluetooth LE (#b): /dev/hci, /dev/hcictl; off until "on" */
@@ -611,8 +628,16 @@ kdemoproc(void *arg)
 		print("bind #b /dev: %s\n", up->env->errstr);
 #endif
 	kproc("uart", uartkproc, nil, 0);
+	healthstart();
 	/* light sleep after a while without input, when autosleep is set */
 	kproc("sleep", sleepkproc, nil, 0);
+#ifdef FAULTTEST
+	{
+		extern void kernfaulttest(void*);
+
+		kproc("faulttest", kernfaulttest, nil, 0);
+	}
+#endif
 	/* the board's devices: power button, panel, touch, sensors, buttons
 	 * (os/<board>/board.c) */
 	boardinit();
@@ -646,8 +671,9 @@ kdemoproc(void *arg)
  * kproctramp (l.s) calls this when a kproc function returns.  Before, that
  * path was `j 1b': a silent full-CPU spin (interrupts enabled, no
  * preemption) that kills the console and looks exactly like a kernel hang.
- * A kproc must never return; if one does, park it (sleep) and name it --
- * the system stays alive and the next log line says which function it was.
+ * A kproc must not return; if one does, name it and end it with pexit, so
+ * its slot in the process table (64 of them) is not lost.  fn is not
+ * printed: it comes from the stack slot the function reused.
  */
 void
 kprocreturn(void *fn)
@@ -657,10 +683,8 @@ kprocreturn(void *fn)
 		for(;;)
 			delay(100);
 	}
-	print("kproc: %s returned (fn=%p); halted (bug: a kproc must not return)\n",
-		up->text, fn);
-	for(;;)
-		sleep(&up->sleep, return0, nil);
+	print("kproc: %s returned; process ended\n", up->text);
+	pexit("", 0);
 }
 
 /*

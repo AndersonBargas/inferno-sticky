@@ -107,7 +107,8 @@ battery.
 
 `/data` is an append-only log on the flash (`esp32s3/ramfs.c`): every
 write costs a 64-byte record header, and the 1.94 MB log is only
-reclaimed by an explicit `echo compact > /data/ctl`. So recording is
+reclaimed by an explicit `echo compact > /data/ctl` (safe to lose power in,
+see [`datafs.md`](datafs.md)). So recording is
 batched: the lines gather in a 2 KB buffer per stream and go out as one
 record when it is full, once an hour, on `sync`, and on every sample
 once the battery is at 3% or less while discharging. A power loss loses

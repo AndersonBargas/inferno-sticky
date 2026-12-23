@@ -41,12 +41,15 @@ The kernel's first Dis module is `/dis/sysinit.dis`
 4. runs `/dis/wm/wmstart.dis`, or `/dis/sh.dis` on an image with no window
    system (the DevKitC).
 
+A safe boot, after three crashes in a row ([health.md](health.md)), applies
+none of it.
+
 The boot log says `sysinit: /data/config applied`, or prints one line per
 setting a ctl file refused.
 
 | setting | written to | notes |
 |---|---|---|
-| `power=saver\|balanced\|performance` | `/dev/power`: `profile <p>` | skipped when `/dev/power` says `resetok=0` (the last reset was a watchdog, a brownout or a clock/power glitch), so a profile that does not hold on a unit cannot put it in a reset loop |
+| `power=saver\|balanced\|performance` | `/dev/power`: `profile <p>` | skipped when `/dev/power` says `resetok=0` (the last boot ended in a crash, a watchdog, a brownout or a clock/power glitch), so a profile that does not hold on a unit cannot put it in a reset loop |
 | `cpu=80\|160\|240` | `/dev/power`: `cpu <n>` | only the CPU; skipped like `power` |
 | `autosleep=<s>\|off`, `sleepmode=…`, `sleepio=…`, `powerkey=…` | `/dev/power` | [light-sleep.md](light-sleep.md) |
 | `scale=1\|2` | `/dev/epdctl`: `scale <n>` | before the screen is attached |
@@ -107,5 +110,5 @@ See [network.md](network.md).
 Data, not settings: the to-do list (`/data/todo`), pictures
 (`/data/wallpapers`), installed apps (`/data/apps`), logs (`/data/batlog`,
 `/data/sleeplog`) and the recorded history of the streams
-(`/data/streams/<name>`). Credentials the user supplies (`/data/cftunnel.token`)
-stay where the command that reads them is pointed.
+(`/data/streams/<name>`). What an installed service was given, a token for example, and whether
+it starts at boot, is one `service=<name>` entry of `/data/config` ([`apps/README.md`](../apps/README.md#services)).

@@ -64,11 +64,26 @@ hostbuild/*.err
 hostbuild/*.fail
 hostbuild/obj/
 
-# cftunnel tests: the mock edge root, made by scripts/cftunnel/test.sh
-rootimg/lib/cftunnel/test-ca.pem
+# cftunnel tests: the package's files and the mock edge root, put in the
+# image by scripts/cftunnel/test.sh for the run
+rootimg/lib/cftunnel/
+rootimg/dis/cftunnel/
+rootimg/dis/cftunnel.dis
+rootimg/dis/lib/capnp.dis
 
 # wifi: the blob objects and the stamp of wifi/extract.py are generated
 inferno-os/os/esp32s3/wifi/.extracted
 inferno-os/os/esp32s3/wifi/obj/
 inferno-os/os/esp32s3/ble/.extracted
 inferno-os/os/esp32s3/ble/obj/
+
+# RISC-V machines (os/riscv/riscv.mk): everything the build generates
+inferno-os/os/qemu-rv32/rootfs-*.[ch]
+inferno-os/os/qemu-rv32/errstr.h
+inferno-os/os/qemu-rv32/shared/
+inferno-os/os/esp32s31/rootfs-*.[ch]
+inferno-os/os/esp32s31/errstr.h
+inferno-os/os/esp32s31/shared/
+inferno-os/os/metalio-plus/rootfs-*.[ch]
+inferno-os/os/metalio-plus/errstr.h
+inferno-os/os/metalio-plus/shared/

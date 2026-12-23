@@ -117,5 +117,13 @@ scan, connect, discovery, read, write, notify and disconnect.
 * The controller interrupts run at level 1 (the kernel's only level);
   IDF uses level 3. This is the first thing to look at if the
   controller asserts on the board.
-* The controller wants internal (DMA) RAM. `hcictl` shows how much it got
-  and how much fell back to PSRAM.
+* The controller needs about 27 KB of internal (DMA) RAM when it is
+  turned on: the baseband writes what it receives into the exchange
+  memory by DMA, and PSRAM is not on that bus. `hcictl` shows how much it
+  got (`sram`) and how much fell back to PSRAM (`pmem`). `pmem` must be
+  0: on the board, with 15 KB in PSRAM, the scan ran and every
+  advertising report arrived with the address 00:00:00:00:00:00. A
+  `BLE=1` kernel therefore keeps 34 KB of bank 0 away from the kernel
+  stacks (`KSTACKDRAMRES`, `mem.h`): one stack lives in DRAM instead of
+  three. blefs drops zero-address reports and Virgil says "Radio memory
+  is short" when `pmem` is not 0.

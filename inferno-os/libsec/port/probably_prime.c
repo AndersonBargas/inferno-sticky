@@ -2,6 +2,13 @@
 #include <mp.h>
 #include <libsec.h>
 
+/*
+ * Called between two exponentiations: the search for a prime takes
+ * minutes on a small machine, and a kernel that does not preempt sets
+ * this to let the other processes run.
+ */
+void	(*primeyield)(void);
+
 /* Miller-Rabin probabilistic primality testing */
 /*	Knuth (1981) Seminumerical Algorithms, p.379 */
 /*	Menezes et al () Handbook, p.39 */
@@ -30,6 +37,9 @@ probably_prime(mpint *n, int nrep)
 	if(smallprimetest(n) < 0)
 		return 0;
 
+	if(primeyield != nil)
+		primeyield();
+
 	/* fermat test, 2^n mod n == 2 if p is prime */
 	x = uitomp(2, nil);
 	y = mpnew(0);
@@ -49,6 +59,8 @@ probably_prime(mpint *n, int nrep)
 	mpright(nm1, k, q);	/* q = (n-1)/2**k */
 
 	for(rep = 0; rep < nrep; rep++){
+		if(primeyield != nil)
+			primeyield();
 		for(;;){
 			/* find x = random in [2, n-2] */
 			r = mprand(nbits, prng, nil);

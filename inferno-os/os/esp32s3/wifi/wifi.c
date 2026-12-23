@@ -738,11 +738,9 @@ wifiscan_test(void)
 	 * profile on through the scan, so the 5 s / 10 s dumps say where
 	 * the CPU is and whether the MAC interrupt is storming */
 	wifi_prof_start();
-	/* round 16 froze here with no fault: a hardware watchdog fed by the
-	 * clock tick turns a masked-interrupt hang into a reset whose ROM
-	 * banner names the PC */
-	wdtarm();
-	print("wifi: watchdog TIMG0 armed (2 s without a tick -> reset)\n");
+	/* round 16 froze here with no fault: the watchdog of health.c, armed
+	 * by now, turns that into a reset, and radioskip into one boot
+	 * without the radio */
 	/* the scan only: joining is user space's call (wmstart's autojoin
 	 * writes essid/key/join to /net/ether0/clone) */
 	if(scanrun(1) <= 0)
@@ -1041,11 +1039,11 @@ wifishiminit(void)
 	 * died).  The next boot prints the record and skips the radio, so
 	 * the shell still comes up.
 	 */
-	if(faultrecseen){
-		wifi_osi_log("init skipped: the previous boot faulted (record above)");
+	if(radioskip){
+		wifi_osi_log("init skipped: the previous boot crashed starting it, or this is a safe boot");
 		return;
 	}
-	faultreboot = 1;
+	radioinit = 1;
 	wifi_prof_start();
 	memset(a, 0, sizeof a);
 	a[0] = (ulong)wifi_init_config;
@@ -1076,7 +1074,7 @@ wifishiminit(void)
 	wifi_prof_stop();
 	wifi_probe_dump("end");
 #endif
-	faultreboot = 0;
+	radioinit = 0;
 #else
 	/* WIFI=1 is the Phase A shim only: no init call, so the link stays
 	 * at the minimum blob pull and the hardware image does not change. */
@@ -1139,13 +1137,13 @@ wifi_afterboot(void)
 				wifi_block_wakes, wifi_block_count);
 		}
 		wifi_task_dump();
-	}else if(faultrecseen)
-		print("wifi: scan skipped: the previous boot faulted (record above)\n");
+	}else if(radioskip)
+		print("wifi: scan skipped: the previous boot crashed starting it, or this is a safe boot\n");
 	else{
-		faultreboot = 1;	/* a fault in the scan resets; the record
+		radioinit = 1;	/* a fault in the scan resets; the record
 					 * is printed at the next boot */
 		wifiscan_test();
-		faultreboot = 0;
+		radioinit = 0;
 	}
 	n = 0;
 	{

@@ -53,12 +53,37 @@ grey full is ~1.4 s and the partial ~0.5-0.9 s.  Whether the dither looks
 right, and how much ghosting large partials leave before the periodic
 clean, has to be judged on the glass.
 
+## When a refresh goes out, and when it fails
+
+- **Quiet, up to a limit.** The driver waits for the client to stop
+  drawing (`EPDQUIET`, 100-400 ms) so that one action is one image. A
+  client that never stops (typing, a page that ticks) gets an image
+  `EPDMAXWAIT` ms after its first drawing not yet shown (500; `maxwait N`
+  in `/dev/epdctl`, 0 = no limit), but never sooner than one quiet window
+  after the previous refresh. In the 2026-12 field log 19 of 32 refreshes
+  had waited more than 1.5 s, up to 5 s. Sixty commands typed into the
+  shell in 12 s (QEMU): one image at the end before, one every ~1.2 s now.
+  The `epd: r#` line ends in `cap=1` when the limit started the refresh;
+  `draw` + `wait` in it is the age of the first drawing.
+- **The shadow is committed at the end.**  What the driver believes is on
+  the glass changes only when the waveform and the power-off are confirmed.
+  A transfer that fails, a BUSY that does not rise or does not fall, on
+  SPI2 or bit-bang, leaves the panel *unknown*: the next refresh is a whole
+  grey full (`why=recover`), tried at once, then at the next quiet moment.
+  Two refreshes in a row that fail turn the panel off until a reboot.
+- **A clean is owed until a grey full ran.**  The battery guard holds it
+  back (checked again once a minute); a failed one does not count.
+
+`scripts/test-epd.sh` runs the driver on the host against a model of the
+panel and causes each of these failures.
+
 ## Switching it at run time
 
 ```
-cat /dev/epdctl              # scale 2 / dither on
+cat /dev/epdctl              # scale 2 / dither on / reinforce 4 / maxwait 500
 echo dither off > /dev/epdctl   # true greys, grey full on every grey change
 echo dither on > /dev/epdctl
+echo maxwait 800 > /dev/epdctl  # wait longer for a client that keeps drawing
 ```
 
 Turning it off asks for a grey clean at the next quiet moment, so the

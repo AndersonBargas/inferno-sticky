@@ -281,6 +281,8 @@ CharonUtils: module
 	# The bytes a ByteSource holds now: data[0] is byte `off' of the
 	# response.  One ref, replaced whole, so a reader in another
 	# process always sees an array and its offset together.
+	Enomem: con "out of memory";	# ByteSource.err: no room for the response
+
 	Win: adt
 	{
 		data:	array of byte;

@@ -16,6 +16,8 @@ implement Cftunnel;
 include "sys.m";
 	sys: Sys;
 include "draw.m";
+	draw: Draw;
+	Display, Image, Rect: import draw;
 include "arg.m";
 include "bufio.m";
 	bufio: Bufio;
@@ -83,10 +85,11 @@ STATUSFILE: con "/tmp/cftunnel";
 statuslock: chan of int;
 connup: array of int;
 mainpid := 0;
+quickurl: string;	# a quick tunnel's address, a fourth line "url ..."
 
 usage()
 {
-	sys->fprint(stderr, "usage: cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile] [-r host=service]... [-t token|-f tokenfile] [service]\n");
+	sys->fprint(stderr, "usage: cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile | -w password] [-r host=service]... [-t token|-f tokenfile] [service]\n");
 	raise "fail:usage";
 }
 
@@ -114,7 +117,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	cafile: string;
 	quicksvc := QUICKSVC;
 	arg->init(argv);
-	arg->setusage("cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile] [-r host=service]... [-t token|-f tokenfile] [service]");
+	arg->setusage("cftunnel [-v] [-p auto|quic|http2] [-e edge] [-n] [-C cafile] [-c nconn] [-i conn] [-q quickservice] [-P passfile | -w password] [-r host=service]... [-t token|-f tokenfile] [service]");
 	while((c := arg->opt()) != 0)
 		case c {
 		'v' =>	verbose++;
@@ -128,6 +131,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		'f' =>	token = readfile(arg->earg());
 		'q' =>	quicksvc = arg->earg();	# a test quick-tunnel service
 		'P' =>	passfile = arg->earg();	# inferno_shell's password
+		'w' =>	password = arg->earg();	# the same, given here (a service's setting)
 		'r' =>
 			(h, s) := str->splitl(arg->earg(), "=");
 			if(s == nil)
@@ -156,6 +160,14 @@ init(nil: ref Draw->Context, argv: list of string)
 		proto = "quic";
 		if(notls)
 			proto = "http2";
+	}
+	# installed as a package (apps/cftunnel): the edge's roots are in
+	# its folder, which is the current directory
+	if(cafile == nil){
+		(cok, nil) := sys->stat("/lib/cftunnel/ca.pem");
+		(pok, nil) := sys->stat("ca.pem");
+		if(cok < 0 && pok >= 0)
+			cafile = "ca.pem";
 	}
 	if(!notls){
 		cftls = load Cftls Cftls->PATH;
@@ -188,6 +200,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		if(rules == nil)
 			rules = ref Rule(nil, nil, "hello_world") :: nil;
 		sys->fprint(stderr, "cftunnel: your quick tunnel is at https://%s\n", host);
+		quickurl = "https://" + host;
 		if(nconn == 0)
 			nconn = 1;	# as cloudflared: one connection for a quick tunnel
 		sys->fprint(stderr, "cftunnel: (it can take a moment to answer; no account, no uptime guarantee, Cloudflare's terms apply)\n");
@@ -299,6 +312,8 @@ writestatus1()
 	fd := sys->create(STATUSFILE, Sys->OWRITE, 8r644);
 	if(fd != nil)
 		sys->fprint(fd, "pid %d\nup %d\nconns %d\n", mainpid, n, nconn);
+	if(fd != nil && quickurl != nil)
+		sys->fprint(fd, "url %s\n", quickurl);
 }
 
 log(s: string)
@@ -1010,6 +1025,10 @@ dispatch(req: ref Req)
 			webshell(req);
 			return;
 		}
+		if(hn == "inferno_wm"){
+			webwm(req);
+			return;
+		}
 		httpproxy(req, rest);
 	"tcp" or "ssh" or "rdp" or "smb" =>
 		if(req.kind != Kws){
@@ -1024,6 +1043,10 @@ dispatch(req: ref Req)
 		}
 		if(svc == "inferno_shell"){
 			webshell(req);
+			return;
+		}
+		if(svc == "inferno_wm"){
+			webwm(req);
 			return;
 		}
 		if(svc == "hello_world"){
@@ -1050,9 +1073,20 @@ sysname(): string
 match(host, path: string): string
 {
 	(h, nil) := str->splitl(host, ":");
-	rl := remoterules;
-	if(rl == nil)
-		rl = rules;
+	# the dashboard's routes first; a host none of them names (its
+	# list ends in a catch-all 404) gets the service given here
+	if(remoterules != nil){
+		(svc, catchall) := match1(remoterules, h, path);
+		if(svc != nil && !(catchall && rules != nil))
+			return svc;
+	}
+	(svc, nil) := match1(rules, h, path);
+	return svc;
+}
+
+# the service, and whether it came from a rule for every host and path
+match1(rl: list of ref Rule, h, path: string): (string, int)
+{
 	for(; rl != nil; rl = tl rl){
 		r := hd rl;
 		if(r.host != nil && r.host != "*" && r.host != h){
@@ -1062,9 +1096,9 @@ match(host, path: string): string
 		}
 		if(r.path != nil && !str->prefix(r.path, path))
 			continue;
-		return r.svc;
+		return (r.svc, (r.host == nil || r.host == "*") && r.path == nil);
 	}
-	return nil;
+	return (nil, 0);
 }
 
 # h2: the eyeball's headers go back serialized in one header; QUIC: as
@@ -1393,6 +1427,7 @@ wsbridge(req: ref Req, target: string)
 #
 
 passfile := "/data/cftunnel.pass";
+password: string;	# -w: the password itself
 shellfails := 0;
 shelllock: chan of int;
 
@@ -1441,6 +1476,208 @@ webshell(req: ref Req)
 	wout <-= nil;
 	if(ctl != nil)
 		sys->fprint(ctl, "killgrp");
+}
+
+#
+# inferno_wm: the screen in the browser.  GET serves a page with a
+# canvas the size of the screen; its WebSocket gets the screen in strips
+# (only those that changed, run-length coded) and sends the pointer
+# back ("m x y buttons"), which goes to /dev/pointer as a touch would.
+# There is no login: whoever reaches the address has the Sticky's
+# screen.  Put the hostname behind Cloudflare Access.
+#
+
+WMSTRIP: con 16;	# rows in a strip
+WMPOLL: con 400;	# ms between looks at the screen
+wmviewers := 0;
+
+webwm(req: ref Req)
+{
+	if(req.kind != Kws){
+		if(req.method != "GET" && req.method != "HEAD"){
+			respond(req, 405, nil, nil);
+			return;
+		}
+		respond(req, 200, ("Content-Type", "text/html; charset=utf-8") ::
+			("Cache-Control", "no-store") :: ("X-Frame-Options", "DENY") ::
+			("Referrer-Policy", "no-referrer") :: nil, array of byte wmpage());
+		return;
+	}
+	key := hval(req.hdrs, "sec-websocket-key");
+	h := sha1(array of byte (key + WSGUID));
+	sendhead(req, 101, ("Connection", "Upgrade") :: ("Sec-Websocket-Accept", base64->enc(h)) ::
+		("Upgrade", "websocket") :: nil);
+	wout := chan of array of byte;
+	spawn wswriter(req.t, wout);
+	err := "";
+	if(draw == nil)
+		draw = load Draw Draw->PATH;
+	d: ref Display;
+	if(draw != nil)
+		d = Display.allocate(nil);
+	p := array[2] of ref Sys->FD;
+	if(d == nil || d.image == nil)
+		err = sys->sprint("no screen: %r");
+	else if(wmviewers >= 2)
+		err = "two viewers already";
+	else if(sys->pipe(p) < 0)
+		err = sys->sprint("pipe: %r");
+	if(err != ""){
+		wout <-= wsframe(1, array of byte ("error " + err));
+		wout <-= wsframe(8, array[] of {byte 16r03, byte 16rF3});
+		wout <-= nil;
+		return;
+	}
+	wmviewers++;
+	log("inferno_wm: a viewer came");
+	img := d.image;
+	r := img.r;
+	w := r.dx();
+	ht := r.dy();
+	bpp := img.depth / 8;
+	if(bpp < 1)
+		bpp = 1;
+	# what the browser sends goes through a pipe: its other end closes
+	# when the reader ends, however that happens
+	done := chan of int;
+	spawn wsreader(req, p[1], nil, wout);
+	spawn wmpointer(p[0], w, ht, done);
+	p = nil;
+	wout <-= wsframe(1, array of byte sys->sprint("size %d %d", w, ht));
+	tick := chan of int;
+	quit := chan of int;
+	spawn wmticker(tick, quit);
+	nstrip := (ht + WMSTRIP - 1) / WMSTRIP;
+	sums := array[nstrip] of {* => -1};
+	buf := array[w * WMSTRIP * bpp] of byte;
+	for(;;){
+		alt {
+		<-done =>
+			break;
+		<-tick =>
+			for(i := 0; i < nstrip; i++){
+				y0 := i * WMSTRIP;
+				rows := WMSTRIP;
+				if(y0 + rows > ht)
+					rows = ht - y0;
+				n := img.readpixels(Rect((r.min.x, r.min.y + y0), (r.max.x, r.min.y + y0 + rows)), buf);
+				if(n <= 0)
+					continue;
+				sum := 5381;
+				for(k := 0; k < n; k += bpp)
+					sum = (sum * 33 + int buf[k]) & 16r3FFFFFFF;
+				if(sum == sums[i])
+					continue;
+				sums[i] = sum;
+				wout <-= wsframe(2, wmstrip(buf, n, bpp, y0, rows, w));
+			}
+			continue;
+		}
+		break;
+	}
+	quit <-= 1;
+	wmviewers--;
+	log("inferno_wm: a viewer left");
+	wout <-= wsframe(8, array[] of {byte 16r03, byte 16rE8});
+	wout <-= nil;
+}
+
+# 'S', y (2), rows, width (2), then (count, grey) pairs
+wmstrip(buf: array of byte, n, bpp, y, rows, w: int): array of byte
+{
+	o := array[6 + 2 * (n / bpp)] of byte;
+	o[0] = byte 'S';
+	o[1] = byte (y >> 8);
+	o[2] = byte y;
+	o[3] = byte rows;
+	o[4] = byte (w >> 8);
+	o[5] = byte w;
+	j := 6;
+	for(i := 0; i < n; ){
+		v := buf[i];
+		c := 1;
+		for(i += bpp; i < n && buf[i] == v && c < 255; i += bpp)
+			c++;
+		o[j++] = byte c;
+		o[j++] = v;
+	}
+	return o[0:j];
+}
+
+wmticker(tick, quit: chan of int)
+{
+	for(;;){
+		alt {
+		tick <-= 1 =>
+			;
+		<-quit =>
+			return;
+		}
+		sys->sleep(WMPOLL);
+	}
+}
+
+# lines "m x y b" from the browser, checked, to the pointer device
+wmpointer(fd: ref Sys->FD, w, h: int, done: chan of int)
+{
+	ptr := sys->open("/dev/pointer", Sys->OWRITE);
+	b := array[512] of byte;
+	rest := "";
+	for(;;){
+		n := sys->read(fd, b, len b);
+		if(n <= 0)
+			break;
+		rest += string b[0:n];
+		if(len rest > 4096)
+			rest = "";
+		for(;;){
+			(l, more) := str->splitl(rest, "\n");
+			if(more == nil)
+				break;
+			rest = more[1:];
+			(nf, f) := sys->tokenize(l, " ");
+			if(nf != 4 || hd f != "m" || ptr == nil)
+				continue;
+			x := int hd tl f;
+			y := int hd tl tl f;
+			bt := int hd tl tl tl f;
+			if(x < 0 || x >= w || y < 0 || y >= h || bt < 0 || bt > 7)
+				continue;
+			sys->fprint(ptr, "m %d %d %d", x, y, bt);
+		}
+	}
+	done <-= 1;
+}
+
+wmpage(): string
+{
+	return "<!DOCTYPE html>\n<html lang=en><head><meta charset=utf-8>" +
+	"<meta name=viewport content='width=device-width,initial-scale=1,user-scalable=no'>" +
+	"<title>" + htmlesc(sysname()) + "</title><style>" +
+	"html,body{margin:0;height:100%;background:#222;color:#bbb;font:14px ui-monospace,Menlo,Consolas,monospace;overflow:hidden}" +
+	"body{display:flex;align-items:center;justify-content:center}" +
+	"canvas{background:#eee;image-rendering:pixelated;touch-action:none;max-width:100vw;max-height:100vh}" +
+	"#s{position:fixed;left:8px;bottom:6px}</style></head><body><canvas id=c width=400 height=240></canvas><div id=s>connecting</div>" +
+	"<script>\n" +
+	"const c=document.getElementById('c'),g=c.getContext('2d'),s=document.getElementById('s');\n" +
+	"let ws=null,W=0,H=0,down=0,last=0;\n" +
+	"function fit(){if(!W)return;const k=Math.min(innerWidth/W,innerHeight/H),z=k>=1?Math.floor(k):k;c.style.width=W*z+'px';c.style.height=H*z+'px';}\n" +
+	"onresize=fit;\n" +
+	"function conn(){ws=new WebSocket((location.protocol=='https:'?'wss:':'ws:')+'//'+location.host+'/ws');ws.binaryType='arraybuffer';\n" +
+	" ws.onopen=()=>{s.textContent='';};\n" +
+	" ws.onmessage=e=>{if(typeof e.data=='string'){const f=e.data.split(' ');if(f[0]=='size'){W=c.width=+f[1];H=c.height=+f[2];fit();}else s.textContent=e.data;return;}\n" +
+	"  const b=new Uint8Array(e.data);if(b[0]!=83)return;const y=b[1]<<8|b[2],n=b[3],w=b[4]<<8|b[5],im=g.createImageData(w,n),d=im.data;let o=0;\n" +
+	"  for(let i=6;i+1<b.length;i+=2){const k=b[i],v=b[i+1];for(let j=0;j<k&&o<d.length;j++){d[o++]=v;d[o++]=v;d[o++]=v;d[o++]=255;}}\n" +
+	"  g.putImageData(im,0,y);};\n" +
+	" ws.onclose=()=>{ws=null;s.textContent='disconnected, trying again';setTimeout(conn,3000);};}\n" +
+	"function put(e,b){if(!ws||ws.readyState!=1||!W)return;const r=c.getBoundingClientRect();\n" +
+	" const x=Math.max(0,Math.min(W-1,Math.floor((e.clientX-r.left)*W/r.width))),y=Math.max(0,Math.min(H-1,Math.floor((e.clientY-r.top)*H/r.height)));\n" +
+	" ws.send('m '+x+' '+y+' '+b+'\\n');}\n" +
+	"c.onpointerdown=e=>{down=1;c.setPointerCapture(e.pointerId);put(e,1);e.preventDefault();};\n" +
+	"c.onpointermove=e=>{if(!down)return;const t=Date.now();if(t-last<60)return;last=t;put(e,1);};\n" +
+	"c.onpointerup=c.onpointercancel=e=>{if(down){down=0;put(e,0);}};\n" +
+	"conn();\n" +
+	"</script></body></html>\n";
 }
 
 # text frames must be whole UTF-8: a sequence cut at the end of a read
@@ -1516,6 +1753,11 @@ shellgate(in, out: ref Sys->FD, pidc: chan of int)
 
 readpass(): string
 {
+	if(password != nil){
+		if(len password < 8)
+			return nil;
+		return password;
+	}
 	fd := sys->open(passfile, Sys->OREAD);
 	if(fd == nil)
 		return nil;

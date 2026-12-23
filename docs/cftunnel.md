@@ -15,12 +15,67 @@ speaks the same protocol natively, in about 125 KB of Dis:
 | HTTP/2 | `appl/cmd/cftunnel/h2.b` | the HTTP/2 transport (RFC 9113): the edge is the client, the Sticky the server |
 | HPACK | `appl/cmd/cftunnel/hpack.b` | header compression (RFC 7541) with Huffman |
 | QUIC | `appl/cmd/cftunnel/quic.b` | QUIC v1 (RFC 9000/9001/9002): packet protection, streams, flow control, ACKs, loss recovery, NewReno, key update |
-| TLS 1.3 | `appl/cmd/cftunnel/cftls.b` | TLS 1.3 client (RFC 8446) for both transports; X.509 chain checked against `/lib/cftunnel/ca.pem` |
+| TLS 1.3 | `appl/cmd/cftunnel/cftls.b` | TLS 1.3 client (RFC 8446) for both transports; X.509 chain checked against the package's `ca.pem`; this one stays in the system (`/dis/lib/cftls.dis`), the updater and the browser use it too |
 | Cap'n Proto | `appl/lib/capnp.b` | reader and builder for the tunnel's RPC messages |
 
 The cryptography is in the kernel's `Keyring` (C): AES-128-GCM, X25519, ECDSA
 P-256 and P-384 (from InferNode), SHA-256 and HMAC. RSA signatures go through
 `IPints`.
+
+## Installing it: a service
+
+`cftunnel` is not in the system image. It is a package of the catalog
+([`apps/cftunnel`](../apps/cftunnel/app)), of the kind that runs in the
+background: a **service** ([`apps/README.md`](../apps/README.md#services)).
+
+1. **Virgil → Services → Get services → Cloudflare Tunnel → Install**
+   (110 KB, into `/data/apps/cftunnel` or the microSD card).
+2. **Virgil → Services → Cloudflare Tunnel**:
+   * *Tunnel token*: the token of a named tunnel (below), typed on the
+     on-screen keyboard. The service does not start without it, and Virgil
+     refuses what does not look like a token (`eyJ...`). The package's
+     [`service.json`](../apps/cftunnel/service.json) declares this field;
+     the value is kept in `/data/config` (`service=cftunnel token=...`);
+   * *Start at boot*: on, and the tunnel comes up by itself once the Wi-Fi
+     has an address;
+   * *Start* / *Stop*. While it runs the page shows the connections
+     registered at the edge; the toolbar shows a cloud.
+
+The same from a shell: `service` lists the services, `service start
+cftunnel`, `service stop cftunnel`, `service status cftunnel`, `service auto
+cftunnel`, `service set cftunnel token eyJ...`.
+
+The service runs `cftunnel -t token inferno_wm`: the Sticky's own screen in
+the browser (below), on every hostname of the tunnel that the dashboard
+gives no route of its own.
+
+### The screen in the browser: `inferno_wm`
+
+`inferno_wm` is a page with the window system's screen, at the panel's own
+resolution (400x240 on the reTerminal Sticky, whatever the display reports
+elsewhere) and its 16 greys, scaled up by the browser. A click or a touch on
+it is a touch on the Sticky: the page sends pointer events, `cftunnel` writes
+them to `/dev/pointer`. The screen goes out in strips of 16 rows, run-length
+coded, and only the strips that changed, looked at every 400 ms; two viewers
+at most.
+
+**It asks for no password.** Whoever opens the address controls the Sticky,
+so put the hostname behind a Cloudflare Access policy (Zero Trust → Access →
+Applications) until the page has a login of its own.
+
+In the dashboard: a published application route of type HTTP with the URL
+`http://inferno_wm`. A request that only the dashboard's catch-all rule
+(`http_status:404`) would answer gets the service named on the command line
+instead, so a hostname pointed at the tunnel shows the screen without a
+route.
+
+The rest of this document describes the command itself. To run it by hand
+with other options, join the package's files to `/dis` first:
+
+```
+; cd /data/apps/cftunnel; bind -a dis /dis; bind -a dis/lib /dis/lib
+; cftunnel -v hello_world &
+```
 
 ## Quick start: no account, a shell in the browser
 
@@ -78,6 +133,7 @@ Options:
 | `-f file` / `-t token` | the tunnel token; without one, a quick tunnel |
 | `-c n` | connections to the edge, 1 to 4 (default 2 with a token, one per region; 1 for a quick tunnel). `cloudflared` opens 4; each costs about 140 KB of heap here |
 | `-P file` | the password file of `inferno_shell` (default `/data/cftunnel.pass`) |
+| `-w password` | the password itself (what the service passes) |
 | `-q addr` | the quick-tunnel service (for a test edge) |
 | `-p auto\|quic\|http2` | the transport; `auto` (default) tries QUIC and falls back to HTTP/2 after three QUIC attempts that never registered, as `cloudflared` does when UDP is blocked |
 | `-r host=service` | a local ingress rule (repeatable); the last argument, if any, is the catch-all service |
@@ -108,6 +164,7 @@ hostname (and optionally a path) to a service:
 | `http_status:N` | answers with status N |
 | `hello_world` | a test page from the Sticky |
 | `inferno_shell` (or `http://inferno_shell`) | a terminal page and, over its WebSocket, an Inferno shell after a password (see above) |
+| `inferno_wm` (or `http://inferno_wm`) | the window system's screen as a page, with touch; no password (see above) |
 
 WARP private-network TCP (requests that name their own destination) is served
 too.
@@ -169,10 +226,11 @@ to play the edge's side: it registers the connection, pushes a remote
 configuration, and sends HTTP (a 200 KB echo), WebSocket and TCP requests, over
 plain HTTP/2, HTTP/2 on TLS 1.3, and QUIC; the `quick` mode also plays
 `api.trycloudflare.com` and logs in to `inferno_shell` (a wrong password, then
-`echo`):
+`echo`), and the `wm` mode boots the window system, opens `inferno_wm`, reads
+the screen and taps the start menu through it:
 
 ```
-$ ./scripts/cftunnel/test.sh            # all four modes
+$ ./scripts/cftunnel/test.sh            # all five modes
 $ ./scripts/cftunnel/test.sh quic
 $ TESTS=cfg,big SECS=90 ./scripts/cftunnel/test.sh quic   # 1 MB download
 ```
@@ -180,7 +238,9 @@ $ TESTS=cfg,big SECS=90 ./scripts/cftunnel/test.sh quic   # 1 MB download
 It needs Go and the QEMU of `qemu/build.sh` (the OTA layout needs its patches),
 and clones `cloudflared` into `/tmp/cloudflared` (or uses
 `$CLOUDFLARED`). The mock edge's root goes into the image as
-`/lib/cftunnel/test-ca.pem`, which is not versioned.
+`/lib/cftunnel/test-ca.pem`, which is not versioned; the package's own files
+(built with `scripts/mkapps.py cftunnel`) are put in the image for the run
+and taken out again.
 
 Measured in QEMU (emulated CPU, slirp network, so far slower than the device):
 
