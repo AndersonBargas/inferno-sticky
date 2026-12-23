@@ -84,7 +84,18 @@
 #define	EPDQUIET	150	/* silencio base (ms) antes de mandar a imagem */
 #endif
 #ifndef EPDIDLEMS
-#define	EPDIDLEMS	1500	/* quiet time before the deferred power-off/clean */
+#define	EPDIDLEMS	1500	/* quiet time before the deferred power-off */
+#endif
+/*
+ * Quiet time before a clean that is due.  The clean is a visible flash:
+ * the glass goes white and the same image comes back.  At 1.5 s it went off
+ * in the pauses of someone typing, 4 times in 3 minutes on the Sticky
+ * (2026-12-22: "the old image keeps coming and going"), so it now waits
+ * for a real pause, or for a change that repaints a good part of the
+ * screen anyway (EPDCLEANPCT).  /dev/epdctl "cleanidle N" changes it.
+ */
+#ifndef EPDCLEANMS
+#define	EPDCLEANMS	5000
 #endif
 /*
  * The quiet window restarts at every flush, so a client that draws faster
@@ -185,8 +196,11 @@
  *     more (a real area of worn pixels), or
  *   - one pixel has been driven EPDWEARCAP times (a small spot that keeps
  *     changing, e.g. the clock's minute digit: some hours apart).
- * The due clean still waits for the screen to go quiet (EPDIDLEMS); a page
- * that never goes quiet gets it after EPDPARTCAP more partials.
+ * The due clean then waits for the first of
+ *   - a change of at least EPDCLEANPCT % of the pixels (a page, a window):
+ *     the clean takes the place of that partial and reads as a page turn;
+ *   - the screen quiet for EPDCLEANMS;
+ *   - EPDPARTCAP more partials, for a page that never goes quiet.
  */
 #ifndef EPDPARTMAX
 #define EPDPARTMAX	10	/* real partials (>= EPDFADEPX px) before a clean */
@@ -211,10 +225,13 @@
  * the clean became due, it goes now, in place of the next partial.
  */
 #ifndef EPDPARTCAP
-#define EPDPARTCAP	10
+#define EPDPARTCAP	20	/* with the reinforcing partial holding the contrast */
+#endif
+#ifndef EPDCLEANPCT
+#define EPDCLEANPCT	10
 #endif
 
-#define	EPDVER	"63.6"		/* marca no log: qual build esta' no silicio */
+#define	EPDVER	"63.7"		/* marca no log: qual build esta' no silicio */
 
 /* SPI2 = FSPI (host 1 do IDF), na base dos perifericos do S3 */
 enum {
@@ -435,6 +452,18 @@ static int epdsplit;		/* o refresh anterior teve continuacao */
 int	epdmaxwait = EPDMAXWAIT;	/* ms; /dev/epdctl "maxwait N" */
 static int quietcap;		/* this refresh was started by epdmaxwait */
 
+int	epdcleanms = EPDCLEANMS;	/* /dev/epdctl "cleanidle N" */
+
+void
+epdsetcleanidle(int ms)
+{
+	if(ms < EPDIDLEMS)
+		ms = EPDIDLEMS;
+	if(ms > 60000)
+		ms = 60000;
+	epdcleanms = ms;
+}
+
 /* 0 = no limit */
 void
 epdsetmaxwait(int ms)
@@ -493,12 +522,17 @@ int	epdreinf = EPDREINF;
  * there.  Each pixel crosses the whole range, so what the partials left
  * on the glass is wiped instead of showing through.  ~0.6 s more per
  * clean.
+ *
+ * The first refresh of a boot gets it too.  The glass keeps the image from
+ * before the reset, which nothing here knows, and one grey full to white
+ * leaves it showing through: the keyboard open when the kernel crashed was
+ * still there a minute into the next boot (Sticky, 2026-12-22).
  */
 #ifndef EPDINVCLEAN
 #define EPDINVCLEAN	1
 #endif
 int	epdinvclean = EPDINVCLEAN;
-static int invthis;		/* this refresh is the /dev/epdctl "clean" one */
+static int invthis;		/* this refresh starts with the inverse pre-pass */
 ulong	epdinvpasses;
 static int nreinf;		/* real partials since the last reinforce or grey full */
 static int reinfnow;		/* the current partial re-drives every B/W pixel */
@@ -542,13 +576,14 @@ static int epdwarm;
  * high voltage stays on (`hvon') so a burst of partials does not pay the
  * ~170 ms power-off each time, and the periodic grey clean that a run of
  * partials earns (`cleandue') waits for the user to stop instead of
- * flashing the glass in the middle of typing.  The kproc does both when
- * the screen has been quiet for EPDIDLEMS.
+ * flashing the glass in the middle of typing.  The kproc does the
+ * first after EPDIDLEMS of quiet and the second after epdcleanms.
  */
 static int hvon;
 static int cleandue;		/* cleared only by a completed grey full */
 static int epdforceclean;
 static int idlems = EPDIDLEMS;	/* quiet time before the next epdidle() */
+static int cleanwait;		/* and how much longer for a clean that is due */
 /*
  * /dev/epdctl "clean": the next refresh is a grey full whatever it
  * changes.  wm/power asks for it before the sleep screen, so the mascot
@@ -1793,14 +1828,15 @@ invpass(uchar *fb, int w, int h)
 
 /*
  * The sleep screen's clean (/dev/epdctl "clean", which wm/power writes
- * before it) starts with the inverse pre-pass.  A failed pass
+ * before it) and the first refresh of the boot start with the inverse
+ * pre-pass.  A failed pass
  * only costs the pre-pass: the grey full still runs after its softinit.
  */
 static void
 invclean(int part, char *why, int fills, uchar *ref, int w, int h)
 {
 	USED(why);
-	if(part || !epdinvclean || !hadfb || !invthis)
+	if(part || !epdinvclean || !invthis)
 		return;
 	invthis = 0;
 	if(softinit(fills) < 0)
@@ -2001,9 +2037,10 @@ dorefresh(void)
 			}
 		}
 		if(part && cleandue){
-			if(!epdforceclean && npartdue < EPDPARTCAP){
+			if(!epdforceclean && npartdue < EPDPARTCAP &&
+			    nchg < (w*h/100)*EPDCLEANPCT){
 				/* due, but not now: the kproc cleans when the
-				 * screen goes quiet (EPDIDLEMS) */
+				 * screen goes quiet (epdcleanms) */
 				npartdue++;
 			}else{
 #if BATGUARD
@@ -2050,10 +2087,10 @@ nolowclean:
 		why = "noshadow";
 #endif
 	/* the "clean" of /dev/epdctl: this refresh takes it (failed() gives
-	 * it back), with the inverse pre-pass of the sleep screen */
+	 * it back), with the inverse pre-pass, as the first one of the boot */
 	asked = epdcleannext;
 	epdcleannext = 0;
-	invthis = asked;
+	invthis = asked && hadfb || epdn == 0 && !batlow();
 	/*
 	 * Congela o frame que este refresh vai mandar.  Sem EPDPARTIAL
 	 * nao ha' sombra e o caminho antigo (fb direto) continua.
@@ -2620,6 +2657,21 @@ epdidle(void)
 	int r;
 
 	quietcap = 0;
+	if(cleandue && !panelunk && cleanwait > 0){
+		/* quiet, but not for long enough to flash the screen */
+		idlems = cleanwait;
+		cleanwait = 0;
+		if(!hvon)
+			return;
+		qlock(&spibus);
+		spierr = 0;
+		hvoff();
+		qunlock(&spibus);
+		epdidleoffs++;
+		if(panelunk)
+			idlems = EPDIDLEMS;
+		return;
+	}
 	if(panelunk || cleandue && !batlow()){
 		epdforceclean = cleandue;
 		epdlast = epdgen;
@@ -2733,6 +2785,7 @@ epdkproc(void *arg)
 		epdlast = epdgen;
 		refresh();
 		idlems = EPDIDLEMS;
+		cleanwait = epdcleanms - EPDIDLEMS;
 	}
 }
 

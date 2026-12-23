@@ -73,6 +73,19 @@ clean, has to be judged on the glass.
   Two refreshes in a row that fail turn the panel off until a reboot.
 - **A clean is owed until a grey full ran.**  The battery guard holds it
   back (checked again once a minute); a failed one does not count.
+- **The clean goes where it shows least.**  It is a flash: the glass goes
+  white and the same image comes back.  Once due (`EPDPARTMAX` partials or
+  worn pixels) it replaces the next change of 10% of the screen or more
+  (`EPDCLEANPCT`), or waits for 5 s without drawing (`EPDCLEANMS`;
+  `cleanidle N` in `/dev/epdctl`), or goes after 20 more partials
+  (`EPDPARTCAP`).  At 1.5 s and 10 partials it flashed in the pauses of
+  someone typing (field log, 2026-12-22: 4 times in 3 minutes, 3 of them
+  with not one pixel to change).
+- **The first refresh of a boot wipes the glass.**  E-ink keeps the image
+  from before the reset, and one grey full to white left it showing
+  through.  The first full now starts with the inverse pass the sleep
+  screen uses (all black, then the image), ~0.8 s more; skipped on a low
+  battery.  Whether one pass is enough has to be judged on the glass.
 
 `scripts/test-epd.sh` runs the driver on the host against a model of the
 panel and causes each of these failures.
@@ -80,10 +93,11 @@ panel and causes each of these failures.
 ## Switching it at run time
 
 ```
-cat /dev/epdctl              # scale 2 / dither on / reinforce 4 / maxwait 500
+cat /dev/epdctl              # scale 2 / dither on / reinforce 4 / maxwait 500 / cleanidle 5000
 echo dither off > /dev/epdctl   # true greys, grey full on every grey change
 echo dither on > /dev/epdctl
 echo maxwait 800 > /dev/epdctl  # wait longer for a client that keeps drawing
+echo cleanidle 15000 > /dev/epdctl  # flash only after 15 s without drawing
 ```
 
 Turning it off asks for a grey clean at the next quiet moment, so the
