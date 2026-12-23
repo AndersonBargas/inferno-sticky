@@ -95,8 +95,9 @@ TCP mount.
 Every Dis process blocked in a system call holds a kernel proc, and a mount
 plus an `export` over TCP hold several at once (the export workers, the link's
 readers, the mount driver). The table had 32 slots and a Sticky that serves
-and mounts at the same time filled it ("no procs"). It now has 64 (about
-96 KB more PSRAM). The link itself holds two per session (one reader on the
+and mounts at the same time filled it ("no procs"). It now has 128, and processes blocked past that wait
+their turn instead of stopping the machine ([`stability.md`](stability.md)).
+The link itself holds two per session (one reader on the
 network, one on the pipe) plus one shared timer process per program that
 exits when nothing needs timing.
 
@@ -116,16 +117,23 @@ big-endian.
 
 ## Tested in QEMU
 
-`scripts/netdrop/run.py` boots the image (built with `QEMUETH=1`) and runs
+`scripts/netdrop/run.py`, which also runs in CI, boots a Sticky image and runs
 the client and the server on the same Sticky, with the link between them going
 through a proxy on the host that can cut it: `black` keeps the sockets but
 forwards nothing (a Wi-Fi link that went quiet), `down` resets every
 connection and refuses new ones (no route).
 
 ```sh
-cd inferno-os/os/reterminal-sticky && make rootfs && make image INITMOD=/dis/sh.dis QEMUETH=1
-cd ../../.. && ./scripts/mkflash.sh && python3 scripts/netdrop/run.py
+. ./scripts/env.sh && ./scripts/netdrop/build.sh   # out/netdrop/flash.bin
+python3 scripts/netdrop/run.py                      # about 5 minutes
 ```
+
+Each case compares what was read with the local file, and the script exits
+with 1 if one differs. One case refuses one kernel allocation in seven while
+the link is made again: the session has to come back by itself. The last one
+mounts and unmounts twelve times and counts the kernel processes.
+
+Results of the first rounds, by hand:
 
 | test | result |
 |---|---|
