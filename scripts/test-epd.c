@@ -246,6 +246,7 @@ static struct {
 
 	int	nact, nfull, npart, noff;	/* waveforms asked */
 	int	painted;		/* images that reached the glass */
+	int	unswept;		/* last full: pixels that did not come from their opposite */
 
 	/* the fault: from waveform `at' on (or, Lose, byte `at'), `times' times */
 	int	fault, what, at, times;
@@ -274,16 +275,21 @@ garbage(void)
 static void
 paint(void)
 {
-	int x, y, a, b, r;
+	int x, y, a, b, r, l;
 
+	if(pan.image == 0xd7)
+		pan.unswept = 0;
 	for(y = 0; y < PANELH; y++){
 		r = (PANELH-1-y)*ROWBYTES;
 		for(x = 0; x < PANELW; x++){
 			a = pan.ram[0][r + x/8]>>(7 - x%8) & 1;
 			b = pan.ram[1][r + x/8]>>(7 - x%8) & 1;
-			if(pan.image == 0xd7)
-				pan.glass[y*PANELW + x] = !a<<1 | !b;
-			else if(a != b)
+			if(pan.image == 0xd7){
+				l = !a<<1 | !b;
+				if((l == 0 || l == 3) && pan.glass[y*PANELW + x] != 3 - l)
+					pan.unswept++;
+				pan.glass[y*PANELW + x] = l;
+			}else if(a != b)
 				pan.glass[y*PANELW + x] = a ? 3 : 0;
 		}
 	}
@@ -717,10 +723,35 @@ testclean(void)
 	wearout(20);
 	idle = epdidlecleans;
 	n = pan.nfull;
-	run(5*Sec);
+	run((epdcleanms - 1000)*Ms);	/* a pause in the typing */
+	if(pan.nfull != n)
+		bad("flashed in a short pause", pan.nfull - n, 0);
+	run(6*Sec);			/* run() starts the current wait over */
 	if(pan.nfull != n + 1 || epdidlecleans != idle + 1 || cleandue)
 		bad("one idle clean expected", pan.nfull - n, epdidlecleans - idle);
 	checkglass("after the clean");
+
+	/* a page change takes the clean with it: one image, no flash later */
+	test = "clean with a page change";
+	wearout(20);
+	n = pan.nfull;
+	idle = pan.painted;
+	block(0, 0, W, H/4, fb[0] ? 0 : 0xff);
+	run(30*Sec);
+	if(pan.nfull != n + 1 || pan.painted != idle + 1 || cleandue)
+		bad("one full expected", pan.nfull - n, pan.painted - idle);
+	checkglass("after the page change");
+
+	/* typing without a pause: the clean comes after EPDPARTCAP partials */
+	test = "clean without a pause";
+	settle();
+	n = pan.nfull;
+	for(idle = 0; idle < 60 && pan.nfull == n; idle++){
+		block(40, 40, 40, 20, idle&1 ? 0xff : 0);
+		run(1500*Ms);
+	}
+	if(idle < EPDPARTMAX + EPDPARTCAP || idle > EPDPARTMAX + EPDPARTCAP + 1)
+		bad("partials before the clean", idle, EPDPARTMAX + EPDPARTCAP);
 
 	test = "clean on a low battery";
 	wearout(20);
@@ -742,7 +773,7 @@ testclean(void)
 	wearout(20);
 	idle = epdidlecleans;
 	setfault(0xd7, Stuck, 0, 2);	/* both tries */
-	run(1600*Ms);			/* the first, and nothing after it */
+	run((epdcleanms + 100)*Ms);	/* the first, and nothing after it */
 	if(!cleandue || epdidlecleans != idle)
 		bad("a failed clean was counted", cleandue, epdidlecleans - idle);
 	run(30*Sec);
@@ -867,6 +898,9 @@ main(int argc, char **argv)
 	noise(!nodith);
 	run(5*Sec);
 	checkglass("first image");
+	/* what was on the glass before the reset is wiped, not painted over */
+	if(pan.nfull != 1 || epdinvpasses != 1 || pan.unswept != 0)
+		bad("the old image was not wiped", pan.nfull, pan.unswept);
 
 	testimages();
 	if(!nodith){
