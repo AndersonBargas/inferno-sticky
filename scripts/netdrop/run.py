@@ -46,6 +46,37 @@ def procs(g):
     return int(m.group(1)) if m else -1
 
 
+def ended(g, mark, tmo):
+    """wait for the read to end.  The shell that would say so may itself have
+    been refused memory, and then nobody prints the mark: no wc left, seen
+    twice, is an end too.  A wc that never ends is the failure looked for."""
+    end = time.time() + tmo
+    gone = 0
+    while re.search(mark, g.buf) is None:
+        if time.time() > end:
+            raise TimeoutError(mark)
+        gone = 0 if re.search(r"(?m)\bWc$", g.cmd("ps")) else gone + 1
+        if gone == 2:
+            g.note("the read ended, and its shell did not live to say so")
+            return
+        time.sleep(3)
+
+
+def dump(g):
+    """who waits for what, for the log of a CI job"""
+    pos = len(g.buf)
+    for c in ("ps", "cat /dev/healthtest", "cat /net/tcp/*/status", "load std",
+              "for i in /prog/[0-9]* {echo $i; cat $i/stack}", "cat /dev/kprocs"):
+        try:
+            g.cmd(c, tmo=30)
+        except TimeoutError:
+            print("netdrop: no answer to: " + c)
+    quiet = re.compile(r"^\[ *[0-9.]+\] (beat|touch|perf):")
+    for title, text, n in ("before", g.buf[:pos], 60), ("now", g.buf[pos:], 400):
+        print("netdrop: ---- the log, " + title)
+        print("\n".join([l for l in text.splitlines() if l.strip() and not quiet.match(l)][-n:]))
+
+
 def run(g, big, sec):
     g.wait(r"\n; ", 60)
     time.sleep(8)
@@ -67,7 +98,7 @@ def run(g, big, sec):
     # a big transfer, cut in the middle
     g.cmd("mount -R -A -v tcp!10.0.2.2!5700 /tmp/r", tmo=90)
     g.note("big read start")
-    g.send("{wc -c /tmp/r/dis/lib/*.dis > /tmp/out; echo fimC} &")
+    g.send("{wc -c /tmp/r/dis/lib/*.dis > /tmp/out; echo fi''mC} &")
     time.sleep(3)
     g.note("DOWN 12 s mid-transfer")
     big.set("down")
@@ -75,13 +106,13 @@ def run(g, big, sec):
     check("the shell answers with the link down", "alive" in g.cmd("echo al''ive", tmo=20))
     big.set("up")
     g.note("UP")
-    g.wait(r"\nfimC", 300)
+    g.wait("fimC", 300)
     got = total(g.cmd("cat /tmp/out"))
     check("a read cut by a reset link", got == lib, got)
 
     # the kernel short of memory while the link is made again
     g.note("DOWN, and UP with one kernel allocation in 7 refused")
-    g.send("{wc -c /tmp/r/dis/lib/*.dis > /tmp/out; echo fimM} &")
+    g.send("{wc -c /tmp/r/dis/lib/*.dis > /tmp/out; echo fi''mM} &")
     time.sleep(2)
     big.set("down")
     time.sleep(5)
@@ -94,8 +125,7 @@ def run(g, big, sec):
     left = g.cmd("cat /dev/healthtest")
     n = re.search(r"(?m)^-?\d+ (\d+) \d+$", left)
     check("allocations were refused", n and int(n.group(1)) == 12, left)
-    if "\nfimM" not in g.buf:
-        g.wait(r"\nfimM", 300)
+    ended(g, "fimM", 300)
     got = total(g.cmd("cat /tmp/out"))
     g.note("with refusals: %s of %s" % (got, lib))
     g.cmd("unmount /tmp/r", tmo=60)
@@ -109,11 +139,11 @@ def run(g, big, sec):
         g.cmd("mount -R -v -C %s -k default tcp!10.0.2.2!5701 /tmp/s" % alg, tmo=300)
         g.note("BLACKHOLE 20 s with " + alg)
         sec.set("black")
-        g.send("wc -c /tmp/s/dis/acme.dis > /tmp/out; echo fimD")
+        g.send("wc -c /tmp/s/dis/acme.dis > /tmp/out; echo fi''mD")
         time.sleep(20)
         sec.set("up")
         g.note("UP")
-        g.wait(r"\nfimD", 300)
+        g.wait("fimD", 300)
         got = total(g.cmd("cat /tmp/out"))
         check("a read over a quiet link, " + alg, got == acme, got)
         g.cmd("unmount /tmp/s", tmo=60)
@@ -156,6 +186,7 @@ def main():
             run(g, big, sec)
         except TimeoutError as e:
             check("no answer: /%s/" % e, False, g.buf[-600:])
+            dump(g)
         finally:
             time.sleep(1)
             g.kill()
