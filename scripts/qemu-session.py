@@ -26,6 +26,7 @@ of t:x,y taps at absolute seconds (400x240 logical coordinates, the panel is
 
 import argparse
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -66,6 +67,8 @@ def main():
     ap.add_argument("--shot", default="", help="output PNG")
     ap.add_argument("--shots", default="", help="t:file.png;t:file.png screendumps at absolute seconds")
     ap.add_argument("--secs", type=float, default=0, help="hard stop (0 = shot+2)")
+    ap.add_argument("--until", default="",
+                    help="without --shotat: stop early, once the UART log has this regular expression")
     ap.add_argument("--psram", default="8")
     ap.add_argument("--drags", default="",
                     help="swipes: t:x1,y1>x2,y2;... (press, slide, release)")
@@ -208,7 +211,14 @@ def main():
         monsend("quit")
         time.sleep(1.0)
     else:
-        time.sleep(max(0.0, (a.secs or a.at + 10) - (time.time() - t0)))
+        end = t0 + (a.secs or a.at + 10)
+        until = re.compile(a.until.encode()) if a.until else None
+        while time.time() < end:
+            if until:
+                with open(a.log, "rb") as f:
+                    if until.search(f.read()):
+                        break
+            time.sleep(max(0.0, min(1.0 if until else end, end - time.time())))
         monsend("quit")
         time.sleep(0.5)
 

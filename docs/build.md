@@ -88,6 +88,9 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
 - **Queda de energia numa atualização** ([`ota.md`](ota.md)):
   `scripts/test-ota.sh` e `scripts/powerloss-qemu.py ota` fazem o mesmo com a
   troca de slot, do download ao `confirm`.
+- **Queda de energia ao reinstalar um app** ([`datafs.md`](datafs.md)):
+  `scripts/powerloss-qemu.py app` confere que sobra a versão antiga ou a nova,
+  inteira.
 - **Travamentos e quedas do kernel** ([`health.md`](health.md)):
   `scripts/healthtest-qemu.py` trava e derruba a imagem com `FAULTTEST=1` de
   13 jeitos e confere o watchdog, o registro da falha e o boot seguro.

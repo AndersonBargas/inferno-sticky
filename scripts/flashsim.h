@@ -89,7 +89,7 @@ static int openmode(int m) { return m & 3; }
 #define devwalk(...)	nil
 #define devstat(...)	0
 #define devdirread(...)	0
-#define convM2D(...)	0
+#define convM2D(b, n, d, s)	(*(d) = *(Dir*)(b), 1)	/* the test passes a Dir */
 #define devreset	nil
 #define devinit		nil
 #define devshutdown	nil

@@ -41,6 +41,9 @@ jobs:
       - name: Panel driver on the host
         run: ./scripts/test-epd.sh
 
+      - name: Refresh log parser (epdstats.py)
+        run: python3 scripts/test-epdstats.py
+
       - name: I2C, touch and microSD drivers on the host, with faults
         run: ./scripts/test-bus.sh
 
@@ -232,6 +235,10 @@ jobs:
       - name: Power loss in an update
         if: success() || failure()
         run: python3 scripts/powerloss-qemu.py ota
+
+      - name: Power loss while an app is installed
+        if: success() || failure()
+        run: python3 scripts/powerloss-qemu.py app
 
       - uses: actions/upload-artifact@v4
         if: always()

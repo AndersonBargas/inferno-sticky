@@ -105,6 +105,24 @@ del(char *name)
 }
 
 static int
+mv(char *old, char *new)
+{
+	Chan c;
+	Dir d;
+
+	if(lookup(old) == nil || waserror())
+		return -1;
+	chanto(&c, old);
+	memset(&d, 0, sizeof d);
+	d.name = new;
+	d.mode = lookup(old)->perm;	/* unchanged: ~0UL has 64 bits here */
+	d.length = ~0LL;
+	rwstat(&c, (uchar*)&d, sizeof d);
+	poperror();
+	return 0;
+}
+
+static int
 ctl(char *s)
 {
 	return put("ctl", s, strlen(s), 0);
@@ -156,6 +174,11 @@ between(Model *now, Model *a, Model *b)
 	int i, k;
 	Model *m;
 
+	/* a renamed file has one of its names, and only one */
+	if(mfind(b, "tarefas") && (mfind(now, "todo") != nil) == (mfind(now, "tarefas") != nil)){
+		snprintf(why, sizeof why, "the renamed file has %s", mfind(now, "todo") ? "both names" : "no name");
+		return 0;
+	}
 	for(k = 0; k < 3; k++){
 		m = k == 0 ? now : k == 1 ? a : b;
 		for(i = 0; i < m->n; i++){
@@ -308,6 +331,7 @@ static int steplong(void) { return put("todo", text+3000, 20000, Trunc); }
 static int stepappend(void) { return put("batlog", text+7, 5000, Append); }
 static int stepempty(void) { return put("config", nil, 0, Trunc); }
 static int stepremove(void) { return del("todo"); }
+static int steprename(void) { return mv("todo", "tarefas"); }
 static int stepcompact(void) { return ctl("compact"); }
 
 static void
@@ -332,6 +356,9 @@ testwrites(void)
 		"new file", stepnew, "rewrite", steprewrite, "shorter", stepshorter,
 		"long rewrite", steplong, "append", stepappend, "empty", stepempty,
 		"remove", stepremove,
+#ifndef OLDFS
+		"rename", steprename,
+#endif
 	};
 	int k;
 
@@ -533,6 +560,41 @@ testlegacy(void)
 	printf("old logs: read, repaired and written\n");
 }
 
+/* the errors of a rename, and a full directory under one */
+static void
+testrename(void)
+{
+#ifndef OLDFS
+	Chan c;
+	Rnode *d, *f;
+
+	fresh(32*Sect);
+	fill(0);
+	why[0] = 0;
+	if(mv("todo", "config") == 0 || mv("ctl", "x") == 0 || mv("todo", "a/b") == 0 ||
+	   mv("todo", "..") == 0 || mv("todo", "a name that is much too long") == 0)
+		snprintf(why, sizeof why, "a bad rename is taken");
+	chanto(&c, nil);
+	rcreate(&c, "app.new", OREAD, DMDIR|0755);
+	rcreate(&c, "f", OWRITE, 0644);
+	rwrite(&c, "in it", 5, 0);
+	rclose(&c);
+	if(mv("app.new", "app") < 0)
+		snprintf(why, sizeof why, "cannot rename a directory");
+	boot();
+	d = lookup("app");
+	f = d ? findchild(&datafs, d, "f") : nil;
+	if(lookup("app.new") || f == nil || f->length != 5 || memcmp(f->data, "in it", 5) != 0)
+		snprintf(why, sizeof why, "the directory did not keep its file");
+	if(ctl("compact") < 0 || (boot(), lookup("app")) == nil)
+		snprintf(why, sizeof why, "the new name is gone after a compact");
+	if(why[0])
+		fail("rename");
+	alive("rename");
+#endif
+	printf("rename: ok\n");
+}
+
 /* a spot of the flash that does not program */
 static void
 testbadflash(void)
@@ -561,6 +623,7 @@ static Step tests[] = {
 	"big", (int(*)(void))testbig,
 	"full", (int(*)(void))testfull,
 	"legacy", (int(*)(void))testlegacy,
+	"rename", (int(*)(void))testrename,
 	"badflash", (int(*)(void))testbadflash,
 };
 

@@ -24,6 +24,9 @@
 #ifndef INITMOD
 #define	INITMOD	DEFAULTINIT
 #endif
+#ifndef INITBINDI
+#define	INITBINDI	0	/* 1: INITMOD binds #i itself */
+#endif
 #define	FALLBACKMOD	"/dis/sh.dis"
 
 /*
@@ -609,9 +612,10 @@ kdemoproc(void *arg)
 	 * #i (draw): binding it attaches the screen, and the screen scale
 	 * (/dev/epdctl `scale N') can only change before that.  The scale is
 	 * a setting, so the default init binds #i itself after writing it
-	 * (appl/sticky/cmd/sysinit.b); any other init gets it here.
+	 * (appl/sticky/cmd/sysinit.b); any other init gets it here, unless
+	 * the image says it does the same (INITBINDI=1, scripts/epdbench.sh).
 	 */
-	if(!rootfsfull || strcmp(INITMOD, DEFAULTINIT) != 0)
+	if(!rootfsfull || !INITBINDI && strcmp(INITMOD, DEFAULTINIT) != 0)
 		print("bind i=%d\n", kbind("#i", "/dev", MAFTER));
 	/*
 	 * BUGFIX round 81: `int=` is the interrupt check after flashwr in a

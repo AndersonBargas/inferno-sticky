@@ -78,7 +78,7 @@ listapps()
 	for(; dirs != nil; dirs = tl dirs){
 		(d, n) := readdir->init(hd dirs, Readdir->NAME);
 		for(i := 0; i < n; i++){
-			if((d[i].mode & Sys->DMDIR) == 0 || member(d[i].name, seen))
+			if((d[i].mode & Sys->DMDIR) == 0 || !goodname(d[i].name) || member(d[i].name, seen))
 				continue;
 			(nil, title) := meta(hd dirs+"/"+d[i].name);
 			if(title != nil){

@@ -123,6 +123,8 @@ extern void	wifi_timer_start(void);
 extern int	wifi_block_count, wifi_block_wakes;
 extern int	wifi_getwb(void);
 extern int	wifi_wsave_prepare(void);
+extern int	wifi_wsave_enter(void);
+extern void	wifi_wsave_leave(void);
 extern int	wifi_getws(void);
 
 static Tsem	*tsems;
@@ -206,9 +208,15 @@ extern ulong psram_romcall(void *fn, ulong *args, ulong *save);
 ulong
 wifi_callw(void *fn, ulong *args)
 {
-	ulong save[4];
+	ulong save[4], r;
+	int took;
 
-	return psram_romcall(fn, args, save);
+	/* a window slot of its own for whoever calls (osi_block.c) */
+	took = wifi_wsave_enter();
+	r = psram_romcall(fn, args, save);
+	if(took)
+		wifi_wsave_leave();
+	return r;
 }
 
 /* ---- heap ----------------------------------------------------------- */

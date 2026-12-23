@@ -18,6 +18,8 @@ implement Wmstart;
 #   3. mounts a microSD card formatted for apps (kfs) on /n/sd
 #      (module/sdcard.m): here, because wm and its clients fork the
 #      namespace, so only a mount made before wm reaches every window;
+#      Then it settles app installations a power loss cut
+#      (module/appswap.m);
 #   4. runs wm with the toolbar as its first client (wm.b only starts a
 #      client when it gets an argv, which the kernel does not give).
 #
@@ -47,6 +49,8 @@ include "wifinet.m";
 
 include "sdcard.m";
 
+include "appswap.m";
+
 Wmstart: module
 {
 	init:	fn(ctxt: ref Draw->Context, argv: list of string);
@@ -64,6 +68,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	settheme();
 	netstart();
 	sdmount();
+	settleapps();
 	# the services set to start at boot (module/services.m); after the
 	# card, where their packages may live.  Those that need the network
 	# wait for it in the background.  Not in a safe boot (docs/health.md).
@@ -131,6 +136,16 @@ netstart()
 	wifinet->dhcp();
 	if(wifinet->present())
 		spawn autojoin();
+}
+
+# finish or undo an app installation that a power loss cut
+settleapps()
+{
+	swap := load Appswap Appswap->PATH;
+	if(swap == nil || swap->init() != nil)
+		return;
+	swap->settle("/n/sd/apps");
+	swap->settle("/data/apps");
 }
 
 sdmount()

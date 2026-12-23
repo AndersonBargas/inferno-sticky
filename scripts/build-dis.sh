@@ -45,6 +45,7 @@ cmd/blesim.b                              rootimg/dis/blesim.dis
 bench/bench.b                             rootimg/dis/bench.dis
 bench/jitcheck.b                          rootimg/dis/jitcheck.dis
 bench/jitload.b                           rootimg/dis/jitload.dis
+test/apptest.b                            rootimg/dis/apptest.dis
 test/chtest.b                             rootimg/dis/chtest.dis
 test/hello.b                              rootimg/dis/hello.dis
 test/floattest.b                          rootimg/dis/floattest.dis
@@ -85,6 +86,7 @@ sticky/cmd/timesync.b                     rootimg/dis/timesync.dis
 sticky/cmd/sysinit.b                      rootimg/dis/sysinit.dis
 sticky/cmd/app.b                          rootimg/dis/app.dis
 sticky/cmd/service.b                      rootimg/dis/service.dis
+sticky/lib/appswap.b                      rootimg/dis/lib/appswap.dis
 sticky/lib/services.b                     rootimg/dis/lib/services.dis
 sticky/wm/wm.b                            rootimg/dis/wm/wm.dis
 sticky/wm/wmlog.b                         rootimg/dis/wm/wmlog.dis

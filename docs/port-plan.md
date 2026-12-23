@@ -4664,8 +4664,8 @@ epd: r#N hi=.. lo=.. [sem fills] [spi=hw]
 | `total=` | refresh inteiro |
 | `lev=` | histograma dos 4 niveis (384.000 pixels de painel); so' e' contado nas primeiras imagens e a cada 16 refreshes -- `0/0/0/0` quer dizer "nao contado" |
 
-O parser para resumir os logs fica em `scripts/epdstats.py` (tabela por
-refresh + somas).
+O parser para resumir os logs fica em `scripts/epdstats.py`: percentis por
+fase, `--table` para uma linha por refresh ([epd-measure.md](epd-measure.md)).
 
 ### 61.3 O que mudou (com o porque)
 
@@ -5074,7 +5074,7 @@ include/memlayer.h                 hook memlscreenflush (nil por default)
 libmemlayer/lhide.c                chama o hook em memlhide/memlexpose
 os/port/devdraw.c                  flush imediato em escrita na tela quando
                                    softscreen==0 (dstflush)
-scripts/epdstats.py                resumo dos logs (tabela por refresh)
+scripts/epdstats.py                resumo dos logs (percentis por fase)
 out/flash-inferno-prof1.bin        4 MB, sha256 d88e644c...c54e2fb (so'
                                    instrumentacao; relogio morto)
 out/flash-inferno-prof2.bin        4 MB, sha256 ac79b8d0...f24b3fb (relogio

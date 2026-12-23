@@ -97,6 +97,8 @@ extern	int	epddither;
 extern	int	epdreinf;	/* re-drive every B/W pixel each N real partials (epd.c) */
 extern	int	epdmaxwait;	/* ms a pending drawing may wait for quiet (epd.c) */
 void	epdsetmaxwait(int);
+extern	int	epdcleanms;	/* quiet ms before a clean that is due (epd.c) */
+void	epdsetcleanidle(int);
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);
 extern	volatile int epdphase, epdabort;

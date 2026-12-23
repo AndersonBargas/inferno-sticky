@@ -68,7 +68,7 @@ typedef char wsave_check_wsorig[offsetof(Wsave, wsorig) == 88 ? 1 : -1];
 typedef char wsave_check_regs[offsetof(Wsave, regs) == 128 ? 1 : -1];
 
 enum {
-	NWSAVE		= 8,
+	NWSAVE		= 16,
 	WSSTACK		= 2048,
 	WSMAGIC		= 0x57424c4b,	/* 'WBLK' */
 };
@@ -206,13 +206,32 @@ winspill_switch(Proc *p)
 	_winspillp = _winspilldef;
 }
 
+/*
+ * A slot for `up'.  `lazy' is the sched() hook asking from the middle of
+ * a chain; otherwise the process is at rest in call0 and what the default
+ * table holds is not its own.  Slots given back by wifi_wsave_leave are
+ * used again before new ones are made.
+ */
 static Wsave*
-wsave_new(void)
+wsave_new(int lazy)
 {
 	Wsave *s;
 	uchar *stk;
 	ulong *sp, n;
 	int i, x;
+
+	x = splhi();
+	for(i = 0; i < nwsave; i++)
+		if(wsprocs[i] == nil)
+			break;
+	if(i < nwsave){
+		s = wsaves[i];
+		sp = wsspill[i];
+		s->busy = 0;
+		sp[0] = 0;
+		goto take;
+	}
+	splx(x);
 
 	if(nwsave >= NWSAVE)
 		return nil;
@@ -235,36 +254,107 @@ wsave_new(void)
 	s->ssp = ((ulong)(stk + WSSTACK) & ~15UL) - 32;
 	s->fn = wifi_block_helper;
 	s->magic = WSMAGIC;
-	/* this process may already have windows spilled in the default
-	 * table (spilled before its first block): they are its own, since
-	 * any other process leaves the default table balanced when it is
-	 * switched out.  Move them to the new table and switch to it. */
 	x = splhi();
+	if(nwsave >= NWSAVE){		/* the mallocs may have slept */
+		splx(x);
+		free(sp);
+		free(stk);
+		free(s);
+		return nil;
+	}
+	i = nwsave;
+	wsspill[i] = sp;
+	wsaves[i] = s;
+	nwsave++;
+take:
+	/* a process already in a chain may have windows spilled in the
+	 * default table (spilled before its first block): they are its own,
+	 * since any other process leaves the default table balanced when it
+	 * is switched out.  Move them to the new table and switch to it. */
 	if(_winspillp == _winspilldef){
-		n = _winspilldef[0];
-		if(n > SPILLN)
-			n = SPILLN;
-		memmove(sp, _winspilldef, 64 + n*64);
-		_winspilldef[0] = 0;
+		if(lazy){
+			n = _winspilldef[0];
+			if(n > SPILLN)
+				n = SPILLN;
+			memmove(sp, _winspilldef, 64 + n*64);
+			_winspilldef[0] = 0;
+		}
 		_winspillp = sp;
 	}
-	wsspill[nwsave] = sp;
-	wsprocs[nwsave] = up;
-	wsaves[nwsave] = s;
-	nwsave++;
+	wsprocs[i] = up;
 	splx(x);
 	return s;
 }
 
 static Wsave*
-wsave_of(void)
+wsave_find(void)
 {
 	int i;
 
 	for(i = 0; i < nwsave; i++)
 		if(wsprocs[i] == up)
 			return wsaves[i];
-	return wsave_new();
+	return nil;
+}
+
+static Wsave*
+wsave_of(void)
+{
+	Wsave *s;
+
+	s = wsave_find();
+	if(s == nil)
+		s = wsave_new(1);
+	return s;
+}
+
+/*
+ * wifi_callw (osi.c) brackets every call into the blob with these.  Any
+ * process can make one: a write to /net/ether0/clone or a read of ifstats
+ * runs in the process of the program that did it.  Without a slot its
+ * windows spill to the shared default table, and wifi_win_active() cannot
+ * tell a chain that wrapped to WINDOWBASE 0 from a process at rest: a
+ * switch there mixed two processes' windows (a code-64 fault under
+ * esp_wifi_connect_internal, whose chain is deep enough to wrap).
+ *
+ * enter returns 1 if it took a slot, which leave then gives back; a
+ * process that already has one (the radio's kprocs, or a call nested in
+ * another) keeps it.  At interrupt level nothing switches, and nothing
+ * can be allocated.
+ */
+int
+wifi_wsave_enter(void)
+{
+	static int warned;
+
+	if(up == nil || !islo() || (getwb() & 15) != 0)
+		return 0;
+	if(wsave_find() != nil)
+		return 0;
+	if(wsave_new(0) == nil){
+		if(!warned++)
+			print("wifi: no window slot for %s (%d in use)\n", up->text, nwsave);
+		return 0;
+	}
+	return 1;
+}
+
+void
+wifi_wsave_leave(void)
+{
+	int i, x;
+
+	x = splhi();
+	for(i = 0; i < nwsave; i++)
+		if(wsprocs[i] == up){
+			/* back at rest in call0: only window 0 is live */
+			asm volatile("movi a8, 1; wsr a8, windowstart; rsync" ::: "a8");
+			wsspill[i][0] = 0;
+			_winspillp = _winspilldef;
+			wsprocs[i] = nil;
+			break;
+		}
+	splx(x);
 }
 
 static int
@@ -359,7 +449,7 @@ wifi_wsave_prepare(void)
 {
 	if(up == nil)
 		return -1;
-	if(wsave_of() == nil)
+	if(wsave_find() == nil && wsave_new(0) == nil)
 		return -1;
 	return 0;
 }
@@ -602,6 +692,69 @@ wbtwake(void *arg)
 	}
 }
 
+#ifdef FAULTTEST
+/*
+ * Processes that never asked for a slot, each blocked at the bottom of a
+ * chain that wrapped, all at once; and more of them, one after another,
+ * than there are slots.
+ */
+extern int	wbt_deep(int, void*, void*);	/* wifi/blocktest.c (windowed) */
+enum { Ndeep = 3, Ndeeprun = 24 };
+static int	wbd_bad, wbd_done;
+
+static int
+wbd_cb(void *arg)
+{
+	Rendez r;
+
+	memset(&r, 0, sizeof r);
+	tsleep(&r, wifi_never, nil, 10 + ((int)arg & 3)*10);
+	return (int)arg;
+}
+
+static void
+wbdproc(void *a)
+{
+	ulong v[6];
+	int i, n, k, r;
+
+	k = (int)a;
+	for(i = 0; i < 10; i++){
+		n = 6 + i%9;		/* 6 first: no earlier switch gave a slot */
+		memset(v, 0, sizeof v);
+		v[0] = n;
+		v[1] = (ulong)wbd_cb;
+		v[2] = k*1000 + i;
+		r = (int)wifi_callw((void*)wbt_deep, v);
+		if(r != k*1000 + i + n*(n+1)/2 || getwb() != 0)
+			wbd_bad++;
+	}
+	wbd_done++;
+}
+
+static void
+wifi_deeptest(void)
+{
+	int i, k, base;
+	Rendez r;
+
+	memset(&r, 0, sizeof r);
+	base = nwsave;
+	for(i = 0; i < Ndeeprun; i += Ndeep){
+		wbd_done = 0;
+		for(k = 0; k < Ndeep; k++)
+			kproc("wbdeep", wbdproc, (void*)(i + k), 0);
+		for(k = 0; k < 300 && wbd_done < Ndeep; k++)
+			tsleep(&r, wifi_never, nil, 10);
+		if(wbd_done < Ndeep)
+			wbd_bad += 1000;
+	}
+	print("wifi: deeptest %s (%d procs, %d bad, slots %d -> %d)\n",
+		wbd_bad == 0 && nwsave <= base + Ndeep ? "ok" : "FAILED",
+		Ndeeprun, wbd_bad, base, nwsave);
+}
+#endif
+
 void
 wifi_blocktest(void)
 {
@@ -619,6 +772,9 @@ wifi_blocktest(void)
 	print("wifi: blocktest %s (wb 0->8->4, with tick: %d->%d, r=0x%x)\n",
 		wbt_result == 0x5a ? "ok" : "FAILED",
 		wbt_wbpre, wbt_wbpost, wbt_result);
+#ifdef FAULTTEST
+	wifi_deeptest();
+#endif
 }
 
 /*
