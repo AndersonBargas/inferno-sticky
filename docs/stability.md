@@ -10,6 +10,7 @@ in QEMU or on the host; what needs the device is in
 | Found | Effect | Now |
 |---|---|---|
 | `lock()` raised the priority after the test-and-set | a clock tick in between could switch to a process of higher priority that wanted the same lock: it spins, is always picked again, and the kernel panics with `lockloop` | the priority goes up first (`port/taslock.c`, `lock` and `canlock`) |
+| a clock tick that woke a process of higher priority switched to it in the middle of the handler, and the rest ran later with interrupts on, under other ticks | `healthtick()` compared a tick count from before with one from after, saw 2^32 ticks without progress and reset a machine that was working ("scheduler stalled", with a schedage of 0 in `/dev/crashlog`) | the switch waits for the end of the handler (`esp32s3/clock.c`), and `intrdispatch` masks interrupts again after each handler |
 | `error()` with no `waserror()` pending | a jump through `errlab[-1]`, a crash far from the cause | a kernel process ends and says which error it was; the interpreter panics with the message (`port/proc.c`, `nexterror`) |
 | a kernel process whose function returned was parked for good | a process slot lost each time | it ends with `pexit` and the slot is free again |
 | a Tflush that met a request just finished returned with the export locked | the next request panicked with `lockloop` | unlocked (`port/exportfs.c`, `exflushed`) |
@@ -139,7 +140,7 @@ it is an error.
 
 | Command | Where | Covers |
 |---|---|---|
-| `scripts/faulttest-qemu.sh` | QEMU, image with `FAULTTEST=1` | `kerntest` (`port/faulttest.c`): the lock window, kernel processes ending by mistake, stack mark and guard, a broken heap header, nested interrupts, the boot stack, the cost of the check. `procfull`: 200 blocked processes. `memfault`: each allocation refused in turn. `styxfault` (`appl/test/styxfault.b`): broken 9P peers on both sides |
+| `scripts/faulttest-qemu.sh` | QEMU, image with `FAULTTEST=1` | `kerntest` (`port/faulttest.c`): the lock window, kernel processes ending by mistake, stack mark and guard, a broken heap header, nested interrupts, a tick that wakes a process, the boot stack, the cost of the check. `procfull`: 200 blocked processes. `memfault`: each allocation refused in turn. `styxfault` (`appl/test/styxfault.b`): broken 9P peers on both sides |
 | `scripts/healthtest-qemu.py` | the same image | the watchdog and the crash record, a recursion that overflows its stack ([`health.md`](health.md)) |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |

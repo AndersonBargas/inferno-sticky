@@ -257,6 +257,43 @@ nesttest(void)
 }
 
 /*
+ * A tick that wakes a process of higher priority switches to it at its
+ * end, not in the middle: what is left of the handler would run with
+ * interrupts on, and the watchdog's check in there reset the machine.
+ */
+extern int	tickopen;	/* clock.c */
+static volatile int	wakes;
+
+static void
+waker(void *a)
+{
+	USED(a);
+	setpri(PriHi);
+	while(wakes < 50){
+		nap(10);
+		wakes++;
+	}
+	pexit("", 0);
+}
+
+static void
+ticktest(void)
+{
+	uvlong t;
+
+	tickopen = 0;
+	kproc("waker", waker, nil, 0);
+	nap(100);		/* it takes its priority */
+	/* busy, so that the tick is what lets the waker run */
+	t = perfnowus();
+	while(wakes < 50 && perfnowus() - t < 5000000)
+		;
+	print("kerntest: %d wakeups by the tick, %d with the rest of it open to interrupts\n",
+		wakes, tickopen);
+	check("a tick ends before it switches", wakes == 50 && tickopen == 0);
+}
+
+/*
  * What the guards cost, next to a process switch.  With ICOUNT=2 in
  * scripts/runqemu.sh one guest instruction takes 4 ns, so these are
  * instructions; without it they only say the order.
@@ -367,6 +404,7 @@ kernfaulttest(void*)
 	stacktest();
 	heaptest();
 	nesttest();
+	ticktest();
 	costtest();
 	locktest();
 	print("kerntest: %s\n", nfail == 0 ? "all ok" : "FAILED");
