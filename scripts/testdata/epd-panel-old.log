@@ -1,0 +1,39 @@
+rst:0x1 (POWERON),boot:0xa (SPI_FAST_FLASH_BOOT)
+cpu: 80 MHz clksel=pll period=0 mspi_core=80 MHz spi0clk=2147483648 spi0sclk=65537 spi1clk=2147483648 (ldo=3)
+cpu: 80 -> 160 MHz (period=1, LDO=1, MSPI intocado)
+cpu: 160 MHz (flash 80 / psram 40 intocados)
+drom: version="inferno-esp32s3" base=3c400020
+flashwr: JEDEC id ef4019 status 0x00
+epd: clock ok: systimer conf=c7000000->c7000000; delay(1)=1002us (~1002us/unidade)
+epd: spi2 ok: 9600 B em 8408us -> frame de 96000 B em ~84080us (~9.1 MHz)
+epd: SPI2 ligado nos refreshes (10 MHz, FIFO da CPU, sem DMA)
+epd: init clock=1002us tab=237us pwr=100031us pins=10012us probe=61040us soft=4us spi=9438us total=180762us delayus=1002us
+epd: pinos sck=13 mosi=14 cs=15 dc=16 rst=17 busy=18 en=47 sd_en=10 sd_cs=8
+epd: probe REV(0x70)=ff busy_idle=0
+epd: SSD1677 800x480 4 tons, init ok (perf 63.2)
+epd: r#1 inicio gen=19 dirty=19+0 part=0 nchg=0 grey=0 why=boot [0 0 400 240] flush=19
+epd: r#1 gen=19 dirty=19+0 coalesced=18 [0 0 400 240] draw=268355us wait=167899us quiet=109995us it=9 gap=0us gmax=32237us g150=0 g400=0 blast=666307us qt=150 part=0 nchg=0 off=0us grey=0 why=boot
+epd: r#1 hash=5263us init=90002us(rst=39992us sw=3us f1=19911us f2=9993us) p0=152422us(b=58005us s=93604us) p1=125774us(b=17361us s=107607us) upd=6us rise=0 wave=1233732us total=1742024us lev=6040/0/1600/376360
+epd: r#1 hi=4544e521 lo=dcbaedb9 spi=hw
+epd: framebuffer identico ao ultimo refresh; nada a enviar (skip=1 gen=37 dirty=18)
+epd: r#2 inicio gen=55 dirty=18+0 part=1 nchg=53 grey=0 why=mono [0 17 400 240] flush=55
+epd: r#2 gen=55 dirty=18+0 coalesced=17 [0 17 400 240] draw=3376986us wait=428079us quiet=3760559us it=187 gap=10343274us gmax=345004us g150=11 g400=0 blast=4374909us qt=400 part=1 nchg=53 off=151986us grey=0 why=mono
+epd: r#2 hash=5266us init=101510us(rst=69418us sw=3us f1=0us f2=0us) p0=227428us(b=107924us s=118676us) p1=275998us(b=96394us s=178183us) upd=6us rise=0 wave=484410us total=1532003us lev=0/0/0/0
+epd: r#2 hi=8d1cc825 lo=d410ffc5 (sem fills) spi=hw
+fn cepd: r#3 inicio gen=57 dirty=2+0 part=1 nchg=58 grey=0 why=mono [0 56 400 69] flush=58
+ {cat epd: r#3 gen=57 dirty=2+0 coalesced=1 [0 56 400 69] draw=208286us wait=340679us quiet=492994us it=25 gap=7821171us gmax=208280us g150=1 g400=0 blast=391231us qt=300 part=1 nchg=58 off=141978us grey=0 why=mono
+$epd: r#3 hash=5206us init=110664us(rst=64011us sw=3us f1=0us f2=0us) p0=546354us(b=148800us s=396737us) p1=343539us(b=168127us s=154594us) upd=6us rise=0 wave=479350us total=1920007us lev=0/0/0/0
+epd: r#3 hi=08fc9f25 lo=8764d71d (sem fills) spi=hw
+* >/dev/cons epd: r#4 gen=69 dirty=12+8 coalesced=19 [0 56 400 69] draw=3400777us wait=426685us quiet=1539996us it=81 gap=3389518us gmax=421987us g150=11 g400=1 blast=447025us qt=400 part=1 nchg=159 off=139971us grey=0 why=mono
+epd: r#4 hash=35238us init=88157us(rst=56076us sw=3us f1=0us f2=0us) p0=505160us(b=110598us s=363734us) p1=365106us(b=34907us s=329385us) upd=8us rise=0 wave=509570us total=1779992us lev=0/0/0/0
+>epd: r#4 hi=d0f30701 lo=cbfa8305 (sem fills) spi=hw
+1]}; eepd: r#5 gen=77 dirty=8+7 coalesced=14 [0 56 400 69] draw=2343060us wait=420171us quiet=461886us it=25 gap=2413008us gmax=443038us g150=7 g400=2 blast=509172us qt=400 part=1 nchg=131 off=169974us grey=0 why=mono
+cepd: r#5 hash=5209us init=81360us(rst=61283us sw=3us f1=0us f2=0us) p0=571754us(b=176071us s=394861us) p1=444515us(b=81939us s=361749us) upd=6us rise=0 wave=525559us total=1908415us lev=0/0/0/0
+epd: r#5 hi=62834105 lo=82baee25 (sem fills) spi=hw
+hoepd: limpando o vidro (5 parciais de texto, nchg=125)
+ MK0 >/deepd: r#6 gen=84 dirty=7+7 coalesced=13 [0 56 400 69] draw=2173840us wait=473580us quiet=350583us it=14 gap=2859558us gmax=492087us g150=6 g400=1 blast=493959us qt=400 part=0 nchg=125 off=0us grey=0 why=clean
+epd: r#6 hash=63328us init=103670us(rst=71592us sw=3us f1=0us f2=0us) p0=279550us(b=7144us s=271567us) p1=459809us(b=7329us s=451660us) upd=7us rise=0 wave=1228473us total=2440003us lev=0/0/0/0
+epd: r#6 hi=528d8171 lo=b6360109 (sem fills) spi=hw
+epd: r#7 gen=93 dirty=9+8 coalesced=16 [0 56 400 69] draw=3040676us wait=430938us quiet=599996us it=31 gap=2588952us gmax=492595us g150=8 g400=2 blast=521379us qt=400 part=1 nchg=120 off=149989us grey=0 why=mono
+epd: r#7 hash=5208us init=102922us(rst=72854us sw=3us f1=0us f2=0us) p0=490550us(b=122026us s=359662us) p1=514842us(b=188712us s=285273us) upd=6us rise=0 wave=524436us total=1908023us lev=0/0/0/0
+epd: r#7 hi=3d1e319d lo=cfb06e55 (sem fills) spi=hw

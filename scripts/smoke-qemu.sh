@@ -98,6 +98,12 @@ reterminal-sticky)
 	expect "sysinit applies the settings" 'sysinit: /data/config applied'
 	expect "theme applied"               '^wmstart: theme paradiso'
 	expect "panel refreshed"             "^($STAMP)?epd: r#1 "
+	if python3 "$ROOT/scripts/epdstats.py" "$LOG" > "$SMOKE/$BOARD-epd.txt"; then
+		echo "smoke: ok   refreshes measured ($SMOKE/$BOARD-epd.txt)"
+	else
+		echo "smoke: FAIL scripts/epdstats.py finds no refresh in $LOG" >&2
+		FAIL=1
+	fi
 	expect "wm starts the toolbar"       'command: calling /dis/wm/toolbar.dis'
 	expect "menu has eight items"        'toolbar: menu last index=7'
 	expect "menu opens a shell"          'wm: join client id=2'

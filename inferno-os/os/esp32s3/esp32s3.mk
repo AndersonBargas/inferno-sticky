@@ -55,6 +55,11 @@ CFLAGS = -DNDEBUG -mabi=call0 -mlongcalls -mtext-section-literals -Os -g -ffunct
 ifdef INITMOD
 CFLAGS += -DINITMOD=\"$(INITMOD)\"
 endif
+# INITBINDI=1: INITMOD binds #i (draw) itself, after setting the screen
+# scale (main.c; scripts/epdbench.sh)
+ifdef INITBINDI
+CFLAGS += -DINITBINDI=$(INITBINDI)
+endif
 
 # Dump automatico do framebuffer N ms apos o boot (0 = so' com Ctrl-P,
 # ver main.c).  Sem timer no port, o atraso e' um laco ocupado.
@@ -632,7 +637,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDMAXWAIT)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDDITHER)|$(EPDAREAPCT)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(BLE)|$(POWERMODE)|$(FLASHWRTEST)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(FAULTTEST)|$(JIT)|$(JITPROF)|$(MATH)
+IMGCONF = $(BOARD)|$(INITMOD)|$(INITBINDI)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDMAXWAIT)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDDITHER)|$(EPDAREAPCT)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(BLE)|$(POWERMODE)|$(FLASHWRTEST)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(FAULTTEST)|$(JIT)|$(JITPROF)|$(MATH)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo

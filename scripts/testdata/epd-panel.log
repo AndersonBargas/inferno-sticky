@@ -1,0 +1,106 @@
+rst:0x3 (RTC_SW_SYS_RST),boot:0xa (SPI_FAST_FLASH_BOOT)
+cpu: 80 MHz clksel=pll period=0 mspi_core=80 MHz spi0clk=2147483648 spi0sclk=65537 spi1clk=2147483648 (ldo=3)
+[    0.577241] cpu: 80 -> 160 MHz (period=1, LDO=1)
+[    0.580810] cpu: 160 MHz (flash 80 / psram 40 intocados)
+[    5.068435] drom: version="inferno 80f32d5d" base=3c400020
+[    5.234585] flashwr: JEDEC id ef4019 status 0x00
+[    5.504518] epd: clock ok: systimer conf=c7000000->c7000000; delay(1)=1001us (~1001us/unit)
+[    5.687260] epd: spi2 ok: 9600 B em 8394us -> frame de 96000 B em ~83940us (~9.1 MHz)
+[    5.687456] epd: SPI2 on for refreshes (10 MHz, CPU FIFO, no DMA)
+[    5.690274] epd: init clock=1001us tab=397us pwr=100031us pins=10012us probe=61048us soft=5us spi=11431us total=182924us delayus=1001us
+[    5.702417] epd: pins sck=13 mosi=14 cs=15 dc=16 rst=17 busy=18 en=47 sd_en=10 sd_cs=8
+[    5.710277] epd: probe REV(0x70)=ff busy_idle=0
+[    5.714782] epd: SSD1677 800x480 4 tons, init ok (perf 63.5)
+[    8.790210] power: profile=balanced cpu=160 beat=5000 wake=5000 quiet=150 wifips=on maxcpu=240 reset=0x3 resetok=1 uptime=3540ms autosleep=0 sleepin=0 wakein=0 powerkey=sleep sleepmode=xtal sleepio=gpio sleeps=0 rejects=0 slept=0s lastwake=none
+[   12.034066] epd: r#1 start gen=2 dirty=2+0 part=0 nchg=0 grey=0 why=boot [0 0 400 240] flush=6
+[   13.580599] epd: r#1 gen=2 dirty=2+0 coalesced=1 [0 0 400 240] draw=39456us wait=150288us quiet=189543us it=13 gap=0us gmax=39434us g150=0 g400=0 blast=428001us qt=150 part=0 nchg=0 off=0us grey=0 why=boot win=0 rows=480
+[   13.594719] epd: r#1 hash=5266us init=48484us(rst=20011us sw=4us f1=9685us f2=8597us) p0=78012us(b=29034us s=48055us) p1=54992us(b=7651us s=46435us) upd=5us rise=0 wave=1226782us sync=0us prep=38192us total=1446643us lev=0/0/0/384000
+[   13.620010] epd: r#1 hi=9c6a33c5 lo=9c6a33c5 spi=hw
+[   14.005567] epd: r#2 start gen=55 dirty=53+53 part=1 nchg=2050 grey=123 why=dith [0 0 400 240] flush=65
+[   14.853972] epd: r#2 gen=55 dirty=53+53 coalesced=105 [0 0 400 240] draw=712798us wait=958594us quiet=271480us it=19 gap=1209747us gmax=237831us g150=2 g400=0 blast=428001us qt=300 part=1 nchg=2050 off=139971us grey=123 why=dith win=0 rows=480
+[   14.865610] epd: r#2 hash=5271us init=30134us(rst=20007us sw=5us f1=0us f2=0us) p0=96885us(b=38144us s=57790us) p1=95017us(b=39313us s=54755us) upd=7us rise=0 wave=483279us sync=0us prep=62029us total=907525us lev=0/0/0/0
+[   14.885078] epd: r#2 hi=224ae3cf lo=06131245 (no fills) spi=hw
+[   15.569030] epd: framebuffer same as the last refresh; nothing to send (skip=1 gen=56 dirty=1)
+[   23.031611] epd: r#3 start gen=65 dirty=9+0 part=1 nchg=720 grey=0 why=mono [0 0 400 32] flush=75
+[   23.853871] epd: r#3 gen=65 dirty=9+0 coalesced=8 [0 0 400 32] draw=21682us wait=309262us quiet=330650us it=33 gap=8944087us gmax=12142us g150=0 g400=0 blast=7511170us qt=300 part=1 nchg=720 off=149494us grey=0 why=mono win=0 rows=480
+[   23.873470] epd: r#3 hash=5271us init=30132us(rst=20009us sw=4us f1=0us f2=0us) p0=82467us(b=34192us s=47364us) p1=81381us(b=34303us s=46199us) upd=7us rise=0 wave=477213us sync=0us prep=28414us total=849273us lev=0/0/0/0
+[   23.902721] epd: r#3 hi=22a4c4af lo=224ae3cf (no fills) spi=hw
+[   29.912996] epd: r#4 gen=91 dirty=26+0 coalesced=25 [0 0 400 240] draw=115316us wait=206325us quiet=320943us it=26 gap=5981488us gmax=80243us g150=0 g400=0 blast=5977592us qt=200 part=1 nchg=1602 off=139981us grey=0 why=mono win=0 rows=480
+[   29.926883] epd: r#4 hash=5388us init=53631us(rst=30206us sw=7us f1=0us f2=0us) p0=82855us(b=34905us s=47025us) p1=84103us(b=34771us s=47513us) upd=7us rise=0 wave=479530us sync=0us prep=69117us total=909406us lev=0/0/0/0
+[   29.946069] epd: r#4 hi=2536d6b7 lo=22a4c4af (no fills) spi=hw
+[   32.503890] epd: r#5 gen=116 dirty=25+0 coalesced=24 [0 0 400 240] draw=86977us wait=405561us quiet=491378us it=36 gap=2531494us gmax=43767us g150=0 g400=0 blast=1017752us qt=400 part=1 nchg=1602 off=139935us grey=0 why=reinf win=0 rows=480
+[   32.515280] epd: r#5 hash=5270us init=30140us(rst=20009us sw=5us f1=0us f2=0us) p0=85140us(b=35486us s=48740us) p1=90481us(b=35009us s=54540us) upd=7us rise=0 wave=480196us sync=0us prep=40929us total=867025us lev=0/0/0/0
+[   32.534699] epd: r#5 hi=22a4c4af lo=2d11f57f (no fills) spi=hw
+[   33.823921] epd: r#6 gen=173 dirty=57+57 coalesced=113 [0 0 400 208] draw=57803us wait=657757us quiet=402164us it=41 gap=1261751us gmax=7083us g150=0 g400=0 blast=1017752us qt=400 part=1 nchg=5238 off=139976us grey=0 why=mono win=0 rows=480
+[   33.835315] epd: r#6 hash=5269us init=30145us(rst=20008us sw=5us f1=0us f2=0us) p0=90269us(b=35421us s=53921us) p1=81841us(b=34645us s=46289us) upd=7us rise=0 wave=476088us sync=0us prep=40845us total=859351us lev=0/0/0/0
+[   33.854762] epd: r#6 hi=43bb69b7 lo=22a4c4af (no fills) spi=hw
+[   34.619831] epd: framebuffer same as the last refresh; nothing to send (skip=2 gen=174 dirty=1)
+[   36.023850] epd: r#7 gen=222 dirty=48+0 coalesced=47 [0 0 400 208] draw=106138us wait=406408us quiet=512306us it=51 gap=2139629us gmax=73122us g150=0 g400=0 blast=441719us qt=400 part=1 nchg=4207 off=139956us grey=0 why=mono win=0 rows=480
+[   36.035135] epd: r#7 hash=5272us init=30274us(rst=20011us sw=5us f1=0us f2=0us) p0=86045us(b=33143us s=51968us) p1=83638us(b=32295us s=49843us) upd=7us rise=0 wave=479340us sync=0us prep=38432us total=858634us lev=0/0/0/0
+[   36.054788] epd: r#7 hi=54f335a7 lo=43bb69b7 (no fills) spi=hw
+[   39.783851] epd: r#8 gen=264 dirty=42+0 coalesced=41 [0 0 400 208] draw=381071us wait=402272us quiet=783160us it=78 gap=3700404us gmax=268894us g150=1 g400=0 blast=3392503us qt=400 part=1 nchg=5523 off=139934us grey=0 why=mono win=0 rows=480
+[   39.795322] epd: r#8 hash=5325us init=30137us(rst=20008us sw=5us f1=0us f2=0us) p0=82075us(b=34563us s=46588us) p1=81782us(b=34019us s=46862us) upd=7us rise=0 wave=474462us sync=0us prep=40645us total=849210us lev=0/0/0/0
+[   39.814736] epd: r#8 hi=38fc74b7 lo=54f335a7 (no fills) spi=hw
+[   44.283858] epd: r#9 gen=294 dirty=30+0 coalesced=29 [0 0 400 208] draw=233412us wait=301004us quiet=534237us it=53 gap=4439849us gmax=154853us g150=1 g400=0 blast=4357772us qt=300 part=1 nchg=19585 off=139937us grey=0 why=reinf win=0 rows=480
+[   44.295524] epd: r#9 hash=5272us init=30144us(rst=20011us sw=5us f1=0us f2=0us) p0=86035us(b=34277us s=50812us) p1=83545us(b=33295us s=49335us) upd=7us rise=0 wave=475046us sync=0us prep=44404us total=859308us lev=0/0/0/0
+[   44.314975] epd: r#9 hi=4ce43f0f lo=e78f56df (no fills) spi=hw
+[   46.085271] epd: r#10 gen=336 dirty=42+0 coalesced=41 [0 0 400 208] draw=308364us wait=406012us quiet=714198us it=71 gap=1740744us gmax=201181us g150=1 g400=0 blast=1221566us qt=400 part=1 nchg=19585 off=139933us grey=0 why=mono win=0 rows=480
+[   46.098565] epd: r#10 hash=5271us init=30144us(rst=20008us sw=7us f1=0us f2=0us) p0=83135us(b=35956us s=46232us) p1=86066us(b=37924us s=47014us) upd=7us rise=0 wave=478550us sync=0us prep=41201us total=859214us lev=0/0/0/0
+[   46.119994] epd: r#10 hi=38fc74b7 lo=4ce43f0f (no fills) spi=hw
+[   47.673847] epd: r#11 gen=363 dirty=27+1 coalesced=27 [0 0 400 208] draw=374558us wait=409911us quiet=677856us it=68 gap=1527678us gmax=307533us g150=1 g400=0 blast=1221566us qt=400 part=1 nchg=4393 off=139818us grey=0 why=mono win=0 rows=480
+[   47.685367] epd: r#11 hash=5273us init=30140us(rst=20010us sw=5us f1=0us f2=0us) p0=81843us(b=32998us s=47936us) p1=81511us(b=34191us s=46428us) upd=7us rise=0 wave=477715us sync=0us prep=37997us total=849202us lev=0/0/0/0
+[   47.704908] epd: r#11 hi=b7a811cf lo=38fc74b7 (no fills) spi=hw
+[   49.237906] epd: cleaning the glass (10 partials, 10 real, 0 worn px, nchg=0)
+[   50.623884] epd: r#12 gen=363 dirty=0+0 coalesced=0 [0 0 0 0] draw=0us wait=0us quiet=677856us it=68 gap=2892376us gmax=0us g150=0 g400=0 blast=3155944us qt=400 part=0 nchg=0 off=0us grey=0 why=clean win=0 rows=480
+[   50.632229] epd: r#12 hash=5267us init=31001us(rst=20192us sw=7us f1=0us f2=0us) p0=58027us(b=8347us s=48759us) p1=59209us(b=9823us s=48472us) upd=5us rise=0 wave=1219311us sync=0us prep=31546us total=1399255us lev=0/0/0/0
+[   50.652544] epd: r#12 hi=0f49faad lo=cedf3ddd (no fills) spi=hw
+[   52.233862] epd: r#13 gen=406 dirty=43+42 coalesced=84 [0 0 400 208] draw=1409594us wait=404336us quiet=711441us it=72 gap=1560929us gmax=1003737us g150=2 g400=1 blast=3155944us qt=400 part=1 nchg=4393 off=139942us grey=0 why=mono win=0 rows=480
+[   52.246363] epd: r#13 hash=5268us init=30161us(rst=20010us sw=8us f1=0us f2=0us) p0=82851us(b=35479us s=46460us) p1=81096us(b=32642us s=46790us) upd=7us rise=0 wave=477031us sync=0us prep=37997us total=849260us lev=0/0/0/0
+[   52.266759] epd: r#13 hi=bd885b35 lo=91efb6ed (no fills) spi=hw
+[   54.074083] epd: r#14 gen=417 dirty=11+0 coalesced=10 [0 0 400 208] draw=90935us wait=403407us quiet=494071us it=34 gap=1781378us gmax=82202us g150=0 g400=0 blast=1540017us qt=400 part=1 nchg=918 off=139952us grey=0 why=mono win=0 rows=480
+[   54.086259] epd: r#14 hash=5270us init=52193us(rst=35204us sw=7us f1=0us f2=0us) p0=183598us(b=107390us s=75240us) p1=158343us(b=42851us s=114536us) upd=7us rise=0 wave=477827us sync=0us prep=47252us total=1059379us lev=0/0/0/0
+[   54.108667] epd: r#14 hi=e861a939 lo=bd885b35 (no fills) spi=hw
+[   61.913851] epd: r#15 gen=458 dirty=41+0 coalesced=40 [0 0 400 208] draw=124431us wait=408381us quiet=532588us it=53 gap=7782714us gmax=78920us g150=0 g400=0 blast=7920643us qt=400 part=1 nchg=4658 off=139809us grey=0 why=mono win=0 rows=480
+[   61.925313] epd: r#15 hash=5269us init=30143us(rst=20010us sw=5us f1=0us f2=0us) p0=81888us(b=32655us s=48333us) p1=81633us(b=33651us s=46998us) upd=7us rise=0 wave=477504us sync=0us prep=38058us total=849206us lev=0/0/0/0
+[   61.944883] epd: r#15 hi=c1ab9f21 lo=e861a939 (no fills) spi=hw
+[   73.923848] epd: r#16 gen=459 dirty=1+0 coalesced=0 [211 1 394 32] draw=16us wait=306116us quiet=305270us it=31 gap=11953009us gmax=0us g150=0 g400=0 blast=12122163us qt=300 part=1 nchg=29 off=139935us grey=0 why=mono win=0 rows=480
+[   73.934549] epd: r#16 hash=5272us init=30142us(rst=20012us sw=7us f1=0us f2=0us) p0=81071us(b=33966us s=46201us) p1=82454us(b=34610us s=46945us) upd=7us rise=0 wave=478957us sync=0us prep=26578us total=839303us lev=0/0/0/0
+[   73.954857] epd: r#16 hi=170c4005 lo=c1ab9f21 (no fills) spi=hw
+[   75.993854] epd: r#17 gen=489 dirty=30+0 coalesced=29 [0 0 400 208] draw=235505us wait=408706us quiet=644042us it=64 gap=2015207us gmax=142890us g150=0 g400=0 blast=1711923us qt=400 part=1 nchg=20532 off=139932us grey=0 why=reinf win=0 rows=480
+[   76.006280] epd: r#17 hash=5272us init=30143us(rst=20008us sw=5us f1=0us f2=0us) p0=81356us(b=35452us s=44988us) p1=89842us(b=37562us s=51343us) upd=7us rise=0 wave=476520us sync=0us prep=41321us total=859297us lev=0/0/0/0
+[   76.025137] epd: r#17 hi=23d68391 lo=3d545ed1 (no fills) spi=hw
+[   78.732768] epd: r#18 gen=502 dirty=13+0 coalesced=12 [0 0 400 208] draw=103352us wait=413612us quiet=516705us it=36 gap=2660238us gmax=79000us g150=0 g400=0 blast=2616121us qt=400 part=1 nchg=345 off=147500us grey=0 why=mono win=0 rows=480
+[   78.782701] epd: r#18 hash=6946us init=30151us(rst=20011us sw=7us f1=0us f2=0us) p0=82802us(b=33769us s=48106us) p1=82774us(b=34584us s=47260us) upd=7us rise=0 wave=481739us sync=0us prep=29779us total=854940us lev=0/0/0/0
+[   78.813376] epd: r#18 hi=26ca3755 lo=23d68391 (no fills) spi=hw
+[   83.662841] epd: r#19 gen=508 dirty=6+0 coalesced=5 [0 0 400 30] draw=4431us wait=402161us quiet=406087us it=39 gap=4788003us gmax=2037us g150=0 g400=0 blast=950085us qt=400 part=1 nchg=615 off=149289us grey=0 why=mono win=0 rows=480
+[   83.688984] epd: r#19 hash=5271us init=30150us(rst=20010us sw=5us f1=0us f2=0us) p0=94818us(b=40042us s=53827us) p1=199574us(b=39417us s=159127us) upd=7us rise=0 wave=474237us sync=0us prep=26706us total=974992us lev=0/0/0/0
+[   83.703683] epd: r#19 hi=cad1308d lo=26ca3755 (no fills) spi=hw
+[   85.213076] epd: r#20 gen=511 dirty=3+2 coalesced=4 [89 0 394 32] draw=648523us wait=402881us quiet=549426us it=41 gap=1485858us gmax=567914us g150=1 g400=1 blast=950085us qt=400 part=1 nchg=64 off=175036us grey=0 why=mono win=0 rows=480
+[   85.226769] epd: r#20 hash=5334us init=30157us(rst=20011us sw=7us f1=0us f2=0us) p0=100967us(b=40533us s=59482us) p1=101849us(b=42774us s=58103us) upd=7us rise=0 wave=481625us sync=0us prep=44990us total=934842us lev=0/0/0/0
+[   85.247188] epd: r#20 hi=eefd824d lo=cad1308d (no fills) spi=hw
+[   86.662858] epd: r#21 gen=512 dirty=1+0 coalesced=0 [89 0 392 30] draw=23us wait=402090us quiet=401773us it=34 gap=1372680us gmax=0us g150=0 g400=0 blast=827794us qt=400 part=1 nchg=33 off=148542us grey=0 why=mono win=0 rows=480
+[   86.685438] epd: r#21 hash=5388us init=72857us(rst=42313us sw=7us f1=0us f2=0us) p0=96355us(b=43611us s=51783us) p1=95564us(b=41002us s=53594us) upd=7us rise=0 wave=480091us sync=0us prep=65929us total=959564us lev=0/0/0/0
+[   86.697450] epd: r#21 hi=f01da8e1 lo=eefd824d (no fills) spi=hw
+[   88.143890] epd: r#22 gen=514 dirty=2+1 coalesced=2 [89 0 392 30] draw=651296us wait=406866us quiet=440111us it=31 gap=1421292us gmax=651267us g150=1 g400=1 blast=584426us qt=400 part=1 nchg=35 off=139791us grey=0 why=mono win=0 rows=480
+[   88.155099] epd: r#22 hash=15744us init=31294us(rst=21137us sw=7us f1=0us f2=0us) p0=122616us(b=36554us s=85092us) p1=118571us(b=53285us s=64348us) upd=7us rise=0 wave=479513us sync=0us prep=83320us total=975315us lev=0/0/0/0
+[   88.174826] epd: r#22 hi=2375bc1d lo=f01da8e1 (no fills) spi=hw
+[   89.924470] epd: r#23 gen=517 dirty=3+2 coalesced=4 [89 0 392 30] draw=1129894us wait=408549us quiet=679159us it=42 gap=1721642us gmax=579464us g150=2 g400=2 blast=1244763us qt=400 part=1 nchg=26 off=140434us grey=0 why=mono win=0 rows=480
+[   89.937678] epd: r#23 hash=5263us init=52645us(rst=33127us sw=5us f1=0us f2=0us) p0=162265us(b=74445us s=86886us) p1=161533us(b=96195us s=64432us) upd=7us rise=0 wave=475950us sync=0us prep=46802us total=1039815us lev=0/0/0/0
+[   89.957057] epd: r#23 hi=f08efe69 lo=2375bc1d (no fills) spi=hw
+[   91.243861] epd: r#24 gen=529 dirty=12+12 coalesced=23 [0 0 400 30] draw=11781us wait=668757us quiet=400562us it=25 gap=1263050us gmax=4503us g150=0 g400=0 blast=1244763us qt=400 part=1 nchg=670 off=139931us grey=0 why=mono win=0 rows=480
+[   91.255832] epd: r#24 hash=5775us init=30152us(rst=20012us sw=5us f1=0us f2=0us) p0=81616us(b=33000us s=47706us) p1=82256us(b=33712us s=47644us) upd=7us rise=0 wave=480914us sync=0us prep=27515us total=842545us lev=0/0/0/0
+[   91.275149] epd: r#24 hi=5f54ac5d lo=f08efe69 (no fills) spi=hw
+[  134.894179] epd: r#25 gen=530 dirty=1+0 coalesced=0 [211 1 394 32] draw=15us wait=312008us quiet=311721us it=19 gap=43595027us gmax=0us g150=0 g400=0 blast=44003671us qt=300 part=1 nchg=25 off=149465us grey=0 why=mono win=0 rows=480
+[  134.905493] epd: r#25 hash=5268us init=30144us(rst=20009us sw=5us f1=0us f2=0us) p0=82142us(b=32606us s=48617us) p1=81147us(b=35860us s=44376us) upd=7us rise=0 wave=474750us sync=0us prep=27907us total=845725us lev=0/0/0/0
+[  134.924758] epd: r#25 hi=83df252d lo=5f54ac5d (no fills) spi=hw
+[  137.306209] epd: framebuffer same as the last refresh; nothing to send (skip=3 gen=531 dirty=1)
+[  141.207550] epd: r#26 gen=557 dirty=26+0 coalesced=25 [0 0 400 240] draw=79811us wait=180401us quiet=232637us it=14 gap=6255140us gmax=65396us g150=0 g400=0 blast=3002172us qt=150 part=1 nchg=3956 off=139915us grey=0 why=reinf win=0 rows=480
+[  141.223258] epd: r#26 hash=5270us init=30142us(rst=20008us sw=7us f1=0us f2=0us) p0=81004us(b=34275us s=45796us) p1=81790us(b=33936us s=46751us) upd=7us rise=0 wave=474429us sync=0us prep=40029us total=847471us lev=0/0/0/0
+w<12364>Wp<12364>Pw<12364>Wp<12364>P[  141.248067] epd: r#26 hi=e7d9904d lo=b0bebc0d (no fills) spi=hw
+[  144.224481] epd: r#27 gen=592 dirty=35+0 coalesced=34 [0 0 400 240] draw=511502us wait=302771us quiet=814084us it=79 gap=2949141us gmax=272297us g150=1 g400=0 blast=2374314us qt=300 part=1 nchg=6749 off=140455us grey=0 why=mono win=0 rows=480
+[  144.236071] epd: r#27 hash=5245us init=30140us(rst=20008us sw=5us f1=0us f2=0us) p0=81987us(b=33275us s=47798us) p1=83329us(b=34728us s=47682us) upd=7us rise=0 wave=480440us sync=0us prep=43285us total=859827us lev=0/0/0/0
+[  144.255614] epd: r#27 hi=caff9bf9 lo=e7d9904d (no fills) spi=hw
+[  153.093859] epd: r#28 gen=622 dirty=29+0 coalesced=28 [0 0 400 208] draw=46328us wait=301217us quiet=347261us it=35 gap=8810129us gmax=8042us g150=0 g400=0 blast=6806636us qt=300 part=1 nchg=21505 off=139914us grey=0 why=mono win=0 rows=480
+[  153.106174] epd: r#28 hash=5268us init=30139us(rst=20007us sw=5us f1=0us f2=0us) p0=82526us(b=33445us s=47346us) p1=82670us(b=34238us s=47520us) upd=7us rise=0 wave=481466us sync=0us prep=42357us total=859250us lev=0/0/0/0
+[  153.127501] epd: r#28 hi=06bfbc69 lo=caff9bf9 (no fills) spi=hw
+[  154.667984] epd: cleaning the glass (16 partials, 10 real, 0 worn px, nchg=0)

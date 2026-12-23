@@ -48,4 +48,14 @@ for log in "$OUT"/test*.log; do
 	grep -v '^exit 0' "$log" || true
 	grep -q '^exit 0' "$log" || FAIL=1
 done
+# the driver's log is what the measures are made of: every record of it
+# has to be readable by scripts/epdstats.py
+V=1 "$OUT/test" 2 > "$OUT/driver.txt" 2>&1 || true
+if python3 "$ROOT/scripts/epdstats.py" --strict "$OUT/driver.txt" > "$OUT/epdstats.txt"; then
+	echo "== epdstats: $(sed -n 's/^target //p' "$OUT/epdstats.txt")"
+else
+	head -20 "$OUT/epdstats.txt"
+	echo "test-epd: FAIL scripts/epdstats.py does not read the log of epd.c" >&2
+	FAIL=1
+fi
 exit $FAIL

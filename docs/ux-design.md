@@ -789,8 +789,8 @@ Observações de leitura dos mockups:
 
 ### 10.2 Como medir no silício
 
-- **Refresh**: `out/boot-prof3-hardware.log` e `python3 scripts/epdstats.py <log>` — as colunas
-  `draw`, `wait`, `wave`, `total` e `gap` dão tudo. O alvo é `wave=1219–1222 ms`, `total=1421–1434`.
+- **Refresh**: `out/boot-prof3-hardware.log` e `python3 scripts/epdstats.py <log>` — as fases
+  `draw`, `coalesce` (o `wait=` do log), `wave`, `total` e `latency` dão o tempo; o `gap=` fica no log. O alvo é `wave=1219–1222 ms`, `total=1421–1434`.
 - **2 refreshes**: `gap` entre refreshes < 2 s indica ação partida; `gap` grande é ação nova.
 - **Toque**: `wm: touch down x=.. y=..` no UART; cruzar com a posição do alvo no layout.
 - **Fantasma**: fotografar o painel (mesma luz) antes/depois de 30 ações e comparar com
