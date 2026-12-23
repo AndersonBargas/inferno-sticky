@@ -2,7 +2,7 @@ import subprocess, threading, time, sys, re, os
 sys.path.insert(0, os.path.dirname(__file__))
 from proxy import Proxy
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-Q = subprocess.check_output("echo %s/.espressif/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa" % ROOT, shell=True).decode().strip()
+Q = os.environ.get("QEMU", os.path.join(ROOT, "qemu/build/bin/qemu-system-xtensa"))
 class Guest:
     def __init__(self, img, fwd, log):
         nic = "user,model=open_eth," + ",".join("hostfwd=tcp:127.0.0.1:%d-:%d" % f for f in fwd)

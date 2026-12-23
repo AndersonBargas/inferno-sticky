@@ -102,7 +102,8 @@ jobs:
           env $flags make -C $K -j"$(nproc)" kernel.elf > /tmp/release-link.log 2>&1 ||
             { grep -v 'ABI does not match' /tmp/release-link.log | tail -30 | cut -c1-2000; exit 1; }
           end=$(awk '$2 == "_bss_end" {print $1}' $K/kernel.map | head -1)
-          # linker.ld: dram ends at 0x3FCEF000, the boot stack is its last 16 KB
+          # linker.ld: dram ends at 0x3FCEF000, the last 16 KB are kept for the
+          # boot stack (12 KB) and the pool
           free=$(( 0x3FCEB000 - end ))
           echo "DRAM free under the boot stack: $free bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           # fail before the linker would: leave room for the next features
@@ -115,6 +116,12 @@ jobs:
         run: |
           . ./scripts/env.sh
           ./scripts/faulttest-qemu.sh build > /tmp/faulttest.log 2>&1 || { tail -50 /tmp/faulttest.log; exit 1; }
+          git status --short
+
+      - name: Network-drop image (scripts/netdrop, FAULTTEST=1)
+        run: |
+          . ./scripts/env.sh
+          ./scripts/netdrop/build.sh > /tmp/netdrop.log 2>&1 || { tail -50 /tmp/netdrop.log; exit 1; }
           git status --short
 
       - name: Summary
@@ -138,6 +145,7 @@ jobs:
             out/reterminal-sticky/
             out/esp32s3-devkitc/
             out/faulttest/
+            out/netdrop/
             out/bootloader/bootloader/bootloader.bin
             out/host/limbo
             out/host/build-dis.log
@@ -229,6 +237,43 @@ jobs:
         if: always()
         with:
           name: smoke
+          path: out/smoke/
+          retention-days: 14
+
+  # 9P mounts over a link that is cut, and with the kernel short of memory
+  # while it comes back: waits of real time, so a job of its own.
+  netdrop:
+    needs: [build, qemu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore QEMU
+        uses: actions/cache/restore@v4
+        with:
+          path: qemu/build
+          key: qemu-${{ runner.os }}-24.04-${{ hashFiles('qemu/patches/*', 'qemu/build.sh') }}
+          fail-on-cache-miss: true
+
+      - name: QEMU runtime libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libglib2.0-dev libpixman-1-dev libsdl2-dev \
+            libgcrypt20-dev libslirp-dev
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: out
+
+      - name: 9P over a link that is cut
+        run: python3 scripts/netdrop/run.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: netdrop
           path: out/smoke/
           retention-days: 14
 
