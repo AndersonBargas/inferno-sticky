@@ -6,6 +6,8 @@
 #              silent and back.
 #   test-sd    reterminal-sticky/sd.c against a model of a card in SPI
 #              mode (test-sd.c): pulled out, put back, exchanged.
+#   test-batcrit  reterminal-sticky/batcrit.c, the decision to power off
+#              with the battery empty (test-batcrit.c): dips, a wrong gauge.
 #
 #   ./scripts/test-bus.sh
 #   V=1 ./scripts/test-bus.sh                   # with the drivers' own log
@@ -38,12 +40,22 @@ host "$SDC" "$OUT/sd-host.c"
 host "$I2CC" "$OUT/i2c-host.c"
 host "$TOUCHC" "$OUT/touch-host.c"
 
+# with the limits of the kernel
+{
+	echo 'enum {'
+	grep '^	BatCrit' "$OS/esp32s3/fns.h"
+	echo '};'
+	sed '/^#include/d' "$OS/reterminal-sticky/batcrit.c"
+} > "$OUT/batcrit-host.c"
+
 cd "$ROOT/scripts"
 CC="${CC:-cc} -std=gnu11 -fms-extensions -O2 -g -w -fno-strict-aliasing -I $OUT -I . -I $OS/reterminal-sticky"
 $CC -o "$OUT/test-sd" test-sd.c test-bus-lib.c
 $CC -o "$OUT/test-i2c" test-i2c.c test-bus-lib.c \
 	"$OUT/i2c-host.c" "$OUT/touch-host.c"
+$CC -o "$OUT/test-batcrit" test-batcrit.c test-bus-lib.c
 FAIL=0
+"$OUT/test-batcrit" || FAIL=1
 "$OUT/test-sd" || FAIL=1
 "$OUT/test-i2c" || FAIL=1
 exit $FAIL

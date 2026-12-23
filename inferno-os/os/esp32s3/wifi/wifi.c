@@ -498,8 +498,17 @@ wifipswant(void)
 extern void	wpa_report(void);
 extern void	etherwifi_up(void);	/* etherwifi.c */
 
+extern int	esp_wifi_disconnect_internal(void);
+extern int	esp_wifi_stop(void);
 int	wifi_inited;		/* esp_wifi_init_internal returned 0 */
 static void	wifipsset(int);
+extern int	etherwifi_islink(void);	/* etherwifi.c */
+
+static int	wifi_joining;	/* wificonnect is waiting */
+static int	wifi_sleeping;	/* no new join, and the one under way gives up */
+static int	wifi_rejoin;	/* the wake joins the network again */
+static int	wifi_stopped;	/* esp_wifi_stop done */
+static int	wifi_sleepstop;	/* `sleep stop': the radio off, not only idle */
 
 static int
 wifi_never(void *a);
@@ -516,6 +525,7 @@ wificonnect(void)
 	d0 = wifi_ev_disconnected;
 	if(wessid[0] == 0)
 		error("wifi: no network: write essid (and key) first");
+	wifi_joining = 1;
 	memset(&cfg, 0, sizeof cfg);
 	strncpy((char*)cfg.sta.ssid, wessid, 32);
 	strncpy((char*)cfg.sta.password, wkey, 64);
@@ -573,11 +583,17 @@ wificonnect(void)
 	 */
 	strncpy(curssid, (char*)cfg.sta.ssid, 32);
 	memset(&rz, 0, sizeof rz);
-	for(t = 0; t < 200 && wifi_ev_connected == c0; t++){
+	for(t = 0; t < 200 && wifi_ev_connected == c0 && !wifi_sleeping; t++){
 		if(wifi_ev_disconnected - d0 >= 4)
 			break;
+		if(waserror()){
+			wifi_joining = 0;
+			nexterror();
+		}
 		tsleep(&rz, wifi_never, nil, 100);
+		poperror();
 	}
+	wifi_joining = 0;
 	print("wifi: connect %d.%ds: connected %d disconnected %d (reason %d)\n",
 		t/10, t%10, wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason);
 	wpa_report();
@@ -650,6 +666,100 @@ wifi_never(void *a)
 {
 	USED(a);
 	return 0;
+}
+
+/*
+ * Light sleep, or the power about to go (sleep.c, devsquiet).  The access
+ * point is told (disconnect) instead of being left to find out, and the
+ * blob is idle when the clocks stop.  The wake joins the same network
+ * again, in a process of its own: it takes seconds, and the addresses of
+ * the IP stack are kept.
+ *
+ * IDF asks for esp_wifi_stop() before a light sleep, which also turns the
+ * radio off.  Stop and start again were never run on this port, so that
+ * is `sleep stop' in the ctl file of the card until a device proves it.
+ */
+static int
+wifi_isdown(void *a)
+{
+	USED(a);
+	return !etherwifi_islink();
+}
+
+static void
+wifioff(void)
+{
+	static Rendez rz;
+	ulong a[6];
+	int r;
+
+	if(!wifi_inited)
+		return;
+	if(etherwifi_islink() || wifi_joining)
+		wifi_rejoin = 1;
+	wifi_sleeping = 1;
+	qlock(&wifictl);		/* a join sees wifi_sleeping and ends */
+	if(waserror()){
+		qunlock(&wifictl);
+		nexterror();
+	}
+	if(wifi_rejoin){
+		memset(a, 0, sizeof a);
+		wifi_callw((void*)esp_wifi_disconnect_internal, a);
+		tsleep(&rz, wifi_isdown, nil, 100);
+		for(r = 0; r < 5 && etherwifi_islink(); r++)
+			tsleep(&rz, wifi_isdown, nil, 100);
+	}
+	if(wifi_sleepstop && wifi_phy == 1){
+		memset(a, 0, sizeof a);
+		r = (int)wifi_callw((void*)esp_wifi_stop, a);
+		wifi_stopped = r == 0;
+		print("wifi: esp_wifi_stop -> 0x%ux\n", (uint)r);
+	}
+	poperror();
+	qunlock(&wifictl);
+}
+
+static void
+wifirejoin(void *a)
+{
+	USED(a);
+	if(waserror()){
+		print("wifi: after the sleep: %s\n", up->env->errstr);
+		pexit("", 0);
+	}
+	qlock(&wifictl);
+	if(waserror()){
+		qunlock(&wifictl);
+		nexterror();
+	}
+	if(wifi_rejoin && !wifi_sleeping){
+		/* a sleep during this join sets it again */
+		wifi_rejoin = 0;
+		if(!wificonnect() && !wifi_sleeping)
+			print("wifi: did not join \"%s\" again after the sleep\n", wessid);
+	}
+	poperror();
+	qunlock(&wifictl);
+	poperror();
+	pexit("", 0);
+}
+
+static void
+wifion(void)
+{
+	ulong a[6];
+	int r;
+
+	wifi_sleeping = 0;
+	if(wifi_stopped){
+		memset(a, 0, sizeof a);
+		r = (int)wifi_callw((void*)esp_wifi_start, a);
+		print("wifi: esp_wifi_start -> 0x%ux\n", (uint)r);
+		wifi_stopped = 0;
+	}
+	if(wifi_rejoin)
+		kproc("wifijoin", wifirejoin, nil, 0);
 }
 
 /*
@@ -781,7 +891,6 @@ wifisetnet(int nf, char **f)
 long
 wifi_ctl(char *cmd)
 {
-	extern int esp_wifi_disconnect_internal(void);
 	ulong a[6];
 	char *f[5];
 	int r, nf;
@@ -813,6 +922,7 @@ wifi_ctl(char *cmd)
 		wwpa3 = strcmp(f[1], "on") == 0;
 	}else if(strcmp(f[0], "join") == 0 && nf <= 4){
 		wifisetnet(nf-1, f+1);
+		wifi_rejoin = 0;
 		memset(a, 0, sizeof a);
 		wifi_callw((void*)esp_wifi_disconnect_internal, a);
 		if(!wificonnect())
@@ -823,8 +933,11 @@ wifi_ctl(char *cmd)
 		if(r != 0)
 			error("wifi: disconnect failed");
 		curssid[0] = 0;
+		wifi_rejoin = 0;
+	}else if(strcmp(f[0], "sleep") == 0 && nf == 2){
+		wifi_sleepstop = strcmp(f[1], "stop") == 0;
 	}else
-		error("wifi: ctl is scan, essid, key, wpa3, join or leave");
+		error("wifi: ctl is scan, essid, key, wpa3, join, leave or sleep leave|stop");
 	poperror();
 	qunlock(&wifictl);
 	return 0;
@@ -1050,8 +1163,10 @@ wifishiminit(void)
 	r = (int)wifi_callw((void*)esp_wifi_init_internal, a);
 	wifi_osi_log("esp_wifi_init_internal -> 0x%ux", (uint)r);
 	wifi_inited = r == 0;
-	if(wifi_inited)
+	if(wifi_inited){
 		wifipshook = wifipsset;
+		sleephook("wifi", wifioff, wifion);
+	}
 	{
 		extern int wpa_selftest(void);
 		wpa_selftest();

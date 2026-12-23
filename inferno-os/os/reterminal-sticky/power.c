@@ -376,6 +376,107 @@ powerdown(void)
 }
 
 /*
+ * The battery is empty (bqbeat, by batcritical): turn off in order, before
+ * the cell's protection cuts the power in the middle of something.
+ *
+ *	the window system says so on the screen, which keeps it without power;
+ *	the microphone, the radios, the touch and the panel stop (sleep.c),
+ *	the panel after the refresh under way;
+ *	a flash operation under way ends, and no other starts;
+ *	the gauge is read once more: the cable may have come;
+ *	powerdown().
+ *
+ * If the power stays (the cable, or QEMU), everything comes back, and the
+ * next try needs its readings again, BATRETRYMS later.
+ *
+ * /data needs no flush: each write is in the flash when it returns.
+ */
+enum {
+	BATSCREENMS	= 5000,		/* for the notice to reach the glass */
+	BATRETRYMS	= 5*60*1000,
+};
+static int	batlimit = BatCritMv;	/* 0 = never (batoff off) */
+static int	batoffing;
+static int	batn;
+static ulong	batretry;		/* ticks ms of the last try that failed */
+
+static void
+batoffproc(void*)
+{
+	Bq27220 b;
+	int down;
+
+	powerkeypost("battery\n");
+	tsleep(&up->sleep, return0, nil, BATSCREENMS);
+	if(waserror())
+		print("power: battery: a device did not stop: %s\n", up->env->errstr);
+	else{
+		devsquiet();
+		poperror();
+		flashquiet(1);
+		down = 0;
+		if(bq27220read(&b) == 0 && strcmp(b.charge, "discharging") != 0)
+			print("power: battery: charging now, staying on\n");
+		else
+			down = powerdown();
+		/* still here */
+		flashquiet(0);
+		devsresume();
+		if(down < 0)
+			print("power: battery: the power did not go\n");
+	}
+	powerkeypost("batteryok\n");
+	batretry = TK2MS(MACHP(0)->ticks);
+	batn = 0;
+	batoffing = 0;
+	pexit("", 0);
+}
+
+/*
+ * A reading of the gauge, from bqbeat(): returns how many critical ones
+ * there were in a row, 0 when all is well.
+ */
+int
+batreading(Bq27220 *b)
+{
+	int crit;
+
+	if(batoffing)
+		return batn;
+	if(batretry != 0 && TK2MS(MACHP(0)->ticks) - batretry < BATRETRYMS)
+		return 0;
+	batretry = 0;
+	crit = batcritical(&batn, batlimit, strcmp(b->charge, "discharging") == 0, b->mv, b->pct);
+	if(batn > 0)
+		print("power: battery critical: %dmV %d%% (%d of %d)\n", b->mv, b->pct, batn, BatCritN);
+	if(crit){
+		batoffing = 1;
+		if(!kproctry("batoff", batoffproc, nil, 0))
+			batoffing = 0;		/* the next reading tries again */
+	}
+	return batn;
+}
+
+/* /dev/i2cctl: batoff <mV>|off */
+int
+batoffctl(char *s)
+{
+	int mv;
+
+	if(strcmp(s, "off") == 0)
+		mv = 0;
+	else{
+		mv = strtol(s, nil, 0);
+		if(mv < 3000 || mv > 3600)
+			return -1;
+	}
+	batlimit = mv;
+	batn = 0;
+	batretry = 0;
+	return 0;
+}
+
+/*
  * Dump cru dos registradores dos dois pads (diagnostico do silicio,
  * round 73).  Mostra o que o hardware realmente tem: IO_MUX, ENABLE1,
  * OUT1, IN1, OUT_SEL e PAD_DRIVER de cada pino, mais o GPIO_STRAP (os

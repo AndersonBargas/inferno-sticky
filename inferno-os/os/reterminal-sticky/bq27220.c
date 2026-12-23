@@ -129,22 +129,38 @@ bqread16(int reg, int *v)
  * do /dev/battery, a inferencia de carga e o /mnt/sys/status sem o chip.
  */
 #ifdef BQTEST
-static int
-bqtestread(Bq27220 *b)
-{
-	b->mv = 4120;
-	b->tempc10 = 254;		/* 25,4 C */
-	b->ma = -120;
+static int	bqtestv[3] = {
+	4120,
 	/*
 	 * BQTEST=1 is the original 78% probe; BQTEST=<n> (2..100) simulates
 	 * that charge, which is what the low-battery guard test uses
 	 * (BQTEST=12 BATGUARD=1) without the gauge.
 	 */
-	b->pct = BQTEST > 1 && BQTEST <= 100 ? BQTEST : 78;
+	BQTEST > 1 && BQTEST <= 100 ? BQTEST : 78,
+	-120,
+};
+
+/* battest mV pct mA (/dev/i2cctl): what the gauge says from now on */
+void
+bqtestset(char *s)
+{
+	int i;
+
+	for(i = 0; i < nelem(bqtestv); i++)
+		bqtestv[i] = strtol(s, &s, 0);
+}
+
+static int
+bqtestread(Bq27220 *b)
+{
+	b->mv = bqtestv[0];
+	b->tempc10 = 254;		/* 25,4 C */
+	b->ma = bqtestv[2];
+	b->pct = bqtestv[1];
 	b->remmah = 1234;
 	b->fullmah = 1500;
 	b->designmah = 1500;
-	b->flags = 0x0001;		/* DSG */
+	b->flags = b->ma < 0 ? FDSG : 0;
 	b->charge = bqchargestr(b);
 	bqpct = b->pct;
 	return 0;
@@ -396,6 +412,9 @@ bq27220init(void)
  * before the cell dies.  A "boot" line marks each start, so after a
  * power loss `cat /data/batlog' shows where the last run stopped.
  * About 100 lines a discharge, 32 KB cap (then it starts over).
+ *
+ * A reading that looks critical (batcrit.c) is taken again after
+ * BatCritMs, and the third in a row turns the device off (power.c).
  */
 enum {
 	BEATMS		= 60*1000,	/* one gauge read a minute */
@@ -409,6 +428,7 @@ static ulong	bqlogms;
 static int	bqlogpct = -1;
 static int	bqwarned = 101;		/* lowest threshold already announced */
 static int	bqlowmv;
+static int	bqcrit;			/* critical readings in a row */
 static int	bqbooted;
 
 /* console line, and the same line with the uptime into /data/batlog */
@@ -442,7 +462,7 @@ bqbeat(void)
 	if(!bqok)
 		return;
 	now = bqnow();
-	if(bqbeatms != 0 && now - bqbeatms < BEATMS)
+	if(bqbeatms != 0 && now - bqbeatms < (bqcrit > 0 ? BatCritMs : BEATMS))
 		return;
 	bqbeatms = now;
 	if(bqbeatms == 0)
@@ -459,6 +479,7 @@ bqbeat(void)
 		/* charging again: re-arm the warnings */
 		bqwarned = 101;
 		bqlowmv = 0;
+		bqcrit = batreading(&b);
 		return;
 	}
 	for(i = 0; i < nelem(thresh); i++)
@@ -470,4 +491,8 @@ bqbeat(void)
 		batlog(now, "bat: ALERT %dmV with the gauge saying %d%%\n", b.mv, b.pct);
 		bqlowmv = 1;
 	}
+	i = bqcrit;
+	bqcrit = batreading(&b);
+	if(bqcrit >= BatCritN && i < BatCritN)
+		batlog(now, "bat: CRITICAL %d%% %dmV: powering off\n", b.pct, b.mv);
 }

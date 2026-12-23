@@ -298,6 +298,20 @@ flashunlock(void)
 		qunlock(&flashlk);
 }
 
+/*
+ * Hold the flash (1) and let it go (0): the power is about to be cut, and
+ * no erase or program may be under way.  /data and the update survive a
+ * cut at any point; this only spares them the recovery.
+ */
+void
+flashquiet(int on)
+{
+	if(on)
+		flashlock(1);
+	else
+		flashunlock();
+}
+
 static int
 rgnok(ulong base, ulong len, ulong off, ulong n)
 {

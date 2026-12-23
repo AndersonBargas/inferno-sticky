@@ -459,6 +459,8 @@ sensorsread(Chan *c, void *a, long n, vlong off)
  *   lowpwr 0..15     troca o lowpwr do config do GT911 (teste do green mode)
  *   power            estado do latch (PWR_HOLD/PWR_LOCK/Power)
  *   poweroff         desliga de verdade (Q=0); nao cai com USB plugado
+ *   batoff mV|off    on battery, power off in order below that (3200)
+ *   battest mV pct mA  BQTEST=1 images: what the gauge says from now on
  *   irq on|off|stats relogio do kernel: liga/desliga o `irq: N' no
  *                    console e mostra ticks/irqs perdidos (ver §69)
  *
@@ -529,6 +531,17 @@ i2cctl(char *cmd)
 		touchrevive();
 		return;
 	}
+	if(strncmp(cmd, "batoff ", 7) == 0){
+		if(batoffctl(cmd+7) < 0)
+			error("i2cctl: batoff <3000..3600 mV>|off");
+		return;
+	}
+#ifdef BQTEST
+	if(strncmp(cmd, "battest ", 8) == 0){
+		bqtestset(cmd+8);
+		return;
+	}
+#endif
 	if(strncmp(cmd, "poweroff", 8) == 0){
 		/* desliga de verdade (latch Q=0); se o USB estiver plugado o
 		 * trilho nao cai e o comando volta com aviso */
@@ -618,7 +631,7 @@ i2cctl(char *cmd)
 			r == 0 ? "ack" : r == I2CTMO ? "timeout" : "no ack");
 		return;
 	}
-	error("i2cctl: use stats, probe [bus] 0xNN, rescan, stretch us, touch, touchwake [on|off], touchrearm, touchstats, lowpwr N, power, poweroff, pads, padtest, holdtest, beepbeat on|off, arm N or irq on|off|stats");
+	error("i2cctl: use stats, probe [bus] 0xNN, rescan, stretch us, touch, touchwake [on|off], touchrearm, touchstats, lowpwr N, power, poweroff, batoff mV|off, pads, padtest, holdtest, beepbeat on|off, arm N or irq on|off|stats");
 }
 
 static long

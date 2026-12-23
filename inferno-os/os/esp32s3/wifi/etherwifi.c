@@ -127,6 +127,12 @@ etherwifi_link(int on)
 		wether->link = wctlr.up;	/* "link" in /net/ether0/stats */
 }
 
+int
+etherwifi_islink(void)
+{
+	return wctlr.up;
+}
+
 static void
 wtransmit(Ether *e)
 {
@@ -186,7 +192,7 @@ wifstat(Ether *e, void *a, long n, ulong off)
 	return r;
 }
 
-/* scan, essid, key, wpa3, join, leave (see wifi_ctl in wifi.c) */
+/* scan, essid, key, wpa3, join, leave, sleep (see wifi_ctl in wifi.c) */
 static long
 wctl(Ether *e, void *a, long n)
 {
