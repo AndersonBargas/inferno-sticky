@@ -561,6 +561,7 @@ extern void	arpenter(Fs*, int version, uchar *ip, uchar *mac, int len, int noref
  */
 
 extern int	myetheraddr(uchar*, char*);
+extern int	ipreadagain(void);
 extern ulong	parseip(uchar*, char*);
 extern ulong	parseipmask(uchar*, char*);
 extern char*	v4parseip(uchar*, char*);

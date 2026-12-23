@@ -1254,6 +1254,19 @@ Fsbuiltinproto(Fs* f, uchar proto)
 	return f->t2p[proto] != nil;
 }
 
+static void
+freequeues(Conv *c)
+{
+	if(c->eq != nil)
+		qfree(c->eq);
+	if(c->rq != nil)
+		qfree(c->rq);
+	if(c->wq != nil)
+		qfree(c->wq);
+	if(c->sq != nil)
+		qfree(c->sq);
+}
+
 /*
  *  called with protocol locked
  */
@@ -1277,14 +1290,23 @@ retry:
 			if(p->ptclsize != 0){
 				c->ptcl = malloc(p->ptclsize);
 				if(c->ptcl == nil) {
+					qunlock(c);
 					free(c);
 					error(Enomem);
 				}
 			}
-			*pp = c;
-			p->ac++;
 			c->eq = qopen(1024, Qmsg, 0, 0);
 			(*p->create)(c);
+			if(c->eq == nil || c->rq == nil || c->wq == nil){
+				/* the next to use it would find no queues */
+				freequeues(c);
+				qunlock(c);
+				free(c->ptcl);
+				free(c);
+				error(Enomem);
+			}
+			*pp = c;
+			p->ac++;
 			break;
 		}
 		if(canqlock(c)){
@@ -1380,8 +1402,13 @@ Fsnewcall(Conv *c, uchar *raddr, ushort rport, uchar *laddr, ushort lport, uchar
 		return nil;
 	}
 
-	/* find a free conversation */
+	/* find a free conversation; the caller holds the protocol locked */
+	if(waserror()){
+		qunlock(c);
+		return nil;
+	}
 	nc = Fsprotoclone(c->p, c->owner);
+	poperror();
 	if(nc == nil) {
 		qunlock(c);
 		return nil;

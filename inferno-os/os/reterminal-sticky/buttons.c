@@ -167,7 +167,9 @@ static int	holddone;	/* this Power press already sent "hold" */
  * per line: "hold" (held 4 s: open the power menu) and "sleep" (a sleep
  * is due: the short press, or the autosleep; whoever reads draws its
  * sleep screen and then writes `sleep' to /dev/power).  With no reader
- * the kernel sleeps by itself, with the screen as it is.
+ * the kernel sleeps by itself, with the screen as it is.  "battery": the
+ * battery is empty and the power goes in a few seconds, so say it on the
+ * screen, which keeps it; "batteryok": it did not go after all.
  */
 static Lock	pklk;
 static Rendez	pkr;
@@ -195,6 +197,14 @@ pkpost(char *w)
 		pkn++;
 	unlock(&pklk);
 	wakeup(&pkr);
+}
+
+/* a word for whoever reads /dev/powerkey (power.c: "battery", "batteryok") */
+void
+powerkeypost(char *w)
+{
+	if(pkreaders > 0)
+		pkpost(w);
 }
 
 /* sleep.c: a sleep is due; 1 if the window system takes it */

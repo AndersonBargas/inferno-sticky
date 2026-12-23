@@ -112,6 +112,14 @@ def stack(c):
         c.expect("crashlog " + pat.decode(), pat, log)
 
 
+def deep(c):
+    """recursion without end, and the stack main() and the scheduler use"""
+    c.crash("echo deep > /dev/healthtest")
+    c.expect("the overflow by recursion", rb"message: kernel stack overflow: \d+ \w+", c.crashlog())
+    c.crash("echo bootstack > /dev/healthtest")
+    c.expect("the boot stack", rb"message: boot stack overflow", c.crashlog())
+
+
 def spin(c):
     c.m.run("echo stall 4000 > /dev/healthtest")
     c.crash("echo spin > /dev/healthtest")
@@ -193,7 +201,7 @@ def ota(c):
     c.expect("the record", rb"message: sysctl\n", c.crashlog())
 
 
-CASES = [clean, panic, trap, stack, spin, mask, vm, busy, halt, loop, recover, ota]
+CASES = [clean, panic, trap, stack, deep, spin, mask, vm, busy, halt, loop, recover, ota]
 
 
 def slot1(img, src):

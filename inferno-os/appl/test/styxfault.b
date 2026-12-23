@@ -32,8 +32,9 @@ MNT: con "/n/remote";
 SRC: con "/n/client";
 Data: con "hello from the other side\n";
 Nround: con 100;
-Nread: con 100;		# blocked reads: more than the 64 processes
+Nread: con 100;		# blocked reads: more than one export may take
 
+Kstack: con 8192+32;		# one, with the header of its block
 fails := 0;
 
 check(what: string, ok: int, got: string)
@@ -496,14 +497,23 @@ readfile(name: string): string
 	return string buf[0:n];
 }
 
-# cursize of the main pool
+# kernel stacks in the main pool: idle kernel processes come and go
+stacks(): int
+{
+	(n, l) := sys->tokenize(readfile("/dev/healthtest"), " \n");
+	if(n < 3)
+		return 0;
+	return int hd tl tl l;
+}
+
+# cursize of the main pool, without them
 mainmem(): int
 {
 	(nil, lines) := sys->tokenize(readfile("/dev/memory"), "\n");
 	for(; lines != nil; lines = tl lines){
 		(n, f) := sys->tokenize(hd lines, " ");
 		if(n == 8 && hd tl tl tl tl tl tl tl f == "main")
-			return int hd f;
+			return int hd f - Kstack*stacks();
 	}
 	return 0;
 }

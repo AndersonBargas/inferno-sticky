@@ -15,9 +15,10 @@ extern	OP(irecv);
 /*
  * Count the number of ready channels in an array of channels
  * Set each channel's alt pointer to the owning prog
+ * *e is set if there is no memory for one of them
  */
 static int
-altmark(Channel *c, Prog *p)
+altmark(Channel *c, Prog *p, char **e)
 {
 	int nrdy;
 	Array *a;
@@ -32,7 +33,8 @@ altmark(Channel *c, Prog *p)
 		if(c != H) {
 			if(c->send->prog || CANGET(c))
 				nrdy++;
-			cqadd(&c->recv, p);
+			if(!cqtryadd(&c->recv, p))
+				*e = exNomem;
 		}
 		ca++;
 	}
@@ -96,11 +98,12 @@ altrdy(Alt *a, Prog *p)
 		}
 		t = D2H(c)->t;
 		if(t == &Tarray)
-			nrdy += altmark(c, p);
+			nrdy += altmark(c, p, &e);
 		else {
 			if(c->send->prog || CANGET(c))
 				nrdy++;
-			cqadd(&c->recv, p);
+			if(!cqtryadd(&c->recv, p))
+				e = exNomem;
 		}
 	}
 
@@ -120,9 +123,11 @@ altrdy(Alt *a, Prog *p)
 			}
 			nrdy++;
 		}
-		cqadd(&c->send, p);
+		if(!cqtryadd(&c->send, p))
+			e = exNomem;
 	}
 
+	/* e, not an error in the middle: no channel may keep p */
 	if(e != nil) {
 		altdone(a, p, nil, -1);
 		error(e);

@@ -55,6 +55,8 @@ test/jitvictim.b                          rootimg/dis/jitvictim.dis
 test/spawntest.b                          rootimg/dis/spawntest.dis
 test/ssltest.b                            rootimg/dis/ssltest.dis
 test/styxfault.b                          rootimg/dis/styxfault.dis
+test/procfull.b                           rootimg/dis/procfull.dis
+test/memfault.b                           rootimg/dis/memfault.dis
 lib/aan.b                                 rootimg/dis/lib/aan.dis
 lib/arg.b                                 rootimg/dis/lib/arg.dis
 lib/bufio.b                               rootimg/dis/lib/bufio.dis

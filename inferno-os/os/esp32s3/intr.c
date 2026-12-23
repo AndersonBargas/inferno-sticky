@@ -325,6 +325,7 @@ intrdispatch(Ureg *ur)
 		}
 		h->count++;
 		f(ur, arg);
+		splhi();	/* a wakeup in f may have switched, and sched() returns with interrupts on */
 	}
 
 	/* clock callbacks may have woken processes; preemption (if

@@ -68,7 +68,7 @@ void	mntpntfree(Mnt*);
 void	mntqrm(Mnt*, Mntrpc*);
 Mntrpc*	mntralloc(Chan*, ulong);
 long	mntrdwr(int, Chan*, void*, long, vlong);
-int	mntrpcread(Mnt*, Mntrpc*);
+int	mntrpcread(Mnt*, Mntrpc*, int*);
 void	mountio(Mnt*, Mntrpc*);
 void	mountmux(Mnt*, Mntrpc*);
 void	mountrpc(Mnt*, Mntrpc*);
@@ -811,7 +811,7 @@ mountrpc(Mnt *m, Mntrpc *r)
 void
 mountio(Mnt *m, Mntrpc *r)
 {
-	int n;
+	int n, intr;
 
 	while(waserror()) {
 		if(m->rip == up)
@@ -863,10 +863,13 @@ mountio(Mnt *m, Mntrpc *r)
 	}
 	m->rip = up;
 	unlock(m);
+	intr = 0;
 	while(r->done == 0) {
-		if(mntrpcread(m, r) < 0)
+		if(mntrpcread(m, r, &intr) < 0)
 			error(Emountrpc);
 		mountmux(m, r);
+		if(intr && r->done == 0)
+			error(Eintr);
 	}
 	mntgate(m);
 	poperror();
@@ -891,8 +894,33 @@ doread(Mnt *m, int len)
 	return 0;
 }
 
+/*
+ * The start of the next message, when a reply came with it in one block.
+ * The reply is already out of m->q, so a failure here would lose the place
+ * in the stream for every process using the mount: wait for the memory.
+ * A process killed meanwhile (*intr) goes on as soon as the block is back.
+ */
+static Block*
+restblock(Block *b, int n, int *intr)
+{
+	Block *nb;
+
+	while((nb = _allocb(n)) == nil){
+		if(waserror()){
+			*intr = 1;
+			continue;
+		}
+		tsleep(&up->sleep, return0, nil, 50);
+		poperror();
+	}
+	memmove(nb->wp, b->wp-n, n);
+	nb->wp += n;
+	b->wp -= n;
+	return nb;
+}
+
 int
-mntrpcread(Mnt *m, Mntrpc *r)
+mntrpcread(Mnt *m, Mntrpc *r, int *intr)
 {
 	int i, t, len, hlen;
 	Block *b, **l, *nb;
@@ -951,10 +979,7 @@ mntrpcread(Mnt *m, Mntrpc *r)
 			l = &(b->next);
 		} else {
 			/* split block and put unused bit back */
-			nb = allocb(i-len);
-			memmove(nb->wp, b->rp+len, i-len);
-			b->wp = b->rp+len;
-			nb->wp += i-len;
+			nb = restblock(b, i-len, intr);
 			qputback(m->q, nb);
 			*l = b;
 			return 0;

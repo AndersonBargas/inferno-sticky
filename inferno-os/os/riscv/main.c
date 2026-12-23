@@ -59,7 +59,7 @@ confinit(void)
 	smallmem = mem < 4*1024*1024;
 	conf.ialloc = mem/100;
 	/* a Proc costs ~3 KB, and its KSTACK once created */
-	conf.nproc = smallmem ? 12 : 64;
+	conf.nproc = smallmem ? 12 : 128;
 	conf.nmach = 1;
 }
 
@@ -84,10 +84,13 @@ poolsizeinit(void)
 	poolsetchunk(imagmem, 16*1024);
 }
 
+extern char	_bss_end[], _stack_top[];
+
 void
 main(void)
 {
 	machearly();
+	bootstackinit((ulong*)_bss_end, (ulong*)_stack_top);
 	memset(m, 0, sizeof(Mach));
 	conf.nmach = 1;
 	confinit();

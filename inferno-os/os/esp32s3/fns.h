@@ -76,6 +76,9 @@ ulong	boardsleepmask(void);
 void	boardsleepprep(void);
 void	boardsleepdone(ulong);
 void	boardsleepwoke(ulong);
+void	sleephook(char*, void(*)(void), void(*)(void));	/* sleep.c */
+void	devsquiet(void);
+void	devsresume(void);
 int	boardsleepdelegate(char*);
 char*	boardpinname(ulong);
 int	boardonbattery(void);
@@ -143,6 +146,17 @@ int	powerarm(int);			/* arming strategy (0..4, see power.c) */
 void	powerdump(void);		/* raw registers of pads 45/46 */
 void	padtest(void);			/* proves the pads drive */
 int	holdtest(void);			/* release the pads: only U3 holds */
+/* reterminal-sticky: batcrit.c (the decision), power.c (the power off) */
+enum {
+	BatCritN	= 3,		/* readings in a row */
+	BatCritMs	= 10*1000,	/* between them */
+	BatCritMv	= 3200,		/* the voltage limit, discharging */
+	BatCritEmpty	= 200,		/* above it, still low if the gauge says 1% */
+};
+int	batcritical(int*, int, int, int, int);
+int	batoffctl(char*);
+void	powerkeypost(char*);
+void	flashquiet(int);
 void	powerbeep(int);			/* 2 s beep on the buzzer (test without UART) */
 void	screeninit(void);
 int	psraminit(void);
@@ -368,6 +382,8 @@ struct Bq27220 {
 };
 int	bq27220init(void);
 int	bq27220read(Bq27220*);
+int	batreading(Bq27220*);			/* power.c */
+void	bqtestset(char*);			/* BQTEST images only */
 int	bq27220last(Bq27220*, ulong);
 char*	bqchargestr(Bq27220*);
 char*	bq27220str(char*, int);

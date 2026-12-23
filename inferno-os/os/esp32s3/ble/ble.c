@@ -550,11 +550,14 @@ static int	rxrd, rxwr, rxused;
 static Rendez	rxr;
 static Rendez	txavail;
 static int	hciopen;
+static int	btslept;		/* the device slept: the host starts over */
+static int	btsleeping, btreset;	/* waiting for the reply of the reset */
+static Rendez	btresetr;
 
 static int
 rxready(void*)
 {
-	return rxused > 0;
+	return rxused > 0 || btslept;
 }
 
 /* notify_host_recv(data, len), in the controller task: queue one packet */
@@ -566,6 +569,15 @@ bt_vhci_recv(uchar *data, ushort len)
 	if(len == 0)
 		return 0;
 	need = len + 2;
+	if(btsleeping){
+		/* 04 0e 04 n 03 0c status: Command Complete of HCI_Reset */
+		if(len >= 7 && data[0] == 0x04 && data[1] == 0x0e
+		&& data[4] == 0x03 && data[5] == 0x0c){
+			btreset = 1;
+			bwakeup(&btresetr);
+		}
+		return 0;
+	}
 	s = splhi();
 	if(!hciopen || rxused + need > RXRING){
 		nrxdrop++;
@@ -601,6 +613,8 @@ rxread(uchar *buf, long n)
 
 	while(!rxready(nil))
 		sleep(&rxr, rxready, nil);
+	if(btslept)
+		error("hci: the device slept; open it again");
 	s = splhi();
 	len = rxring[rxrd] | rxring[(rxrd + 1) % RXRING] << 8;
 	rxrd = (rxrd + 2) % RXRING;
@@ -799,6 +813,58 @@ bthost(void*)
 	}
 }
 
+/*
+ * Light sleep, or the power about to go.  The controller keeps its state
+ * but not its clock, so advertising, scans and connections cannot go on:
+ * HCI_Reset ends them all (IDF turns the controller off here; this port
+ * cannot turn it on again).  A program with /dev/hci open gets an error
+ * at its next read or write and opens it again, which starts with a
+ * reset as every host does.
+ */
+static int
+resetdone(void*)
+{
+	return btreset;
+}
+
+static void
+bleoff(void)
+{
+	static uchar cmd[] = { 0x01, 0x03, 0x0c, 0x00 };
+	int i;
+
+	if(btstate != Son)
+		return;
+	btreset = 0;
+	btsleeping = 1;
+	if(hciopen){
+		btslept = 1;
+		bwakeup(&rxr);
+	}
+	for(i = 0; !canqlock(&txlock); i++){	/* a writer waits for room */
+		if(i >= 50)
+			return;
+		tsleep(&up->sleep, return0, nil, 10);
+	}
+	if(txn < NTXQ){
+		memmove(txq[txwr].data, cmd, sizeof cmd);
+		txq[txwr].len = sizeof cmd;
+		txwr = (txwr + 1) % NTXQ;
+		txn++;
+	}
+	qunlock(&txlock);
+	wakeup(&txr);
+	tsleep(&btresetr, resetdone, nil, 500);
+	if(!btreset)
+		wifi_osi_log("ble: no answer to the reset before the sleep");
+}
+
+static void
+bleon(void)
+{
+	btsleeping = 0;
+}
+
 static void
 bton(void)
 {
@@ -814,6 +880,7 @@ bton(void)
 			error(Enomem);
 		}
 		btstate = Sstarting;
+		sleephook("bluetooth", bleoff, bleon);
 		kproc("bthost", bthost, nil, 0);
 	}
 	qunlock(&btctl);
@@ -835,6 +902,8 @@ txwrite(uchar *buf, long n)
 		sleep(&txdone, txroom, nil);
 	if(btstate != Son)
 		error("hci: controller not on");
+	if(btslept || btsleeping)
+		error("hci: the device slept; open it again");
 	memmove(txq[txwr].data, buf, n);
 	txq[txwr].len = n;
 	txwr = (txwr + 1) % NTXQ;
@@ -886,6 +955,7 @@ btopen(Chan *c, int omode)
 			error(Einuse);
 		}
 		hciopen = 1;
+		btslept = 0;
 		rxflush();
 		qunlock(&btctl);
 	}
@@ -897,6 +967,7 @@ btclose(Chan *c)
 {
 	if((ulong)c->qid.path == Qhci && (c->flag & COPEN)){
 		hciopen = 0;
+		btslept = 0;
 		rxflush();
 	}
 }

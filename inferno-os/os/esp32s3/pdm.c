@@ -151,6 +151,9 @@ static struct {
 	int	seeded;		/* DC blocker primed with a real sample */
 } mic = { .gain = 16, .slot = 2 };
 
+static QLock	michw;		/* open, close and the sleep of the device */
+static int	micslept;	/* sleeps since boot: a read starts its second again */
+
 static char *slotname[] = { "?", "right", "left", "both" };
 
 static void
@@ -407,6 +410,77 @@ mickproc(void*)
 	pexit("", 0);
 }
 
+static void
+micstart(void)
+{
+	mic.tail = 0;
+	mic.idle = 0;
+	mic.dcx = mic.dcy = 0;
+	mic.seeded = 0;
+	i2cpinconf(BOARD_MIC_EN, 0, 0);
+	i2cpinset(BOARD_MIC_EN, 1);
+	delay(20);		/* no tsleep: a kill here would leave it half on */
+	if(hwstart() < 0){
+		hwstop();
+		error("mic: i2s did not take the configuration");
+	}
+	mic.run = 1;
+	mic.alive = 1;
+	kproc("mic", mickproc, nil, 0);
+}
+
+static void
+micstop(void)
+{
+	mic.run = 0;
+	while(mic.alive){
+		if(waserror())
+			continue;	/* killed: the kproc must end all the same */
+		tsleep(&mic.kr, stopped, nil, 100);
+		poperror();
+	}
+	hwstop();
+}
+
+/*
+ * Light sleep stops the I2S and DMA clocks with a transfer under way.
+ * The receiver stops before and starts again after; a program that is
+ * recording loses the time slept and nothing else.  michw is held in
+ * between, so an open or a close waits for the wake.
+ */
+static int	michalted;	/* 1 locked, 2 locked and it was running */
+
+static void
+micoff(void)
+{
+	qlock(&michw);
+	michalted = 1;
+	if(mic.busy && mic.run){
+		michalted = 2;
+		micstop();
+	}
+}
+
+static void
+micon(void)
+{
+	int was;
+
+	was = michalted;
+	michalted = 0;
+	if(was == 0)
+		return;
+	if(waserror()){
+		qunlock(&michw);
+		nexterror();
+	}
+	if(was == 2 && !mic.run)
+		micstart();
+	micslept++;
+	poperror();
+	qunlock(&michw);
+}
+
 /*
  * /dev/mic open: power the microphone, let it settle (20 ms in the
  * Seeed example), start the receiver and the kproc.  One reader at a
@@ -423,47 +497,39 @@ pdmopen(void)
 	mic.busy = 1;
 	unlock(&mic);
 
+	qlock(&michw);
+	if(waserror()){
+		mic.busy = 0;
+		qunlock(&michw);
+		nexterror();
+	}
+	sleephook("mic", micoff, micon);
 	if(mic.q == nil)
 		mic.q = qopen(QLIMIT, 0, nil, nil);
-	if(mic.q == nil){
-		mic.busy = 0;
+	if(mic.q == nil)
 		error(Enomem);
-	}
 	qreopen(mic.q);
 	qflush(mic.q);
-	mic.tail = 0;
-	mic.dcx = mic.dcy = 0;
 	mic.bytes = mic.drops = mic.overruns = mic.polls = mic.stalls = 0;
-	mic.ok = mic.idle = 0;
+	mic.ok = 0;
 	mic.rawmin = mic.rawmax = 0;
 	mic.warm = Warmup;
-	mic.seeded = 0;
-
-	i2cpinconf(BOARD_MIC_EN, 0, 0);
-	i2cpinset(BOARD_MIC_EN, 1);
-	tsleep(&up->sleep, return0, nil, 20);
-	if(hwstart() < 0){
-		hwstop();
-		mic.busy = 0;
-		error("mic: i2s did not take the configuration");
-	}
-	mic.run = 1;
-	mic.alive = 1;
-	kproc("mic", mickproc, nil, 0);
+	micstart();
+	poperror();
+	qunlock(&michw);
 	print("mic: on, slot %s, gain %d\n", slotname[mic.slot], mic.gain);
 }
 
 void
 pdmclose(void)
 {
-	mic.run = 0;
-	while(mic.alive)
-		tsleep(&mic.kr, stopped, nil, 100);
-	hwstop();
+	qlock(&michw);
+	micstop();
 	qhangup(mic.q, nil);
 	print("mic: off, %lud bytes, drops %lud overruns %lud stalls %lud, last raw %d..%d\n",
 		mic.bytes, mic.drops, mic.overruns, mic.stalls, mic.rawmin, mic.rawmax);
 	mic.busy = 0;
+	qunlock(&michw);
 }
 
 /*
@@ -475,6 +541,7 @@ long
 pdmread(void *a, long n)
 {
 	ulong t0;
+	int slept;
 
 	n &= ~1L;
 	if(n <= 0)
@@ -485,9 +552,17 @@ pdmread(void *a, long n)
 	 * warm-up that it drops.  Wait the whole second, not one buffer
 	 * (the read gave up at ~50 ms, inside the warm-up, every time).
 	 */
+Again:
+	slept = micslept;
 	t0 = TK2MS(MACHP(0)->ticks);
 	while(qlen(mic.q) == 0 && mic.run && TK2MS(MACHP(0)->ticks) - t0 < 1000)
 		tsleep(&mic.rr, havedata, nil, 1000 - (TK2MS(MACHP(0)->ticks) - t0));
+	if(qlen(mic.q) == 0 && michalted){
+		qlock(&michw);		/* until the wake */
+		qunlock(&michw);
+	}
+	if(qlen(mic.q) == 0 && slept != micslept && mic.run)
+		goto Again;
 	if(qlen(mic.q) == 0)
 		error(mic.ok ? "mic: no data (stalled)" : "mic: no data from the microphone");
 	return qread(mic.q, a, n);

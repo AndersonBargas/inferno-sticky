@@ -2,7 +2,7 @@ import subprocess, threading, time, sys, re, os
 sys.path.insert(0, os.path.dirname(__file__))
 from proxy import Proxy
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-Q = subprocess.check_output("echo %s/.espressif/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa" % ROOT, shell=True).decode().strip()
+Q = os.environ.get("QEMU", os.path.join(ROOT, "qemu/build/bin/qemu-system-xtensa"))
 class Guest:
     def __init__(self, img, fwd, log):
         nic = "user,model=open_eth," + ",".join("hostfwd=tcp:127.0.0.1:%d-:%d" % f for f in fwd)
@@ -31,12 +31,14 @@ class Guest:
             time.sleep(0.2)
         raise TimeoutError(pat)
     def cmd(self, line, pat=None, tmo=60):
-        mark = "done%d" % int(time.time()*1000 % 1e6)
-        self.send(line + "; echo " + mark)
-        self.wait(mark + r"\s", tmo)   # echoed line
+        # The quotes tell the output of echo from the echo of the line typed.
+        # Nothing is asked of what comes before the mark: the prompt of
+        # another command or a line of the kernel's log may stand there.
+        n = int(time.time()*1000 % 1e6)
         start = self.pos
-        self.wait(r"\n" + mark, tmo)
+        self.send(line + "; echo do''ne%d" % n)
+        self.wait("done%d" % n, tmo)
         # kernel lines start with a time stamp, "[    1.234567] beat: ..."
         noise = re.compile(r"^(\[ *[0-9.]+\] )?(beat|perf):")
-        return "\n".join(l for l in self.buf[start:self.pos].splitlines() if not noise.match(l))
+        return "\n".join(l for l in self.buf[start:self.pos].splitlines() if not noise.match(l) and "; echo do''ne" not in l)
     def kill(self): self.p.kill()
