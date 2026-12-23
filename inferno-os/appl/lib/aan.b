@@ -101,7 +101,7 @@ Engine: adt {
 	nlinks:	int;
 
 	run:	fn(e: self ref Engine);
-	loop:	fn(e: self ref Engine, appin, appout: chan of array of byte, tick: chan of int): (string, int);
+	loop:	fn(e: self ref Engine, appin, appout: chan of array of byte, bad, tick: chan of int): (string, int);
 	attach:	fn(e: self ref Engine, c: ref Conn): int;
 	attach1:	fn(e: self ref Engine, c: ref Conn): int;
 	redial:	fn(e: self ref Engine);
@@ -387,7 +387,8 @@ Engine.run(e: self ref Engine)
 	tick := chan[1] of int;
 	spawn appreader(e.app, appin, sync);
 	apid := <-sync;
-	spawn appwriter(e.app, appout, sync);
+	bad := chan[1] of int;
+	spawn appwriter(e.app, appout, bad, sync);
 	<-sync;
 	tw := ref Waiter(sys->millisec()+Tick, tick, Tick, 0);
 	addwaiter(tw);
@@ -396,7 +397,7 @@ Engine.run(e: self ref Engine)
 	why: string;
 	sayclose := 0;
 	{
-		(why, sayclose) = e.loop(appin, appout, tick);
+		(why, sayclose) = e.loop(appin, appout, bad, tick);
 	}exception{
 	Nomem+"*" =>
 		why = Nomem;
@@ -406,8 +407,7 @@ Engine.run(e: self ref Engine)
 		forget(e.id);
 	tw.dead = 1;
 	kill(e.redialpid);
-	if(!sayclose)
-		kill(apid);
+	kill(apid);
 	if(e.conn != nil){
 		if(sayclose){
 			# the writer sends the close frame, then hangs up
@@ -432,7 +432,7 @@ Engine.run(e: self ref Engine)
 }
 
 # until the session ends: why, and whether it was closed by this end
-Engine.loop(e: self ref Engine, appin, appout: chan of array of byte, tick: chan of int): (string, int)
+Engine.loop(e: self ref Engine, appin, appout: chan of array of byte, bad, tick: chan of int): (string, int)
 {
 	why := "";
 	sayclose := 0;
@@ -453,6 +453,11 @@ Loop:
 		e.q[e.nq++] = ref Msg(e.nsent, d);
 		if(e.conn != nil)
 			e.send(e.nsent, d);
+
+	<-bad =>
+		why = "can't write to the program";
+		sayclose = 1;
+		break Loop;
 
 	(g, f) := <-e.netin =>
 		if(g != e.gen || e.conn == nil)
@@ -664,13 +669,17 @@ appreader(fd: ref Sys->FD, c: chan of array of byte, sync: chan of int)
 	c <-= nil;
 }
 
-appwriter(fd: ref Sys->FD, c: chan of array of byte, sync: chan of int)
+appwriter(fd: ref Sys->FD, c: chan of array of byte, bad: chan of int, sync: chan of int)
 {
 	sync <-= sys->pctl(0, nil);
 	ok := 1;
 	while((d := <-c) != nil)
-		if(ok && sys->write(fd, d, len d) != len d)
+		if(ok && sys->write(fd, d, len d) != len d){
+			# a hole in the stream: the session ends, or the
+			# program would wait for ever for what was lost
 			ok = 0;	# keep draining, so the engine never blocks on us
+			bad <-= 1;
+		}
 }
 
 netreader(fd: ref Sys->FD, gen: int, c: chan of (int, ref Frame), sync: chan of int)
