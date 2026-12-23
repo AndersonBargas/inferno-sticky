@@ -76,7 +76,9 @@ loopbackread(void *a)
 	ifc = a;
 	lb = ifc->arg;
 	lb->readp = up;	/* hide identity under a rock for unbind */
-	if(waserror()){
+	while(waserror()){
+		if(ipreadagain())
+			continue;
 		lb->readp = 0;
 		pexit("hangup", 1);
 	}

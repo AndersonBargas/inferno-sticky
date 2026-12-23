@@ -734,3 +734,20 @@ iphtlook(Ipht *ht, uchar *sa, ushort sp, uchar *da, ushort dp)
 	unlock(ht);
 	return nil;
 }
+
+/*
+ *  For the error label of a process that reads an interface: is the error
+ *  only of the last packet (no memory for it, say)?  If the process ended
+ *  there, the interface would be deaf until the next bind.
+ */
+int
+ipreadagain(void)
+{
+	if(strcmp(up->env->errstr, Eintr) == 0 || strcmp(up->env->errstr, Ehungup) == 0)
+		return 0;		/* unbind, or no more device */
+	if(waserror())
+		return 0;		/* the unbind came while it waited */
+	tsleep(&up->sleep, return0, 0, 50);
+	poperror();
+	return 1;
+}

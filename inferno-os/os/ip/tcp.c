@@ -1424,6 +1424,22 @@ sndsynack(Proto *tcp, Limbo *lp)
 	return 0;
 }
 
+/*
+ *  the callers hold tcp locked and catch nothing: with no memory for the
+ *  packet, the call is dropped and the other side sends its SYN again
+ */
+static int
+trysynack(Proto *tcp, Limbo *lp)
+{
+	int n;
+
+	if(waserror())
+		return -1;
+	n = sndsynack(tcp, lp);
+	poperror();
+	return n;
+}
+
 #define hashipa(a, p) ( ( (a)[IPaddrlen-2] + (a)[IPaddrlen-1] + p )&LHTMASK )
 
 /*
@@ -1478,7 +1494,7 @@ limbo(Conv *s, uchar *source, uchar *dest, Tcp *seg, int version)
 		lp->iss = (nrand(1<<16)<<16)|nrand(1<<16);
 	}
 
-	if(sndsynack(s->p, lp) < 0){
+	if(trysynack(s->p, lp) < 0){
 		*l = lp->next;
 		tpriv->nlimbo--;
 		free(lp);
@@ -1522,7 +1538,7 @@ limborexmit(Proto *tcp)
 			if(tpriv->nlimbo > 100)
 				continue;
 
-			if(sndsynack(tcp, lp) < 0){
+			if(trysynack(tcp, lp) < 0){
 				tpriv->nlimbo--;
 				*l = lp->next;
 				free(lp);

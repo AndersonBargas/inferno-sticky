@@ -7,6 +7,7 @@
 
 enum
 {
+	Allocwait	= 2000,		/* ms allocb waits for memory */
 	Hdrspc		= 64,		/* leave room for high-level headers */
 	Bdead		= 0x51494F42,	/* "QIOB" */
 };
@@ -50,16 +51,23 @@ _allocb(int size)
 	return b;
 }
 
+/*
+ * Most callers are in the middle of something (a packet half built, a queue
+ * locked, a kernel process with nobody to catch the error), so a shortage
+ * that passes is waited for, as smalloc does, and only one that lasts is an
+ * error.
+ */
 Block*
 allocb(int size)
 {
 	Block *b;
+	int ms;
 
-	if(0 && up == nil)
-		panic("allocb outside process: %8.8lux", getcallerpc(&size));
-	b = _allocb(size);
-	if(b == 0)
-		exhausted("Blocks");
+	for(ms = 0; (b = _allocb(size)) == nil; ms += 20){
+		if(up == nil || !islo() || ms >= Allocwait)
+			exhausted("Blocks");
+		tsleep(&up->sleep, return0, 0, 20);
+	}
 	setmalloctag(b, getcallerpc(&size));
 	return b;
 }
