@@ -66,6 +66,7 @@ STAMP = re.compile(r"^\[ *\d+\.\d{6}\] ")
 BEAT = re.compile(r"beat: (\d+) .*mem=(\d+)KB/(\d+) ram=(\d+)/(\d+)K psram=(\d+)/(\d+)K "
                   r"procs=(\d+)/(\d+) (?:cpu=(\d+)% )?vm=(\d+)%")
 POOL = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(main|heap|image)\s*$")
+TAG = re.compile(r"^0x([0-9a-f]{8})\s+(\d+)\s+(\d+)\s*$")
 BAD = re.compile(r"panic|link typecheck|[Bb]roken:|exception|[Ff]atal|out of memory|no memory|"
                  r"no executable memory|beat: ALERT the console loop")
 
@@ -230,6 +231,8 @@ def main():
                     help="seconds without a word from the guest script before giving up")
     ap.add_argument("--steps", default=",".join(STEPS),
                     help="the steps of a round, to narrow a leak down (default %%(default)s; also %s)" % ", ".join(MORE))
+    ap.add_argument("--elf", default="",
+                    help="kernel.elf, to name the malloc callers (default: next to the image)")
     ap.add_argument("--psram", default="8")
     a = ap.parse_args()
 
@@ -283,7 +286,7 @@ def main():
         if got != str(len(script)):
             return "the script arrived with %s lines, not %d" % (got, len(script))
         g.type("sh /tmp/soak &")
-        if g.wait(r"^soak: start", 30, at) < 0:
+        if g.wait(r"^soak: start", 120, at) < 0:
             return "the script did not start"
         return None
 
@@ -327,7 +330,7 @@ def main():
                 word = text[6:].strip()
                 if word == "round":
                     round_start = idx
-                    cur = {"t": when - t0, "pools": {}, "ps": []}
+                    cur = {"t": when - t0, "pools": {}, "ps": [], "tags": {}}
                     section = None
                 elif word.startswith("gone "):
                     problems.append("round %d: %s exited on its own" % (len(rounds) + 1, word[5:]))
@@ -351,6 +354,8 @@ def main():
                         cur.update(mem=b[1], live=b[2], sram=b[3], psram=b[5], procs=b[7], cpu=b[9], vmidle=b[10])
                 elif word == "pools":
                     section = "pools"
+                elif word == "tags":
+                    section = "tags"
                 elif word == "end":
                     section = None
                     if cur is not None and "psram" in cur and len(cur["pools"]) == 3:
@@ -375,6 +380,10 @@ def main():
                 if m:
                     cur["pools"][m.group(8)] = (int(m.group(1)) + 1023) // 1024
                     cur["inuse"] = sum(cur["pools"].values())
+            elif cur is not None and section == "tags":
+                m = TAG.match(text)
+                if m:
+                    cur["tags"][int(m.group(1), 16)] = (int(m.group(2)), int(m.group(3)))
             elif cur is not None and section == "ps":
                 if re.match(r"^\s*\d+\s+\d+\s+\S+", text):
                     cur["ps"].append(text.rstrip())
@@ -397,6 +406,36 @@ def procname(line):
     # ps: pid pgrp user time state size module
     f = line.split()
     return f[-1] if f else ""
+
+
+def callers(a, judged):
+    """main's blocks by malloc caller (/dev/memtags) that grew over the
+    judged rounds: (pc, bytes more, blocks more, function) largest first.
+    The file lists the 48 largest callers, so a caller that was not on
+    the first list counts from zero."""
+    if len(judged) < 2 or not judged[0]["tags"] or not judged[-1]["tags"]:
+        return []
+    t0, t1 = judged[0]["tags"], judged[-1]["tags"]
+    out = []
+    for pc, (b1, n1) in t1.items():
+        b0, n0 = t0.get(pc, (0, 0))
+        if b1 > b0 and n1 > n0:
+            out.append([pc, b1 - b0, n1 - n0, ""])
+    out.sort(key=lambda r: -r[1])
+    out = out[:12]
+    elf = a.elf or os.path.join(os.path.dirname(os.path.abspath(a.img)), "kernel.elf")
+    tool = shutil.which("xtensa-esp32s3-elf-addr2line") or shutil.which("xtensa-esp-elf-addr2line")
+    if out and tool and os.path.isfile(elf):
+        try:
+            # the tag is the return address: the call is the instruction before
+            r = subprocess.run([tool, "-f", "-e", elf] + ["%#x" % (row[0] - 3) for row in out],
+                               capture_output=True, text=True, timeout=60).stdout.split("\n")
+            for i, row in enumerate(out):
+                fn, where = r[2 * i], r[2 * i + 1]
+                row[3] = "%s (%s)" % (fn, "/".join(where.split("/")[-2:]))
+        except (OSError, subprocess.SubprocessError, IndexError):
+            pass
+    return out
 
 
 def verdict(a, rounds, problems):
@@ -466,6 +505,13 @@ def verdict(a, rounds, problems):
                 unit = "" if label in ("live blocks", "processes") else " KB"
                 f.write("| %s | %d%s | %d%s | %d | %d | %+.2f | %+.0f |\n" % (
                     label, first, unit, last, unit, lo, hi, s, climb))
+            f.write("\n")
+        grown = callers(a, judged)
+        if grown:
+            f.write("What grew in `main`, by the caller of malloc (`/dev/memtags`, first judged round to last):\n\n")
+            f.write("| pc | bytes | blocks | a round | function |\n|---|---|---|---|---|\n")
+            for pc, db, dn, fn in grown:
+                f.write("| `%#010x` | %+d | %+d | %+.0f | %s |\n" % (pc, db, dn, db / float(len(judged) - 1), fn))
             f.write("\n")
         if rounds:
             f.write("<details><summary>every round</summary>\n\n")

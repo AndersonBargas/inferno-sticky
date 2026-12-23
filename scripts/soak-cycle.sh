@@ -87,6 +87,12 @@ fn board { vopen; vboard; vclose }
 fn wallpaper { vopen; vwallpaper; vclose }
 fn nothing { sleep $hold }
 
+# The Log window keeps the last lines of the kernel console, and this
+# script writes there: fill it first, so that it is as full in the
+# first reading as in the last
+for i in `{seq 1 300} {
+	say fill $i
+}
 say start
 while {~ 1 1} {
 	say round
@@ -99,5 +105,6 @@ while {~ 1 1} {
 	ps > $c
 	say pools
 	cat /dev/memory > $c
+	and {ftest -e /dev/memtags} {say tags; cat /dev/memtags > $c}
 	say end
 }
