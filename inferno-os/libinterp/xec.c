@@ -508,25 +508,28 @@ cnewc(Type *t, void (*mover)(void), int len)
 
 	h = heap(&Tchannel);
 	c = H2D(Channel*, h);
-	c->send = malloc(sizeof(Progq));
-	c->recv = malloc(sizeof(Progq));
-	if(c->send == nil || c->recv == nil){
-		free(c->send);
-		free(c->recv);
-		error(exNomem);
-	}
-	c->send->prog = c->recv->prog = nil;
-	c->send->next = c->recv->next = nil;
+	/* whole before anything can raise: the collector will free it */
 	c->mover = mover;
 	c->buf = H;
-	if(len > 0)
-		c->buf = H2D(Array*, heaparray(t, len));
 	c->front = 0;
 	c->size = 0;
 	if(mover == movtmp){
 		c->mid.t = t;
 		t->ref++;
 	}
+	c->send = malloc(sizeof(Progq));
+	c->recv = malloc(sizeof(Progq));
+	if(c->send == nil || c->recv == nil){
+		free(c->send);
+		free(c->recv);
+		c->send = c->recv = nil;
+		destroy(c);
+		error(exNomem);
+	}
+	c->send->prog = c->recv->prog = nil;
+	c->send->next = c->recv->next = nil;
+	if(len > 0)
+		c->buf = H2D(Array*, heaparray(t, len));
 	return c;
 }
 Channel*
@@ -716,6 +719,7 @@ OP(spawn)
 	Frame *f;
 	void *s;
 
+	stackready(R.M);
 	p = newprog(currun(), R.M);
 	p->R.PC = *(Inst**)R.d;
 
@@ -742,6 +746,7 @@ OP(mspawn)
 		error(exModule);
 	if(ml->prog == nil)
 		error(exSpawn);
+	stackready(ml);
 	p = newprog(currun(), ml);
 	o = W(m);
 	if(o >= 0)
@@ -953,24 +958,33 @@ cqsize(Progq *q)
 	return n;
 }
 */
-void
-cqadd(Progq **q, Prog *p)
+int
+cqtryadd(Progq **q, Prog *p)
 {
 	Progq *n;
 
 	if((*q)->prog == nil){
 		(*q)->prog = p;
-		return;
+		return 1;
 	}
 	n = (Progq*)malloc(sizeof(Progq));
 	if(n == nil)
-		error(exNomem);
+		return 0;
 	n->prog = p;
 	n->next = nil;
 	for( ; *q != nil; q = &(*q)->next)
 		;
 	*q = n;
+	return 1;
 }
+
+void
+cqadd(Progq **q, Prog *p)
+{
+	if(!cqtryadd(q, p))
+		error(exNomem);
+}
+
 void
 cqdel(Progq **q)
 {
@@ -1016,12 +1030,12 @@ OP(isend)
 	if((p = c->recv->prog) == nil) {
 		if(c->buf != H && cputb(c, R.s))
 			return;
+		cqadd(&c->send, currun());	/* first: it can raise, and the error is currun's */
 		p = delrun(Psend);
 		p->ptr = R.s;
 		p->chan = c;	/* for killprog */
 		R.IC = 1;	
 		R.t = 1;
-		cqadd(&c->send, p);
 		return;
 	}
 
@@ -1051,12 +1065,12 @@ OP(irecv)
 	if((p = c->send->prog) == nil) {
 		if(c->buf != H && cgetb(c, R.d))
 			return;
+		cqadd(&c->recv, currun());	/* first, as in isend */
 		p = delrun(Precv);
 		p->ptr = R.d;
 		p->chan = c;	/* for killprog */
 		R.IC = 1;
 		R.t = 1;
-		cqadd(&c->recv, p);
 		return;
 	}
 

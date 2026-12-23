@@ -6,6 +6,43 @@
 
 #define T(r)	*((void**)(R.r))
 
+static Stkext	*nextstk;	/* stack for the next prog, and its size */
+static int	nextstkl;
+
+/*
+ * Allocate the stack of the prog that will run the frame in R.s.  Done
+ * before newprog, which puts the prog on the run queue: an error after that
+ * would leave a prog there with no stack.  If newprog fails the stack waits
+ * for the next one.
+ */
+int
+stackready(Modlink *ml)
+{
+	int l;
+	Type *t;
+	Frame *f;
+
+	f = T(s);
+	t = f->t;
+	if(t == nil)
+		t = SEXTYPE(f)->reg.TR;
+	l = ml->m->ss;
+	/* 16 bytes for Stkext record keeping */
+	if(l < t->size+16)
+		l = t->size+16;
+	if(nextstk != nil && nextstkl != l){
+		free(nextstk);
+		nextstk = nil;
+	}
+	if(nextstk == nil){
+		nextstk = mallocz(l, 0);
+		if(nextstk == nil)
+			error(exNomem);
+		nextstkl = l;
+	}
+	return l;
+}
+
 void
 newstack(Prog *p)
 {
@@ -14,18 +51,14 @@ newstack(Prog *p)
 	Frame *f;
 	Stkext *ns;
 
-	f = T(s);
+	l = stackready(p->R.M);
+	ns = nextstk;
+	nextstk = nil;
 
+	f = T(s);
 	t = f->t;
 	if(t == nil)
 		t = SEXTYPE(f)->reg.TR;
-	l = p->R.M->m->ss;
-	/* 16 bytes for Stkext record keeping */
-	if(l < t->size+16)
-		l = t->size+16;
-	ns = mallocz(l, 0);
-	if(ns == nil)
-		error(exNomem);
 
 	ns->reg.TR = t;
 	ns->reg.SP = nil;
