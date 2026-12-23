@@ -284,8 +284,36 @@ poolbrk(Pool *p, ulong n)
 	}
 	return xalloc(n);
 }
+
+/*
+ * The kernel's own allocations (mainmem) refused one by one, from
+ * /dev/healthtest (health.c): the mallocfailat-th from now, and then every
+ * mallocfailevery-th if that is not 0, up to mallocfailmax of them (0: no
+ * limit).  smalloc tries again and gets it.
+ */
+int	mallocfailat, mallocfailevery, mallocfailmax, mallocfails;
+
+static int
+refused(Pool *p)
+{
+	int s, r;
+
+	if(p != mainmem || mallocfailat == 0)
+		return 0;
+	s = splhi();
+	r = mallocfailat > 0 && --mallocfailat == 0;
+	if(r){
+		mallocfails++;
+		mallocfailat = mallocfailevery;
+		if(mallocfailmax != 0 && mallocfails >= mallocfailmax)
+			mallocfailat = 0;
+	}
+	splx(s);
+	return r;
+}
 #else
 #define	poolbrk(p, n)	xalloc(n)
+#define	refused(p)	0
 #endif
 
 void*
@@ -297,6 +325,8 @@ poolalloc(Pool *p, ulong asize)
 	Prog *prog;
 
 	if(asize >= 1024*1024*1024)	/* for sanity and to avoid overflow */
+		return nil;
+	if(refused(p))
 		return nil;
 	if(p->cursize > p->ressize && (prog = currun()) != nil && prog->flags&Prestricted)
 		return nil;

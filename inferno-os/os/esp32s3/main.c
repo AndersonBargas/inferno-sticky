@@ -194,8 +194,12 @@ confinit(void)
 	 * readers, styxlisten, the mount driver).  A Sticky that serves and
 	 * mounts over TCP at the same time went past 32 and stalled at
 	 * "no procs".  The other 32 slots cost ~96 KB of PSRAM.
+	 *
+	 * 64 -> 128 (#171): a program with 64 blocked processes left no
+	 * slot for the shell.  Past 128 the machine waits for one of them
+	 * to come back, and goes on (dis.c, disneedvm).
 	 */
-	conf.nproc = psramok ? 64 : 8;
+	conf.nproc = psramok ? 128 : 8;
 	conf.nmach = 1;
 }
 
@@ -261,7 +265,7 @@ int	consoleprint = 1;
 int	kprintmute;		/* 1 = kernel print only to the ring (perf) */
 char	*eve = "inferno";
 
-extern ulong _stack_top;
+extern ulong _stack_top[];
 /* select the devroot tables: full FS from DROM or console on DRAM */
 extern void rootfsinit(void);
 extern int rootfsfull;
@@ -305,6 +309,8 @@ main(void)
 	 * docs/port-plan.md §69).
 	 */
 	bootps = splhi();
+	/* the pool ends where the boot stack begins (confinit) */
+	bootstackinit((ulong*)(DRAM_TOP - KSTACK_RESERVE), _stack_top);
 	/*
 	 * FIRST thing: whatever the board must do before anything else (the
 	 * Sticky takes its power latch here).  No delay() or print(): the

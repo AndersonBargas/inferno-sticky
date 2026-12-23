@@ -642,7 +642,7 @@ static Dirtab healthtab[] = {
 	"crashlog",	{Qcrashlog, 0},		0,	0400,
 	"stackstat",	{Qstackstat, 0},	0,	0444,
 #ifdef FAULTTEST
-	"healthtest",	{Qtest, 0},		0,	0200,
+	"healthtest",	{Qtest, 0},		0,	0600,
 #endif
 };
 
@@ -735,7 +735,7 @@ static char*
 stackstr(char *p, char *e)
 {
 	Proc *q;
-	int i;
+	int i, n;
 
 	for(i = 0; i < conf.nproc; i++){
 		q = proctab(i);
@@ -743,6 +743,8 @@ stackstr(char *p, char *e)
 			p = seprint(p, e, "%5lud %-14s %5d %5lud\n",
 				q->pid, q->text, KSTACK, stackfree(q));
 	}
+	i = bootstackused(&n);
+	p = seprint(p, e, "%5d %-14s %5d %5d\n", 0, "boot", n, n - i);
 	return p;
 }
 
@@ -756,13 +758,32 @@ stackstr(char *p, char *e)
  *   vm		hold the Dis VM, asleep
  *   busy ms	hold the CPU, but making progress as a flash erase does
  *   stable	the crashes in a row are over
+ *   nomem n [m [max]]	refuse the nth allocation of the kernel from now, and
+ *		then every mth, max of them (nomem 0: no more).  A
+ *		read says how many are left to the next one, how many were
+ *		refused, and how many kernel stacks are in the heap
  *   stack	break the guard of its own stack, as an overflow does
+ *   deep	recursion without end, until the guard is found broken
+ *   bootstack	break the guard of the boot stack
  */
+extern int	heapstacks(void);	/* port/proc.c */
+extern int	mallocfailat, mallocfailevery, mallocfailmax, mallocfails;	/* port/alloc.c */
+
+static int
+deeper(int n)
+{
+	volatile uchar b[64];
+
+	b[n&63] = n;
+	delay(1);
+	return deeper(n+1) + b[n&63];
+}
+
 static void
 healthtest(char *s)
 {
 	ulong t;
-	char *f[3];
+	char *f[4];
 	int nf;
 
 	nf = getfields(s, f, nelem(f), 1, " \t\r\n");
@@ -794,7 +815,17 @@ healthtest(char *s)
 		print("healthtest: busy done\n");
 	}else if(strcmp(f[0], "stack") == 0)
 		((ulong*)up->kstack)[2] = 0;
-	else if(strcmp(f[0], "stable") == 0)
+	else if(strcmp(f[0], "deep") == 0)
+		deeper(0);
+	else if(strcmp(f[0], "bootstack") == 0)
+		*(ulong*)(DRAM_TOP - KSTACK_RESERVE) = 0;
+	else if(strcmp(f[0], "nomem") == 0){
+		mallocfailat = 0;
+		mallocfailevery = nf > 2 ? strtoul(f[2], nil, 0) : 0;
+		mallocfailmax = nf > 3 ? strtoul(f[3], nil, 0) : 0;
+		mallocfails = 0;
+		mallocfailat = t;
+	}else if(strcmp(f[0], "stable") == 0)
 		BOOTS->crashes = 0;
 	else
 		error(Ebadctl);
@@ -841,7 +872,7 @@ healthread(Chan *c, void *va, long n, vlong off)
 		return devdirread(c, va, n, healthtab, nelem(healthtab), devgen);
 	size = 1600;
 	if((ulong)c->qid.path == Qstackstat)
-		size = 40*conf.nproc + 1;
+		size = 40*(conf.nproc+1) + 1;
 	b = smalloc(size);
 	if(waserror()){
 		free(b);
@@ -859,6 +890,11 @@ healthread(Chan *c, void *va, long n, vlong off)
 	case Qstackstat:
 		stackstr(b, e);
 		break;
+#ifdef FAULTTEST
+	case Qtest:
+		snprint(b, size, "%d %d %d\n", mallocfailat, mallocfails, heapstacks());
+		break;
+#endif
 	}
 	n = readstr(off, va, n, b);
 	poperror();

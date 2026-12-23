@@ -309,10 +309,15 @@ windowrest(void)
 #endif
 }
 
+#ifdef FAULTTEST
+extern void	(*volatile tickhook)(void);	/* port/faulttest.c */
+#endif
+
 void
 clockintr(Ureg *ur, void *arg)
 {
 	Clock0link *lp;
+	Proc *p;
 	uvlong now;
 	ulong d;
 
@@ -338,6 +343,10 @@ clockintr(Ureg *ur, void *arg)
 	if(m->proc != nil)
 		m->proc->pc = ur->pc;
 	stackcheck(m->proc);
+#ifdef FAULTTEST
+	if(tickhook != nil)
+		tickhook();
+#endif
 #ifdef WIFI
 	if(wifi_prof_on)		/* WIFIPROF: raw PC ring (round 79) */
 		wifi_prof_tick(ur);
@@ -357,12 +366,17 @@ clockintr(Ureg *ur, void *arg)
 	 * Preemption: only with the window at rest.  sched() from here runs
 	 * the scheduler on the Mach stack and returns the process into this
 	 * handler (the ISR return finishes the context afterwards).
+	 * It comes back with interrupts on, so a tick can nest here;
+	 * preempted keeps that one from switching again, which would pile
+	 * up trap frames on this stack.
 	 */
 	if(clockpreempt && up != nil && up->state == Running && anyready()
-	&& windowrest()){
+	&& !up->preempted && windowrest()){
+		p = up;
+		p->preempted = 1;
 		sched();
-		/* sched() returns with spllo(); trap.S's rfe restores the
-		 * interrupted PS anyway. */
+		splhi();	/* trap.S's rfe restores the interrupted PS */
+		p->preempted = 0;
 	}
 
 	if(clockirqtrace && (m->ticks % HZ) == 0){

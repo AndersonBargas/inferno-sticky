@@ -485,6 +485,7 @@ struct Proc
 	Rendez*		r;		/* rendezvous point slept on */
 	Rendez		sleep;		/* place for syssleep/debug */
 	int		killed;		/* by swiproc */
+	int		kstkheap;	/* kstack is from the heap: a dead slot can give it back */
 	int		kp;		/* true if a kernel process */
 	uvlong		cpuus;		/* CPU time run, us (cpuout; /dev/kprocs) */
 	uvlong		cpuin;		/* clock when it last got the CPU, 0 = not running */

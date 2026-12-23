@@ -215,8 +215,12 @@ SECTIONS
 	_stack_top = ORIGIN(dram) + LENGTH(dram) - 16;
 
 	/* The boot stack (the context that runs main(), and the WiFi init
-	 * and start under it) grows down from _stack_top over the last
-	 * 16 KB of the region, and nothing else reserves that space.  Round
+	 * and start under it) grows down from _stack_top.  It has 12 KB:
+	 * the pool ends at DRAM_TOP-KSTACK_RESERVE (mem.h, confinit), which
+	 * is 4 KB above the last 16 KB of this region, since the region stops
+	 * 4 KB short of DRAM_TOP.  proc.c guards the bottom (bootstackinit)
+	 * and /dev/stackstat says how much was used.  .bss stays out of the
+	 * 16 KB, and nothing else reserves that space.  Round
 	 * 27/28: .bss had grown into it and the blob's init, deep in the
 	 * boot stack, overwrote fmtalloc -- the next print jumped into data. */
 	ASSERT(_bss_end <= ORIGIN(dram) + LENGTH(dram) - 0x4000,
