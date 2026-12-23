@@ -27,6 +27,10 @@ implement Aan;
 # SSL over the stream, so a forged frame breaks the SSL record and the
 # session ends; it cannot inject data that the other end accepts.
 #
+# A process that runs out of memory must not leave the others waiting for
+# it: with the link down the client tries again, and otherwise the session
+# ends and the program reads an error.
+#
 
 include "sys.m";
 	sys: Sys;
@@ -45,6 +49,7 @@ Netq: con 256;		# frames waiting for the network writer
 Appq: con 1024;		# blocks waiting to be written to the program
 Maxsess: con 16;	# server sessions at once
 Maxbackoff: con 4000;	# ms between redials
+Nomem: con "out of memory";
 
 Sok, Sunknown, Sbusy: con iota;
 
@@ -96,7 +101,10 @@ Engine: adt {
 	nlinks:	int;
 
 	run:	fn(e: self ref Engine);
+	loop:	fn(e: self ref Engine, appin, appout: chan of array of byte, tick: chan of int): (string, int);
 	attach:	fn(e: self ref Engine, c: ref Conn): int;
+	attach1:	fn(e: self ref Engine, c: ref Conn): int;
+	redial:	fn(e: self ref Engine);
 	drop:	fn(e: self ref Engine, why: string);
 	send:	fn(e: self ref Engine, seq: int, data: array of byte);
 	trim:	fn(e: self ref Engine, ack: int);
@@ -213,6 +221,16 @@ connect(addr: string, id: array of byte, resume, rcvd: int, o: ref Opts): (ref C
 	return (c, nil, 0);
 }
 
+tryconnect(e: ref Engine, rcvd: int): (ref Conn, string, int)
+{
+	{
+		return connect(e.addr, e.id, 1, rcvd, e.o);
+	}exception{
+	Nomem+"*" =>
+		return (nil, Nomem, 0);
+	}
+}
+
 dialproc(addr: string, pidc: chan of int, dc: chan of ref Dial->Connection)
 {
 	pidc <-= sys->pctl(0, nil);
@@ -224,7 +242,7 @@ redialer(e: ref Engine, rcvd: int, sync: chan of int)
 	sync <-= sys->pctl(0, nil);
 	backoff := 250;
 	for(;;){
-		(c, err, fatal) := connect(e.addr, e.id, 1, rcvd, e.o);
+		(c, err, fatal) := tryconnect(e, rcvd);
 		if(c != nil){
 			e.newconn <-= c;
 			return;
@@ -247,6 +265,17 @@ redialer(e: ref Engine, rcvd: int, sync: chan of int)
 
 accept(dfd, cfd: ref Sys->FD, o: ref Opts): (ref Sys->FD, string)
 {
+	{
+		return accept1(dfd, cfd, o);
+	}exception{
+	Nomem+"*" =>
+		hangup(ref Conn(dfd, cfd, 0));
+		return (nil, Nomem);
+	}
+}
+
+accept1(dfd, cfd: ref Sys->FD, o: ref Opts): (ref Sys->FD, string)
+{
 	if(o == nil)
 		o = defaults();
 	h := array[Hellolen] of byte;
@@ -259,6 +288,9 @@ accept(dfd, cfd: ref Sys->FD, o: ref Opts): (ref Sys->FD, string)
 	id[0:] = h[5:21];
 	c := ref Conn(dfd, cfd, g32(h, 21));
 
+	e: ref Engine;
+	if(resume == 0)
+		e = newengine(o, id, nil, nil);	# before lk: it can raise
 	<-lk;
 	s := findsess(id);
 	if(resume == 0){
@@ -273,7 +305,7 @@ accept(dfd, cfd: ref Sys->FD, o: ref Opts): (ref Sys->FD, string)
 			refuse(c, Sbusy);
 			return (nil, sys->sprint("can't make pipe: %r"));
 		}
-		e := newengine(o, id, nil, p[1]);
+		e.app = p[1];
 		sessions = ref Sess(id, e.newconn) :: sessions;
 		nsess++;
 		lk <-= 1;
@@ -361,6 +393,47 @@ Engine.run(e: self ref Engine)
 	addwaiter(tw);
 	e.app = nil;
 
+	why: string;
+	sayclose := 0;
+	{
+		(why, sayclose) = e.loop(appin, appout, tick);
+	}exception{
+	Nomem+"*" =>
+		why = Nomem;
+	}
+
+	if(e.addr == nil)
+		forget(e.id);
+	tw.dead = 1;
+	kill(e.redialpid);
+	if(!sayclose)
+		kill(apid);
+	if(e.conn != nil){
+		if(sayclose){
+			# the writer sends the close frame, then hangs up
+			alt {
+			e.netout <-= frame(Closeseq, e.nrcvd, nil) =>
+				;
+			* =>
+				;
+			}
+		}
+		kill(e.rpid);
+		alt {
+		e.netout <-= nil =>
+			;
+		* =>
+			kill(e.wpid);
+			hangup(e.conn);
+		}
+	}
+	appout <-= nil;	# the writer exits once the program has everything
+	e.log(why);
+}
+
+# until the session ends: why, and whether it was closed by this end
+Engine.loop(e: self ref Engine, appin, appout: chan of array of byte, tick: chan of int): (string, int)
+{
 	why := "";
 	sayclose := 0;
 Loop:
@@ -432,43 +505,30 @@ Loop:
 				why = "gave up redialling";
 				break Loop;
 			}
+			if(e.redialpid < 0)
+				e.redial();
 		}else if(now - e.lost > e.o.linger){
 			why = "client did not come back";
 			break Loop;
 		}
 	}
-
-	if(e.addr == nil)
-		forget(e.id);
-	tw.dead = 1;
-	kill(e.redialpid);
-	if(!sayclose)
-		kill(apid);
-	if(e.conn != nil){
-		if(sayclose){
-			# the writer sends the close frame, then hangs up
-			alt {
-			e.netout <-= frame(Closeseq, e.nrcvd, nil) =>
-				;
-			* =>
-				;
-			}
-		}
-		kill(e.rpid);
-		alt {
-		e.netout <-= nil =>
-			;
-		* =>
-			kill(e.wpid);
-			hangup(e.conn);
-		}
-	}
-	appout <-= nil;	# the writer exits once the program has everything
-	e.log(why);
+	return (why, sayclose);
 }
 
 # a new connection for this session; -1 if it cannot be used
 Engine.attach(e: self ref Engine, c: ref Conn): int
+{
+	{
+		return e.attach1(c);
+	}exception{
+	Nomem+"*" =>
+		e.conn = c;		# the client dials again
+		e.drop(Nomem);
+		return 0;
+	}
+}
+
+Engine.attach1(e: self ref Engine, c: ref Conn): int
 {
 	if(e.conn != nil)
 		e.drop("replaced by a new connection");
@@ -519,10 +579,20 @@ Engine.drop(e: self ref Engine, why: string)
 	e.netout = nil;
 	e.gen++;
 	e.lost = sys->millisec();
-	if(e.addr != nil){
+	if(e.addr != nil)
+		e.redial();
+}
+
+# with no memory for it now, the next tick tries again
+Engine.redial(e: self ref Engine)
+{
+	{
 		sync := chan of int;
 		spawn redialer(e, e.nrcvd, sync);
 		e.redialpid = <-sync;
+	}exception{
+	Nomem+"*" =>
+		e.redialpid = -1;
 	}
 }
 
@@ -580,11 +650,16 @@ frame(seq, ack: int, data: array of byte): array of byte
 appreader(fd: ref Sys->FD, c: chan of array of byte, sync: chan of int)
 {
 	sync <-= sys->pctl(0, nil);
-	buf := array[Maxdata] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0){
-		d := array[n] of byte;
-		d[0:] = buf[0:n];
-		c <-= d;
+	{
+		buf := array[Maxdata] of byte;
+		while((n := sys->read(fd, buf, len buf)) > 0){
+			d := array[n] of byte;
+			d[0:] = buf[0:n];
+			c <-= d;
+		}
+	}exception{
+	Nomem+"*" =>
+		;
 	}
 	c <-= nil;
 }
@@ -601,6 +676,17 @@ appwriter(fd: ref Sys->FD, c: chan of array of byte, sync: chan of int)
 netreader(fd: ref Sys->FD, gen: int, c: chan of (int, ref Frame), sync: chan of int)
 {
 	sync <-= sys->pctl(0, nil);
+	{
+		readframes(fd, gen, c);
+	}exception{
+	Nomem+"*" =>
+		;
+	}
+	c <-= (gen, nil);
+}
+
+readframes(fd: ref Sys->FD, gen: int, c: chan of (int, ref Frame))
+{
 	h := array[Hdrlen] of byte;
 	for(;;){
 		if(sys->readn(fd, h, Hdrlen) != Hdrlen)
@@ -616,7 +702,6 @@ netreader(fd: ref Sys->FD, gen: int, c: chan of (int, ref Frame), sync: chan of 
 		}
 		c <-= (gen, ref Frame(g32(h, 4), g32(h, 8), data));
 	}
-	c <-= (gen, nil);
 }
 
 netwriter(c: ref Conn, out: chan of array of byte, sync: chan of int)
@@ -687,9 +772,15 @@ addwaiter(w: ref Waiter)
 {
 	<-lk;
 	clockc <-= w;
-	if(!clockon){
-		clockon = 1;
-		spawn clock();
+	{
+		if(!clockon){
+			spawn clock();
+			clockon = 1;
+		}
+	}exception e{
+	Nomem+"*" =>
+		lk <-= 1;	# nobody would time w
+		raise e;
 	}
 	lk <-= 1;
 }
