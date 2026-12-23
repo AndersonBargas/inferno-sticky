@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Power loss in the real kernel: kill QEMU while it writes the flash.
 
-    python3 scripts/powerloss-qemu.py data|ota [out/esp32s3-devkitc/flash.bin]
+    python3 scripts/powerloss-qemu.py data|ota|app [out/esp32s3-devkitc/flash.bin]
 
 data: one session writes files to /data until its log has many sectors.  Then,
 each on its own copy of that flash, `echo compact > /data/ctl' is cut by a
@@ -10,6 +10,11 @@ SIGKILL at a different moment, and the next boot has to find every file.
 ota: the same system is in both slots; the power goes while the other slot is
 written, committed, tried, confirmed or given up, and the next boot has to be
 the right slot, with /data as it was.
+
+app: a program installs version after version of an app (appl/test/apptest.b)
+until the power goes; after the next boot the app has to be whole.  Before
+that, the same program makes and settles every state a cut can leave, on /data
+and on a kfs, the file system of the microSD card.
 
 scripts/test-datafs.sh and test-ota.sh cut at every command of the flash, on
 the host; this checks the same code with the kernel, its flash driver, the
@@ -240,12 +245,64 @@ def datamain(img):
     sys.exit(1 if bad else 0)
 
 
+def apptrial(base, delay, tmp):
+    img = os.path.join(tmp, "app-%.2f" % delay)
+    log = os.path.join(SMOKE, "powerloss-app-%.2f.log" % delay)
+    if os.path.exists(log):
+        os.remove(log)
+    shutil.copyfile(base, img)
+    m = Machine(img, log)
+    m.boot()
+    m.type("apptest install")
+    m.wait(rb"apptest: version 2", 60)
+    time.sleep(delay)
+    m.kill()
+    done = int(re.findall(rb"apptest: version (\d+)", m.out)[-1])
+    m = Machine(img, log)
+    m.boot()
+    before = m.run("ls /data/apps")
+    out = m.run("apptest check")
+    m.kill()
+    os.remove(img)
+    got = re.search(rb"apptest: whole, version (\d+)", out)
+    state = " ".join(sorted(set(re.findall(r"apptest-app(\.\w+)", before.decode())))) or "nothing in the middle"
+    # what was reported as installed is there, or the one that was going in
+    return got is not None and int(got.group(1)) in (done, done+1), delay, state
+
+
+def appmain(img):
+    fail = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        base = os.path.join(tmp, "base.bin")
+        shutil.copyfile(img, base)
+        log = os.path.join(SMOKE, "powerloss-app-states.log")
+        if os.path.exists(log):
+            os.remove(log)
+        m = Machine(base, log)
+        m.boot()
+        for name, cmd in ("/data", "apptest"), ("kfs", "zeros 1024 900 > /tmp/disk; "
+                "mount -c {disk/kfs -r -A /tmp/disk} /n/sd; apptest states /n/sd/apps"):
+            ok = b"\napptest: all ok\n" in m.run(cmd, 120)
+            print("powerloss: %s every state of an installation, on %s" % ("ok  " if ok else "FAIL", name))
+            fail += not ok
+        m.kill()
+        shutil.copyfile(img, base)
+        with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as ex:
+            for ok, delay, state in ex.map(lambda d: apptrial(base, d, tmp),
+                                           [0.05, 0.17, 0.31, 0.44, 0.58, 0.73, 0.9, 1.1, 1.3]):
+                print("powerloss: %s cut %.2f s into installing over an app: %s"
+                      % ("ok  " if ok else "FAIL", delay, state))
+                fail += not ok
+    sys.exit(1 if fail else 0)
+
+
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("data", "ota"):
-        sys.exit("usage: powerloss-qemu.py data|ota [flash.bin]")
+    modes = {"data": datamain, "ota": otamain, "app": appmain}
+    if len(sys.argv) < 2 or sys.argv[1] not in modes:
+        sys.exit("usage: powerloss-qemu.py data|ota|app [flash.bin]")
     img = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "out/esp32s3-devkitc/flash.bin")
     os.makedirs(SMOKE, exist_ok=True)
-    (datamain if sys.argv[1] == "data" else otamain)(img)
+    modes[sys.argv[1]](img)
 
 
 if __name__ == "__main__":
