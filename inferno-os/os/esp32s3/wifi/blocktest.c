@@ -22,3 +22,19 @@ wbt_run(void *fn, void *arg)
 	r = wbt_tramp(fn, arg);
 	return r + 1;
 }
+
+/*
+ * n windowed frames and then fn: n = 6 brings the callback back to
+ * WINDOWBASE 0 with the older windows spilled, as esp_wifi_connect does.
+ * Every frame has a live value that must survive (volatile: no loop).
+ */
+int __attribute__((noinline))
+wbt_deep(int n, void *fn, void *arg)
+{
+	volatile int keep;
+
+	keep = n;
+	if(n <= 0)
+		return wbt_tramp(fn, arg);
+	return wbt_deep(n - 1, fn, arg) + keep;
+}
