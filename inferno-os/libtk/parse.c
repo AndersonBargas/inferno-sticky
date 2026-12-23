@@ -187,6 +187,10 @@ tkmkname(char *name)
 	n = malloc(sizeof(struct TkName)+strlen(name));
 	if(n == nil)
 		return nil;
+#ifdef __GNUC__
+	/* /dev/memtags: whose name this is, not that tkmkname made it */
+	setmalloctag(n, (ulong)__builtin_return_address(0));
+#endif
 	strcpy(n->name, name);
 	n->link = nil;
 	n->obj = nil;

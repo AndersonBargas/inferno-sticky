@@ -28,8 +28,9 @@ The verdict, over the rounds after the warm-up ones (--warmup):
              slope stays under --max-slope KB a round, and the slope times
              the number of rounds under --max-growth KB
     handed   what the allocator handed out (SRAM+PSRAM) must not climb
-             more than that either (pools never give chunks back, so this
-             one only ratchets: fragmentation shows here first)
+             more than --max-handed KB: the main pool fragments for the
+             first hour (free space spread over arenas it cannot give
+             back) and then holds, so this limit is the wider one
     procs    the number of processes at rest must not end above where it
              started (a program that did not die)
     alive    no panic, no Dis exception, the console loop never stalls,
@@ -221,7 +222,9 @@ def main():
     ap.add_argument("--rounds", type=int, default=0, help="stop after this many rounds (0: by the clock)")
     ap.add_argument("--warmup", type=int, default=2, help="rounds left out of the verdict")
     ap.add_argument("--max-growth", type=int, default=256,
-                    help="KB the memory at rest may climb over the judged rounds")
+                    help="KB the memory in use at rest may climb over the judged rounds")
+    ap.add_argument("--max-handed", type=int, default=1024,
+                    help="KB that what the allocator handed out may climb over the judged rounds")
     ap.add_argument("--max-slope", type=float, default=8,
                     help="KB a round the memory in use may climb (judged from 4 rounds on)")
     ap.add_argument("--hold", type=int, default=12, help="seconds each program stays open")
@@ -279,7 +282,7 @@ def main():
         time.sleep(1)
         at = len(g.lines)
         g.type("echo soak: lines `{wc -l < /tmp/soak} > '#c/cons'")
-        i = g.wait(r"^soak: lines", 30, at)
+        i = g.wait(r"^soak: lines", 180, at)
         if i < 0:
             return "the shell window did not take the script"
         got = g.lines[i - 1][1].split()[-1]
@@ -472,9 +475,11 @@ def verdict(a, rounds, problems):
             s = slope(ys)
             rows.append((label, ys[0], ys[-1], min(ys), max(ys), s, s * (n - 1)))
         for label, first, last, lo, hi, s, climb in rows:
-            if label in ("in use (main+heap+image)", "handed out (SRAM+PSRAM)") and climb > a.max_growth:
+            limit = {"in use (main+heap+image)": a.max_growth,
+                     "handed out (SRAM+PSRAM)": a.max_handed}.get(label)
+            if limit is not None and climb > limit:
                 fails.append("%s climbs: %+.1f KB a round, %+.0f KB over %d rounds (limit %d KB)" % (
-                    label, s, climb, n, a.max_growth))
+                    label, s, climb, n, limit))
             elif label == "in use (main+heap+image)" and n >= 4 and s > a.max_slope:
                 fails.append("%s climbs %+.1f KB a round (limit %g): %+.0f KB over %d rounds" % (
                     label, s, a.max_slope, climb, n))

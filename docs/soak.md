@@ -33,12 +33,17 @@ that start with `soak:`, and the harness follows them on the UART.
 | tray tap opens Virgil; the script walks Theme, Scale, Power, Charger, Sound, Time zone and Apps through `/chan/virgil` | page rendering |
 | Board page for 30 s | the page that rereads `/dev` every second |
 | Wallpaper page: first picture, second picture, none | the decoder and the cache |
-| Close, 20 s of rest, then `ps` and `/dev/memory` | the reading |
+| Close, 20 s of rest, then `ps`, `/dev/memory` and `/dev/memtags` | the reading |
 
 Virgil takes `go <page>`, `back`, `up`, `down`, `close` and `wall <n>|none`
 on `/chan/virgil` for this, so the test does not depend on where the tiles
 are. The pages that need the network (Wi-Fi scan, Updates, Get apps) are
 left out: QEMU has no radio.
+
+Before the first round the script writes 300 lines to the console. The Log
+window keeps the last 256 lines of the kernel console, the script itself
+writes there, and a line costs about 250 bytes of `main`: without the fill
+the Log would still be filling up during the judged rounds.
 
 ## What is read
 
@@ -48,7 +53,7 @@ rest period) and from `/dev/memory` and `ps` at the end of the round:
 | reading | meaning |
 |---|---|
 | in use | bytes in use in the `main`, `heap` and `image` pools |
-| handed out | what the allocator has handed to the pools and the kernel, SRAM + PSRAM. Pools never give chunks back, so this only goes up: fragmentation shows here before it shows in "in use" |
+| handed out | what the allocator has handed to the pools and the kernel, SRAM + PSRAM. A pool gives back only an arena that is wholly free, so fragmentation shows here and not in "in use" |
 | live blocks | blocks allocated in the pools |
 | processes | lines of `ps` |
 | vm idle, cpu | the `vm=` and `cpu=` figures of the beat (share of time the Dis VM was idle; CPU in use, in kernels that print it), recorded in `samples.csv` only |
@@ -62,8 +67,12 @@ the rest, the test fails when:
 - **in use** climbs more than `--max-slope` (8 KB) a round, the least-squares
   slope over at least four judged rounds: a steady leak fails a short run
   too;
-- **in use** or **handed out** climbs more than `--max-growth` (256 KB) over
-  the run (that slope times the number of rounds);
+- **in use** climbs more than `--max-growth` (256 KB) over the run (that
+  slope times the number of rounds);
+- **handed out** climbs more than `--max-handed` (1024 KB) over the run.
+  The limit is wider because the `main` pool fragments at first: in a run
+  of 16 rounds its arenas went from 1.7 to 2.3 MB over the first eight
+  rounds, with 1.3 MB in use all along, and stayed there;
 - there are more **processes** at rest in the last round than in the first
   judged one (the report names the modules that are new);
 - a program **exited on its own** before the script killed it;
@@ -74,6 +83,35 @@ the rest, the test fails when:
 
 The slope is used, and not last minus first, because the collector leaves
 the heap a few KB up or down from round to round.
+
+## Who allocated what grew
+
+`/dev/memtags` lists the blocks of `main` by the caller of `malloc`. The
+report compares the first judged round with the last and lists the callers
+whose blocks grew, largest first, with the function when
+`xtensa-esp32s3-elf-addr2line` is on the PATH and `kernel.elf` is next to
+the image (`--elf` otherwise; in CI the table has the addresses only, and
+`kernel.elf` is in the `images` artifact of the `ci` run):
+
+```
+| pc | bytes | blocks | a round | function |
+| 0x42063e7e | +55936 | +874 | +9323 | tktnewitem (libtk/textu.c:27) |
+| 0x42063ed6 | +27968 | +437 | +4661 | tktnewline (libtk/textu.c:44) |
+| 0x4206501e | +19584 | +204 | +3264 | tktsplititem (libtk/textu.c:505) |
+```
+
+That table is from the first use of the test, 22 December 2026: 35 KB a
+round in `main` with no process left over. Text items and lines of a Tk
+text widget, one line more for every line the kernel printed: the Log
+window, which kept 1024 lines. It was not a leak, it would have stopped at
+about 260 KB, but it took hours to get there. The Log now keeps 256 lines.
+
+The tag is the function that called `malloc`, one level up. A wrapper that
+everything goes through hides who asked, so `tkmkname` tags its block with
+its own caller. That is how the second find of that day came out, 13 blocks
+of 64 bytes a round under `tkparse`: Tk's `focus` command parsed the window
+name into a list and never freed it (`libtk/ebind.c`, as in the stock
+Inferno), one block lost for every `focus .w`.
 
 ## Files
 

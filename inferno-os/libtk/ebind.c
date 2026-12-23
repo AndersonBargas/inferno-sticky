@@ -625,8 +625,15 @@ tkfocus(TkTop *top, char *arg, char **ret)
 
 	if(global){
 		tksetglobalfocus(top, atoi(names->name));
+		tkfreename(names);
 		return nil;
 	}
+	/*
+	 * the window is read again from arg below; the names were never
+	 * freed, one TkName lost for every `focus .w' (found by the soak
+	 * test: 13 a round, docs/soak.md)
+	 */
+	tkfreename(names);
 
 	wp = mallocz(Tkmaxitem, 0);
 	if(wp == nil)

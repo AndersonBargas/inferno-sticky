@@ -136,27 +136,44 @@ beatus(void)
 {
 	volatile ulong *op;
 	ulong v, conf;
-	int i;
+	uvlong us;
+	int i, x;
 
+	/*
+	 * Not only the console kproc asks the time: the touch kproc does
+	 * too (beatnowus).  One of them preempted between the latch and
+	 * the wrap check below, the other one passes with a later value,
+	 * and the first then sees its own as "the counter went back": a
+	 * wrap that did not happen, 268 s added for good.  The soak test
+	 * caught it as "the console loop did not run for 268s" about once
+	 * an hour.  The latch (STUPDATE) is one register for both as well.
+	 */
+	x = splhi();
 	conf = *(volatile ulong*)(SYSTIMER+STCONF);
 	if((conf & (STCLK_EN|STUNIT0_EN)) != (STCLK_EN|STUNIT0_EN)){
 		/* outro driver (epd) liga; aqui so' evitamos ler um contador
 		 * morto.  Nao mexemos no CONF: o epd imprime a transicao. */
-		if((conf & STCLK_EN) == 0)
+		if((conf & STCLK_EN) == 0){
+			splx(x);
 			return 0;
+		}
 	}
 	op = (volatile ulong*)(SYSTIMER+STUNIT0_OP);
 	*op = STUPDATE;
 	for(i = 0; i < 200; i++)
 		if((*op & STVALID) != 0)
 			break;
-	if(i == 200)
+	if(i == 200){
+		splx(x);
 		return 0;
+	}
 	v = *(volatile ulong*)(SYSTIMER+STUNIT0_LO) / STTICKUS;
 	if(v < beatuslast)
 		beatuswrap += 1UL << 28;
 	beatuslast = v;
-	return beatuswrap + v;
+	us = beatuswrap + v;
+	splx(x);
+	return us;
 }
 
 /*
