@@ -120,26 +120,45 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		spawn listener(c, popen(ctxt, cmd, lsync), authinfo, algs, lsync);
 }
 
+Maxfail: con 20;		# listens that fail in a row
+
 listener(c: ref Dial->Connection, mfd: ref Sys->FD, authinfo: ref Keyring->Authinfo, algs: list of string, lsync: chan of int)
 {
 	lsync <-= sys->pctl(0, nil);
+	# a shortage of memory costs one connection, not the service
+	nfail := 0;
 	for (;;) {
-		nc := dial->listen(c);
-		if (nc == nil)
-			error(sys->sprint("listen failed: %r"));
-		if (verbose)
-			sys->fprint(stderr(), "styxlisten: got connection from %s",
-					readfile(nc.dir + "/remote"));
-		dfd := dial->accept(nc);
-		if (dfd == nil)
-			continue;
-		if (aan != nil)
-			spawn aanconn(nc, dfd, authinfo, mfd, algs);
-		else {
-			if(nc.cfd != nil)
-				sys->fprint(nc.cfd, "keepalive");
-			serve(nc, dfd, authinfo, mfd, algs);
+		{
+			nc := dial->listen(c);
+			if (nc != nil) {
+				nfail = 0;
+				newconn(nc, mfd, authinfo, algs);
+				continue;
+			}
+			if (++nfail >= Maxfail)
+				error(sys->sprint("listen failed: %r"));
+		} exception {
+		"out of memory*" =>
+			sys->fprint(stderr(), "styxlisten: no memory for a connection\n");
 		}
+		sys->sleep(250);
+	}
+}
+
+newconn(nc: ref Dial->Connection, mfd: ref Sys->FD, authinfo: ref Keyring->Authinfo, algs: list of string)
+{
+	if (verbose)
+		sys->fprint(stderr(), "styxlisten: got connection from %s",
+				readfile(nc.dir + "/remote"));
+	dfd := dial->accept(nc);
+	if (dfd == nil)
+		return;
+	if (aan != nil)
+		spawn aanconn(nc, dfd, authinfo, mfd, algs);
+	else {
+		if(nc.cfd != nil)
+			sys->fprint(nc.cfd, "keepalive");
+		serve(nc, dfd, authinfo, mfd, algs);
 	}
 }
 

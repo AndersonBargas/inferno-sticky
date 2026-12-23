@@ -117,7 +117,7 @@ It is not finished — the list below is deliberately blunt.
 | WiFi | the RTOS shim is complete enough to run the blob: 120-slot OS vtable, minimum blob link, PHY/clock path, a real `ppTask`/ets-timer kproc and genuinely blocking slots (`WIFI=3`). The radio still does not associate: on silicon `start` reaches the PHY and stops after `_event_post`/`chm_init`, so there is no scan and no connect. |
 | BLE | controller shim (`BLE=1`): Espressif's LE controller as `#b/hci`, plain HCI; `blefs` in Limbo serves scan, connect and GATT (read, write, notify) under `/n/ble`; tested end to end in QEMU against the `blesim` fake controller, not yet on the board. No A2DP: the S3 has no Bluetooth Classic. See [`docs/ble.md`](docs/ble.md) |
 | Rotation / scale | fixed 800×480; DPI scale and runtime rotation are not implemented |
-| Power robustness | no brownout detector or safe-shutdown path; light sleep is new and still has to be checked on silicon ([`docs/light-sleep.md`](docs/light-sleep.md)) |
+| Power robustness | with the battery empty it warns and powers off in order ([`docs/stability.md`](docs/stability.md)), tested with a simulated gauge only; no brownout detector; light sleep is new and still has to be checked on silicon ([`docs/light-sleep.md`](docs/light-sleep.md)) |
 
 The development log with measurements for every round is in
 [`docs/port-plan.md`](docs/port-plan.md); the phases still open are in

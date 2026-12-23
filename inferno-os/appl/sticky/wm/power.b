@@ -7,7 +7,12 @@ implement Power;
 #                 /dev/powerkey and, for each line,
 #                   hold   (Power held 4 s) opens the power menu;
 #                   sleep  (a short press, the autosleep or a scheduled
-#                          sleep) shows the sleep screen, then sleeps.
+#                          sleep) shows the sleep screen, then sleeps;
+#                   battery  (the battery is empty: the kernel turns the
+#                          device off in 5 s) says so on the screen, which
+#                          the e-ink keeps with no power;
+#                   batteryok  (the power did not go: the cable is in)
+#                          takes that screen away.
 #   wm/power      opens the power menu now.
 #   wm/power -s   sleeps now, with the sleep screen.
 #
@@ -52,6 +57,7 @@ EpdWait: con 2500;		# ms for the panel to show the screen before the sleep
 
 menuopen := 0;
 asleep := 0;
+empty: chan of int;		# the battery screen is up: a send takes it away
 
 init(ctxt: ref Draw->Context, argv: list of string)
 {
@@ -111,6 +117,16 @@ daemon(ctxt: ref Draw->Context)
 			"sleep" =>
 				if(!asleep)
 					spawn guardsleep(ctxt);
+			"battery" =>
+				if(empty == nil){
+					empty = chan of int;
+					spawn guardempty(ctxt, empty);
+				}
+			"batteryok" =>
+				if(empty != nil){
+					empty <-= 1;
+					empty = nil;
+				}
 			}
 	}
 }
@@ -146,6 +162,52 @@ guardsleep(ctxt: ref Draw->Context)
 	}
 }
 
+guardempty(ctxt: ref Draw->Context, done: chan of int)
+{
+	{
+		batteryempty(ctxt, done);
+	}exception e{
+	"*" =>
+		sys->print("power: battery screen failed: %s\n", e);
+		<-done;
+	}
+}
+
+# The last thing on the glass before the power goes.
+batteryempty(ctxt: ref Draw->Context, done: chan of int)
+{
+	sys->print("power: battery screen\n");
+	hidekbd();
+	w := fullscreen(ctxt, "Battery");
+	font := "/fonts/lucidasans/boldlatin1.8.font";
+	if(w.screenr.dx() >= 600)
+		font = "/fonts/lucidasans/boldlatin1.13.font";
+	tkcmd(w, "frame .f");
+	tkcmd(w, "label .f.a -font "+font+" -text {Battery empty}");
+	tkcmd(w, "label .f.b -font "+font+" -text {Connect the charger, then press Power.}");
+	tkcmd(w, "pack .f.a .f.b -side top -pady 8");
+	tkcmd(w, "pack .f -expand 1");
+	tkcmd(w, "update");
+	ctl("/dev/epdctl", "clean");
+	tkclient->onscreen(w, "exact");
+	stop := chan of int;
+	spawn tkclient->handler(w, stop);
+	<-done;
+	stop <-= 1;
+	tkcmd(w, "destroy .");
+}
+
+# a window without a frame over the whole screen, not shown yet
+fullscreen(ctxt: ref Draw->Context, name: string): ref Tk->Toplevel
+{
+	(w, nil) := tkclient->toplevel(ctxt, "", name, Tkclient->Plain);
+	r := w.screenr;
+	tkcmd(w, ". configure -bd 0 -width "+string r.dx()+" -height "+string r.dy()+
+		" -x "+string r.min.x+" -y "+string r.min.y);
+	tkcmd(w, "pack propagate . 0");
+	return w;
+}
+
 #
 # The sleep screen
 #
@@ -156,14 +218,11 @@ sleepnow(ctxt: ref Draw->Context)
 		return;
 	asleep = 1;
 	hidekbd();
-	(t, nil) := tkclient->toplevel(ctxt, "", "Sleep", Tkclient->Plain);
+	t = fullscreen(ctxt, "Sleep");
 	r := t.screenr;
 	k := 1;
 	if(r.dx() >= 600)
 		k = 2;
-	tkcmd(t, ". configure -bd 0 -width "+string r.dx()+" -height "+string r.dy()+
-		" -x "+string r.min.x+" -y "+string r.min.y);
-	tkcmd(t, "pack propagate . 0");
 	(paper, ink) := colours(t);
 	if(savedsleep() == "dark")
 		(paper, ink) = (ink, paper);

@@ -740,6 +740,99 @@ setwhy(char *s)
 }
 
 /*
+ * Devices that work by themselves, with DMA or a radio: they must stop
+ * before the clocks do, and before the power goes (reterminal-sticky,
+ * batoff).  A driver registers a pair once, at its start.  off() may sleep
+ * and may raise; on() puts back what off() stopped, also when off() did
+ * not finish or did not run.
+ */
+enum {
+	Nsleephook	= 6,
+};
+static struct {
+	char	*name;
+	void	(*off)(void);
+	void	(*on)(void);
+} hooks[Nsleephook];
+static int	nhook;
+static int	hookoff;		/* how many are stopped */
+
+void
+sleephook(char *name, void (*off)(void), void (*on)(void))
+{
+	int i;
+
+	for(i = 0; i < nhook; i++)
+		if(hooks[i].off == off)
+			return;
+	if(nhook >= nelem(hooks)){
+		print("sleep: no room for the device %s\n", name);
+		return;
+	}
+	hooks[nhook].name = name;
+	hooks[nhook].off = off;
+	hooks[nhook].on = on;
+	nhook++;
+}
+
+static void
+devson(ulong pins)
+{
+	int i;
+
+	boardsleepdone(pins);
+	while(hookoff > 0){
+		i = --hookoff;
+		if(waserror()){
+			print("sleep: %s did not come back: %s\n", hooks[i].name, up->env->errstr);
+			continue;
+		}
+		hooks[i].on();
+		poperror();
+	}
+	sleeping = 0;
+}
+
+/*
+ * Whoever wrote `sleep' can be killed while a device stops: give them all
+ * back, or the screen and the touch stay off for good.
+ */
+static void
+devsoff(void)
+{
+	sleeping = 1;
+	if(waserror()){
+		devson(0);
+		nexterror();
+	}
+	while(hookoff < nhook)
+		hooks[hookoff++].off();
+	boardsleepprep();
+	poperror();
+}
+
+/* everything quiet, for a power off; devsresume if the power stays on */
+void
+devsquiet(void)
+{
+	qlock(&sleeplk);
+	if(waserror()){
+		qunlock(&sleeplk);
+		nexterror();
+	}
+	devsoff();
+	poperror();
+}
+
+void
+devsresume(void)
+{
+	devson(0);
+	lastinputms = nowms();
+	qunlock(&sleeplk);
+}
+
+/*
  * Light sleep until a wake pin goes low or, with secs > 0, for at most
  * secs seconds.  Returns nil, or why it did not sleep.  Blocks the
  * caller for the whole sleep.
@@ -796,19 +889,7 @@ lightsleep(int secs, char *who)
 		secs ? "timer" : "");
 	/* let the console say it (klog prints from a kproc) */
 	tsleep(&up->sleep, return0, nil, 50);
-	sleeping = 1;
-	/*
-	 * The panel's power-off waits in tsleep: the process that wrote
-	 * `sleep' can be killed there.  Give the devices back, or the screen
-	 * and the touch stay off for good.  After this nothing may raise.
-	 */
-	if(waserror()){
-		boardsleepdone(0);
-		sleeping = 0;
-		nexterror();
-	}
-	boardsleepprep();
-	poperror();
+	devsoff();	/* after this nothing may raise */
 
 	i = slowcal();
 	if(i > 0)
@@ -879,8 +960,7 @@ lightsleep(int secs, char *who)
 
 	if(old != 80)
 		cpuset(old);
-	boardsleepdone(pins);
-	sleeping = 0;
+	devson(pins);
 	dms = (ulong)(us / 1000);
 	lastwakems = nowms();
 

@@ -9,7 +9,9 @@
 #include <kernel.h>
 #include "raise.h"
 
-	void	vmachine(void*);
+enum {
+	Maxidlevm	= 8,	/* idle interpreters kept; the others end */
+};
 
 struct
 {
@@ -25,6 +27,7 @@ struct
 	Proc*	vmq;		/* queue of procs wanting vm */
 	Proc*	vmqt;
 	Proc*	idlevmq;	/* queue of procs wanting work */
+	int	nidlevm;	/* how many */
 	Atidle*	idletasks;
 } isched;
 
@@ -768,7 +771,7 @@ killcomm(Progq **q)
 	}
 }
 
-void
+int
 addprog(Proc *p)
 {
 	Prog *n;
@@ -776,11 +779,12 @@ addprog(Proc *p)
 	if((n = p->prog) == nil) {
 		n = malloc(sizeof(Prog));
 		if(n == nil)
-			panic("no memory");
+			return 0;
 		p->prog = n;
-	} else
-		memset(n, 0, sizeof(Prog));
+	}
+	memset(n, 0, sizeof(Prog));
 	n->osenv = p->env;
+	return 1;
 }
 
 static void
@@ -999,15 +1003,35 @@ release(void)
 		f = isched.creating;
 		isched.creating = 1;
 		unlock(&isched.l);
-		if(f == 0)
-			kproc("dis", vmachine, nil, 0);
+		if(f == 0 && !kproctry("dis", vmachine, nil, 0))
+			isched.creating = 0;	/* see disneedvm */
 		return;
 	}
+	if(pq == &isched.idlevmq)
+		isched.nidlevm--;
 	p = *pq;
 	*pq = p->qnext;
 	unlock(&isched.l);
 
 	ready(p);
+}
+
+/*
+ * The process table was full (or the memory out) when the last Dis
+ * process blocked, so nobody holds the VM.  That process goes on with its
+ * system call all the same, and the VM is taken by the first one that
+ * comes back from one (acquire finds it idle) or by the first process
+ * that ends: the scheduler asks here and hands its slot over.  Called at
+ * splhi with no lock: at worst there is one interpreter too many, which
+ * startup() puts in the idle queue.
+ */
+int
+disneedvm(void)
+{
+	if(!isched.idle || isched.creating)
+		return 0;
+	isched.creating = 1;
+	return 1;
 }
 
 void
@@ -1031,8 +1055,15 @@ iyield(void)
 		if(!once++)
 			print("tell charles: #%p->type==%d\n", up, up->type);
 	}
+	if(isched.nidlevm >= Maxidlevm){
+		/* enough of them: this one gives its slot and stack back */
+		unlock(&isched.l);
+		ready(p);
+		pexit("", 0);
+	}
 	up->qnext = isched.idlevmq;
 	isched.idlevmq = up;
+	isched.nidlevm++;
 
 	up->state = Queueing;
 	up->pc = getcallerpc(&p);
@@ -1056,8 +1087,13 @@ startup(void)
 		unlock(&isched.l);
 		return;
 	}
+	if(isched.nidlevm >= Maxidlevm){
+		unlock(&isched.l);
+		pexit("", 0);
+	}
 	up->qnext = isched.idlevmq;
 	isched.idlevmq = up;
+	isched.nidlevm++;
 	up->state = Queueing;
 	up->pc = getcallerpc(&x);
 	unlock(&isched.l);

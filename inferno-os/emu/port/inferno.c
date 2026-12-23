@@ -2,6 +2,7 @@
 #include "fns.h"
 #include "error.h"
 #include "interp.h"
+#include "raise.h"
 #include "isa.h"
 #include "runt.h"
 #include "kernel.h"
@@ -1006,7 +1007,10 @@ ccom(Progq **cl, Prog *p)
 {
 	volatile struct {Progq **cl;} vcl;
 
-	cqadd(cl, p);
+	if(!cqtryadd(cl, p)){
+		p->ptr = nil;
+		error(exNomem);
+	}
 	vcl.cl = cl;
 	if(waserror()) {
 		if(p->ptr != nil) {	/* no killcomm */

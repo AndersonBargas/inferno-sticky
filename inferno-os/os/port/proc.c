@@ -26,6 +26,8 @@ static Schedq	runq[Nrq];
 static ulong	occupied;
 int	nrdy;
 
+static void	procreset(Proc*);
+
 char *statename[] =
 {			/* BUG: generate automatically */
 	"Dead",
@@ -54,6 +56,7 @@ enum
 	STKFILL		= 0x57AC57AC,
 	STKGUARD	= 4,			/* words */
 	STKWORDS	= KSTACK/sizeof(ulong),
+	Keepstk		= 8,			/* dead slots that keep a heap stack */
 };
 
 void
@@ -85,9 +88,48 @@ stackbroken(ulong *w)
 	return 0;
 }
 
+/*
+ * The boot stack: main() runs on it, and then the scheduler, for ever.
+ * It gets the same pattern and guard.  Called by main() as soon as it can:
+ * what is below its own frame is filled, less the room for this function's.
+ */
+static ulong	*bootstk;
+static int	bootstkn;	/* words */
+
+void
+bootstackinit(ulong *base, ulong *top)
+{
+	ulong *volatile w;
+	ulong here;
+
+	for(w = base; w < &here - 64; w++)
+		*w = STKFILL;
+	bootstkn = top - base;
+	bootstk = base;
+}
+
+/* bytes of the boot stack ever used; *size is what it has */
+int
+bootstackused(int *size)
+{
+	*size = bootstkn*sizeof(ulong);
+	return stackused(bootstk, bootstkn);
+}
+
+int
+bootstackbroken(void)
+{
+	return bootstk != nil && stackbroken(bootstk);
+}
+
 void
 stackcheck(Proc *p)
 {
+	if(bootstackbroken()){
+		stackfill(bootstk, STKGUARD);
+		panic("boot stack overflow (stack %p, %d bytes)",
+			bootstk, bootstkn*sizeof(ulong));
+	}
 	if(p == nil || p->kstack == nil || !stackbroken((ulong*)p->kstack))
 		return;
 	stackfill((ulong*)p->kstack, STKGUARD);	/* panic comes through here */
@@ -125,6 +167,23 @@ schedinit(void)		/* never returns */
 			 * Holding locks from pexit:
 			 * 	procalloc
 			 */
+			if(disneedvm()){
+				/*
+				 * The table was full when a Dis process
+				 * blocked, and nobody runs the others: the
+				 * slot goes straight to an interpreter.
+				 */
+				unlock(&procalloc);	/* first: it restores pri */
+				procreset(up);
+				up->kp = 1;
+				up->psstate = nil;
+				up->nerrlab = 0;
+				strcpy(up->text, "dis");
+				kprocchild(up, vmachine, nil);
+				up->mach = nil;
+				ready(up);
+				break;
+			}
 			up->qnext = procalloc.free;
 			procalloc.free = up;
 			unlock(&procalloc);
@@ -332,23 +391,14 @@ setpri(int pri)
 	return p;
 }
 
-Proc*
-newproc(void)
+/*
+ * What a slot needs at the start of a new life.  No allocation: it also
+ * runs in the scheduler (schedinit).
+ */
+static void
+procreset(Proc *p)
 {
-	Proc *p;
-	int fresh, n;
-
-	lock(&procalloc);
-	for(;;) {
-		if(p = procalloc.free)
-			break;
-
-		unlock(&procalloc);
-		resrcwait("no procs");
-		lock(&procalloc);
-	}
-	procalloc.free = p->qnext;
-	unlock(&procalloc);
+	char *user;
 
 	p->type = Unknown;
 	p->state = Scheding;
@@ -366,16 +416,53 @@ newproc(void)
 	p->movetime = 0;
 	p->delaysched = 0;
 	p->edf = nil;
+	user = p->defenv.user;		/* the slot keeps the string */
 	memset(&p->defenv, 0, sizeof(p->defenv));
+	p->defenv.user = user;
 	p->env = &p->defenv;
 	p->dbgreg = 0;
-	kstrdup(&p->env->user, "*nouser");
 	p->env->errstr = p->env->errbuf0;
 	p->env->syserrstr = p->env->errbuf1;
 
 	p->pid = incref(&pidalloc);
 	if(p->pid == 0)
 		panic("pidalloc");
+}
+
+static void
+procfree(Proc *p)
+{
+	lock(&procalloc);
+	p->state = Dead;
+	p->qnext = procalloc.free;
+	procalloc.free = p;
+	unlock(&procalloc);
+}
+
+/*
+ * A free slot, ready to be given a function.  If there is none, or no
+ * memory for its stack, wait for it, or return nil when wait is 0.
+ */
+static Proc*
+procnew(int wait)
+{
+	Proc *p;
+	int fresh, n;
+
+	lock(&procalloc);
+	for(;;) {
+		if(p = procalloc.free)
+			break;
+
+		unlock(&procalloc);
+		if(!wait)
+			return nil;
+		resrcwait("no procs");
+		lock(&procalloc);
+	}
+	procalloc.free = p->qnext;
+	unlock(&procalloc);
+
 	fresh = p->kstack == 0;
 #ifdef KSTACKDRAM
 	/* The stack is the hottest memory a proc touches (every call0 spill
@@ -387,7 +474,12 @@ newproc(void)
 		p->kstack = xallocbank0(KSTACK, KSTACKDRAMRES);
 #endif
 	if(p->kstack == 0){
-		p->kstack = smalloc(KSTACK);
+		p->kstack = wait ? smalloc(KSTACK) : malloc(KSTACK);
+		if(p->kstack == 0){
+			procfree(p);
+			return nil;
+		}
+		p->kstkheap = 1;
 		n = KSTACK;
 	}else if(fresh)
 		n = KSTACK;
@@ -395,10 +487,68 @@ newproc(void)
 		n = stackused((ulong*)p->kstack, STKWORDS);
 	/* a reused slot: only what its last owner touched */
 	stackfill((ulong*)(p->kstack + KSTACK - n), n/sizeof(ulong));
-	addprog(p);
+	procreset(p);
+	while(!addprog(p)){
+		if(!wait){
+			procfree(p);
+			return nil;
+		}
+		resrcwait("no memory for a process");
+	}
+	kstrdup(&p->env->user, "*nouser");
 
 	return p;
 }
+
+Proc*
+newproc(void)
+{
+	return procnew(1);
+}
+
+/*
+ * The stacks of dead slots go back to the heap, beyond the Keepstk that
+ * the next processes will take: a burst of blocked processes must not
+ * keep 8 KB each for ever.  Called by a process about to end, since no
+ * process can free its own.
+ */
+static void
+stacktrim(void)
+{
+	Proc *p;
+	char *s;
+	int n;
+
+	do{
+		s = nil;
+		n = 0;
+		lock(&procalloc);
+		for(p = procalloc.free; p != nil; p = p->qnext)
+			if(p->kstkheap && ++n > Keepstk){
+				s = p->kstack;
+				p->kstack = nil;
+				p->kstkheap = 0;
+				break;
+			}
+		unlock(&procalloc);
+		free(s);
+	}while(s != nil);
+}
+
+#ifdef FAULTTEST
+/* stacks that came from the heap, in use or kept: how many there are varies */
+int
+heapstacks(void)
+{
+	int i, n;
+
+	n = 0;
+	for(i = 0; i < conf.nproc; i++)
+		if(proctab(i)->kstkheap)
+			n++;
+	return n;
+}
+#endif
 
 void
 procinit(void)
@@ -595,6 +745,8 @@ pexit(char*, int)
 		closesigs(o->sigs);
 	}
 
+	stacktrim();
+
 	/* Sched must not loop for this lock */
 	lock(&procalloc);
 
@@ -683,15 +835,17 @@ procdump(void)
 	}
 }
 
-void
-kproc(char *name, void (*func)(void *), void *arg, int flags)
+static int
+kprocnew(char *name, void (*func)(void *), void *arg, int flags, int wait)
 {
 	Proc *p;
 	Pgrp *pg;
 	Fgrp *fg;
 	Egrp *eg;
 
-	p = newproc();
+	p = procnew(wait);
+	if(p == nil)
+		return 0;
 	p->psstate = 0;
 	p->kp = 1;
 
@@ -722,6 +876,20 @@ kproc(char *name, void (*func)(void *), void *arg, int flags)
 	strcpy(p->text, name);
 
 	ready(p);
+	return 1;
+}
+
+void
+kproc(char *name, void (*func)(void *), void *arg, int flags)
+{
+	kprocnew(name, func, arg, flags, 1);
+}
+
+/* kproc, but 0 instead of waiting when there is no slot or no memory */
+int
+kproctry(char *name, void (*func)(void *), void *arg, int flags)
+{
+	return kprocnew(name, func, arg, flags, 0);
 }
 
 void

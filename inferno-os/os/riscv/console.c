@@ -78,6 +78,8 @@ uartkproc(void *a)
 	char ch;
 
 	USED(a);
+	while(waserror())	/* no memory for a key, say; the console goes on */
+		iprint("uart: %s\n", up->env->errstr);
 	for(;;){
 		while((c = machgetc()) >= 0){
 			if(c == 'P'-'@'){

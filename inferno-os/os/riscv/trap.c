@@ -104,9 +104,12 @@ trap(Ureg *ur)
 		 * Preempt for a higher priority only.  The frame is on this
 		 * process's own stack, so sched() may leave it there.
 		 */
-		if(up != nil && up->state == Running && anyhigher()){
+		if(up != nil && up->state == Running && !up->preempted && anyhigher()){
 			trapdrop();
+			up->preempted = 1;	/* a tick that nests does not switch */
 			sched();
+			splhi();
+			up->preempted = 0;
 		}
 		break;
 	case MInone:

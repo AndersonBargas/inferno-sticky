@@ -607,6 +607,8 @@ uartkproc(void *arg)
 {
 	USED(arg);
 	uartintrinit();
+	while(waserror())	/* no memory for a key, say; the console goes on */
+		iprint("uart: %s\n", up->env->errstr);
 	for(;;){
 		uartpoll();
 		/*

@@ -700,6 +700,7 @@ exreply(Exq *q, char *who)
 {
 	Export *fs;
 	Fcall *r;
+	Block *b;
 	int n;
 
 	fs = q->export;
@@ -718,8 +719,23 @@ exreply(Exq *q, char *who)
 	if(exdebug)
 		print("%s %ld -> %F\n", who, up->pid, r);
 
+	/*
+	 * The reply must go out: with none, the client waits for ever.  So
+	 * wait here for the memory, and give the block to bwrite, which
+	 * needs no more on a pipe or on TCP (write allocated in there, and a
+	 * failure lost the reply).  What bwrite can still say is that the
+	 * connection is gone.
+	 */
+	while((b = _allocb(n)) == nil){
+		if(waserror())
+			continue;
+		tsleep(&up->sleep, return0, nil, 50);
+		poperror();
+	}
+	memmove(b->wp, q->buf, n);
+	b->wp += n;
 	if(!waserror()){
-		devtab[fs->io->type]->write(fs->io, q->buf, n, 0);
+		devtab[fs->io->type]->bwrite(fs->io, b, 0);
 		poperror();
 	}
 }
@@ -974,7 +990,13 @@ Exwalk(Export *fs, Fcall *t, Fcall *r)
 					return nil;
 				}
 				freeuqid(fs, qid);
+				if(waserror()){		/* no memory: fid as it was */
+					cclose(c);
+					Exputfid(fs, f);
+					return up->env->errstr;
+				}
 				qid = uqidalloc(fs, c);
+				poperror();
 			}
 			r->wqid[r->nwqid++] = Exrmtqid(c, qid);
 		}

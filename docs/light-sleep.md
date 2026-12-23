@@ -183,6 +183,14 @@ is the default until silicon shows which mode holds. The wake line in
 2. lets the board quiet its devices (`boardsleepprep`): the GT911 is put to
    sleep, the e-ink driver finishes any refresh in progress, powers the
    panel's high voltage down and keeps the SPI bus until the wake;
+   Then `devsquiet` stops what would go on by itself, in the reverse of the
+   order it was registered (`sleephook` in `sleep.c`): the microphone, the
+   Bluetooth controller (`HCI_Reset`; whoever had `/dev/hci` open gets
+   `hci: the device slept; open it again`) and the Wi-Fi, which leaves the
+   network. After the wake the microphone goes on, and the Wi-Fi joins the
+   same network again, without keeping the wake waiting. `sleep stop` in the
+   Wi-Fi's ctl file also stops the driver (`esp_wifi_stop`); the default is
+   `sleep leave`;
 3. calibrates the RTC slow clock (RC, ~136 kHz, ±5 %) against the 16 MHz
    SYSTIMER over 20 ms;
 4. goes down to 80 MHz if a profile had it at 160 or 240 (`cpuset`);
@@ -237,6 +245,10 @@ back as `nosleep` and the rest of the path runs). On silicon, to check:
   in series) in `xtal` and in `full`;
 - `autosleep 60` on battery: sleeps after a minute without input; on USB it
   does not.
+
+- the same with Wi-Fi joined, a BLE scan and a recording going on: they stop
+  before the sleep and go on after it. This was compiled with the release
+  flags, and only the microphone's part ran in QEMU, which has no radio.
 
 Not done yet: a settings entry for autosleep, a button gesture that puts the
 device to sleep, and waking on a schedule for background work.

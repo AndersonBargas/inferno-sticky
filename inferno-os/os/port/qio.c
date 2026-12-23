@@ -1049,7 +1049,13 @@ qbread(Queue *q, int len)
 	if(n > len){
 		if((q->state&Qmsg) == 0){
 			n -= len;
-			b = allocb(n);
+			/* not allocb: it raises, and q is locked */
+			b = _allocb(n);
+			if(b == nil){
+				qputback(q, nb);
+				iunlock(q);
+				error(Enomem);
+			}
 			memmove(b->wp, nb->rp+len, n);
 			b->wp += n;
 			qputback(q, b);

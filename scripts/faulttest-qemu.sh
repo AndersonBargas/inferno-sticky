@@ -18,9 +18,15 @@
 #
 #   kerntest   in the kernel (os/port/faulttest.c): a clock tick inside
 #              lock(), kernel processes that end by mistake, the stack
-#              guard and high-water mark, a broken heap header.
+#              guard and high-water mark, nested interrupts, the boot
+#              stack, a broken heap header; and, during procfull, a
+#              process that ends while nobody runs the Dis VM.
 #   styxfault  (appl/test/styxfault.b): broken peers on both sides of a
 #              9P connection.
+#   procfull   (appl/test/procfull.b): more blocked Dis processes than
+#              the machine has kernel processes.
+#   memfault   (appl/test/memfault.b): each kernel allocation of a 9P
+#              mount, and of processes and channels, refused in turn.
 #
 # `build' needs the boot loader and the .dis of scripts/build-all.sh.
 # The log goes to out/smoke/faulttest.log.
@@ -67,7 +73,11 @@ rm -f "$LOG"
 	sleep 30
 	printf 'echo 1 > /dev/jit; styxfault\n'
 	sleep 40
-) | "$ROOT/scripts/runqemu.sh" "$IMG" 125 2>&1 | tr -d '\r' >"$LOG" || true
+	printf 'procfull\n'
+	sleep 25
+	printf 'memfault\n'
+	sleep 50
+) | "$ROOT/scripts/runqemu.sh" "$IMG" 200 2>&1 | tr -d '\r' >"$LOG" || true
 
 FAIL=0
 expect() {
@@ -89,6 +99,9 @@ expect "jitcheck interpreted"               1 '^jitcheck: 1 FAILED$'
 expect "jitcheck interpreted: only the nil" 1 '^FAIL nil:'
 expect "scheduler, kprocs, stacks, heap"    1 'kerntest: all ok$'
 expect "broken 9P peers"                    1 '^styxfault: all ok$'
+expect "more blocked processes than slots"  1 '^procfull: all ok$'
+expect "each allocation refused: 9P, channels" 1 '^memfault: all ok$'
+expect "a freed slot goes to the VM"        1 'kerntest: the slot of a dead process goes to the VM: ok$'
 if grep -E 'FAIL|panic|lock loop|no procs|Broken:|link typecheck' "$LOG" |
    grep -Ev '^FAIL nil:|^jitcheck: 1 FAILED$' >&2; then
 	echo "faulttest: FAIL the log has failures" >&2

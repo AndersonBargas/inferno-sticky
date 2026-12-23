@@ -10,17 +10,21 @@ in QEMU or on the host; what needs the device is in
 | Found | Effect | Now |
 |---|---|---|
 | `lock()` raised the priority after the test-and-set | a clock tick in between could switch to a process of higher priority that wanted the same lock: it spins, is always picked again, and the kernel panics with `lockloop` | the priority goes up first (`port/taslock.c`, `lock` and `canlock`) |
+| a clock tick that woke a process of higher priority switched to it in the middle of the handler, and the rest ran later with interrupts on, under other ticks | `healthtick()` compared a tick count from before with one from after, saw 2^32 ticks without progress and reset a machine that was working ("scheduler stalled", with a schedage of 0 in `/dev/crashlog`) | the switch waits for the end of the handler (`esp32s3/clock.c`), and `intrdispatch` masks interrupts again after each handler |
 | `error()` with no `waserror()` pending | a jump through `errlab[-1]`, a crash far from the cause | a kernel process ends and says which error it was; the interpreter panics with the message (`port/proc.c`, `nexterror`) |
-| a kernel process whose function returned was parked for good | one of the 64 process slots lost each time | it ends with `pexit` and the slot is free again |
+| a kernel process whose function returned was parked for good | a process slot lost each time | it ends with `pexit` and the slot is free again |
 | a Tflush that met a request just finished returned with the export locked | the next request panicked with `lockloop` | unlocked (`port/exportfs.c`, `exflushed`) |
 
 `sleep`/`wakeup`/`tsleep`, `swiproc`, the alarm list and `qlock` were read
 for lost wakeups and lock order; nothing was found there.
 
-Known limit: when 64 Limbo processes are blocked in system calls at the
-same time, the one that needs the 65th kernel process waits for a slot
-(`no procs` on the console) and the machine may stop. The kernel's own
-helpers no longer get it there (see 9P, below), but a program can.
+A Limbo process blocked in a system call holds a kernel process. With all of
+them held, the last one took the Dis VM with it and nothing ran again (#171).
+Now a system call that finds no process to leave the VM to goes on without
+giving it away, and the slot of a process that ends goes to the VM first
+(`port/dis.c`, `release`; `port/proc.c`). The table has 128 slots with PSRAM.
+Interpreters left idle past 8 end, and slots that are free keep at most 8
+stacks: a burst of blocked processes gives its memory back.
 
 ## Stacks and heap (#145)
 
@@ -32,13 +36,30 @@ helpers no longer get it there (see 9P, below), but a program can.
   (`kernel stack overflow: 12 dis …`). There is no lock and no allocation,
   so it is on in every build. An overflow that jumps over the 16 bytes
   without writing to them is not seen.
-- The 16 KB boot stack, where the scheduler runs, is not covered.
+- The boot stack, where the scheduler runs, has the same pattern, guard and
+  mark (the `boot` line of `/dev/stackstat`). It has 12 KB: the pool uses the
+  low 4 KB of the 16 KB the linker keeps. 1136 bytes were used in the tests.
+- A clock tick that arrives while a process is already being preempted does
+  not switch again, so ticks do not pile frames up on a stack. Three nested
+  ticks at the bottom of 40 calls took 656 bytes more than none.
+- The check costs about 190 ns in QEMU, against 15 us for a process switch
+  (about 60 instructions). QEMU does not model the caches; `kerntest` prints
+  the figures.
 - `poolaudit` (`port/alloc.c`) walks every heap block and names the first
   broken header. It holds the pool lock for the whole walk, so only the
   fault-test image runs it.
 
-## Light sleep (#146)
+## Light sleep and battery (#146)
 
+- The microphone, Bluetooth and Wi-Fi are stopped before the sleep and
+  started after it ([`light-sleep.md`](light-sleep.md#how-it-works)).
+- With the battery empty the Sticky powers off in order: three readings in a
+  row, 10 s apart, discharging, at 3200 mV or less, or at 1 % or less with a
+  voltage that agrees (3400 mV or less). `wm/power` shows "Battery empty",
+  the devices are stopped, a write to the flash in progress is waited for, and
+  the rail goes off. A charger that arrives before that calls it off.
+  `echo 'batoff 3300' > /dev/i2cctl` changes the limit and `batoff off` turns
+  it off. The decision is alone in `reterminal-sticky/batcrit.c`.
 - `sleep` is refused while an update slot is open for writing and during a
   trial boot not yet confirmed: the time slept counts for its deadline.
 - An `autosleep` that was refused or rejected waits its whole time before
@@ -93,25 +114,53 @@ Server side (`port/exportfs.c`):
 Killing a program blocked on a silent server sends a Tflush and waits for
 its answer, as in Plan 9: until TCP gives up on the connection.
 
+## Out of memory (#149)
+
+An image with `FAULTTEST=1` can refuse any allocation of the kernel
+(`echo nomem N > /dev/healthtest`). Refusing each one in turn, during a 9P
+mount, while processes and channels are made, and while a cut link comes back:
+
+| Found | Effect | Now |
+|---|---|---|
+| `isend`/`irecv` took the process off the run queue before the allocation that could fail (`libinterp/xec.c`) | the error went to the next process, and the first stayed in a channel's queue after it was freed: a panic later | allocates first |
+| an `alt` over several channels that failed at one of them (`libinterp/alt.c`) | the same | leaves them all, then raises |
+| a channel made with only half its memory (`cnewc`) | freed twice, panic | freed once |
+| `spawn` with no memory for the stack | a process with no stack on the run queue | the stack comes first (`stackready`) |
+| an IP conversation made without its queues (`ip/devip.c`) | the next connection to use it crashed the kernel | not kept |
+| an error in the process that reads the network or the UART | it ended: no network, or no console, until the next boot | it drops that packet or key and goes on |
+| an error with the TCP lock held (`ip/tcp.c`, `Fsnewcall`) | TCP stopped | the call is dropped |
+| a 9P reply with no memory to send it (`port/exportfs.c`) | the client waited for ever | waits for memory |
+| `qbread` with no memory; a reply half read (`port/qio.c`, `port/devmnt.c`) | the queue stayed locked; the mount lost its place in the stream | the data goes back in the queue |
+| a process of `aan`, or the listener of `styxlisten`, that ended for want of memory | the mount never came back; no more connections | tries again; only that connection is lost |
+
+`allocb` now waits up to 2 s for memory, as `smalloc` does for ever, before
+it is an error.
+
 ## Tests
 
 | Command | Where | Covers |
 |---|---|---|
-| `scripts/faulttest-qemu.sh` | QEMU, image with `FAULTTEST=1` | `kerntest` (`port/faulttest.c`): the lock window, kernel processes ending by mistake, stack mark and guard, a broken heap header. `styxfault` (`appl/test/styxfault.b`): broken 9P peers on both sides |
-| `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card |
+| `scripts/faulttest-qemu.sh` | QEMU, image with `FAULTTEST=1` | `kerntest` (`port/faulttest.c`): the lock window, kernel processes ending by mistake, stack mark and guard, a broken heap header, nested interrupts, a tick that wakes a process, the boot stack, the cost of the check. `procfull`: 200 blocked processes. `memfault`: each allocation refused in turn. `styxfault` (`appl/test/styxfault.b`): broken 9P peers on both sides |
+| `scripts/healthtest-qemu.py` | the same image | the watchdog and the crash record, a recursion that overflows its stack ([`health.md`](health.md)) |
+| `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
+| `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
 
-Both run in CI. Given the previous drivers (`SDC=`, `I2CC=`, `TOUCHC=`),
+All run in CI. Given the previous drivers (`SDC=`, `I2CC=`, `TOUCHC=`),
 `test-bus.sh` fails, and so do `styxfault` with the previous 9P code and the
 lock test with the previous order.
 
 The sleep changes have no automatic test: QEMU never enters light sleep. A
-requested `sleep 2` was run there by hand and gave everything back.
+requested `sleep 2` was run there by hand and gave everything back. The
+power off was run by hand too, with a simulated gauge (`BQTEST=1`,
+`echo 'battest 3100 0 -120' > /dev/i2cctl`): the warning, the devices stopped
+and the attempt to cut the rail, which stays on in QEMU.
 
 ## What needs the device
 
-- Sleep and wake with Wi-Fi, Bluetooth and the microphone in use: sleep.c
-  does not stop them first.
-- Brownout: the detector is not turned on by the kernel, and at 2 % of
-  battery there is only a warning, no orderly power-off.
+- Sleep and wake with Wi-Fi, Bluetooth and the microphone in use. The code
+  that stops the radios has never run: QEMU has none.
+- The power off with a real battery: whether 3200 mV leaves time for it, and
+  whether the rail goes off. The brownout detector is not turned on by the
+  kernel.
 - The recovery of the touch, the sensors and the card with real faults.
 - The stack marks in long use, with Wi-Fi on.

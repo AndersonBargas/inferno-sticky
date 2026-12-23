@@ -366,7 +366,9 @@ etherread4(void *a)
 	 * one frame at a time.
 	 */
 	setpri(PriHi);
-	if(waserror()){
+	while(waserror()){
+		if(ipreadagain())
+			continue;
 		er->read4p = 0;
 		pexit("hangup", 1);
 	}
@@ -406,7 +408,9 @@ etherread6(void *a)
 	er = ifc->arg;
 	er->read6p = up;	/* hide identity under a rock for unbind */
 	setpri(PriHi);	/* see etherread4 */
-	if(waserror()){
+	while(waserror()){
+		if(ipreadagain())
+			continue;
 		er->read6p = 0;
 		pexit("hangup", 1);
 	}
@@ -716,7 +720,9 @@ recvarpproc(void *v)
 
 	er->arpp = up;
 	setpri(PriHi);	/* see etherread4 */
-	if(waserror()){
+	while(waserror()){
+		if(ipreadagain())
+			continue;
 		er->arpp = 0;
 		pexit("hangup", 1);
 	}
