@@ -49,6 +49,14 @@ init(): string
 	return nil;
 }
 
+installing(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '.')
+			return 1;
+	return 0;
+}
+
 all(): array of ref Service
 {
 	l: list of ref Service;
@@ -56,7 +64,8 @@ all(): array of ref Service
 	for(; dirs != nil; dirs = tl dirs){
 		(d, n) := readdir->init(hd dirs, Readdir->NAME);
 		for(i := 0; i < n; i++){
-			if((d[i].mode & Sys->DMDIR) == 0 || inlist(d[i].name, l))
+			# a `.': a version being installed (module/appswap.m)
+			if((d[i].mode & Sys->DMDIR) == 0 || inlist(d[i].name, l) || installing(d[i].name))
 				continue;
 			if((s := readsvc(hd dirs, d[i].name)) != nil)
 				l = s :: l;

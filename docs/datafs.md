@@ -14,6 +14,8 @@ the log. This page is what a power loss, a reset or a crash can do to it
 | create, remove, truncate | done or not done |
 | rewrite of a file (create over it or `OTRUNC`, one write, close) | the old contents or the new ones, whole, never an empty or mixed file |
 | later writes to the same open file, appends | the records already written stay: up to 3 KB each, in order |
+| rename of a file or folder (`wstat`, `mv` in the same folder) | the old name or the new one |
+| install, update or removal of an app ([`apps/README.md`](../apps/README.md)) | the old version or the new one, whole |
 | `echo compact > /data/ctl` | every file as it was |
 
 So a program that saves a settings file should write it with **one** `write`.
@@ -28,6 +30,9 @@ With several, a power loss after the first leaves the new file cut short.
   replay takes the group whole or not at all. Until then the old contents stay
   in RAM too: if the log is full, the file goes back to them. A kernel from
   before this ignores the marks and reads the same log.
+- A rename is one record. A kernel from before it ignores that record: if an
+  update goes back to such a kernel, what was renamed since the last `compact`
+  shows up under its old name.
 - `compact` writes the live tree at the end of the partition, reads it back,
   and only then erases the log and moves the copy to the start. The last
   sector holds a mark for each stage. At the next boot an unfinished copy is
@@ -57,5 +62,8 @@ not know the marks and may see an incomplete `/data`.
   all, half, a random mixture of bits), and again during the recovery.
 - `scripts/powerloss-qemu.py data`: the kernel in QEMU, killed at several moments of
   a compaction.
+- `scripts/powerloss-qemu.py app`: the swap of an app's versions, on `/data` and
+  on the card's file system (kfs, on a RAM disk): every state a power loss can
+  leave, then the kernel killed at several moments of a reinstall on `/data`.
 
-Both run in CI. Neither is a real chip losing power.
+All run in CI. None is a real chip losing power.

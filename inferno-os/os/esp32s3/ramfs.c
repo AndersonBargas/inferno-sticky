@@ -81,6 +81,7 @@ enum {
 	Logwrite	= 'w',
 	Logremove	= 'r',
 	Logtrunc	= 't',	/* length do arquivo = offset (OTRUNC, wstat) */
+	Logrename	= 'n',	/* the name of a file or directory, in its place (wstat) */
 
 	/* byte 6 of a record: its place in a group (0: not in one) */
 	Gnone		= 0,
@@ -853,6 +854,19 @@ applyrec(Rfs *fs, Rgroup *g, uchar *rec)
 		if(n != nil && n->parent >= 0)
 			freenode(fs, n);
 		break;
+	case Logrename:
+		if(n == nil || n->parent < 0 || name[0] == 0)
+			break;
+		dir = findchild(fs, &fs->node[n->parent], name);
+		if(dir == n)
+			break;
+		if(dir != nil){		/* as in Logcreate */
+			if(havenchild(fs, dir))
+				break;
+			freenode(fs, dir);
+		}
+		strcpy(n->name, name);
+		break;
 	}
 	if(rec[6] == Gend){
 		freeold(fs, n);
@@ -1342,7 +1356,25 @@ ropen(Chan *c, int omode)
 	return c;
 }
 
-/* wstat: so' o tamanho (truncate); o resto continua sem suporte */
+static void
+rrename(Rfs *fs, Rnode *n, char *name)
+{
+	if(n->parent < 0 || fs->persist && ctlid != 0 && n->id == ctlid)
+		error(Eperm);
+	if(strlen(name) >= KNAMELEN || strchr(name, '/') != nil ||
+	   strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+		error("invalid name");
+	if(findchild(fs, &fs->node[n->parent], name) != nil)
+		error(Eexist);
+	if(fs->persist && logappend(fs, Logrename, n->id, 0, 0, 0, name, nil, 0) != 0)
+		error(fs->readonly ? Ero : Elog);
+	strcpy(n->name, name);
+}
+
+/*
+ * wstat: the length (truncate) and the name.  A rename is one record, so a
+ * power loss leaves the old name or the new one, whatever is under it.
+ */
 static int
 rwstat(Chan *c, uchar *db, int n)
 {
@@ -1362,9 +1394,10 @@ rwstat(Chan *c, uchar *db, int n)
 	node = pathnode(fs, c->qid.path);
 	if(node == nil)
 		error(Enonexist);
-	if((d.name[0] != 0 && strcmp(d.name, node->name) != 0) ||
-	   (d.mode != ~0UL && (d.mode & 0777) != (node->perm & 0777)))
+	if(d.mode != ~0UL && (d.mode & 0777) != (node->perm & 0777))
 		error(Eperm);
+	if(d.name[0] != 0 && strcmp(d.name, node->name) != 0)
+		rrename(fs, node, d.name);
 	if(d.length != ~0LL){
 		if(d.length < 0 || d.length > maxfile(fs))
 			error("file too large");
