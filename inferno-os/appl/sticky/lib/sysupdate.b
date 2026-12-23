@@ -26,6 +26,7 @@ include "readdir.m";
 include "https.m";
 	https: Https;
 
+include "appswap.m";
 include "sysupdate.m";
 
 Command: module
@@ -416,7 +417,7 @@ installed(): array of ref App
 	for(dirs := SDAPPDIR :: APPDIR :: nil; dirs != nil; dirs = tl dirs){
 		(d, n) := readdir->init(hd dirs, Readdir->NAME);
 		for(i := 0; i < n; i++)
-			if(d[i].mode & Sys->DMDIR && !inlist(d[i].name, l) &&
+			if(d[i].mode & Sys->DMDIR && goodname(d[i].name) && !inlist(d[i].name, l) &&
 			   (a := readmeta(hd dirs, d[i].name)) != nil)
 				l = a :: l;
 	}
@@ -510,30 +511,47 @@ addapp(a: ref App, progress: chan of string): string
 
 	progress <-= "Installing...";
 	mkdir(top);
-	# the package is checked: unpack it in place of the old version
-	# (the /data file system has no rename); a failure halfway leaves
-	# nothing behind
-	dir := top+"/"+a.name;
-	rmtree(dir);
-	if(!mkdir(dir))
-		return sys->sprint("cannot make %s: %r", dir);
+	# the package is checked: unpack it beside the old version, which
+	# stays until the new one is whole (module/appswap.m)
+	swap := load Appswap Appswap->PATH;
+	if(swap == nil)
+		return sys->sprint("cannot load %s: %r", Appswap->PATH);
+	if((e = swap->init()) != nil)
+		return e;
+	dir: string;
+	(dir, e) = swap->begin(top, a.name);
+	if(e != nil)
+		return e;
 	maxfile := MAXDATAFILE;
 	if(top == SDAPPDIR)
 		maxfile = max;
 	if((e = untar(buf, dir, maxfile)) != nil){
-		rmtree(dir);
-		return e;
+		swap->abandon(top, a.name);
+		return beside(e, top, a.name);
 	}
 	meta := "version "+a.version+"\ntitle "+a.title+"\nrun "+a.run+"\n"+
 		"desc "+a.desc+"\nsource "+a.source+"\nsha256 "+a.sha256+"\n";
+	# last: it says that the rest is there
 	if((e = writefile(dir+"/app", meta)) != nil){
-		rmtree(dir);
+		swap->abandon(top, a.name);
+		return beside(e, top, a.name);
+	}
+	if((e = swap->commit(top, a.name)) != nil){
+		swap->abandon(top, a.name);
 		return e;
 	}
 	# installed on the card: a copy in /data is only taking room
-	if(top != APPDIR)
-		rmtree(APPDIR+"/"+a.name);
+	if(top != APPDIR && readmeta(APPDIR, a.name) != nil)
+		swap->remove(APPDIR, a.name);
 	return nil;
+}
+
+# both versions have to fit for a moment
+beside(e, top, name: string): string
+{
+	if(readmeta(top, name) == nil)
+		return e;
+	return e+"; the installed version stays: if there is no room for both, remove it first";
 }
 
 toobig(a: ref App, n: int, top: string): string
@@ -547,9 +565,12 @@ removeapp(name: string): string
 {
 	if((a := lookup(name)) == nil)
 		return "no app "+name;
-	if(!rmtree(a.dir))
-		return sys->sprint("cannot remove %s: %r", name);
-	return nil;
+	swap := load Appswap Appswap->PATH;
+	if(swap == nil)
+		return sys->sprint("cannot load %s: %r", Appswap->PATH);
+	if((e := swap->init()) != nil)
+		return e;
+	return swap->remove(a.dir[0:len a.dir - len name - 1], name);
 }
 
 # ustar: 512-byte headers, the data padded to 512; only regular files
@@ -662,19 +683,6 @@ mkdirs(d: string)
 		return;
 	mkdirs(parent(d));
 	mkdir(d);
-}
-
-rmtree(d: string): int
-{
-	(ok, st) := sys->stat(d);
-	if(ok < 0)
-		return 1;
-	if(st.mode & Sys->DMDIR){
-		(e, n) := readdir->init(d, Readdir->NONE);
-		for(i := 0; i < n; i++)
-			rmtree(d+"/"+e[i].name);
-	}
-	return sys->remove(d) >= 0;
 }
 
 #

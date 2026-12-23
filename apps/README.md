@@ -150,6 +150,13 @@ newest **system** release, which the updater reads.
     and 128 files and folders in all, shared with the Wi-Fi, keys and
     settings. Virgil refuses a package over 1 MB or a file over 256 KB
     there, and says the app needs a card. Keep small apps to tens of KB.
+
+  Reinstalling or updating writes the new version beside the old one, in
+  `<name>.new`, and swaps them only when it is whole
+  (`appl/sticky/lib/appswap.b`). A power loss leaves the old version or the
+  new one, never a mixture; the next boot finishes the swap or throws the
+  unfinished copy away. So for a moment both versions have to fit. If they
+  do not, the installed one stays and Virgil says to remove it first.
 * **Open**: from the start menu's **apps ▸** (every installed app, by
   title, and *Get apps...* at the bottom, which opens the catalog), from
   the app's page in Virgil, or from the shell with `app <name>` (`app`
@@ -157,7 +164,8 @@ newest **system** release, which the updater reads.
   its own, with its `dis/` bound **after** the system's `/dis`, directory
   by directory: it can add modules, never replace one. Its folder is the
   current directory, so it opens its data files by plain name.
-* **Remove**: deletes the app's folder.
+* **Remove**: deletes the app's folder. If the power goes in the middle, the
+  next boot deletes the rest.
 * An app runs with the same rights as everything else on the Sticky. Get
   apps only from catalogs you trust.
 
