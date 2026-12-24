@@ -711,9 +711,12 @@ run(ctxt: ref Draw->Context, a: ref App): string
 	return <-r;
 }
 
+# The program keeps only the standard descriptors.  A copy of the caller's
+# (FORKFD) holds the caller's connection to the wm open: Virgil closed, but
+# its window stayed on the screen, dead, for as long as the app was open.
 runproc(ctxt: ref Draw->Context, dir, path: string, argv: list of string, r: chan of string)
 {
-	sys->pctl(Sys->NEWPGRP|Sys->FORKNS|Sys->FORKFD, nil);
+	sys->pctl(Sys->NEWPGRP|Sys->FORKNS|Sys->NEWFD, 0 :: 1 :: 2 :: nil);
 	bindtree(dir+"/dis", "/dis");
 	sys->chdir(dir);
 	c := load Command path;
