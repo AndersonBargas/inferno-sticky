@@ -600,7 +600,7 @@ ip6reassemble(IP* ip, int uflen, Block* bp, Ip6hdr* ih)
 		fnext = f->next;
 		if(ipcmp(f->src, src)==0 && ipcmp(f->dst, dst)==0 && f->id == id)
 			break;
-		if(f->age < NOW){
+		if((long)(NOW - f->age) > 0){
 			ip->stats[ReasmTimeout]++;
 			ipfragfree6(ip, f);
 		}

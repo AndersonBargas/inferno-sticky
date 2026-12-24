@@ -257,16 +257,32 @@ touchreport(void)
 	touchlastus = touchnow();
 }
 
+/*
+ * us since a touchnow() of the past.  The difference is modulo 2^32, and
+ * as an int it went negative past 2^31 us (35.8 min): it saturates (the
+ * same defect held the refresh of the panel, epd.c usince).
+ */
+static int
+touchsince(ulong t)
+{
+	ulong d;
+
+	d = touchnow() - t;
+	if(d > 0x7FFFFFFFUL)
+		return 0x7FFFFFFF;
+	return (int)d;
+}
+
 static int
 touchage(void)
 {
-	return (int)(touchnow() - touchlastus);
+	return touchsince(touchlastus);
 }
 
 static int
 touchwakeage(void)
 {
-	return (int)(touchnow() - touchlastwake);
+	return touchsince(touchlastwake);
 }
 
 /*

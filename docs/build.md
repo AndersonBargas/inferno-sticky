@@ -14,6 +14,7 @@ para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
 ./scripts/smoke-qemu.sh reterminal-sticky
 ./scripts/faulttest-qemu.sh               # imagem com FAULTTEST=1: falta de memória provocada
 python3 scripts/healthtest-qemu.py        # a mesma imagem: travamentos e quedas do kernel
+python3 scripts/clocktest-qemu.py         # relógios no fim da faixa (o topo do script diz como fazer as imagens)
 ```
 
 ## O que o build faz
@@ -98,6 +99,8 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
 - **Travamentos e quedas do kernel** ([`health.md`](health.md)):
   `scripts/healthtest-qemu.py` trava e derruba a imagem com `FAULTTEST=1` de
   13 jeitos e confere o watchdog, o registro da falha e o boot seguro.
+- **Relógios no fim da faixa** ([`stability.md`](stability.md#clocks-151)):
+  `scripts/clocktest-qemu.py` começa os contadores a um minuto do estouro.
 
 ## Caminho do fonte dentro do `.dis`
 
@@ -122,6 +125,7 @@ esptool e do Python saem do mesmo `tools.json` da IDF que a imagem usa.
 | `build` | `build-all.sh` com a IDF do cache, `check-tree.sh`, segunda compilação do kernel com comparação de sha256; publica `images` (kernels, rootfs, flash, bootloader, limbo, logs) |
 | `qemu` | compila o QEMU da Espressif com `qemu/patches`; fica em cache pelo hash dos patches e do `qemu/build.sh` (a primeira vez leva uns 15 min) |
 | `smoke` | QEMU do cache + imagens do `build`: smoke das duas placas e os testes de falta de memória (`faulttest-qemu.sh run`), de travamento (`healthtest-qemu.py`) e de queda de energia (`powerloss-qemu.py`); publica os logs e o screendump |
+| `clocks` | `clocktest-qemu.py`: os contadores de tempo passam do limite com o sistema em uso |
 
 O teste de resistência (`scripts/soak-qemu.py`, horas no QEMU abrindo e
 fechando programas e medindo a memória em repouso) fica fora do `ci`, para

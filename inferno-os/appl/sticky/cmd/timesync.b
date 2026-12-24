@@ -35,7 +35,7 @@ implement Timesync;
 # Settings, from /data/config (docs/settings.md; Virgil writes them):
 #
 #	ntp=pool.ntp.org	the server (a name or an address)
-#	ntpsync=6h		every 6h (s, m, h or d; 5m at least), boot (only
+#	ntpsync=6h		every 6h (s, m, h or d; 5m to 24d), boot (only
 #				at start, until one works) or off (only on
 #				"sync")
 #
@@ -88,6 +88,7 @@ Defevery: con 6*3600;
 Off: con -1;			# every: only on "sync"
 Boot: con 0;			# every: once at start
 Minevery: con 5*60;		# be polite to the pool
+Maxevery: con 24*86400;		# the milliseconds must fit an int
 
 Ntpepoch: con big 2208988800;	# seconds from 1900 to 1970
 Floor: con 1735689600;		# 2025-01-01: an answer before this is wrong
@@ -193,7 +194,10 @@ init(nil: ref Draw->Context, argv: list of string)
 # The service: one process, blocked in the alt below.
 #
 
-due := -1;		# Sys->millisec of the next sync, -1 none
+# Sys->millisec is negative half of the time (from 24.8 days up to 49.7),
+# so no value of it can say "none"
+due := 0;		# Sys->millisec of the next sync
+duearmed := 0;		# there is a next sync
 timerpid := 0;
 timergen := 0;
 
@@ -206,14 +210,14 @@ serve(fio: ref Sys->FileIO)
 	waiting: list of Sys->Rwrite;	# "sync" writes, answered at the end
 
 	if(every != Off)
-		due = sys->millisec();
+		setdue(sys->millisec());
 	arm(tick);
 	for(;;) alt {
 	g := <-tick =>
 		if(g != timergen || busy)
 			break;
 		timerpid = 0;
-		due = -1;
+		duearmed = 0;
 		busy = 1;
 		spawn worker(done);
 	e := <-done =>
@@ -227,12 +231,12 @@ serve(fio: ref Sys->FileIO)
 		}
 		if(e == nil){
 			nfail = 0;
-			due = -1;
+			duearmed = 0;
 			if(every > 0)
-				due = sys->millisec() + every*1000;
+				setdue(sys->millisec() + every*1000);
 		}else{
 			nfail++;
-			due = -1;
+			duearmed = 0;
 			if(every > 0 || every == Boot && synced == 0){
 				d := Retry0;
 				for(i := 1; i < nfail && d < Retrymax; i++)
@@ -241,7 +245,7 @@ serve(fio: ref Sys->FileIO)
 					d = Retrymax;	# RATE, DENY: not again soon
 				if(every > 0 && d > every)
 					d = every;
-				due = sys->millisec() + d*1000;
+				setdue(sys->millisec() + d*1000);
 			}
 		}
 		arm(tick);
@@ -268,7 +272,7 @@ serve(fio: ref Sys->FileIO)
 			waiting = wc :: waiting;
 			if(!busy){
 				busy = 1;
-				due = -1;
+				duearmed = 0;
 				arm(tick);
 				spawn worker(done);
 			}
@@ -283,14 +287,14 @@ serve(fio: ref Sys->FileIO)
 			if(e != nil)
 				break;
 			every = n;
-			due = -1;
+			duearmed = 0;
 			if(every > 0){
 				if(synced == 0)
-					due = sys->millisec();
+					setdue(sys->millisec());
 				else
-					due = syncms + every*1000;
+					setdue(syncms + every*1000);
 			}else if(every == Boot && synced == 0)
-				due = sys->millisec();
+				setdue(sys->millisec());
 			if(!busy)
 				arm(tick);
 			sys->print("timesync: every %s\n", fmtevery(every));
@@ -321,6 +325,12 @@ worker(done: chan of string)
 	done <-= e;
 }
 
+setdue(ms: int)
+{
+	due = ms;
+	duearmed = 1;
+}
+
 # the timer: a process asleep until `due'; a new arm() replaces it
 arm(tick: chan of int)
 {
@@ -328,7 +338,7 @@ arm(tick: chan of int)
 		kill(timerpid);
 	timerpid = 0;
 	timergen++;
-	if(due < 0)
+	if(!duearmed)
 		return;
 	ms := due - sys->millisec();
 	if(ms < 0)
@@ -348,13 +358,13 @@ timer(ms, gen: int, tick: chan of int, pidc: chan of int)
 
 status(busy: int): string
 {
-	now := sys->millisec();
+	# by the wall clock: with every=boot it can pass the 24.8 days of an int
 	ago := -1;
-	if(synced != 0)
-		ago = (now - syncms)/1000;
+	if(synced != 0 && (ago = now() - synced) < 0)
+		ago = 0;	# the clock was set back by hand
 	next := -1;
-	if(due >= 0){
-		next = (due - now)/1000;
+	if(duearmed){
+		next = (due - sys->millisec())/1000;
 		if(next < 0)
 			next = 0;
 	}
@@ -541,6 +551,8 @@ parseevery(s: string): (int, string)
 	}
 	if(n == "" || !digits(n))
 		return (0, "bad period "+s+" (use 30m, 6h, 1d, boot or off)");
+	if(big n * big m > big Maxevery)
+		return (0, sys->sprint("period %s is over %dd", s, Maxevery/86400));
 	v := int n * m;
 	if(v < Minevery)
 		return (0, sys->sprint("period %s is under %dm", s, Minevery/60));
