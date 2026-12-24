@@ -248,6 +248,10 @@ jobs:
         if: success() || failure()
         run: python3 scripts/healthtest-qemu.py
 
+      - name: Keys nobody reads
+        if: success() || failure()
+        run: python3 scripts/keytest-qemu.py
+
       - name: Power loss while /data is compacted
         if: success() || failure()
         run: python3 scripts/powerloss-qemu.py data

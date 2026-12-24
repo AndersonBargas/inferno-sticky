@@ -14,6 +14,7 @@ para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
 ./scripts/smoke-qemu.sh reterminal-sticky
 ./scripts/faulttest-qemu.sh               # imagem com FAULTTEST=1: falta de memória provocada
 python3 scripts/healthtest-qemu.py        # a mesma imagem: travamentos e quedas do kernel
+python3 scripts/keytest-qemu.py           # a mesma imagem: teclas que nenhum programa lê
 python3 scripts/clocktest-qemu.py         # relógios no fim da faixa (o topo do script diz como fazer as imagens)
 ```
 
@@ -99,6 +100,9 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
 - **Travamentos e quedas do kernel** ([`health.md`](health.md)):
   `scripts/healthtest-qemu.py` trava e derruba a imagem com `FAULTTEST=1` de
   13 jeitos e confere o watchdog, o registro da falha e o boot seguro.
+- **Teclas que ninguém lê** ([`stability.md`](stability.md#keys-nobody-reads-142)):
+  `scripts/keytest-qemu.py` digita até 3000 teclas para um programa que não lê o
+  teclado e confere que o console continua e o aparelho não reinicia.
 - **Relógios no fim da faixa** ([`stability.md`](stability.md#clocks-151)):
   `scripts/clocktest-qemu.py` começa os contadores a um minuto do estouro.
 

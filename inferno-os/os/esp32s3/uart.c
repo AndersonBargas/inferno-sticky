@@ -74,6 +74,7 @@ Queue	*uartiq;
 ulong	uartbaud = 115200;	/* what the IDF bootloader leaves set */
 ulong	uartrxbytes, uartrxdrop, uartrxovf, uartintrs;
 ulong	consrxchars;	/* console keystrokes, UART or USB (sleep.c: input) */
+ulong	consrxdrop;	/* those that found the keyboard queue full */
 int	uartintrok;
 
 static uchar	rxring[Ringsize];
@@ -455,6 +456,7 @@ uartinstall(void)
 	consolelogputs = klogputs;
 	if(kbdq == nil)
 		kbdq = qopen(2*1024, 0, nil, nil);
+	qnoblock(kbdq, 1);
 }
 
 /*
@@ -633,10 +635,15 @@ uartkproc(void *arg)
  * Drain UART0 RX into the devcons keyboard queue.  In raw mode the
  * interrupt hands the bytes to /dev/eia0; only if it is not installed
  * does the poll feed uartiq instead.
+ *
+ * It must not wait for whoever reads the keyboard: the same process feeds
+ * the watchdog and watches the panel.  A key that does not fit (nobody read
+ * the ~1000 before it) is dropped, counted and not echoed.
  */
 void
 uartpoll(void)
 {
+	static int full;
 	uchar buf[128];
 	int c, n, s;
 
@@ -657,15 +664,21 @@ uartpoll(void)
 	if(kbdq == nil)
 		return;
 	while((c = uartgetc()) >= 0){
-		char ch = c;
-
 		/* Ctrl-P: dump the framebuffer as RLE (does not reach the shell/wm) */
 		if(c == 0x10){
 			fbdump();
 			continue;
 		}
 		consrxchars++;
-		qwrite(kbdq, &ch, 1);
+		if(qlen(kbdq) == 0)
+			full = 0;
+		if(!qputbyte(kbdq, c)){
+			if(!full)
+				print("uart: nobody reads the keyboard: keys dropped\n");
+			full = 1;
+			consrxdrop++;
+			continue;
+		}
 		consoleecho(c);		/* local echo (respects raw mode) */
 	}
 }

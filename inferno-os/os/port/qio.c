@@ -52,6 +52,7 @@ struct Queue
 enum
 {
 	Maxatomic	= 64*1024,
+	Byteblock	= 64,		/* qputbyte fills blocks of this */
 };
 
 uint	qiomaxatomic = Maxatomic;
@@ -1356,6 +1357,57 @@ qiwrite(Queue *q, void *vp, int len)
 	} while(sofar < len && (q->state & Qmsg) == 0);
 
 	return sofar;
+}
+
+/*
+ *  queue one byte of a stream, and never wait: 0 if the queue is full or
+ *  there is no memory.  The bytes share blocks; with a block for each, a
+ *  2 KB queue is full with 25 of them.
+ */
+int
+qputbyte(Queue *q, int c)
+{
+	Block *b, *nb;
+	int dowakeup;
+
+	nb = nil;
+	for(;;){
+		ilock(q);
+		b = q->bfirst != nil ? q->blast : nil;
+		if(b != nil && b->wp < b->lim)
+			break;
+		if(q->len >= q->limit || (q->state & Qclosed)){
+			iunlock(q);
+			freeb(nb);
+			return 0;
+		}
+		if(nb != nil){
+			if(q->bfirst != nil)
+				q->blast->next = nb;
+			else
+				q->bfirst = nb;
+			q->blast = nb;
+			q->len += BALLOC(nb);
+			b = nb;
+			nb = nil;
+			break;
+		}
+		iunlock(q);
+		/* not allocb: it waits for memory */
+		nb = _allocb(Byteblock);
+		if(nb == nil)
+			return 0;
+	}
+	*b->wp++ = c;
+	q->dlen++;
+	dowakeup = q->state & Qstarve;
+	q->state &= ~Qstarve;
+	iunlock(q);
+
+	freeb(nb);
+	if(dowakeup)
+		wakeup(&q->rr);
+	return 1;
 }
 
 /*

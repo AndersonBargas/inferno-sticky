@@ -85,6 +85,14 @@ Where to look: `/dev/i2cctl` has the last failure of each bus
 `back=`; `/dev/sd0ctl` has `back=` and `last=`. The e-ink panel had its own
 recovery already ([`wm-eink.md`](wm-eink.md)).
 
+## Keys nobody reads (#142)
+
+| Found | Effect | Now |
+|---|---|---|
+| the process that takes the keys from the UART waited for room in the keyboard queue, and it is the one that feeds the watchdog and watches the panel (`esp32s3/uart.c`, `riscv/console.c`) | 25 keys typed at a program that does not read them, such as `sleep`, stopped the console, and the watchdog reset the chip after 60 s | it never waits. A key that does not fit is dropped, not echoed, counted in `keys=` of `/dev/eia0status`, and said once in the log |
+| each key took a block of its own, and the 2 KB of the queue were full with 25 | the same | keys share blocks (`qputbyte`, `port/qio.c`): about 1000 fit |
+| `snprint` with no room left returned a pointer difference from nil (`port/devcons.c`) | a string of over 500 letters in `sys->sprint`, such as the error for a command of 900 letters, crashed the kernel | returns 0 |
+
 ## 9P (#149)
 
 Client side (`port/devmnt.c`):
@@ -165,6 +173,7 @@ use only their differences, and no value of theirs can mean "none".
 | `scripts/faulttest-qemu.sh` | QEMU, image with `FAULTTEST=1` | `kerntest` (`port/faulttest.c`): the lock window, kernel processes ending by mistake, stack mark and guard, a broken heap header, nested interrupts, a tick that wakes a process, the boot stack, the cost of the check. `procfull`: 200 blocked processes. `memfault`: each allocation refused in turn. `styxfault` (`appl/test/styxfault.b`): broken 9P peers on both sides |
 | `scripts/healthtest-qemu.py` | the same image | the watchdog and the crash record, a recursion that overflows its stack ([`health.md`](health.md)) |
 | `scripts/clocktest-qemu.py` | the same image, and two of the Sticky | processes asleep, `/dev/time`, `timesync`, the panel, the touch and a Wi-Fi timer while each clock passes its limit |
+| `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
