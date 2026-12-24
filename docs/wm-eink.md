@@ -101,26 +101,37 @@ panel ([MicroPython](https://github.com/carlosperate/micropython-reterminal-stic
 from what this driver did in two ways, both changed on 2026-12-24:
 
 - **They clean with the panel's black and white full** (`0x22=0xF7`,
-  `0x21=0x40`).  We used the 4-grey waveform (`0xD7`), which expects a
+  `0x21=0`, the image in both planes).  We used the 4-grey waveform (`0xD7`), which expects a
   white glass and does not clear what is on it.  Every full is now `0xF7`,
   greys as the dither.  True greys are left for the sleep screen, after a
   `0xF7` that clears the glass, and for `dither off`.  No partial runs over
   a grey image: the next refresh is a full (`why=greys`).
 - **None has a reinforcing partial.**  Ours drove every pixel towards the
   colour it already had, every 4 partials, which charges the glass (the
-  MicroPython driver warns about it).  It is off (`EPDREINF=0`).
+  MicroPython driver warns about it).  It is gone: after 24 of them in a
+  row the blacks were light grey and a clean did not bring them back.
 
-The cost is a longer flash: the `0xF7` time on the Sticky is not measured
-yet (the log line `epd: mono full, wave=` has it), and the manual of a
-similar panel gives 3.5 s, against 1.2 s of the 4-grey one.
+The cost is a longer flash: 1.7 s on the Sticky, against 1.2 s of the
+4-grey one.
 
-This is inferred from the code of those firmwares, not yet proven on the
-glass.  To compare, photograph the screen after each of these; `fadetest N`
-does one clean and then N partials of a small block, with no other clean:
+`echo wipe 3 > /dev/epdctl` drives the whole glass black and then white
+three times and shows the screen again, for a glass that holds a charge.
+
+On the glass (photos, 2026-12-24) this was not enough.  Right after the
+new full the blacks are solid; after 20 partials of a small block, the
+block is still solid and the black nobody redrew is blotchy, with either
+waveform.  So it is the partial that spoils the pixels it leaves alone.
+
+The next suspect is what we do around each partial: a reset before and a
+power-off after.  The Seeed-derived firmwares run partials in a row with
+neither.  `keep on` does the same: the power goes off after 1.5 s of
+quiet, and before a sleep.  It is off by default until the glass shows
+that it helps.  `fadetest N` does one clean and then N partials of a small
+block, with no other clean (0 = the clean alone); photograph after each:
 
 ```
-echo full grey > /dev/epdctl; echo reinforce 4 > /dev/epdctl; echo fadetest 20 > /dev/epdctl
-echo full mono > /dev/epdctl; echo reinforce 0 > /dev/epdctl; echo fadetest 20 > /dev/epdctl
+echo keep off > /dev/epdctl; echo fadetest 20 > /dev/epdctl
+echo keep on > /dev/epdctl; echo fadetest 20 > /dev/epdctl
 ```
 
 `scripts/test-epd.sh` runs the driver on the host against a model of the
@@ -129,7 +140,7 @@ panel and causes each of these failures.
 ## Switching it at run time
 
 ```
-cat /dev/epdctl              # scale 2 / dither on / reinforce 0 / maxwait 500 / cleanidle 5000 / full mono
+cat /dev/epdctl              # scale 2 / dither on / maxwait 500 / cleanidle 5000 / full mono / keep off
 echo dither off > /dev/epdctl   # true greys, grey full on every grey change
 echo dither on > /dev/epdctl
 echo maxwait 800 > /dev/epdctl  # wait longer for a client that keeps drawing

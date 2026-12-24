@@ -192,7 +192,7 @@ clock virtual:
 | evento | tempo emulado |
 |---|---|
 | grey full (`0xd7`) | 1200 ms |
-| full preto e branco (`0xf7`) | 3500 ms (não medido no Sticky) |
+| full preto e branco (`0xf7`) | 1700 ms (medido no Sticky) |
 | parcial mono (`0xfc`) | 300 ms |
 | power off (`0x03`) | 50 ms |
 | fill (`0x46`/`0x47`) | 16 ms |

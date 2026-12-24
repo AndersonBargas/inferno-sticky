@@ -254,6 +254,7 @@ static struct {
 	int	bit, nbit;
 	int	hung;			/* SPI2: USR does not clear */
 
+	int	nreset;			/* hardware resets */
 	int	nact, nfull, nmono, npart, noff;	/* waveforms asked; nmono: the 0xF7 of nfull */
 	int	painted;		/* images that reached the glass */
 	int	unswept;		/* last full: pixels that did not come from their opposite */
@@ -311,6 +312,8 @@ refplanes(void)
 {
 	int x, y, i, l, pl, t, n, o, a, b, r, nerr, nwear;
 
+	if(wiping)
+		return;
 	refinv = epdphase == PH_INIT;
 	nerr = 0;
 	for(y = 0; y < PANELH; y++){
@@ -332,7 +335,7 @@ refplanes(void)
 				n = o = 0;	/* a true grey stays */
 			else{
 				n = t;
-				if(reinfnow || !refdith[i] && (pl == 1 || pl == 2))
+				if(!refdith[i] && (pl == 1 || pl == 2))
 					o = !t;
 				else
 					o = refbit(pl, x, y);
@@ -365,7 +368,7 @@ refshown(void)
 {
 	int i, l;
 
-	if(refinv)
+	if(refinv || wiping)
 		return;
 	for(i = 0; i < W*H; i++){
 		l = refnew[i]>>6;
@@ -393,8 +396,8 @@ paint(void)
 			a = pan.ram[0][r + x/8]>>(7 - x%8) & 1;
 			b = pan.ram[1][r + x/8]>>(7 - x%8) & 1;
 			if(pan.image == 0xf7){
-				if(pan.arg21 != 0x40)
-					bad("mono full with 0x26 in use", pan.arg21, 0);
+				if(pan.arg21 != (epdfullmono == 2 ? 0x40 : 0))
+					bad("mono full: 0x21", pan.arg21, epdfullmono);
 				pan.glass[y*PANELW + x] = a ? 3 : 0;
 			}else if(pan.image == 0xd7){
 				l = !a<<1 | !b;
@@ -466,7 +469,7 @@ activate(void)
 			pan.nfull++;
 		if(pan.upd == 0xf7)
 			pan.nmono++;
-		pan.busyend = now + (pan.upd == 0xfc ? 300 : pan.upd == 0xf7 ? 3500 : 1200)*Ms;
+		pan.busyend = now + (pan.upd == 0xfc ? 300 : pan.upd == 0xf7 ? 1700 : 1200)*Ms;
 	}
 	if(f == Stuck){
 		if(pan.image)
@@ -529,6 +532,7 @@ panreset(void)
 {
 	int i;
 
+	pan.nreset++;
 	/* what a hardware reset leaves in the RAM is not known */
 	for(i = 0; i < PLANESZ; i++)
 		pan.ram[0][i] = i*7, pan.ram[1][i] = i*13;
@@ -747,14 +751,12 @@ testimages(void)
 	wait = maxmem >= 0 ? 4*Sec : 0;	/* time for a full each time */
 	for(i = 0; i < 60 && !nodith; i++){
 		epddither = i/15 != 1;
-		epdreinf = i/15 == 2 ? 0 : 2;
 		noise(i%3 == 0);
 		run(wait ? wait : 1200*Ms);
 		checkglass("image");
 	}
 	epddither = 1;
-	epdreinf = EPDREINF;
-	/* dithering off, black and white only, reinforcing: EPDWIN's sync */
+	/* dithering off, black and white only: EPDWIN's sync */
 	settle();
 	epddither = 0;
 	for(i = 0; i < 12; i++){
@@ -824,7 +826,7 @@ testfaults(void)
 				spipins(hw);
 				plain();
 				if(f[i].full){
-					epdcleansoon();
+					epdcleansoon(1);
 					epdinvclean = 0;
 				}
 				noise(0);
@@ -855,7 +857,7 @@ testfaults(void)
 		noise(0);
 		run(20*Sec);
 		setfault(0xf7, Stuck, 0, 2);
-		epdcleansoon();
+		epdcleansoon(1);
 		noise(0);
 		run(20*Sec);
 		if(!epdok)
@@ -939,7 +941,7 @@ testclean(void)
 	settle();
 	n = epdinvpasses;
 	setfault(0xd7, Stuck, 0, 2);
-	epdcleansoon();
+	epdcleansoon(1);
 	noise(1);
 	run(30*Sec);
 	if(epdinvpasses == n || epdcleannext)
@@ -954,11 +956,11 @@ testmonofull(void)
 {
 	int i, n, p;
 
-	for(i = 0; i < 2; i++){
-		test = i ? "mono full" : "grey full";
+	for(i = 0; i < 3; i++){
 		settle();
-		epdfullmono = i;
-		epdcleansoon();
+		epdfullmono = (i + 2)%3;	/* bypass, grey, mono */
+		test = fullname();
+		epdcleansoon(1);
 		noise(1);
 		run(20*Sec);
 		checkglass("after the full");
@@ -978,7 +980,7 @@ testmonofull(void)
 	settle();
 	n = pan.nmono;
 	p = pan.npart;
-	epdcleansoon();
+	epdcleansoon(1);
 	noise(1);
 	run(5*Sec);
 	if(pan.nmono != n + 1 || pan.npart != p || !glassgrey)
@@ -994,9 +996,90 @@ testmonofull(void)
 		bad("then partials", pan.npart - p, 1);
 	checkglass("the partial after it");
 
+	/* a clean asked by hand: black and white, and partials go on after it */
+	test = "epdctl clean";
+	settle();
+	n = pan.nfull;
+	p = pan.npart;
+	epdcleansoon(0);
+	noise(1);
+	run(5*Sec);
+	if(pan.nfull != n + 1 || pan.upd != 0xf7 || glassgrey)
+		bad("one black and white full", pan.nfull - n, pan.upd);
+	noise(1);
+	run(5*Sec);
+	if(pan.nfull != n + 1 || pan.npart != p + 1)
+		bad("then a partial", pan.nfull - n, pan.npart - p);
+	checkglass("the partial after it");
+	n = pan.nfull;
+	p = pan.npart;
+	epdfadetest(0);
+	run(10*Sec);
+	if(pan.nfull != n + 1 || pan.npart != p)
+		bad("fadetest 0: the clean alone", pan.nfull - n, pan.npart - p);
+
+	/* the glass both ways, with a client drawing meanwhile */
+	test = "wipe";
+	settle();
+	n = pan.nmono;
+	p = pan.npart;
+	epdwipe(3);
+	noise(1);
+	run(60*Sec);
+	if(pan.nmono != n + 7 || pan.npart != p || panelunk)
+		bad("3 blacks, 3 whites and the screen", pan.nmono - n, pan.npart - p);
+	checkglass("after the wipe");
+	n = pan.nmono;
+	setfault(0xf7, Stuck, 1, 1);
+	epdwipe(3);
+	run(60*Sec);
+	if(pan.times || panelunk || !epdok)
+		bad("a wipe that fails", panelunk, pan.nmono - n);
+	checkglass("after the failure");
+
+	/* partials in a row with no reset and the power left on, until quiet */
+	test = "keep";
+	epdkeep = 1;
+	for(i = 0; i < 2; i++){
+		settle();
+		n = pan.nreset;
+		p = pan.noff;
+		epdfadetest(20);
+		run(1*Sec);		/* the kproc goes through it in one go */
+		if(fadeleft || pan.nreset > n + 2 || pan.noff != p)
+			bad("resets and power-offs between partials", pan.nreset - n, pan.noff - p);
+		run(3*Sec);
+		if(pan.hv || pan.noff != p + 1)
+			bad("powered off when quiet", pan.hv, pan.noff - p);
+	}
+	checkglass("after the fade test");
+	n = pan.nreset;
+	noise(1);
+	run(1200*Ms);
+	if(!pan.hv || pan.nreset != n)
+		bad("a partial after the power-off", pan.hv, pan.nreset - n);
+	epdsleeplock();
+	if(pan.hv)
+		bad("sleeping with the power on", 0, 0);
+	epdsleepunlock();
+	checkglass("after the sleep");
+	setfault(0xfc, Stuck, 0, 1);
+	noise(1);
+	run(20*Sec);
+	if(pan.times || panelunk || pan.hv)
+		bad("a kept partial that fails", panelunk, pan.hv);
+	checkglass("after the failure");
+	for(i = 0; i < 40; i++){
+		noise(i & 1);
+		run((300 + rnd(2500))*Ms);
+	}
+	run(20*Sec);
+	checkglass("mixed use");
+	epdkeep = 0;
+
 	test = "mono full that fails";
 	setfault(0xf7, Stuck, 0, 1);
-	epdcleansoon();
+	epdcleansoon(1);
 	noise(1);
 	run(30*Sec);
 	if(pan.times || !epdok)
@@ -1025,7 +1108,7 @@ testflushes(void)
 		printf("test-epd:   drawing every %d ms for 20 s: %d images, "
 			"longest wait of a drawing %d ms\n",
 			every[i], pan.painted - n, (int)(worst/Ms));
-		if(worst > 4800*Ms)	/* a full (3.5 s here), a quiet window, a partial */
+		if(worst > 3000*Ms)	/* a full (1.7 s), a quiet window, a partial */
 			bad("a drawing waited", every[i], worst/Ms);
 		checkglass("after the drawing");
 	}
@@ -1048,7 +1131,7 @@ testflushes(void)
 	for(i = 0; i < 2; i++){
 		settle();
 		n = pan.painted;
-		epdcleansoon();
+		epdcleansoon(1);
 		noise(0);
 		client.every = 30*Ms;
 		client.left = 10;
@@ -1072,7 +1155,7 @@ testdead(void)
 	setfault(0xfc, Stuck, 0, 1);
 	pan.fault = None;
 	setfault(0xf7, Stuck, 0, 1<<30);
-	epdcleansoon();
+	epdcleansoon(1);
 	noise(0);
 	run(60*Sec);
 	if(epdok)

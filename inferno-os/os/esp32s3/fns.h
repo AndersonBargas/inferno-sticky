@@ -91,15 +91,17 @@ int	epdinit(void);
 void	epdkproc(void*);
 int	epdbusy(void);		/* dirty/refresh in progress */
 void	epdsetquiet(int);	/* base silence window (energy profile) */
-void	epdcleansoon(void);	/* next refresh is a grey full */
+void	epdcleansoon(int);	/* next refresh is a full; 1: in true greys */
 void	epdsetdither(int);	/* grey dithered in the fast partial, or true grey */
 extern	int	epddither;
-extern	int	epdreinf;	/* re-drive every B/W pixel each N real partials (epd.c) */
+char*	fullname(void);
+void	epdwipe(int);		/* the glass black and white n times (epd.c) */
 extern	int	epdmaxwait;	/* ms a pending drawing may wait for quiet (epd.c) */
 void	epdsetmaxwait(int);
 extern	int	epdcleanms;	/* quiet ms before a clean that is due (epd.c) */
 void	epdsetcleanidle(int);
 extern	int	epdfullmono;	/* fulls with the 0xF7 waveform (epd.c) */
+extern	int	epdkeep;	/* no reset or power-off between partials (epd.c) */
 void	epdfadetest(int);
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);

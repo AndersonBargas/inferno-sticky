@@ -93,7 +93,7 @@ index 0000000..b2095c0
 +/* Waveform durations, in emulated milliseconds.  The real glass measures
 + * ~1.22 s for the grey waveform and ~0.3 s for the mono partial. */
 +#define BUSY_GREY_MS   1200
-+#define BUSY_MONO_MS   3500
++#define BUSY_MONO_MS   1700
 +#define BUSY_PART_MS   300
 +#define BUSY_POFF_MS   50
 +#define BUSY_FILL_MS   16
