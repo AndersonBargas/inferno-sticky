@@ -215,8 +215,8 @@
 #define EPDFADEPX	200	/* smaller partials do not count for EPDPARTMAX */
 #endif
 /*
- * Provisional: 20 is where the black was seen weaker, not where it starts.
- * /dev/epdctl "cleanevery N" changes it; 0 = small partials do not count.
+ * 20 is what the owner judged on the glass and found good, at VCOM -1.5 V
+ * (2026-12-24); more was not tried.  /dev/epdctl "cleanevery N" changes it; 0 = small partials do not count.
  */
 #ifndef EPDPARTALL
 #define EPDPARTALL	20	/* partials of any size before a clean */
@@ -1782,14 +1782,17 @@ hvoff(void)
  * one at rest, ~10 ms each (frame rate code 8).
  *
  * The voltages are the controller's power-on values: gates 20 V, sources
- * 15, 5 and -15 V (the panel's limit is 17), VCOM -1.2 V.
+ * 15, 5 and -15 V (the panel's limit is 17); VCOM is ours, -1.5 V
+ * (theirs is -1.2): it is what the still pixels feel, and at -1.2 V their
+ * black weakened over 20 partials.  More negative darkens the white.
  *
  * The table, the pulses and the register values come from the SSD1677
  * driver of SolarOS, whose waveform is from Fastwave
  * (https://github.com/bootdsc/Fastwave-Eink-Driver), Copyright 2026
  * Bootdsc; both under the Apache License 2.0: see NOTICE.fastwave.
  * Changed here: written again for this driver, which sends the frame and
- * the one before it instead of a mask for each colour.
+ * the one before it instead of a mask for each colour, and with another
+ * VCOM.
  */
 enum {
 	Pulses	= 5,
@@ -1817,7 +1820,7 @@ loadlut(void)
 	cmddata(0x32, lut, sizeof lut);
 	cmd1(0x03, 0x17);
 	cmddata(0x04, volts, sizeof volts);
-	cmd1(0x2c, 0x30);
+	cmd1(0x2c, 0x3c);	/* VCOM -1.5 V */
 	cmddata(0x37, zero, sizeof zero);
 	if(spierr)
 		return -1;

@@ -133,10 +133,14 @@ after a reset or a full, partials in a row go without a reset, and the
 power goes off after each one.  About 0.45 s, as before.
 
 On the glass (photos, 2026-12-24): after 20 partials there are no
-blotches, but the still black is weaker all over, and a plain `clean`
-brings it back.  Every partial scans the whole glass, so the small ones,
-the clock's too, now count towards a clean: `cleanevery N`, 20 for now.
-The limit is not settled.  To compare, on a glass that a clean
+blotches, but with SolarOS's VCOM, -1.2 V, the still black is weaker all
+over, and a plain `clean` brings it back.  With -1.5 V the owner found the
+screen good after the same 20; the background is a little less light, so
+do not go further.  One test for each value, judged by eye.
+
+Every partial scans the whole glass, so the small ones,
+the clock's too, now count towards a clean: `cleanevery N`, 20.  More
+than that was not tried.  To compare, on a glass that a clean
 leaves solid, photograph after each line (`fadetest N` is one clean and
 then N partials of a small block; 0 is the clean alone):
 
