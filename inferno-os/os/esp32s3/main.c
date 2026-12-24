@@ -324,6 +324,13 @@ main(void)
 	 * clock and console do not exist yet.  See os/<board>/board.c.
 	 */
 	boardearly();
+#ifdef FAULTTEST
+	{
+		extern void clockpreset(void);
+
+		clockpreset();		/* clock.c; before the first perfmark */
+	}
+#endif
 	/*
 	 * The main() mark is the first thing after the latch: the SoC
 	 * SYSTIMER counts from reset, so this number includes ROM + second

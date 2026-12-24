@@ -456,7 +456,7 @@ ipifcadd(Ipifc *ifc, char **argv, int argc, int tentative, Iplifc *lifcp)
 		lifc->autoflag = 1;
 		lifc->validlt = 0xffffffff;
 		lifc->preflt = 0xffffffff;
-		lifc->origint = NOW / 1000;
+		lifc->origint = NOWSEC;
 	}
 	lifc->next = nil;
 
@@ -947,7 +947,7 @@ iplinkfree(Iplink *p)
 
 	l = &freeiplink;
 	for(np = *l; np; np = *l){
-		if(np->expire > now){
+		if((long)(now - np->expire) > 0){
 			*l = np->next;
 			free(np);
 			continue;
@@ -966,7 +966,7 @@ ipselffree(Ipself *p)
 
 	l = &freeipself;
 	for(np = *l; np; np = *l){
-		if(np->expire > now){
+		if((long)(now - np->expire) > 0){
 			*l = np->next;
 			free(np);
 			continue;
@@ -1213,7 +1213,7 @@ v6addrcurr(Iplifc *lifc)
 {
 	ulong now;
 
-	now = NOW/1000;
+	now = NOWSEC;
 	return lifc->preflt == 0xffffffff || lifc->preflt >= now-lifc->origint;
 }
 
@@ -1669,7 +1669,7 @@ ipifcaddpref6(Ipifc *ifc, char**argv, int argc)
 	uchar	autoflag = 1;
 	long 	validlt = 0xffffffff;
 	long 	preflt = 0xffffffff;
-	long	origint = NOW / 1000;
+	long	origint = NOWSEC;
 	uchar	prefix[IPaddrlen];
 	int	plen = 64;
 	Iplifc	*lifc;

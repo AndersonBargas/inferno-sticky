@@ -136,12 +136,35 @@ mount, while processes and channels are made, and while a cut link comes back:
 `allocb` now waits up to 2 s for memory, as `smalloc` does for ever, before
 it is an error.
 
+## Clocks (#151)
+
+A counter that goes round, or a difference that no longer fits an `int`,
+shows up only after the machine has been on for long. Kernels built with
+`FAULTTEST=1` can start with their clocks a minute before any of these limits,
+or take every clock ahead at once (`echo clock 2200 > /dev/healthtest`), as a
+screen left alone for 37 minutes does. `scripts/clocktest-qemu.py` does both.
+
+| On for | Limit | Effect | Now |
+|---|---|---|---|
+| 36 min with no refresh | 2^31 us in an `int` (`epd.c`, `usince`) | the next image waited up to 36 min for the panel to look idle | the difference saturates (#189); `touch.c` did the same sum, and no effect was seen there |
+| 71.6 min, and every 71.6 min | 2^32 us (`wifi/osi.c`) | a timer of the Wi-Fi blob due after the wrap never fired, and the blob saw time go back | 64 bits (`clockus64`) |
+| 24.8 days | `Sys->millisec` negative (`timesync`) | the time of the next sync read as "none": the clock was not synced again by itself | a flag says whether there is one; a period is at most 24 days |
+| 24.8 days | pointer times over 2^31 (`wmlib.b`) | `int string` stops at 2^31-1, so all clicks had the same time; acme would take any two for a double click (read in the code, not reproduced) | the number wraps, as the differences expect |
+| 24.8 days since the mount | `dossrv` | wrong dates on files written to a FAT card (read in the code) | the time comes from `/dev/time` |
+| 49.7 days | 2^32 ms (`port/devcons.c`) | `/dev/time` went back 49.7 days | the ticks are counted in 64 bits |
+| 49.7 days | `ip/`: fragments, addresses put aside, IPv6 lifetimes | compared as absolute times (read in the code) | compared by their difference |
+| 497 days | 2^32 ticks (`port/proc.c`, `port/alarm.c`) | `sleep` returned at once, over and over | compared by their difference |
+
+`Sys->millisec` and `/dev/msec` still go round, by definition: a program must
+use only their differences, and no value of theirs can mean "none".
+
 ## Tests
 
 | Command | Where | Covers |
 |---|---|---|
 | `scripts/faulttest-qemu.sh` | QEMU, image with `FAULTTEST=1` | `kerntest` (`port/faulttest.c`): the lock window, kernel processes ending by mistake, stack mark and guard, a broken heap header, nested interrupts, a tick that wakes a process, the boot stack, the cost of the check. `procfull`: 200 blocked processes. `memfault`: each allocation refused in turn. `styxfault` (`appl/test/styxfault.b`): broken 9P peers on both sides |
 | `scripts/healthtest-qemu.py` | the same image | the watchdog and the crash record, a recursion that overflows its stack ([`health.md`](health.md)) |
+| `scripts/clocktest-qemu.py` | the same image, and two of the Sticky | processes asleep, `/dev/time`, `timesync`, the panel, the touch and a Wi-Fi timer while each clock passes its limit |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
@@ -165,3 +188,5 @@ and the attempt to cut the rail, which stays on in QEMU.
   kernel.
 - The recovery of the touch, the sensors and the card with real faults.
 - The stack marks in long use, with Wi-Fi on.
+- Wi-Fi connected for more than 72 minutes, across the wrap of the
+  microseconds: QEMU has no radio, only the timer was tested.
