@@ -40,6 +40,13 @@ def typed(c, text, secs):
     return c.m.out[start:]
 
 
+def forget(c):
+    """drop the line of x: ^U, once the shell reads again and the queue has room"""
+    c.m.wait(rb"awake\n(?:\[.*\n)*; ", 20)
+    time.sleep(2)
+    c.m.type("\x15")
+
+
 def drops(c):
     m = re.search(rb" keys=(\d+)/(\d+)\n", c.m.run("cat /dev/eia0status"))
     if m is None:
@@ -69,7 +76,7 @@ def flood(c):
     out = typed(c, "x"*3000, 12)
     if len(re.findall(DROPPED, out)) != 1:
         c.bad.append("the drop was not said once")
-    c.m.type("\x15")		# ^U: forget the line of x
+    forget(c)
     c.quiet(2)
     n = drops(c)
     if not 1900 <= n <= 2200:
@@ -93,7 +100,7 @@ def longline(c):
 def minute(c):
     """the watchdog as it is in a release: 60 s"""
     typed(c, "x"*200, 75)
-    c.m.type("\x15")
+    forget(c)
     c.quiet(1)
 
 
