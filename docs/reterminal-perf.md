@@ -37,11 +37,28 @@
 Each `=0` restores the previous behaviour, so the A/B is one rebuild.
 
 `memmove`, `memset` and `memcmp` (`libkern`) work a word at a time (issue
-#157); `memcmp` only when both sides have the same alignment. The gain is
-not measured on silicon yet. To measure it, build with `MEMTEST=1`: at boot
-the kernel checks the three against the byte loops they replaced and prints
-the CPU cycles of both, in DRAM and in PSRAM (`memtest:` lines,
-`os/esp32s3/memtest.c`). In QEMU those times mean nothing.
+#157); `memcmp` only when both sides have the same alignment. CPU cycles on
+the Sticky (2026-12-24, one boot, each figure the least of 5 runs):
+
+| case | bytes at a time | words | change |
+|---|---|---|---|
+| PSRAM, 98304 bytes: move | 1,424,025 | 962,485 | -32% |
+| move, different alignments | 1,429,370 | 972,755 | -32% |
+| move down, overlapping | 1,405,891 | 619,041 | -56% |
+| set | 722,765 | 618,329 | -14% |
+| cmp | 1,391,174 | 664,142 | -52% |
+| PSRAM, 4 bytes: move | 63 | 82 | +19 cycles |
+| move, different alignments | 63 | 90 | +27 cycles |
+| DRAM, 4 bytes: move | 77 | 79 | +2 cycles |
+| move, different alignments | 77 | 95 | +18 cycles |
+| set, 4 bytes | 52 | 57 | +5 cycles |
+
+At 1024 aligned bytes the three are 8 to 13 times faster, in DRAM and in
+PSRAM; `memcmp` of 98304 bytes with different alignments is 0.4% slower.
+
+To measure again, build with `MEMTEST=1`: at boot the kernel checks the
+three against the byte loops and prints the cycles of both (`memtest:`
+lines, `os/esp32s3/memtest.c`). In QEMU those times mean nothing.
 
 DRAM budget with everything on (delivery image, QEMU): DRAM bank 104 KB
 (the 40 KB difference is the IRAM code), 81 KB used by ten kernel stacks,
