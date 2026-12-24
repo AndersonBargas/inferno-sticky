@@ -118,7 +118,8 @@ class Reading:
         for t in lines:
             m = PS.match(t)
             if m:
-                self.procs[int(m.group(1))] = (int(m.group(2)), m.group(3))
+                # "Ps[$Sys]" is Ps in a system call, seen with the JIT off
+                self.procs[int(m.group(1))] = (int(m.group(2)), m.group(3).split("[")[0])
                 continue
             m = HOLD.match(t)
             if m:
