@@ -164,7 +164,8 @@ kfs(args: list of string): string
 # printing why on fd 2
 serve(fd: ref Sys->FD, args: list of string, r: chan of string)
 {
-	sys->pctl(Sys->FORKFD, nil);
+	# only the ones it needs: see runproc in sysupdate.b
+	sys->pctl(Sys->NEWFD, 1 :: 2 :: fd.fd :: nil);
 	sys->dup(fd.fd, 0);
 	fd = nil;
 	c := load Command KFS;
