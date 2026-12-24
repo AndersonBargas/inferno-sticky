@@ -184,7 +184,7 @@ def pauses():
     finally:
         del os.environ["ICOUNT"]
     try:
-        g.wait(r"\n; ", 60)
+        g.wait(r"\n; ", 180)	# slow to boot, counting instructions
         vmfree(g, "-p", "other programs run during the curves")
     finally:
         g.kill()

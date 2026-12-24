@@ -99,7 +99,7 @@ The longest time a second program went without running, in QEMU with
 | P-384 signature check | 700 | 700 | 920 | 20 |
 
 The curve itself takes longer because the others now run meanwhile. Beside a
-program that never sleeps, the P-384 check took 1.8 s. `tlsbench` prints the
+program that never sleeps, the P-384 check took about 2 s. `tlsbench` prints the
 same column; it has not been read on the Sticky yet. The touch driver, every
 5 s without a touch, can add some 30 ms.
 
