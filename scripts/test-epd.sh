@@ -33,11 +33,14 @@ for conf in "" "-DEPDSPI=0" "-DEPDWIN=1"; do
 		-DEPDPARTIAL=1 -DBATGUARD=1 -DBATLOW=15 $conf \
 		-I "$OUT" -I "$ROOT/inferno-os/os/reterminal-sticky" \
 		-o "$bin" "$ROOT/scripts/test-epd.c"
+	# with memory for only the first 0-3 buffers: the same in every one
+	few=
+	[ -n "$conf" ] || few="0 1 2 3"
 	for scale in 1 2; do
-		for mem in "" nodith; do
+		for mem in "" nodith $few; do
 			# shellcheck disable=SC2086
 			{ "$bin" $scale $mem; echo "exit $?"; } \
-				> "$bin-$scale$mem.log" 2>&1 &
+				> "$bin-$scale${mem:+-$mem}.log" 2>&1 &
 		done
 	done
 done

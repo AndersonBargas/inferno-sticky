@@ -46,6 +46,10 @@ void	setupAESGCMstate(AESGCMstate *s, uchar *key, int keylen, uchar *iv, int ivl
 int	aesgcm_encrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad, uchar tag[16], AESGCMstate *s);
 int	aesgcm_decrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad, uchar tag[16], AESGCMstate *s);
 
+/* ChaCha20-Poly1305, RFC 8439 (ccpoly.c) */
+void	ccpoly_encrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad, uchar tag[16], uchar key[32], uchar nonce[12]);
+int	ccpoly_decrypt(uchar *dat, ulong ndat, uchar *aad, ulong naad, uchar tag[16], uchar key[32], uchar nonce[12]);
+
 void	secureZero(void *p, ulong n);
 
 /*/////////////////////////////////////////////////////// */

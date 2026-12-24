@@ -2855,11 +2855,37 @@ procsyn(Conv *s, Tcp *seg)
 	tcb->cwind = tcb->mss;
 }
 
+static void
+dropreseq(Tcpctl *tcb)
+{
+	Reseq *rp, *rp1;
+
+	for(rp = tcb->reseq; rp != nil; rp = rp1){
+		rp1 = rp->next;
+		freeblist(rp->bp);
+		free(rp);
+	}
+	tcb->reseq = nil;
+}
+
 int
 addreseq(Tcpctl *tcb, Tcppriv *tpriv, Tcp *seg, Block *bp, ushort length)
 {
 	Reseq *rp, *rp1;
 	int i, rqlen, qmax;
+
+	/*
+	 * Out-of-order segments wait here for the one that fills the hole,
+	 * and they count against the limit of iallocb.  If they reach it, the
+	 * drivers drop every frame, the missing segment among them, and
+	 * nothing ever frees them.  Leave half of the limit for the rest: give
+	 * the queue up and wait for the retransmission.
+	 */
+	if(iallochigh()){
+		freeblist(bp);
+		dropreseq(tcb);
+		return 0;
+	}
 
 	rp = malloc(sizeof(Reseq));
 	if(rp == nil){
@@ -2908,12 +2934,7 @@ addreseq(Tcpctl *tcb, Tcppriv *tpriv, Tcp *seg, Block *bp, ushort length)
 
 		// delete entire reassembly queue; wait for retransmit.
 		// - should we be smarter and only delete the tail?
-		for(rp = tcb->reseq; rp != nil; rp = rp1){
-			rp1 = rp->next;
-			freeblist(rp->bp);
-			free(rp);
-		}
-		tcb->reseq = nil;
+		dropreseq(tcb);
 
 	  	return -1;
 	}
