@@ -12,6 +12,8 @@
 #                 the out-of-memory and fault tests on an image with failpoints
 #                 (scripts/faulttest-qemu.sh) and hangs and crashes on the
 #                 same image (scripts/healthtest-qemu.py).
+#   clocks        the kernel's clocks at the end of their range, on images
+#                 with failpoints (scripts/clocktest-qemu.py).
 #   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
 #                 QEMU, and the ESP32-S31 image on Espressif's emulator.
 name: ci
@@ -127,6 +129,16 @@ jobs:
           ./scripts/faulttest-qemu.sh build > /tmp/faulttest.log 2>&1 || { tail -50 /tmp/faulttest.log; exit 1; }
           git status --short
 
+      # The Sticky's window system, and the same with the Wi-Fi blob but no
+      # radio (scripts/clocktest-qemu.py).
+      - name: Clock-test images (FAULTTEST=1)
+        run: |
+          . ./scripts/env.sh
+          export BOARD=reterminal-sticky
+          OUT=$PWD/out/clocktest ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log; exit 1; }
+          WIFI=3 WIFIPHY=0 OUT=$PWD/out/clockwifi ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log | cut -c1-2000; exit 1; }
+          git status --short
+
       - name: Network-drop image (scripts/netdrop, FAULTTEST=1)
         run: |
           . ./scripts/env.sh
@@ -155,6 +167,8 @@ jobs:
             out/esp32s3-devkitc/
             out/faulttest/
             out/netdrop/
+            out/clocktest/flash.bin
+            out/clockwifi/flash.bin
             out/bootloader/bootloader/bootloader.bin
             out/host/limbo
             out/host/build-dis.log
@@ -287,6 +301,42 @@ jobs:
         if: always()
         with:
           name: netdrop
+          path: out/smoke/
+          retention-days: 14
+
+  # Counters that go round in 36 minutes to 497 days, a minute after boot.
+  clocks:
+    needs: [build, qemu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore QEMU
+        uses: actions/cache/restore@v4
+        with:
+          path: qemu/build
+          key: qemu-${{ runner.os }}-24.04-${{ hashFiles('qemu/patches/*', 'qemu/build.sh') }}
+          fail-on-cache-miss: true
+
+      - name: QEMU runtime libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libglib2.0-dev libpixman-1-dev libsdl2-dev \
+            libgcrypt20-dev libslirp-dev
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: out
+
+      - name: Clocks at the end of their range
+        run: python3 scripts/clocktest-qemu.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clocks
           path: out/smoke/
           retention-days: 14
 

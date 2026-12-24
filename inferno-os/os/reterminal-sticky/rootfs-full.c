@@ -1,5 +1,5 @@
 /* gerado por hostbuild/mkroot.py -- nao editar */
-/* rootimg: 531 qids, 479 arquivos, 2165247 bytes; secao .iromdata */
+/* rootimg: 532 qids, 480 arquivos, 2167039 bytes; secao .iromdata */
 #include "u.h"
 #include "../port/lib.h"
 #include "mem.h"
@@ -9,4 +9,4 @@
 
 /* as tabelas e os bytes do FS da particao ficam em rootfs.img */
 /* magic, nqid, nbytes, soma (area de dados); rootsel.c confere */
-__attribute__((section(".iromdata"))) ulong fullhdr[4] = {0x52465331, 531, 2165247, 0xba56e0d9};
+__attribute__((section(".iromdata"))) ulong fullhdr[4] = {0x52465331, 532, 2167039, 0xd235d0eb};

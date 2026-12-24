@@ -30,7 +30,7 @@ checkalarms(void)
 			p->trend = 0;
 			continue;
 		}
-		if(now < p->twhen)
+		if((long)(now - p->twhen) < 0)	/* the tick count wraps */
 			break;
 		wakeup(p->trend);
 		talarm.list = p->tlink;

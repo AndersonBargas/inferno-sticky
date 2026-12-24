@@ -63,13 +63,7 @@
 enum {
 	SYSTIMER	= 0x60023000,
 	STCONF		= 0x00,
-	STUNIT0_OP	= 0x04,
-	STUNIT0_LO	= 0x44,
 	STCLK_EN	= 1UL<<31,	/* SYSTIMER_CLK_EN */
-	STUNIT0_EN	= 1UL<<30,	/* TIMER_UNIT0_WORK_EN */
-	STUPDATE	= 1UL<<30,	/* comando: congela HI/LO */
-	STVALID		= 1UL<<29,	/* pronto */
-	STTICKUS	= 16,		/* UNIT0 = 16 MHz -> 1 us */
 
 	Beatms		= 5000,		/* periodo da linha beat (default; beatset) */
 	Idlems		= 10000,	/* limiar do ALERTA de inatividade */
@@ -121,59 +115,18 @@ static ulong	beatev0, beatrd0, beatref0, beatdraw0;	/* ultima amostra */
 static ulong	beatrefline;	/* beatrefs na batida anterior (delta) */
 
 /*
- * UNIT0 counts 16 MHz ticks in a 32-bit register, so the microsecond value
- * read here wraps every 2^28 us (~268 s).  The beat keeps the absolute
- * uptime by accumulating the full wraps: `vm' is a share of uptime, and a
- * run longer than 4.5 min would otherwise read the wrapped value as if the
- * clock had restarted.  The counter is only ever enabled (never reset) by
- * the epd driver, so a decrease means a real wrap.
+ * Microseconds since reset (clock.c), 0 while the counter is off.  This
+ * used to add up the turns of the counter's low 32 bits, one every 268 s:
+ * two processes asking at once could count one that did not happen, and
+ * those that passed in a light sleep were lost.
  */
-static ulong	beatuslast;	/* ultima leitura crua (us, 2^28) */
-static uvlong	beatuswrap;	/* voltas completas do contador */
-
 static uvlong
 beatus(void)
 {
-	volatile ulong *op;
-	ulong v, conf;
-	uvlong us;
-	int i, x;
-
-	/*
-	 * Not only the console kproc asks the time: the touch kproc does
-	 * too (beatnowus).  One of them preempted between the latch and
-	 * the wrap check below, the other one passes with a later value,
-	 * and the first then sees its own as "the counter went back": a
-	 * wrap that did not happen, 268 s added for good.  The soak test
-	 * caught it as "the console loop did not run for 268s" about once
-	 * an hour.  The latch (STUPDATE) is one register for both as well.
-	 */
-	x = splhi();
-	conf = *(volatile ulong*)(SYSTIMER+STCONF);
-	if((conf & (STCLK_EN|STUNIT0_EN)) != (STCLK_EN|STUNIT0_EN)){
-		/* outro driver (epd) liga; aqui so' evitamos ler um contador
-		 * morto.  Nao mexemos no CONF: o epd imprime a transicao. */
-		if((conf & STCLK_EN) == 0){
-			splx(x);
-			return 0;
-		}
-	}
-	op = (volatile ulong*)(SYSTIMER+STUNIT0_OP);
-	*op = STUPDATE;
-	for(i = 0; i < 200; i++)
-		if((*op & STVALID) != 0)
-			break;
-	if(i == 200){
-		splx(x);
+	/* the epd turns it on and prints the transition: CONF is only read */
+	if((*(volatile ulong*)(SYSTIMER+STCONF) & STCLK_EN) == 0)
 		return 0;
-	}
-	v = *(volatile ulong*)(SYSTIMER+STUNIT0_LO) / STTICKUS;
-	if(v < beatuslast)
-		beatuswrap += 1UL << 28;
-	beatuslast = v;
-	us = beatuswrap + v;
-	splx(x);
-	return us;
+	return clockus64();
 }
 
 /*
@@ -213,8 +166,8 @@ beattouch(int kind)
 ulong
 beatnowus(void)
 {
-	/* the callers (touch.c) only take differences shorter than the
-	 * 2^28 us wrap, and unsigned subtraction stays correct modulo 2^32 */
+	/* wraps in 71.6 min: the callers (touch.c) take differences, which
+	 * unsigned subtraction keeps correct modulo 2^32 */
 	return (ulong)beatus();
 }
 

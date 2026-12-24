@@ -598,7 +598,7 @@ ip4reassemble(IP *ip, int offset, Block *bp, Ip4hdr *ih)
 		fnext = f->next;	/* because ipfragfree4 changes the list */
 		if(f->src == src && f->dst == dst && f->id == id)
 			break;
-		if(f->age < NOW){
+		if((long)(NOW - f->age) > 0){
 			ip->stats[ReasmTimeout]++;
 			ipfragfree4(ip, f);
 		}
