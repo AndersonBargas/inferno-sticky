@@ -18,6 +18,16 @@ in QEMU or on the host; what needs the device is in
 `sleep`/`wakeup`/`tsleep`, `swiproc`, the alarm list and `qlock` were read
 for lost wakeups and lock order; nothing was found there.
 
+Processes that wait for each other's locks are now looked for while the system
+runs, and said in the log ([`health.md`](health.md#processes-that-wait-for-each-other)).
+A checker of the order in which locks are taken, as the WITNESS of FreeBSD, was
+tried and left out. It remembered each pair of locks taken one inside the other
+and complained when a pair showed up in both orders. In 7 minutes of use of the
+Sticky image in QEMU it found no pair in both orders. It costs a search at each lock
+taken inside another, and its table does not stop growing (1378 pairs by then), because
+most locks live in objects that come and go. To be worth it, it needs the locks
+named by kind, as WITNESS does, in a test image only.
+
 A Limbo process blocked in a system call holds a kernel process. With all of
 them held, the last one took the Dis VM with it and nothing ran again (#171).
 Now a system call that finds no process to leave the VM to goes on without
@@ -141,7 +151,7 @@ it is an error.
 | Command | Where | Covers |
 |---|---|---|
 | `scripts/faulttest-qemu.sh` | QEMU, image with `FAULTTEST=1` | `kerntest` (`port/faulttest.c`): the lock window, kernel processes ending by mistake, stack mark and guard, a broken heap header, nested interrupts, a tick that wakes a process, the boot stack, the cost of the check. `procfull`: 200 blocked processes. `memfault`: each allocation refused in turn. `styxfault` (`appl/test/styxfault.b`): broken 9P peers on both sides |
-| `scripts/healthtest-qemu.py` | the same image | the watchdog and the crash record, a recursion that overflows its stack ([`health.md`](health.md)) |
+| `scripts/healthtest-qemu.py` | the same image | the watchdog and the crash record, a recursion that overflows its stack, five deadlocks and locks held for long ([`health.md`](health.md)) |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
@@ -165,3 +175,6 @@ and the attempt to cut the rail, which stays on in QEMU.
   kernel.
 - The recovery of the touch, the sensors and the card with real faults.
 - The stack marks in long use, with Wi-Fi on.
+- The search for deadlocks in long use with Wi-Fi and Bluetooth on:
+  `deadlocks=0` in `/dev/health`, and the `cpu=` of the `beat` line at rest
+  against the version before.

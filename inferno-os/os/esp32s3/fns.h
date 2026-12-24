@@ -447,6 +447,13 @@ void	healthstart(void);
 void	healthtick(Ureg*);
 void	healthrun(void);
 void	healthprogress(void);
+/* port/lockstat.c: processes that wait for each other */
+typedef struct Lockstat Lockstat;
+extern ulong	ndeadlock;
+Lockstat*	lockstatalloc(void);
+char*	lockstatstr(Lockstat*, char*, char*);
+void	lockwatch(void);
+int	nqlocked(void);
 void	healthop(char*);
 ulong	excmoff(void);			/* intr.c */
 void	crashrecord(int, ulong, ulong, ulong, ulong, ulong*, char*);

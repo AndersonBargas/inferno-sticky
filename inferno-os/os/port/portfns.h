@@ -243,6 +243,7 @@ int		qisclosed(Queue*);
 int		qiwrite(Queue*, void*, int);
 int		qlen(Queue*);
 void		qlock(QLock*);
+void		qwaits(QLock*, ulong);
 void		qnoblock(Queue*, int);
 Queue*		qopen(int, int, void (*)(void*), void*);
 int		qpass(Queue*, Block*);
