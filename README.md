@@ -397,6 +397,7 @@ This is a **derived work**, not an official Inferno or Seeed product.
 | Web PKI roots | `rootimg/lib/tls/ca.pem` | Mozilla's CA list as shipped by [certifi](https://github.com/certifi/python-certifi) 2026.11.20 | MPL-2.0 |
 | Cloudflare roots, and the tunnel protocol (Cap'n Proto interface ids, frames) cftunnel speaks | `apps/cftunnel/ca.pem`, `inferno-os/appl/cmd/cftunnel/` | [cloudflared](https://github.com/cloudflare/cloudflared) (`tlsconfig/cloudflare_ca.go`, `tunnelrpc`), Copyright Cloudflare | Apache-2.0; cftunnel is a new implementation, no cloudflared code is copied |
 | Time zones | `rootimg/locale/` | generated from the [IANA tz database](https://www.iana.org/time-zones) (`scripts/mkzones.py`) | public domain |
+| Waveform of the e-ink partial refresh | `inferno-os/os/reterminal-sticky/epd.c`, `NOTICE.fastwave` | SolarOS and [Fastwave](https://github.com/bootdsc/Fastwave-Eink-Driver), written again for this driver | Apache-2.0 |
 | WPA2/WPA3 supplicant | `inferno-os/os/esp32s3/wifi/wpa.c`, `sae.c` | written for this port after ESP-IDF's `esp_supplicant` and [hostap](https://w1.fi/hostap/)'s wpa_supplicant (behaviour, test vectors) | references only (BSD, Apache-2.0) |
 | Panel bring-up | `inferno-os/os/reterminal-sticky/epd.c` | after the [MicroPython driver for the Sticky](https://github.com/carlosperate/micropython-reterminal-sticky) | reference (MIT) |
 | `dtoa` | `hostbuild/dtoa-local.c`, `inferno-os/libmath/dtoa.c` | David M. Gay's netlib `dtoa.c`, via Inferno | netlib's permissive terms, as in upstream Inferno |
