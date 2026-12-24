@@ -77,6 +77,20 @@ jobs:
             echo "::error::no green ci run on $GITHUB_REF_NAME to take the images from"
             exit 1
           }
+          # The head of the branch may be newer than that run.  While its
+          # own ci is still going, stop here: the first run by hand after
+          # the merge that brought this test tried the commit before it,
+          # which had no test.  With no ci on the way (it failed, or
+          # there was none), go on with the older images and say so.
+          if [ "${run#* }" != "$GITHUB_SHA" ]; then
+            going=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=10" \
+              --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+            if [ "${going:-0}" -gt 0 ]; then
+              echo "::error::ci is still running for $GITHUB_SHA, the head of $GITHUB_REF_NAME: run soak again when it is green"
+              exit 1
+            fi
+            echo "::warning::no green ci run for $GITHUB_SHA: testing ${run#* }, the newest commit of $GITHUB_REF_NAME that has one"
+          fi
           echo "id=${run% *}" >> "$GITHUB_OUTPUT"
           echo "sha=${run#* }" >> "$GITHUB_OUTPUT"
           echo "images from ci run ${run% *}, commit ${run#* }"
