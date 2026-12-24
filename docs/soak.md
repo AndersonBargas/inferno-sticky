@@ -10,7 +10,7 @@ with everything closed at the end of each round, and fails when the readings
 climb.
 
 ```sh
-python3 scripts/soak-qemu.py --minutes 120      # what the nightly run does
+python3 scripts/soak-qemu.py --minutes 120      # what the CI run does
 python3 scripts/soak-qemu.py --rounds 6         # about 25 minutes
 python3 scripts/soak-qemu.py --rounds 8 --steps board   # one step only
 ```
@@ -135,12 +135,16 @@ parts of `virgil`, each with its own open and close (`nothing` is a pause).
 ## In CI
 
 `.github/workflows/soak.yml`, not part of `ci`: it does not run on pull
-requests. It runs every night on master (02:23 in Brasília, 120 minutes),
-but only when master has a commit that an earlier nightly run did not
-test: otherwise the run ends in seconds, skipped. It also runs by hand on any branch: Actions, soak, Run workflow, with the minutes
-and the growth limit. It builds nothing: it takes the `images` artifact of
-the newest green `ci` run of the branch and the QEMU from the cache.
-GitHub mails a failed nightly run to whoever last changed the workflow.
+requests. For now it runs only by hand, on any branch: Actions, soak, Run
+workflow, with the minutes (120 by default) and the growth limit. It builds
+nothing: it takes the `images` artifact of the newest green `ci` run of the
+branch and the QEMU from the cache.
+
+The nightly run is written and switched off (the `schedule` lines of the
+workflow are comments). With it on, the test runs on master at 02:23 in
+Brasília, but only when master has a commit that an earlier nightly run did
+not test, and GitHub mails a failed run to whoever last changed the
+workflow.
 
 ## Limits
 

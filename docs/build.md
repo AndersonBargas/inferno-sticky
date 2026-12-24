@@ -121,8 +121,8 @@ esptool e do Python saem do mesmo `tools.json` da IDF que a imagem usa.
 
 O teste de resistência (`scripts/soak-qemu.py`, horas no QEMU abrindo e
 fechando programas e medindo a memória em repouso) fica fora do `ci`, para
-não atrasar os pull requests: roda toda noite no master e à mão em qualquer
-branch, pelo workflow `soak`. Ver [`soak.md`](soak.md).
+não atrasar os pull requests: roda à mão, em qualquer branch, pelo workflow `soak`
+(a execução noturna está escrita e desligada). Ver [`soak.md`](soak.md).
 
 ## Montar o mesmo ambiente sem Docker
 

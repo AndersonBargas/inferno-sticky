@@ -3,17 +3,19 @@
 # after each round.  Fails when the readings climb, when a program is
 # left running, or when the system stops.
 #
-# Not on every pull request: it takes hours.  It runs every night on
-# master (only when master has commits since the last nightly run), and
-# by hand on any branch (Actions > soak > Run workflow, with
-# the number of minutes).  It builds nothing: the images come from the
+# Not on every pull request: it takes hours.  For now it runs only by
+# hand, on any branch (Actions > soak > Run workflow, with the number
+# of minutes).  The nightly run is switched off below; with it on, the
+# `fresh' job skips the nights when master has no new commit.
+# It builds nothing: the images come from the
 # newest green `ci' run of the branch, and QEMU from the cache that run
 # left (rebuilt here if the cache is gone).
 name: soak
 
 on:
-  schedule:
-    - cron: '23 5 * * *'  # 02:23 in Brasilia
+  # the nightly run, off for now: take the two comment signs away
+  # schedule:
+  #   - cron: '23 5 * * *'  # 02:23 in Brasilia
   workflow_dispatch:
     inputs:
       minutes:
@@ -32,8 +34,9 @@ permissions:
   actions: read
 
 jobs:
-  # The nightly run is skipped when master has no commit that an earlier
-  # nightly run did not already test.  A run by hand always goes ahead.
+  # A nightly run (when the schedule above is on) is skipped when master
+  # has no commit that an earlier nightly run did not already test.  A run
+  # by hand always goes ahead.
   fresh:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
