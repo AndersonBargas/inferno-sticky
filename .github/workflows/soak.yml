@@ -24,6 +24,9 @@ on:
       max_growth:
         description: 'KB the memory at rest may climb after the warm-up'
         default: '256'
+      apps:
+        description: 'With Charon and Chess (builds an image that has them): yes or no'
+        default: 'yes'
 
 concurrency:
   group: soak-${{ github.ref }}
@@ -67,6 +70,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       MINUTES: ${{ inputs.minutes || '120' }}
       MAX_GROWTH: ${{ inputs.max_growth || '256' }}
+      APPS: ${{ inputs.apps || 'yes' }}
     steps:
       - name: Newest green ci run of this branch
         id: ci
@@ -124,10 +128,47 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: ./qemu/build.sh "$RUNNER_TEMP/qemu-work"
 
+      # Charon and Chess are not in the system image, and QEMU has no card
+      # and no network to install them from: scripts/mksoakimage.sh builds
+      # the same system with the two in the root FS (docs/soak.md).  The
+      # toolchain is the one ci caches.
+      - name: ESP-IDF cache
+        if: env.APPS == 'yes'
+        id: idf
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            esp-idf
+            .espressif
+          key: idf-v5.5.6-esp32s3-${{ runner.os }}-24.04-v1
+
+      - name: Install ESP-IDF v5.5.6 (cache gone)
+        if: env.APPS == 'yes' && steps.idf.outputs.cache-hit != 'true'
+        run: |
+          git clone -q -b v5.5.6 --depth 1 --recursive --shallow-submodules \
+            https://github.com/espressif/esp-idf.git esp-idf
+          IDF_TOOLS_PATH=$PWD/.espressif ./esp-idf/install.sh esp32s3
+
+      - name: Image with the apps
+        if: env.APPS == 'yes'
+        run: |
+          sudo apt-get install -y -q bison cmake
+          . ./scripts/env.sh
+          STEPS="limbo headers" ./scripts/build-all.sh
+          ./scripts/mksoakimage.sh > "$RUNNER_TEMP/mksoakimage.log" 2>&1 ||
+            { tail -50 "$RUNNER_TEMP/mksoakimage.log"; exit 1; }
+          tail -1 "$RUNNER_TEMP/mksoakimage.log"
+
       - name: Soak
         run: |
+          img=out/reterminal-sticky
+          if [ "$APPS" = yes ]; then
+            img=out/soak-image
+            # addr2line, to name the malloc callers in the report
+            PATH="$(echo "$PWD"/.espressif/tools/xtensa-esp-elf/*/xtensa-esp-elf/bin):$PATH"
+          fi
           python3 scripts/soak-qemu.py --minutes "$MINUTES" --max-growth "$MAX_GROWTH" \
-            --img out/reterminal-sticky/flash.bin --out out/soak
+            --img $img/flash.bin --elf $img/kernel.elf --out out/soak
 
       - name: Summary
         if: always()
