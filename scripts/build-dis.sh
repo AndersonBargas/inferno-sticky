@@ -45,6 +45,7 @@ cmd/blesim.b                              rootimg/dis/blesim.dis
 bench/bench.b                             rootimg/dis/bench.dis
 bench/jitcheck.b                          rootimg/dis/jitcheck.dis
 bench/jitload.b                           rootimg/dis/jitload.dis
+bench/tlsbench.b                          rootimg/dis/tlsbench.dis
 test/apptest.b                            rootimg/dis/apptest.dis
 test/chtest.b                             rootimg/dis/chtest.dis
 test/hello.b                              rootimg/dis/hello.dis
@@ -57,6 +58,7 @@ test/ssltest.b                            rootimg/dis/ssltest.dis
 test/styxfault.b                          rootimg/dis/styxfault.dis
 test/procfull.b                           rootimg/dis/procfull.dis
 test/memfault.b                           rootimg/dis/memfault.dis
+test/clocktest.b                          rootimg/dis/clocktest.dis
 lib/aan.b                                 rootimg/dis/lib/aan.dis
 lib/arg.b                                 rootimg/dis/lib/arg.dis
 lib/bufio.b                               rootimg/dis/lib/bufio.dis

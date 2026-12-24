@@ -1,7 +1,8 @@
 implement Cftls;
 
-# A TLS 1.3 client (RFC 8446) cut to what the Cloudflare edge needs:
-# TLS_AES_128_GCM_SHA256 over x25519, the server authenticated by ECDSA
+# A TLS 1.3 client (RFC 8446) cut to what this system needs:
+# TLS_CHACHA20_POLY1305_SHA256, with TLS_AES_128_GCM_SHA256 for a server
+# that takes no other, over x25519 or P-256, the server authenticated by ECDSA
 # (P-256, P-384) or RSA (PSS, PKCS #1) with a chain that ends at a root
 # of CAFILE.  The handshake (Hs) is shared with QUIC, which carries it in
 # CRYPTO frames instead of records (RFC 9001).
@@ -38,6 +39,23 @@ RTapp: con 23;
 Swaitsh, Swaitee, Swaitcert, Swaitcv, Swaitfin, Sdone: con iota;
 
 MAXREC: con 16384;
+
+# cipher suites.  ChaCha20 is offered first: no AES instructions here, and
+# in software it costs a fraction of AES-GCM (docs/tls.md).
+CCPOLY: con 16r1303;	# TLS_CHACHA20_POLY1305_SHA256
+AESGCM: con 16r1301;	# TLS_AES_128_GCM_SHA256
+
+# groups
+X25519: con 16r001D;
+P256: con 16r0017;
+
+# the second argument of keys(): whose labels, and so which cipher.  A key
+# of CCKEY bytes is ChaCha20's, one of 16 AES-128's: Keys carries no suite,
+# because the cftunnel package is linked against that adt.
+Ktls, Kquic, Kccpoly: con iota;
+CCKEY: con 32;
+
+HTmsghash: con 254;	# stands for the first ClientHello after a HelloRetryRequest
 HRRRANDOM := array[] of {
 	byte 16rCF, byte 16r21, byte 16rAD, byte 16r74, byte 16rE5, byte 16r9A, byte 16r61, byte 16r11,
 	byte 16rBE, byte 16r1D, byte 16r8C, byte 16r02, byte 16r1E, byte 16r65, byte 16rB8, byte 16r91,
@@ -168,14 +186,29 @@ derive(secret: array of byte, label: string, transcript: array of byte): array o
 	return hkdfexpandlabel(secret, label, sha256(transcript), 32);
 }
 
-keys(secret: array of byte, quic: int): ref Keys
+keys(secret: array of byte, kind: int): ref Keys
 {
-	if(quic)
+	case kind {
+	Kquic =>
 		return ref Keys(secret, hkdfexpandlabel(secret, "quic key", nil, 16),
 			hkdfexpandlabel(secret, "quic iv", nil, 12),
 			hkdfexpandlabel(secret, "quic hp", nil, 16));
+	Kccpoly =>
+		return ref Keys(secret, hkdfexpandlabel(secret, "key", nil, CCKEY),
+			hkdfexpandlabel(secret, "iv", nil, 12), nil);
+	}
 	return ref Keys(secret, hkdfexpandlabel(secret, "key", nil, 16),
 		hkdfexpandlabel(secret, "iv", nil, 12), nil);
+}
+
+# the kind of keys that follow k (a KeyUpdate, the application's)
+kindof(k: ref Keys): int
+{
+	if(len k.key == CCKEY)
+		return Kccpoly;
+	if(k.hp != nil)
+		return Kquic;
+	return Ktls;
 }
 
 nonce(k: ref Keys, seq: big): array of byte
@@ -189,7 +222,11 @@ nonce(k: ref Keys, seq: big): array of byte
 
 seal(k: ref Keys, seq: big, aad, pt: array of byte): array of byte
 {
-	(ct, tag) := keyring->aesgcmencrypt(keyring->aesgcmsetup(k.key, nonce(k, seq)), pt, aad);
+	ct, tag: array of byte;
+	if(len k.key == CCKEY)
+		(ct, tag) = keyring->ccpolyencrypt(k.key, nonce(k, seq), pt, aad);
+	else
+		(ct, tag) = keyring->aesgcmencrypt(keyring->aesgcmsetup(k.key, nonce(k, seq)), pt, aad);
 	if(ct == nil && len pt > 0 || tag == nil)
 		return nil;
 	return cat(ct, tag);
@@ -200,6 +237,8 @@ open(k: ref Keys, seq: big, aad, ct: array of byte): array of byte
 	n := len ct - 16;
 	if(n < 0)
 		return nil;
+	if(len k.key == CCKEY)
+		return keyring->ccpolydecrypt(k.key, nonce(k, seq), ct[0:n], aad, ct[n:]);
 	if(n == 0){
 		# an empty plaintext: the tag alone (aesgcmdecrypt wants data)
 		(nil, tag) := keyring->aesgcmencrypt(keyring->aesgcmsetup(k.key, nonce(k, seq)), array[0] of byte, aad);
@@ -323,8 +362,15 @@ Hs.start(name: string, alpn: list of string, tp: array of byte): (ref Hs, array 
 		b.u8(32);
 		b.put(random(32));
 	}
-	b.u16(2);
-	b.u16(16r1301);	# TLS_AES_128_GCM_SHA256
+	if(quic){
+		# the header protection of quic.b is AES's
+		b.u16(2);
+		b.u16(AESGCM);
+	}else{
+		b.u16(4);
+		b.u16(CCPOLY);
+		b.u16(AESGCM);
+	}
 	b.u8(1);
 	b.u8(0);
 	e := b.mark(2);
@@ -340,9 +386,15 @@ Hs.start(name: string, alpn: list of string, tp: array of byte): (ref Hs, array 
 	b.fill(m2, 2);
 	b.fill(m1, 2);
 
-	# supported_groups: secp256r1 first, then x25519.  The tunnel edge
-	# takes what cloudflared offers (X25519MLKEM768, P-256), not x25519.
-	b.u16(10); b.u16(6); b.u16(4); b.u16(16r0017); b.u16(16r001D);
+	# supported_groups: x25519 first, a quarter of the work of P-256 here.
+	# The tunnel edge takes what cloudflared offers (X25519MLKEM768,
+	# P-256), not x25519: over QUIC, which only talks to it, P-256 leads.
+	b.u16(10); b.u16(6); b.u16(4);
+	if(quic){
+		b.u16(P256); b.u16(X25519);
+	}else{
+		b.u16(X25519); b.u16(P256);
+	}
 
 	# signature_algorithms
 	sa := array[] of {16r0403, 16r0503, 16r0804, 16r0805, 16r0401, 16r0501};
@@ -355,20 +407,19 @@ Hs.start(name: string, alpn: list of string, tp: array of byte): (ref Hs, array 
 	# supported_versions: TLS 1.3
 	b.u16(43); b.u16(3); b.u8(2); b.u16(16r0304);
 
-	# key_share: one for each group, so no HelloRetryRequest is needed
-	(ppriv, ppt) := keyring->p256_keygen();
-	ppub := keyring->p256_point_bytes(ppt);
-	h.p256priv = ppriv;
-	pub := keyring->x25519_base(h.priv);
+	# key_share: x25519 alone.  A P-256 key costs four times as much to
+	# make, so only a server that asks for one, with a
+	# HelloRetryRequest, gets it (retry), a round trip later.  QUIC
+	# sends both and never retries.
+	xshare := share(X25519, keyring->x25519_base(h.priv));
 	b.u16(51);
-	b.u16(2 + 4 + len ppub + 4 + 32);
-	b.u16(4 + len ppub + 4 + 32);
-	b.u16(16r0017);
-	b.u16(len ppub);
-	b.put(ppub);
-	b.u16(16r001D);
-	b.u16(32);
-	b.put(pub);
+	m1 = b.mark(2);
+	m2 = b.mark(2);
+	if(quic)
+		b.put(p256share(h));
+	b.put(xshare);
+	b.fill(m2, 2);
+	b.fill(m1, 2);
 
 	# ALPN
 	if(alpn != nil){
@@ -396,6 +447,106 @@ Hs.start(name: string, alpn: list of string, tp: array of byte): (ref Hs, array 
 	h.addtranscript(ch);
 	return (h, ch);
 }
+
+# a KeyShareEntry
+share(group: int, pub: array of byte): array of byte
+{
+	b := Buf.new();
+	b.u16(group);
+	b.u16(len pub);
+	b.put(pub);
+	return b.bytes();
+}
+
+p256share(h: ref Hs): array of byte
+{
+	(priv, pt) := keyring->p256_keygen();
+	h.p256priv = priv;
+	return share(P256, keyring->p256_point_bytes(pt));
+}
+
+# A HelloRetryRequest (RFC 8446 4.1.4): the server took none of our key
+# shares, or sends a cookie to see again.  The answer is the first
+# ClientHello with the share it asks for and that cookie.
+retry(h: ref Hs, msg: array of byte): (array of byte, string)
+{
+	ch := h.transcript[0:h.nt];
+	if(int ch[0] == HTmsghash)
+		return (nil, "tls: a second HelloRetryRequest");
+	(suite, exts, err) := hello(msg[4:]);
+	if(err != nil)
+		return (nil, err);
+	if(suite != CCPOLY && suite != AESGCM)
+		return (nil, sys->sprint("tls: server chose suite %04ux", suite));
+	cookie: array of byte;
+	group := -1;
+	version := 0;
+	for(; exts != nil; exts = tl exts){
+		(t, d) := hd exts;
+		case t {
+		43 =>
+			if(len d == 2)
+				version = g16(d, 0);
+		44 =>
+			cookie = d;
+		51 =>
+			if(len d == 2)
+				group = g16(d, 0);
+		}
+	}
+	if(version != 16r0304)
+		return (nil, "tls: server does not speak TLS 1.3");
+	# x25519 was in the first one: P-256 is the only other we have.  A
+	# server may also want just its cookie back, with the same shares.
+	if(group != P256 && (group >= 0 || cookie == nil))
+		return (nil, sys->sprint("tls: HelloRetryRequest for group %.4ux", group & 16rFFFF));
+
+	# everything before the extensions stays: type and length, version,
+	# random, session id, suites, compression
+	o := 4 + 2 + 32;
+	o += 1 + int ch[o];
+	o += 2 + g16(ch, o);
+	o += 1 + int ch[o];
+	b := Buf.new();
+	b.put(ch[0:o]);
+	e := b.mark(2);
+	for(o += 2; o < len ch; ){
+		n := 4 + g16(ch, o+2);
+		if(g16(ch, o) == 51 && group == P256){
+			b.u16(51);
+			m1 := b.mark(2);
+			m2 := b.mark(2);
+			b.put(p256share(h));
+			b.fill(m2, 2);
+			b.fill(m1, 2);
+		}else
+			b.put(ch[o:o+n]);
+		o += n;
+	}
+	if(cookie != nil){
+		b.u16(44);
+		b.u16(len cookie);
+		b.put(cookie);
+	}
+	b.fill(e, 2);
+	nch := b.bytes();
+	n := len nch - 4;
+	nch[1] = byte (n>>16);
+	nch[2] = byte (n>>8);
+	nch[3] = byte n;
+
+	# the first ClientHello enters the transcript as its hash (4.4.1)
+	d := sha256(ch);
+	h.nt = 0;
+	h.addtranscript(array[] of {byte HTmsghash, byte 0, byte 0, byte len d});
+	h.addtranscript(d);
+	h.addtranscript(msg);
+	h.addtranscript(nch);
+	return (nch, nil);
+}
+
+# where the HelloRetryRequest is in the transcript after retry()
+HRROFF: con 4 + Keyring->SHA256dlen;
 
 Hs.addtranscript(h: self ref Hs, m: array of byte)
 {
@@ -447,6 +598,11 @@ Hs.msg(h: self ref Hs, typ: int, msg: array of byte): (array of byte, string)
 	Swaitsh =>
 		if(typ != HTserverhello)
 			return (nil, sys->sprint("tls: expected ServerHello, got %d", typ));
+		if(len body >= 34 && eq(body[2:34], HRRRANDOM)){
+			if(h.quic)
+				return (nil, "tls: HelloRetryRequest (the server wants another group)");
+			return retry(h, msg);
+		}
 		err := h.serverhello(body);
 		if(err != nil)
 			return (nil, err);
@@ -459,8 +615,13 @@ Hs.msg(h: self ref Hs, typ: int, msg: array of byte): (array of byte, string)
 		t := h.transcript[0:h.nt];
 		h.chs = derive(h.hs, "c hs traffic", t);
 		h.shs = derive(h.hs, "s hs traffic", t);
-		h.hsr = keys(h.shs, h.quic);
-		h.hsw = keys(h.chs, h.quic);
+		kind := Ktls;
+		if(h.quic)
+			kind = Kquic;
+		else if(suiteof(body) == CCPOLY)
+			kind = Kccpoly;
+		h.hsr = keys(h.shs, kind);
+		h.hsw = keys(h.chs, kind);
 		h.state = Swaitee;
 	Swaitee =>
 		if(typ != HTencext)
@@ -499,8 +660,8 @@ Hs.msg(h: self ref Hs, typ: int, msg: array of byte): (array of byte, string)
 		t := h.transcript[0:h.nt];
 		der := derive(h.hs, "derived", nil);
 		master := hkdfextract(der, array[32] of {* => byte 0});
-		h.apr = keys(derive(master, "s ap traffic", t), h.quic);
-		h.apw = keys(derive(master, "c ap traffic", t), h.quic);
+		h.apr = keys(derive(master, "s ap traffic", t), kindof(h.hsr));
+		h.apw = keys(derive(master, "c ap traffic", t), kindof(h.hsw));
 		ck := hkdfexpandlabel(h.chs, "finished", nil, 32);
 		vd := hmac(ck, sha256(t));
 		fin := array[4 + len vd] of byte;
@@ -522,38 +683,55 @@ Hs.msg(h: self ref Hs, typ: int, msg: array of byte): (array of byte, string)
 	return (nil, nil);
 }
 
-Hs.serverhello(h: self ref Hs, b: array of byte): string
+# the suite of a ServerHello hello() has taken
+suiteof(b: array of byte): int
+{
+	return g16(b, 35 + int b[34]);
+}
+
+# the body of a ServerHello or HelloRetryRequest: its suite and extensions
+hello(b: array of byte): (int, list of (int, array of byte), string)
 {
 	if(len b < 2+32+1)
-		return "tls: short ServerHello";
-	if(eq(b[2:34], HRRRANDOM))
-		return "tls: HelloRetryRequest (the server wants another group)";
-	o := 34;
-	sl := int b[o++];
-	o += sl;
+		return (0, nil, "tls: short ServerHello");
+	o := 35 + int b[34];
 	if(o+3 > len b)
-		return "tls: short ServerHello";
+		return (0, nil, "tls: short ServerHello");
 	suite := g16(b, o);
 	o += 3;
-	if(suite != 16r1301)
-		return sys->sprint("tls: server chose suite %04ux", suite);
 	if(o+2 > len b)
-		return "tls: ServerHello without extensions (not TLS 1.3)";
-	el := g16(b, o);
+		return (0, nil, "tls: ServerHello without extensions (not TLS 1.3)");
+	end := o + 2 + g16(b, o);
 	o += 2;
-	end := o + el;
 	if(end > len b)
-		return "tls: short ServerHello";
-	version := 0;
-	shared: array of byte;
+		return (0, nil, "tls: short ServerHello");
+	exts: list of (int, array of byte);
 	while(o+4 <= end){
 		t := g16(b, o);
 		n := g16(b, o+2);
 		o += 4;
 		if(o+n > end)
-			return "tls: bad extension";
-		d := b[o:o+n];
+			return (0, nil, "tls: bad extension");
+		exts = (t, b[o:o+n]) :: exts;
 		o += n;
+	}
+	return (suite, exts, nil);
+}
+
+Hs.serverhello(h: self ref Hs, b: array of byte): string
+{
+	(suite, exts, err) := hello(b);
+	if(err != nil)
+		return err;
+	if(suite != AESGCM && (suite != CCPOLY || h.quic))
+		return sys->sprint("tls: server chose suite %04ux", suite);
+	if(int h.transcript[0] == HTmsghash && suiteof(h.transcript[HRROFF+4:h.nt]) != suite)
+		return "tls: the server changed its suite after a HelloRetryRequest";
+	version := 0;
+	shared: array of byte;
+	for(; exts != nil; exts = tl exts){
+		(t, d) := hd exts;
+		n := len d;
 		case t {
 		43 =>
 			if(n == 2)
@@ -561,18 +739,23 @@ Hs.serverhello(h: self ref Hs, b: array of byte): string
 		51 =>
 			if(n < 4 || g16(d, 2) != n - 4)
 				return "tls: bad server key share";
-			case g16(d, 0) {
-			16r001D =>
+			group := g16(d, 0);
+			if(int h.transcript[0] == HTmsghash && h.p256priv != nil && group != P256)
+				return "tls: the server changed its group after a HelloRetryRequest";
+			case group {
+			X25519 =>
 				if(n != 36)
 					return "tls: bad x25519 share";
 				shared = keyring->x25519(h.priv, d[4:36]);
-			16r0017 =>
+			P256 =>
+				if(h.p256priv == nil)
+					return "tls: server chose P-256, which was not offered a share";
 				pt := keyring->p256_make_point(d[4:n]);
 				if(pt == nil)
 					return "tls: bad P-256 share";
 				shared = keyring->p256_ecdh(h.p256priv, pt);
 			* =>
-				return sys->sprint("tls: server chose group %.4ux", g16(d, 0));
+				return sys->sprint("tls: server chose group %.4ux", group);
 			}
 			if(shared == nil)
 				return "tls: bad key share";
@@ -1145,6 +1328,7 @@ Conn: adt {
 	buf:	array of byte;
 	nbuf:	int;
 	wlock:	chan of int;
+	hello:	int;	# the first ClientHello has gone
 
 	get:	fn(c: self ref Conn): (int, array of byte, string);
 	put:	fn(c: self ref Conn, typ: int, p: array of byte): int;
@@ -1197,7 +1381,12 @@ Conn.put(c: self ref Conn, typ: int, p: array of byte): int
 		r := array[5 + len p] of byte;
 		r[0] = byte typ;
 		r[1] = byte 3;
+		# 3.1 for old middleboxes, in the first ClientHello alone
+		# (RFC 8446 5.1): Go refuses it in the second
 		r[2] = byte 1;
+		if(c.hello)
+			r[2] = byte 3;
+		c.hello = 1;
 		r[3] = byte (len p >> 8);
 		r[4] = byte len p;
 		r[5:] = p;
@@ -1224,7 +1413,7 @@ Conn.put(c: self ref Conn, typ: int, p: array of byte): int
 
 client(fd: ref Sys->FD, name: string, alpn: list of string): (ref Sys->FD, string)
 {
-	c := ref Conn(fd, nil, nil, big 0, big 0, nil, 0, chan[1] of int);
+	c := ref Conn(fd, nil, nil, big 0, big 0, nil, 0, chan[1] of int, 0);
 	(h, ch) := Hs.start(name, alpn, nil);
 	if(!c.put(RThandshake, ch))
 		return (nil, sys->sprint("tls: write: %r"));
@@ -1251,6 +1440,7 @@ client(fd: ref Sys->FD, name: string, alpn: list of string): (ref Sys->FD, strin
 				c.rseq = big 0;
 			}
 			if(out != nil){
+				# in the clear after a HelloRetryRequest: no keys yet
 				c.w = h.hsw;
 				c.wseq = big 0;
 				if(!c.put(RThandshake, out))
@@ -1292,12 +1482,12 @@ loop:
 			for(o := 0; o+4 <= len d; ){
 				n := g24(d, o+1);
 				if(int d[o] == HTkeyupdate && n == 1){
-					c.r = keys(hkdfexpandlabel(c.r.secret, "traffic upd", nil, 32), 0);
+					c.r = keys(hkdfexpandlabel(c.r.secret, "traffic upd", nil, 32), kindof(c.r));
 					c.rseq = big 0;
 					if(d[o+4] == byte 1){
 						c.wlock <-= 1;
 						c.put(RThandshake, array[] of {byte HTkeyupdate, byte 0, byte 0, byte 1, byte 0});
-						c.w = keys(hkdfexpandlabel(c.w.secret, "traffic upd", nil, 32), 0);
+						c.w = keys(hkdfexpandlabel(c.w.secret, "traffic upd", nil, 32), kindof(c.w));
 						c.wseq = big 0;
 						<-c.wlock;
 					}

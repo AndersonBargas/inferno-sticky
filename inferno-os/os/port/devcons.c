@@ -736,10 +736,34 @@ static Dirtab consdir[]=
 
 ulong	boottime;		/* seconds since epoch at boot */
 
+/*
+ * The ticks since boot in 64 bits.  Milliseconds in a ulong go round in
+ * 49.7 days, and /dev/time went back that much; the tick count itself goes
+ * round in 497 (HZ 100), so this has to be called more often than that:
+ * any reader of the clock does.
+ */
+static uvlong
+ticks64(void)
+{
+	static ulong last, wraps;
+	ulong t;
+	uvlong v;
+	int s;
+
+	s = splhi();
+	t = MACHP(0)->ticks;
+	if(t < last)
+		wraps++;
+	last = t;
+	v = (uvlong)wraps<<32 | t;
+	splx(s);
+	return v;
+}
+
 long
 seconds(void)
 {
-	return boottime + TK2SEC(MACHP(0)->ticks);
+	return boottime + TK2SEC(ticks64());
 }
 
 /*
@@ -752,13 +776,13 @@ seconds(void)
 void
 settod(vlong t)
 {
-	boottime = t - TK2SEC(MACHP(0)->ticks);
+	boottime = t - TK2SEC(ticks64());
 }
 
 vlong
 mseconds(void)
 {
-	return ((vlong)boottime*1000)+((vlong)(TK2MS(MACHP(0)->ticks)));
+	return ((vlong)boottime*1000)+(vlong)TK2MS(ticks64());
 }
 
 vlong
@@ -1226,7 +1250,7 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 		strncpy(buf, a, n);
 		buf[n] = 0;
 		t = strtoll(buf, 0, 0)/1000000;
-		boottime = t - TK2SEC(MACHP(0)->ticks);
+		boottime = t - TK2SEC(ticks64());
 		break;
 
 	case Qhostowner:

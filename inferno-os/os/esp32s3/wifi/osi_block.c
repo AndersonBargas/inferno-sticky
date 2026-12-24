@@ -773,6 +773,11 @@ wifi_blocktest(void)
 		wbt_result == 0x5a ? "ok" : "FAILED",
 		wbt_wbpre, wbt_wbpost, wbt_result);
 #ifdef FAULTTEST
+	{
+		extern void wifi_timertest(void);	/* osi.c */
+
+		wifi_timertest();
+	}
 	wifi_deeptest();
 #endif
 }

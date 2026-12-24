@@ -116,6 +116,7 @@ void		gotolabel(Label*);
 void		hnputl(void*, ulong);
 void		hnputs(void*, ushort);
 Block*		iallocb(int);
+int		iallochigh(void);
 void		iallocsummary(void);
 void		ilock(Lock*);
 int		incref(Ref*);

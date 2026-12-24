@@ -3211,6 +3211,74 @@ Keyring_aesgcmdecrypt(void *fp)
 	free(buf);
 }
 
+static void
+ccpolyargs(Array *key, Array *nonce)
+{
+	if(key == H || key->len != 32)
+		error(exBadKey);
+	if(nonce == H || nonce->len != 12)
+		error(exBadIvec);
+}
+
+void
+Keyring_ccpolyencrypt(void *fp)
+{
+	F_Keyring_ccpolyencrypt *f;
+	uchar tag[16];
+	Array *a;
+	void *r;
+
+	f = fp;
+	r = f->ret->t0;
+	f->ret->t0 = H;
+	destroy(r);
+	r = f->ret->t1;
+	f->ret->t1 = H;
+	destroy(r);
+
+	if(f->dat == H)
+		return;
+	ccpolyargs(f->key, f->nonce);
+
+	a = mem2array(f->dat->data, f->dat->len);
+	f->ret->t0 = a;
+	ccpoly_encrypt(a->data, a->len,
+		f->aad != H ? f->aad->data : nil,
+		f->aad != H ? f->aad->len : 0,
+		tag, f->key->data, f->nonce->data);
+	f->ret->t1 = mem2array(tag, 16);
+}
+
+void
+Keyring_ccpolydecrypt(void *fp)
+{
+	F_Keyring_ccpolydecrypt *f;
+	Array *a;
+	void *r;
+
+	f = fp;
+	r = *f->ret;
+	*f->ret = H;
+	destroy(r);
+
+	if(f->dat == H)
+		return;
+	ccpolyargs(f->key, f->nonce);
+	if(f->tag == H || f->tag->len != 16)
+		error(exBadDigest);
+
+	a = mem2array(f->dat->data, f->dat->len);
+	if(ccpoly_decrypt(a->data, a->len,
+		f->aad != H ? f->aad->data : nil,
+		f->aad != H ? f->aad->len : 0,
+		f->tag->data, f->key->data, f->nonce->data) != 0){
+		/* authentication failed - return nil */
+		destroy(a);
+		return;
+	}
+	*f->ret = a;
+}
+
 void
 Keyring_x25519(void *fp)
 {

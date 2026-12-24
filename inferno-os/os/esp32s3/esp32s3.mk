@@ -312,6 +312,13 @@ endif
 # scripts/healthtest-qemu.py.
 ifdef FAULTTEST
 CFLAGS += -DFAULTTEST=$(FAULTTEST)
+MEMTEST ?= 1
+endif
+# MEMTEST=1: at boot, memmove, memset and memcmp are checked against byte
+# loops and timed beside them, in internal DRAM and in PSRAM (memtest.c).
+# FAULTTEST=1 turns it on.
+ifdef MEMTEST
+CFLAGS += -DMEMTEST=$(MEMTEST)
 endif
 ifdef BATGUARD
 CFLAGS += -DBATGUARD=$(BATGUARD)
@@ -546,7 +553,7 @@ wtest.o: wtest.c
 
 # SoC objects; the board Makefile lists its own in BOARDOBJ (board.o,
 # conf.o, the root FS tables and its drivers).
-SOCOBJ = boarddef.o jitmem.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o health.o perf.o profile.o sleep.o psram.o flash.o flashwr.o ota.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o trap.o trap_asm.o
+SOCOBJ = boarddef.o jitmem.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o health.o perf.o profile.o sleep.o psram.o flash.o flashwr.o ota.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o $(if $(MEMTEST),memtest.o,) trap.o trap_asm.o
 AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 
 # iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot
@@ -637,7 +644,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(INITBINDI)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDMAXWAIT)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDDITHER)|$(EPDAREAPCT)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(BLE)|$(POWERMODE)|$(FLASHWRTEST)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(FAULTTEST)|$(JIT)|$(JITPROF)|$(MATH)
+IMGCONF = $(BOARD)|$(INITMOD)|$(INITBINDI)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDMAXWAIT)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDDITHER)|$(EPDAREAPCT)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(BLE)|$(POWERMODE)|$(FLASHWRTEST)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(FAULTTEST)|$(MEMTEST)|$(JIT)|$(JITPROF)|$(MATH)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -684,6 +691,10 @@ main.o: main.c $(REVSTAMP)
 # The rootfs partition size (rootfs0 in the board's partitions.csv, or the
 # top-level one): mkroot fails when rootfs.img does not fit.  ROOTEXCLUDE
 # (set by the board) lists paths of rootimg/ that it leaves out.
+# ROOTDIR is another tree to build the image from: a copy of rootimg/ with
+# more in it (scripts/mksoakimage.sh).  The kernel only mounts the image
+# it was built with, so `make image' goes with it.
+ROOTDIR ?= $(WS)/rootimg
 ROOTPARTS = $(firstword $(wildcard partitions.csv) $(WS)/partitions.csv)
 ROOTFSMAX = $(shell awk -F, '$$1 ~ /^rootfs0/ {gsub(/ /,"",$$5); print $$5}' $(ROOTPARTS))
 
@@ -715,7 +726,7 @@ rootfs:
 		$(WS)/rootimg/keydb $(WS)/rootimg/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
-	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg \
+	python3 $(WS)/hostbuild/mkroot.py $(ROOTDIR) \
 		--prefix full --image rootfs.img --c rootfs-full.c \
 		--max $(ROOTFSMAX) $(foreach e,$(ROOTEXCLUDE),--exclude $(e))
 

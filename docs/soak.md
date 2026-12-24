@@ -33,6 +33,7 @@ that start with `soak:`, and the harness follows them on the UART.
 | tray tap opens Virgil; the script walks Theme, Scale, Power, Charger, Sound, Time zone and Apps through `/chan/virgil` | page rendering |
 | Board page for 30 s | the page that rereads `/dev` every second |
 | Wallpaper page: first picture, second picture, none | the decoder and the cache |
+| Charon and Chess, started as the menu's Apps > entries start them (`app <name>`), left 12 s, killed | an app's own Dis tree joined after `/dis`; Charon lays out its start page; Chess loads its 955 KB of weights |
 | Close, 20 s of rest, then `ps`, `/dev/memory`, `/dev/memtags` and `/dev/memarenas` | the reading |
 
 Virgil takes `go <page>`, `back`, `up`, `down`, `close` and `wall <n>|none`
@@ -44,6 +45,35 @@ Before the first round the script writes 300 lines to the console. The Log
 window keeps the last 256 lines of the kernel console, the script itself
 writes there, and a line costs about 250 bytes of `main`: without the fill
 the Log would still be filling up during the judged rounds.
+
+### Charon and Chess
+
+The two come from Virgil's catalog (`apps/`), not from the system image, and
+QEMU has no microSD card and no network to install them from. Neither `/tmp`
+(1 MB in all) nor `/data` (256 KB a file) takes Chess's weights. So
+`scripts/mksoakimage.sh` builds the same system with the two apps in the
+root FS, where a card would hold them (`/n/sd/apps/<name>`), and the kernel
+that goes with that root FS (a kernel mounts only the image it was built
+with):
+
+```sh
+. ./scripts/env.sh
+./scripts/mksoakimage.sh                 # after build-all.sh: out/soak-image/flash.bin
+./scripts/soak-qemu.py --img out/soak-image/flash.bin
+```
+
+In any other image the two steps say `soak: skip <name>`, do nothing, and
+the report says they were not run. The sources of the kernel are the same;
+the root FS is 1.3 MB larger, and the tables of the root FS in RAM with it.
+
+### A round without the JIT
+
+Every fourth round (`--plain N`, 0 for none) runs with `echo 0 > /dev/jit`:
+the modules loaded in it are interpreted, and compiled again from the next
+round on (docs/dis-jit.md). The modules that never unload (the shell, `wm`,
+the toolbar) stay compiled. It is the same round, so its reading counts in
+the verdict like any other; `samples.csv` says which rounds they were
+(`jit` 0).
 
 ## What is read
 
@@ -128,6 +158,13 @@ of 64 bytes a round under `tkparse`: Tk's `focus` command parsed the window
 name into a list and never freed it (`libtk/ebind.c`, as in the stock
 Inferno), one block lost for every `focus .w`.
 
+The third find was the test itself. Two hours in CI, 29 rounds, passed
+with 1.2 KB a round still climbing in the same three callers: the shell
+window the script runs in, where every round left five lines (`sh: 2118
+"WmAbout":killed`, acme's complaint about the plumber). `wm/sh` kept 2000
+lines, up to 500 KB a window; it keeps 600 now, and the script's output
+goes to the console.
+
 ## Files
 
 In `out/soak/` (the `soak` artifact in CI):
@@ -151,9 +188,15 @@ parts of `virgil`, each with its own open and close (`nothing` is a pause).
 
 `.github/workflows/soak.yml`, not part of `ci`: it does not run on pull
 requests. For now it runs only by hand, on any branch: Actions, soak, Run
-workflow, with the minutes (120 by default) and the growth limit. It builds
-nothing: it takes the `images` artifact of the newest green `ci` run of the
-branch and the QEMU from the cache.
+workflow, with the minutes (120 by default), the growth limit and whether
+Charon and Chess take part (yes by default). It tests the commit of the
+newest green `ci` run of the branch, with the QEMU from the cache. With the
+apps it builds the image of `scripts/mksoakimage.sh` from that commit (about
+five minutes, with the toolchain `ci` caches); without them it builds
+nothing and takes the `images` artifact of that `ci` run.
+While the `ci` of the newest commit of the branch is
+still running, the workflow stops at once and says so: run it again when
+that `ci` is green.
 
 The nightly run is written and switched off (the `schedule` lines of the
 workflow are comments). With it on, the test runs on master at 02:23 in

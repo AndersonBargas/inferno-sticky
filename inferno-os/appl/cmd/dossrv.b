@@ -1169,7 +1169,6 @@ Omodes: con  3;
 
 VERBOSE, STYX_MESS, FAT_INFO, CLUSTER_INFO: con (1 << iota);
 
-nowt, nowt1: int;
 tzoff: int;
 
 #
@@ -1190,8 +1189,6 @@ isdos := array[256] of {
 
 dossetup()
 {
-	nowt = daytime->now();
-	nowt1 = sys->millisec();
 	tzoff = daytime->local(0).tzoff;
 }
 
@@ -2537,7 +2534,7 @@ bootdump(b: ref Dosboot)
 xputtime(d: ref Dosdir, s: int)
 {
 	if(s == 0)
-		t := daytime->local((sys->millisec() - nowt1)/1000 + nowt);
+		t := daytime->local(daytime->now());
 	else
 		t = daytime->local(s);
 	x := (t.hour<<11) | (t.min<<5) | (t.sec>>1);

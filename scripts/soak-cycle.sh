@@ -11,7 +11,8 @@
 #   board   seconds on Virgil's Board page (it rereads /dev every second)
 #   settle  seconds of rest before the reading
 #   steps   the steps of a round, from the names at the end of this file
-load std
+#   plain   every plain-th round runs interpreted, with the JIT off (0: none)
+load std expr
 c='#c/cons'
 fn say { echo soak: $* > $c }
 
@@ -20,7 +21,7 @@ fn say { echo soak: $* > $c }
 # and some hand over to a new process at once, so $apid is not enough).
 # This is the path a crash or the menu's "kill" takes.  A program with
 # no group left by then died on its own, which is a failure.
-fn app {
+fn run {
 	a=$*
 	say open $a
 	old=`{ps | awk '{print $2}'}
@@ -75,17 +76,27 @@ fn vwallpaper {
 }
 
 # the steps of a round, by the names --steps takes
-fn memory { app wm/memory }
-fn todo { app wm/todo }
-fn about { app wm/about-orig }
-fn shell { app wm/sh }
-fn editor { app acme }
+fn memory { run wm/memory }
+fn todo { run wm/todo }
+fn about { run wm/about-orig }
+fn shell { run wm/sh }
+fn editor { run acme }
 fn keyboard { say tap keyboard; sleep 14 }
 fn virgil { vopen; vpages; vboard; vwallpaper; vclose }
 fn pages { vopen; vpages; vclose }
 fn board { vopen; vboard; vclose }
 fn wallpaper { vopen; vwallpaper; vclose }
 fn nothing { sleep $hold }
+
+# the apps of Virgil's catalog (apps/README.md), started the way the
+# menu's Apps > entries start them.  They are not in the system image:
+# scripts/mksoakimage.sh builds one that has them; in any other these
+# steps say so and do nothing.
+fn installed {
+	if {ftest -e /n/sd/apps/$1/app} {run /dis/app.dis $1} {say skip $1}
+}
+fn charon { installed charon }
+fn chess { installed chess }
 
 # The Log window keeps the last lines of the kernel console, and this
 # script writes there: fill it first, so that it is as full in the
@@ -94,11 +105,19 @@ for i in `{seq 1 300} {
 	say fill $i
 }
 say start
+n=0
 while {~ 1 1} {
+	n=${expr $n 1 +}
 	say round
+	# modules loaded from here on are interpreted; the ones that are
+	# always there (the shell, wm, the toolbar) stay compiled
+	jit=1
+	and {! ~ $plain 0} {~ ${expr $n $plain %} 0} {jit=0}
+	and {~ $jit 0} {echo 0 > /dev/jit; say plain}
 	for s in $steps {
 		$s
 	}
+	and {~ $jit 0} {echo 1 > /dev/jit}
 	say settle
 	sleep $settle
 	say idle

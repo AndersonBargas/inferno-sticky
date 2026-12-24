@@ -472,7 +472,7 @@ bytes2ptr(b: array of byte): ref Pointer
 	x := int string b[1:13];
 	y := int string b[13:25];
 	but := int string b[25:37];
-	msec := int string b[37:49];
+	msec := int big string b[37:49];	# unsigned: int string stops at 2^31-1, 24.8 days
 	return ref Pointer (but, (x, y), msec);
 }
 
