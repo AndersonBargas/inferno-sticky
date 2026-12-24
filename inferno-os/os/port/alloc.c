@@ -316,6 +316,8 @@ refused(Pool *p)
 #define	refused(p)	0
 #endif
 
+static ulong	poolreclaim(Pool*);
+
 void*
 poolalloc(Pool *p, ulong asize)
 {
@@ -414,6 +416,8 @@ poolalloc(Pool *p, ulong asize)
 
 	p->nbrk++;
 	t = poolbrk(p, alloc);
+	if(t == nil && poolreclaim(p) > 0)
+		t = poolbrk(p, alloc);
 	if(t == nil) {
 		/*
 		 * No arena came, so none is charged: left in arenasize, each
@@ -1154,21 +1158,20 @@ poolaudit(char*(*audit)(int, Bhdr *))
  * free arenas stayed with that pool and the others could not use them.
  * One free arena of at most a chunk stays with each pool, so that a pool
  * working near an arena boundary does not xalloc and zero 64 KB on every
- * turn; anything above that is released.
+ * turn (keep); anything above that is released.
  *
  * Called by the garbage collector when a sweep ends (rungc): between
  * slices it keeps pointers into the heap pool's arenas, at that point it
  * holds none.  At most once a second.
  */
 static ulong
-pooltrim1(Pool *p)
+pooltrim1(Pool *p, int keep)
 {
 	Bhdr *bc, *b, **l;
 	ulong got, total;
-	int keep, ldr;
+	int ldr;
 
 	got = 0;
-	keep = 1;
 	ldr = p->quanta+1;
 	ilock(&p->l);
 	l = &p->chain;
@@ -1215,7 +1218,27 @@ pooltrim(void)
 		return;
 	last = now;
 	for(i = 0; i < table.n; i++)
-		pooltrimmed += pooltrim1(&table.pool[i]);
+		pooltrimmed += pooltrim1(&table.pool[i], 1);
+}
+
+/*
+ * xalloc has nothing left for pool p, which is locked: take the free arenas
+ * of the others, all of them.  pooltrim may have left them there: it runs at
+ * most once a second, and when the machine goes idle, not again until the
+ * next time.  Not the heap's: the collector may hold pointers into it.
+ */
+static ulong
+poolreclaim(Pool *p)
+{
+	ulong got;
+	int i;
+
+	got = 0;
+	for(i = 0; i < table.n; i++)
+		if(&table.pool[i] != p && &table.pool[i] != heapmem)
+			got += pooltrim1(&table.pool[i], 0);
+	pooltrimmed += got;
+	return got;
 }
 
 void
@@ -1334,14 +1357,49 @@ poolfault1(Pool *p)
 	return ok;
 }
 
+/*
+ * With xalloc dry, a free arena of main must serve another pool.  The sizes
+ * are above what the tests before leave free in the pools.
+ */
+static int
+poolreclaimtest(void)
+{
+	static void *hog[Nhog];
+	void *v, *h;
+	int nhog, ok;
+
+	if((v = poolalloc(mainmem, 3*Tsize)) == nil){
+		print("pooltest: reclaim: no memory for it: FAILED\n");
+		return 0;
+	}
+	for(nhog = 0; nhog < Nhog; nhog++)
+		if((hog[nhog] = xallocz(Thog, 0)) == nil)
+			break;
+	h = poolalloc(imagmem, 2*Tsize);
+	ok = h == nil;		/* else it had room, and nothing is tested */
+	tfree(imagmem, h);
+	poolfree(mainmem, v);
+	h = poolalloc(imagmem, 2*Tsize);
+	if(h == nil)
+		ok = 0;
+	tfree(imagmem, h);
+	while(nhog > 0)
+		xfree(hog[--nhog]);
+	print("pooltest: reclaim: %s\n", ok ? "ok" : "FAILED");
+	return ok;
+}
+
 void
 poolfaulttest(void)
 {
 	int i, ok;
 
 	ok = 1;
-	for(i = 0; i < table.n; i++)
+	for(i = 0; i < table.n; i++){
+		poolreclaim(&table.pool[i]);	/* or a refused arena comes from here */
 		ok &= poolfault1(&table.pool[i]);
+	}
+	ok &= poolreclaimtest();
 	print("pooltest: %s\n", ok ? "all ok" : "FAILED");
 }
 #endif
