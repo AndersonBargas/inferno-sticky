@@ -47,6 +47,9 @@ jobs:
       - name: I2C, touch and microSD drivers on the host, with faults
         run: ./scripts/test-bus.sh
 
+      - name: memmove, memset and memcmp against byte loops
+        run: ./scripts/test-mem.sh
+
       - name: Power loss on /data (ramfs.c on a simulated flash)
         run: ./scripts/test-datafs.sh
 

@@ -641,6 +641,13 @@ kdemoproc(void *arg)
 	healthstart();
 	/* light sleep after a while without input, when autosleep is set */
 	kproc("sleep", sleepkproc, nil, 0);
+#ifdef MEMTEST
+	{
+		extern void memtest(void*);
+
+		kproc("memtest", memtest, nil, 0);
+	}
+#endif
 #ifdef FAULTTEST
 	{
 		extern void kernfaulttest(void*);
