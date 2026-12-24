@@ -8,6 +8,8 @@ class Guest:
         nic = "user,model=open_eth," + ",".join("hostfwd=tcp:127.0.0.1:%d-:%d" % f for f in fwd)
         self.p = subprocess.Popen([Q, "-nographic", "-machine", "esp32s3", "-m", "8M", "-nic", nic,
             "-drive", "file=%s,if=mtd,format=raw" % img,
+            # ICOUNT=n: the clock counts instructions, as in runqemu.sh
+            *(["-icount", "shift=%s,sleep=off" % os.environ["ICOUNT"]] if os.environ.get("ICOUNT") else []),
             "-global", "driver=ssi_psram,property=is_octal,value=true",
             "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=true"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

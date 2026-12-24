@@ -301,6 +301,24 @@ anyhigher(void)
 	return occupied & ((1<<up->pri)-1);
 }
 
+/*
+ * Turns for the processes of one priority, in a kernel that does not
+ * preempt among them (the ESP32-S3's without CLOCKPREEMPT): the VM calls
+ * this between two slices, and gives the CPU to whoever waits for it once
+ * it has had it for a whole tick.
+ */
+void
+yieldtick(void)
+{
+	static ulong seen;	/* the clock is read once a tick */
+
+	if(up == nil || up->state != Running || !islo() || MACHP(0)->ticks == seen)
+		return;
+	seen = MACHP(0)->ticks;
+	if(anyready() && up->cpuin != 0 && perfnowus() - up->cpuin >= 1000000/HZ)
+		sched();
+}
+
 int
 preemption(int tick)
 {

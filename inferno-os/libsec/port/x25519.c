@@ -263,6 +263,14 @@ cswap(felem a, felem b, u64int sw)
 }
 
 /*
+ * Called every few milliseconds by the scalar multiplications, here and in
+ * ecc.c: a kernel that does not preempt sets this to let the other
+ * processes run, as with primeyield (probably_prime.c).  When it is called
+ * depends on the length of the scalar only.
+ */
+void	(*curveyield)(void);
+
+/*
  * Montgomery ladder: compute scalar * point on Curve25519.
  * scalar and point are 32 bytes, little-endian.
  */
@@ -287,6 +295,8 @@ x25519(uchar out[32], uchar scalar[32], uchar point[32])
 
 	swap = 0;
 	for(pos = 254; pos >= 0; pos--){
+		if((pos & 15) == 0 && curveyield != nil)
+			curveyield();
 		b = (e[pos/8] >> (pos & 7)) & 1;
 		swap ^= b;
 		cswap(x2, x3, swap);

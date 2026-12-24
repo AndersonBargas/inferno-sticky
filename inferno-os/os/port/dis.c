@@ -216,7 +216,7 @@ execatidle(void)
 		}
 		rungc(isched.head);
 		gcidlepass++;
-		if(((ulong)gcidlepass&0xFF) == 0)
+		if(((ulong)gcidlepass&0xFF) == 0 || anyready())
 			sched();
 	}
 #ifdef IDLEGC
@@ -1219,6 +1219,13 @@ vmachine(void*)
 #endif
 			idlesleep();
 		}
+
+		/*
+		 * vmq has only those that want the VM.  One that computes
+		 * with it released (Keyring's curves) wants the CPU alone,
+		 * and a program that never sleeps kept it from ever ending.
+		 */
+		yieldtick();
 
 		if(isched.vmq != nil && (isched.runhd == nil || ++cycles > 2)){
 			iyield();

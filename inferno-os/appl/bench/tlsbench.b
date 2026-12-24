@@ -12,6 +12,8 @@ implement Tlsbench;
 #	-a addr		dial this address instead of tcp!host!port
 #
 # Each row runs for about a second, so the 10 ms clock is good to 1%.
+# "others wait" is the longest time a second process, which sleeps 10 ms at
+# a time, went without running: 10 to 30 ms when nothing holds the Dis VM.
 # It begins with the test vectors of the RFCs and stops if one fails.
 # docs/tls.md has the results.
 #
@@ -233,9 +235,14 @@ exchanges()
 	sig3 := keyring->p384_ecdsa_sign(priv3, hash);
 	names := array[] of {"X25519 key", "X25519 shared secret", "P-256 key",
 		"P-256 shared secret", "P-256 verify", "P-384 verify"};
-	sys->print("%-24s %8s\n", "handshake", "ms each");
+	pidc := chan of int;
+	spawn watch(pidc);
+	watcher := <-pidc;
+	sys->print("%-24s %8s %12s\n", "handshake", "ms each", "others wait");
 	for(i := 0; i < len names; i++){
 		ok := 1;
+		sys->sleep(20);
+		gap = 0;
 		t0 := sys->millisec();
 		for(n := 0; (t := sys->millisec() - t0) < RUNMS; n++)
 			case i {
@@ -246,10 +253,36 @@ exchanges()
 			4 =>	ok = keyring->p256_ecdsa_verify(pub, hash[0:32], sig);
 			5 =>	ok = keyring->p384_ecdsa_verify(pub3, hash, sig3);
 			}
-		if(!ok)
+		sys->sleep(20);	# the watcher sees the last one
+		if(!ok){
+			kill(watcher);
 			fatal(names[i] + " failed");
-		sys->print("%-24s %6d.%d\n", names[i], t/n, (t*10/n)%10);
+		}
+		sys->print("%-24s %6d.%d %12d\n", names[i], t/n, (t*10/n)%10, gap);
 	}
+	kill(watcher);
+}
+
+gap: int;	# the longest wait watch has seen, in ms
+
+watch(pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	last := sys->millisec();
+	for(;;){
+		sys->sleep(10);
+		now := sys->millisec();
+		if(now - last > gap)
+			gap = now - last;
+		last = now;
+	}
+}
+
+kill(pid: int)
+{
+	fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
 }
 
 connect(host, addr, path, ca: string, count: int)
