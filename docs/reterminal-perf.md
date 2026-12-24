@@ -31,10 +31,17 @@
 |---|---|---|
 | `DRAMSTACK=1` | `port/xalloc.c` (`xallocbank0`), `port/proc.c`, `mem.h` | kernel stacks (8 KB, never freed) come from bank 0 first, keeping `KSTACKDRAMRES` (16 KB) of DRAM free; then the old `smalloc` path |
 | `CACHEBIG=1` | `l.s`, `Makefile` (`--defsym`), `psram.c` | I-cache 32 KB/8 ways/32 B, D-cache 64 KB/8 ways/64 B. `cacheinvalidate()` now counts items of `DCACHELINE` bytes (the ROM counts lines, not 32-byte units) |
-| `IRAMHOT=1` | `linker.ld` (`.iram.hot`), `iramhot.in` | ~43 KB of hot objects in IRAM: `xec`, `dec`, `heap`, `gc`, `string`, `alloc`, `taslock`, `qlock`, `libmemdraw/draw`, `memmove`, `memset`. `.dramro` now starts after the D alias of the last IRAM byte, so DRAM and IRAM never overlap |
+| `IRAMHOT=1` | `linker.ld` (`.iram.hot`), `iramhot.in` | ~43 KB of hot objects in IRAM: `xec`, `dec`, `heap`, `gc`, `string`, `alloc`, `taslock`, `qlock`, `libmemdraw/draw`, `memmove`, `memset`, `memcmp`. `.dramro` now starts after the D alias of the last IRAM byte, so DRAM and IRAM never overlap |
 | `FLASHMODE=qio` (mkflash) | `scripts/mkbootloader.sh`, `scripts/mkflash.sh` | IDF bootloader built with `CONFIG_ESPTOOLPY_FLASHMODE_QIO=y`: it sets the QE bit and puts SPI0 in QIO before jumping to the app. Image headers stay `dio`, as IDF writes them |
 
 Each `=0` restores the previous behaviour, so the A/B is one rebuild.
+
+`memmove`, `memset` and `memcmp` (`libkern`) work a word at a time (issue
+#157); `memcmp` only when both sides have the same alignment. The gain is
+not measured on silicon yet. To measure it, build with `MEMTEST=1`: at boot
+the kernel checks the three against the byte loops they replaced and prints
+the CPU cycles of both, in DRAM and in PSRAM (`memtest:` lines,
+`os/esp32s3/memtest.c`). In QEMU those times mean nothing.
 
 DRAM budget with everything on (delivery image, QEMU): DRAM bank 104 KB
 (the 40 KB difference is the IRAM code), 81 KB used by ten kernel stacks,
