@@ -386,7 +386,7 @@ Hs.start(name: string, alpn: list of string, tp: array of byte): (ref Hs, array 
 	b.fill(m2, 2);
 	b.fill(m1, 2);
 
-	# supported_groups: x25519 first, a sixth of the work of P-256 here.
+	# supported_groups: x25519 first, a quarter of the work of P-256 here.
 	# The tunnel edge takes what cloudflared offers (X25519MLKEM768,
 	# P-256), not x25519: over QUIC, which only talks to it, P-256 leads.
 	b.u16(10); b.u16(6); b.u16(4);
@@ -407,7 +407,7 @@ Hs.start(name: string, alpn: list of string, tp: array of byte): (ref Hs, array 
 	# supported_versions: TLS 1.3
 	b.u16(43); b.u16(3); b.u8(2); b.u16(16r0304);
 
-	# key_share: x25519 alone.  A P-256 key costs six times as much to
+	# key_share: x25519 alone.  A P-256 key costs four times as much to
 	# make, so only a server that asks for one, with a
 	# HelloRetryRequest, gets it (retry), a round trip later.  QUIC
 	# sends both and never retries.

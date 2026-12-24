@@ -14,7 +14,7 @@ in C, in the kernel's `Keyring`.
 
 **ChaCha20-Poly1305** (RFC 8439, `libsec/port/ccpoly.c`) needs only 32-bit
 adds, xors, rotates and multiplies. AES-GCM without AES instructions costs
-over five times as many instructions a byte here, three quarters of them in
+five times as much a byte here, three quarters of it in
 the authentication (GHASH). ChaCha20-Poly1305 also has no tables: its time
 depends on the lengths alone. The server chooses, and some prefer AES
 whatever the client's order is.
@@ -45,23 +45,30 @@ tlsbench www.uol.com.br /               # the same with a server that takes AES
 It prints the CPU clock too. Compare runs at the same one
 (`echo cpu 160 > /dev/power`).
 
-In QEMU with `ICOUNT=2`, which counts instructions (4 ns each) and knows
-nothing of caches or PSRAM:
+On the Sticky at 160 MHz (24 December 2026), and in QEMU with `ICOUNT=2`,
+which counts instructions (4 ns each) and knows nothing of caches or PSRAM:
 
 | KB/s decrypting, by record size | 64 B | 1360 B | 16 KB |
 |---|---|---|---|
-| AES-128-GCM | 235 | 549 | 538 |
-| ChaCha20-Poly1305 | 990 | 2611 | 2864 |
+| AES-128-GCM, Sticky | 195 | 504 | 544 |
+| ChaCha20-Poly1305, Sticky | 892 | 2532 | 2752 |
+| AES-128-GCM, QEMU | 235 | 549 | 538 |
+| ChaCha20-Poly1305, QEMU | 990 | 2611 | 2864 |
 
-| ms each | |
-|---|---|
-| X25519, key or shared secret | 30 |
-| P-256 key | 130 |
-| P-256 shared secret | 118 |
-| P-256 signature check | 238 |
+| ms each | Sticky | QEMU |
+|---|---|---|
+| X25519 key | 35.7 | 30.3 |
+| X25519 shared secret | 34.4 | 30.3 |
+| P-256 key | 140.0 | 130.0 |
+| P-256 shared secret | 137.5 | 117.7 |
+| P-256 signature check | 282.5 | 238.0 |
+| P-384 signature check | 840.0 | |
 
-These are ratios, not speeds: **the numbers on the device are still to be
-taken.**
+Over WiFi, `pypi.org` (ChaCha20) opened TLS in 650 to 690 ms and sent 30 KB
+in 40 to 90 ms. `www.uol.com.br` (AES-GCM) opened it in 350 to 410 ms, and its
+703 KB took from 3.9 to 35 s. Deciphering them is about 1.3 s of that, so the
+variation is not the cipher's. The previous client was not timed on the device
+for comparison.
 
 ## Tests
 

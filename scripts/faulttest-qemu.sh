@@ -21,6 +21,8 @@
 #              guard and high-water mark, nested interrupts, the boot
 #              stack, a broken heap header; and, during procfull, a
 #              process that ends while nobody runs the Dis VM.
+#   memtest    at boot (os/esp32s3/memtest.c): memmove, memset and memcmp
+#              against byte loops.
 #   styxfault  (appl/test/styxfault.b): broken peers on both sides of a
 #              9P connection.
 #   procfull   (appl/test/procfull.b): more blocked Dis processes than
@@ -98,6 +100,7 @@ expect "jitcheck compiled"                  1 '^jitcheck: all ok$'
 expect "jitcheck interpreted"               1 '^jitcheck: 1 FAILED$'
 expect "jitcheck interpreted: only the nil" 1 '^FAIL nil:'
 expect "scheduler, kprocs, stacks, heap"    1 'kerntest: all ok$'
+expect "memmove, memset, memcmp"            1 'memtest: all ok$'
 expect "broken 9P peers"                    1 '^styxfault: all ok$'
 expect "more blocked processes than slots"  1 '^procfull: all ok$'
 expect "each allocation refused: 9P, channels" 1 '^memfault: all ok$'
