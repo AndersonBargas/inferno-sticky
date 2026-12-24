@@ -194,6 +194,7 @@ workflow.
 - QEMU has no radio, no battery gauge and no real panel timing: leaks in the
   Wi-Fi path, in sleep and in the drivers of the sensors do not show here.
 - Programs are killed, not closed with their own button (Virgil is the
-  exception: `close` is its Close button).
+  exception: `close` is its Close button). [`closetest.md`](closetest.md)
+  covers the buttons.
 - The apps of the catalog (Charon, chess, ...) are not in the image and are
   not opened.
