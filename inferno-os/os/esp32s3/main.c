@@ -78,6 +78,15 @@ int	nconf;
 
 ulong	kerndate = 0;
 
+/* the largest malloc (with its 8 bytes of tags) that goes to the small pool */
+#ifndef SMALLMAX
+#define SMALLMAX	256
+#endif
+/* the smallest malloc that gets an arena of its own, freed with it */
+#ifndef BIGMIN
+#define BIGMIN		4096
+#endif
+
 static void
 poolsizeinit(void)
 {
@@ -121,6 +130,11 @@ poolsizeinit(void)
 	poolsetchunk(mainmem, chunk);
 	poolsetchunk(heapmem, chunk);
 	poolsetchunk(imagmem, 16*1024);
+	/* malloc's small blocks in a pool of their own (alloc.c) */
+	if(psramok){
+		poolsetsmall(SMALLMAX);
+		poolsetbig(BIGMIN);
+	}
 }
 
 /* size of each bank in bytes (xinit() rewrites npage0/npage1 with the

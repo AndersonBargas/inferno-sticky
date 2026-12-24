@@ -9,7 +9,7 @@
 enum
 {
 	Chunk		= 64*1024,
-	Nhole		= 128,
+	Nhole		= 512,
 	Magichole	= 0xDeadBabe,
 };
 
