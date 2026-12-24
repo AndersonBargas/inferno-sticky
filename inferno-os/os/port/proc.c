@@ -262,7 +262,7 @@ sched(void)
 void
 ready(Proc *p)
 {
-	int s;
+	int s, pri;
 	Schedq *rq;
 
 	s = splhi();
@@ -272,7 +272,14 @@ ready(Proc *p)
 		return;
 	}
 */
-	rq = &runq[p->pri];
+	/*
+	 * Read before the lock, which raises up->pri: p is up when it gives
+	 * the CPU away still running (schedinit).  The bit of PriLock was set
+	 * then, for a queue with nobody in it, and stayed: anyhigher() was
+	 * true for ever, and every tick took the CPU from whoever ran.
+	 */
+	pri = p->pri;
+	rq = &runq[pri];
 	lock(runq);
 	p->rnext = 0;
 	if(rq->tail)
@@ -282,7 +289,7 @@ ready(Proc *p)
 	rq->tail = p;
 
 	nrdy++;
-	occupied |= 1<<p->pri;
+	occupied |= 1<<pri;
 	p->state = Ready;
 	unlock(runq);
 	splx(s);

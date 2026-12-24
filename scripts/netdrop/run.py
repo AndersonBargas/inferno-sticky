@@ -164,14 +164,17 @@ def run(g, big, sec):
     g.cmd("unmount /tmp/s", tmo=60)
     time.sleep(5)
     # up to 8 idle interpreters come and go; what stays by design (a lost session waits
-    # an hour for its client) does not grow with the number of mounts
-    before = procs(g)
-    for i in range(12):
-        g.cmd("mount -R -A tcp!10.0.2.2!5700 /tmp/r", tmo=90)
-        g.cmd("cat /tmp/r/lib/ndb/local > /dev/null", tmo=60)
-        g.cmd("unmount /tmp/r", tmo=60)
-    time.sleep(5)
-    after = procs(g)
+    # an hour for its client) does not grow with the number of mounts.  The first
+    # twelve leave as many idle ones as there will be: the count starts after them.
+    def mounts(n):
+        for i in range(n):
+            g.cmd("mount -R -A tcp!10.0.2.2!5700 /tmp/r", tmo=90)
+            g.cmd("cat /tmp/r/lib/ndb/local > /dev/null", tmo=60)
+            g.cmd("unmount /tmp/r", tmo=60)
+        time.sleep(5)
+        return procs(g)
+    before = mounts(12)
+    after = mounts(12)
     check("twelve mounts more, and no more processes", after <= before + 8, "%d, then %d" % (before, after))
 
 

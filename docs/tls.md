@@ -89,17 +89,17 @@ keep them going:
   radio's code, do not yield.
 
 The longest time a second program went without running, in QEMU with
-`ICOUNT=2`. That program sleeps 10 ms at a time, so 20 ms is its normal:
+`ICOUNT=2`. That program sleeps 10 ms at a time, so 10 to 20 ms is its normal:
 
 | ms | time, before | others wait, before | time, now | others wait, now |
 |---|---|---|---|---|
-| X25519 shared secret | 30 | 40 | 30 | 20 |
-| P-256 shared secret | 120 | 120 | 150 | 30 |
-| P-256 signature check | 230 | 230 | 310 | 30 |
-| P-384 signature check | 700 | 700 | 800 | 30 |
+| X25519 shared secret | 30 | 40 | 40 | 10 |
+| P-256 shared secret | 120 | 120 | 150 | 10 |
+| P-256 signature check | 230 | 230 | 310 | 10 |
+| P-384 signature check | 700 | 700 | 920 | 20 |
 
 The curve itself takes longer because the others now run meanwhile. Beside a
-program that never sleeps, the P-384 check took 2.3 s. `tlsbench` prints the
+program that never sleeps, the P-384 check took 1.8 s. `tlsbench` prints the
 same column; it has not been read on the Sticky yet. The touch driver, every
 5 s without a touch, can add some 30 ms.
 
