@@ -168,7 +168,11 @@ confinit(void)
 	bank0bytes = conf.npage0*BY2PG;
 	bank1bytes = conf.npage1*BY2PG;
 	conf.npage = conf.npage0 + conf.npage1;
-	conf.ialloc = (conf.npage*BY2PG)/100;
+	/*
+	 * Received frames not yet read (iallocb).  The usual 1% is 80 KB here,
+	 * less than the 128 KB window one TCP connection offers.
+	 */
+	conf.ialloc = (conf.npage*BY2PG)/16;
 	/*
 	 * Procs: each costs sizeof(Proc) (~3 KB, almost all errlab[30]) in
 	 * the pool, plus KSTACK (8 KB) when created.  With PSRAM there is
