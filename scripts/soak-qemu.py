@@ -288,7 +288,10 @@ def main():
         got = g.lines[i - 1][1].split()[-1]
         if got != str(len(script)):
             return "the script arrived with %s lines, not %d" % (got, len(script))
-        g.type("sh /tmp/soak &")
+        # what the script and its programs print goes to the console (and
+        # to uart.log), not to this window: its transcript would grow by
+        # a few lines every round and count as memory that climbs
+        g.type("sh /tmp/soak > '#c/cons' >[2=1] &")
         if g.wait(r"^soak: start", 120, at) < 0:
             return "the script did not start"
         return None
