@@ -17,7 +17,7 @@ new file mode 100644
 index 0000000..b2095c0
 --- /dev/null
 +++ b/hw/display/ssd1677.c
-@@ -0,0 +1,572 @@
+@@ -0,0 +1,580 @@
 +/*
 + * SSD1677 4-level e-paper controller emulation for the ESP32-S3 machine.
 + *
@@ -93,6 +93,7 @@ index 0000000..b2095c0
 +/* Waveform durations, in emulated milliseconds.  The real glass measures
 + * ~1.22 s for the grey waveform and ~0.3 s for the mono partial. */
 +#define BUSY_GREY_MS   1200
++#define BUSY_MONO_MS   3500
 +#define BUSY_PART_MS   300
 +#define BUSY_POFF_MS   50
 +#define BUSY_FILL_MS   16
@@ -153,6 +154,7 @@ index 0000000..b2095c0
 +	bool busy;
 +	bool pending_render;
 +	bool partial;
++	bool mono;		/* black and white full, 0x22 = 0xf7 */
 +
 +	/* Diagnostics. */
 +	uint32_t n_cmds;
@@ -220,6 +222,9 @@ index 0000000..b2095c0
 +					continue;
 +				}
 +				lvl = p0 ? 3 : 0;
++			} else if (s->mono) {
++				/* 0x21 = 0x40: the 0x26 plane is ignored */
++				lvl = p0 ? 3 : 0;
 +			} else {
 +				lvl = ((p0 ^ 1) << 1) | (p1 ^ 1);
 +			}
@@ -257,6 +262,7 @@ index 0000000..b2095c0
 +{
 +	s->n_updates++;
 +	s->partial = (s->upd2 == 0xfc);
++	s->mono = (s->upd2 == 0xf7);
 +
 +	if (s->upd2 == 0x03) {
 +		/* Power off after a partial: nothing to paint. */
@@ -265,7 +271,8 @@ index 0000000..b2095c0
 +		return;
 +	}
 +	s->pending_render = true;
-+	ssd1677_set_busy(s, s->partial ? BUSY_PART_MS : BUSY_GREY_MS);
++	ssd1677_set_busy(s, s->partial ? BUSY_PART_MS :
++			 s->mono ? BUSY_MONO_MS : BUSY_GREY_MS);
 +}
 +
 +static void ssd1677_soft_reset(Ssd1677State *s)
@@ -522,6 +529,7 @@ index 0000000..b2095c0
 +	s->busy = false;
 +	s->pending_render = false;
 +	s->partial = false;
++	s->mono = false;
 +	s->n_cmds = s->n_bytes = s->n_updates = 0;
 +	if (s->gpio) {
 +		esp32_gpio_set_input_level(s->gpio, PIN_BUSY, false);

@@ -237,14 +237,14 @@ static struct {
 	int	plane, xa, ya, col, row, y0, y1;
 	int	cmd, argn;
 	uchar	arg[8];
-	int	upd, hv;
+	int	upd, hv, arg21;
 	int	image;			/* a waveform is running: its 0x22 */
 	uvlong	busyend;
 	ulong	pins;
 	int	bit, nbit;
 	int	hung;			/* SPI2: USR does not clear */
 
-	int	nact, nfull, npart, noff;	/* waveforms asked */
+	int	nact, nfull, nmono, npart, noff;	/* waveforms asked; nmono: the 0xF7 of nfull */
 	int	painted;		/* images that reached the glass */
 	int	unswept;		/* last full: pixels that did not come from their opposite */
 
@@ -284,7 +284,11 @@ paint(void)
 		for(x = 0; x < PANELW; x++){
 			a = pan.ram[0][r + x/8]>>(7 - x%8) & 1;
 			b = pan.ram[1][r + x/8]>>(7 - x%8) & 1;
-			if(pan.image == 0xd7){
+			if(pan.image == 0xf7){
+				if(pan.arg21 != 0x40)
+					bad("mono full with 0x26 in use", pan.arg21, 0);
+				pan.glass[y*PANELW + x] = a ? 3 : 0;
+			}else if(pan.image == 0xd7){
 				l = !a<<1 | !b;
 				if((l == 0 || l == 3) && pan.glass[y*PANELW + x] != 3 - l)
 					pan.unswept++;
@@ -350,7 +354,9 @@ activate(void)
 			pan.npart++;
 		else
 			pan.nfull++;
-		pan.busyend = now + (pan.upd == 0xfc ? 300 : 1200)*Ms;
+		if(pan.upd == 0xf7)
+			pan.nmono++;
+		pan.busyend = now + (pan.upd == 0xfc ? 300 : pan.upd == 0xf7 ? 3500 : 1200)*Ms;
 	}
 	if(f == Stuck){
 		if(pan.image)
@@ -393,6 +399,9 @@ panbyte(int b, int dc)
 	case 0x4f:
 		if(pan.argn == 2)
 			pan.ya = pan.arg[0] | pan.arg[1]<<8;
+		break;
+	case 0x21:
+		pan.arg21 = b;
 		break;
 	case 0x22:
 		pan.upd = b;
@@ -601,6 +610,14 @@ settle(void)
 		bad("high voltage left on", 0, 0);
 }
 
+/* no grey in the frame or on the glass: fulls are 0xF7 and partials can run */
+static void
+plain(void)
+{
+	block(0, 0, W, H, 0xff);
+	settle();
+}
+
 static void
 setfault(int what, int kind, int at, int times)
 {
@@ -650,8 +667,8 @@ testfaults(void)
 		{"partial: BUSY does not rise", 0xfc, Norise, 0, 0},
 		{"partial: waveform never ends", 0xfc, Stuck, 0, 0},
 		{"partial: power-off never ends", 0x03, Stuck, 0, 0},
-		{"full: BUSY does not rise", 0xd7, Norise, 0, 1},
-		{"full: waveform never ends", 0xd7, Stuck, 0, 1},
+		{"full: BUSY does not rise", 0xf7, Norise, 0, 1},
+		{"full: waveform never ends", 0xf7, Stuck, 0, 1},
 		{"SPI2 hangs in the first command", 0, Lose, 0, 0},
 		{"SPI2 hangs in plane 0x24", 0, Lose, 400, 0},
 		{"SPI2 hangs in plane 0x26", 0, Lose, 1400, 0},
@@ -670,7 +687,7 @@ testfaults(void)
 				test = f[i].name;
 				spihw = hw;
 				spipins(hw);
-				settle();
+				plain();
 				if(f[i].full){
 					epdcleansoon();
 					epdinvclean = 0;
@@ -697,11 +714,12 @@ testfaults(void)
 
 	/* failures far apart are not a dead panel */
 	test = "failures far apart";
+	plain();
 	for(i = 0; i < 4; i++){
 		setfault(0xfc, Stuck, 0, 1);
 		noise(0);
 		run(20*Sec);
-		setfault(0xd7, Stuck, 0, 2);
+		setfault(0xf7, Stuck, 0, 2);
 		epdcleansoon();
 		noise(0);
 		run(20*Sec);
@@ -772,7 +790,7 @@ testclean(void)
 	test = "clean that fails";
 	wearout(20);
 	idle = epdidlecleans;
-	setfault(0xd7, Stuck, 0, 2);	/* both tries */
+	setfault(0xf7, Stuck, 0, 2);	/* both tries */
 	run((epdcleanms + 100)*Ms);	/* the first, and nothing after it */
 	if(!cleandue || epdidlecleans != idle)
 		bad("a failed clean was counted", cleandue, epdidlecleans - idle);
@@ -792,6 +810,63 @@ testclean(void)
 	if(epdinvpasses == n || epdcleannext)
 		bad("the clean was lost", epdinvpasses - n, epdcleannext);
 	checkglass("after the failure");
+	settle();
+}
+
+/* the black and white full, and the fade test with both */
+static void
+testmonofull(void)
+{
+	int i, n, p;
+
+	for(i = 0; i < 2; i++){
+		test = i ? "mono full" : "grey full";
+		settle();
+		epdfullmono = i;
+		epdcleansoon();
+		noise(1);
+		run(20*Sec);
+		checkglass("after the full");
+		noise(1);
+		run(3*Sec);
+		checkglass("partial after the full");
+		n = pan.nfull;
+		p = pan.npart;
+		epdfadetest(20);
+		run(60*Sec);
+		if(pan.nfull != n + 1 || pan.npart != p + 20)
+			bad("fadetest: 1 full and 20 partials", pan.nfull - n, pan.npart - p);
+		checkglass("after the fade test");
+	}
+	/* the sleep screen: cleared, then true greys; no partial over those */
+	test = "sleep screen";
+	settle();
+	n = pan.nmono;
+	p = pan.npart;
+	epdcleansoon();
+	noise(1);
+	run(5*Sec);
+	if(pan.nmono != n + 1 || pan.npart != p || !glassgrey)
+		bad("a clear and a grey image", pan.nmono - n, pan.npart - p);
+	noise(0);
+	run(5*Sec);
+	if(pan.nmono != n + 2 || pan.npart != p || glassgrey)
+		bad("a black and white full after it", pan.nmono - n, pan.npart - p);
+	checkglass("after the sleep screen");
+	noise(0);
+	run(5*Sec);
+	if(pan.npart != p + 1)
+		bad("then partials", pan.npart - p, 1);
+	checkglass("the partial after it");
+
+	test = "mono full that fails";
+	setfault(0xf7, Stuck, 0, 1);
+	epdcleansoon();
+	noise(1);
+	run(30*Sec);
+	if(pan.times || !epdok)
+		bad("no failure, or panel given up", pan.times, epdok);
+	checkglass("no recovery");
 	settle();
 }
 
@@ -815,7 +890,7 @@ testflushes(void)
 		printf("test-epd:   drawing every %d ms for 20 s: %d images, "
 			"longest wait of a drawing %d ms\n",
 			every[i], pan.painted - n, (int)(worst/Ms));
-		if(worst > 2500*Ms)	/* a full, a quiet window, a partial */
+		if(worst > 4800*Ms)	/* a full (3.5 s here), a quiet window, a partial */
 			bad("a drawing waited", every[i], worst/Ms);
 		checkglass("after the drawing");
 	}
@@ -858,10 +933,10 @@ testdead(void)
 	int n;
 
 	test = "dead panel";
-	settle();
+	plain();
 	setfault(0xfc, Stuck, 0, 1);
 	pan.fault = None;
-	setfault(0xd7, Stuck, 0, 1<<30);
+	setfault(0xf7, Stuck, 0, 1<<30);
 	epdcleansoon();
 	noise(0);
 	run(60*Sec);
@@ -898,14 +973,15 @@ main(int argc, char **argv)
 	noise(!nodith);
 	run(5*Sec);
 	checkglass("first image");
-	/* what was on the glass before the reset is wiped, not painted over */
-	if(pan.nfull != 1 || epdinvpasses != 1 || pan.unswept != 0)
-		bad("the old image was not wiped", pan.nfull, pan.unswept);
+	/* the clearing waveform, whatever was on the glass; no greys left on it */
+	if(pan.nmono != 1 || pan.nfull != 1 + nodith)	/* no map: greys, after the clear */
+		bad("the first full", pan.nmono, pan.nfull);
 
 	testimages();
 	if(!nodith){
 		testflushes();
 		testclean();
+		testmonofull();
 		testfaults();
 		testdead();
 	}

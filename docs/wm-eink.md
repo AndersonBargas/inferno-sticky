@@ -24,9 +24,9 @@ refresh every 500 ms, which the next tap had to wait behind.
    their fast mode.  At 235 ppi the pattern reads as grey.  A shadow
    (`dithfb`) records which pixels on the glass are dithered, so the next
    partial knows which panel pixels are black and which white under them
-   and drives only the ones that change.  A grey full (boot, the periodic
-   clean when the screen goes quiet, a change over `EPDAREAPCT`) paints
-   true greys again and clears the shadow.  As a side effect a true grey
+   and drives only the ones that change.  The fulls (boot, the periodic
+   clean, a change over `EPDAREAPCT`) keep the dither: see "Black and
+   white fulls" below.  As a side effect a true grey
    going to black is now driven (the plain mono coding left it grey).
 2. **Area limit 75 %** (`EPDAREAPCT`, was a fixed 40 %): opening a large
    window (About, the shell) changes 50-65 % of the pixels and used to be a
@@ -69,23 +69,55 @@ clean, has to be judged on the glass.
   the glass changes only when the waveform and the power-off are confirmed.
   A transfer that fails, a BUSY that does not rise or does not fall, on
   SPI2 or bit-bang, leaves the panel *unknown*: the next refresh is a whole
-  grey full (`why=recover`), tried at once, then at the next quiet moment.
+  full (`why=recover`), tried at once, then at the next quiet moment.
   Two refreshes in a row that fail turn the panel off until a reboot.
-- **A clean is owed until a grey full ran.**  The battery guard holds it
+- **A clean is owed until a full ran.**  The battery guard holds it
   back (checked again once a minute); a failed one does not count.
 - **The clean goes where it shows least.**  It is a flash: the glass goes
   white and the same image comes back.  Once due (`EPDPARTMAX` partials or
   worn pixels) it replaces the next change of 10% of the screen or more
   (`EPDCLEANPCT`), or waits for 5 s without drawing (`EPDCLEANMS`;
-  `cleanidle N` in `/dev/epdctl`), or goes after 20 more partials
+  `cleanidle N` in `/dev/epdctl`), or goes after 14 more partials
   (`EPDPARTCAP`).  At 1.5 s and 10 partials it flashed in the pauses of
   someone typing (field log, 2026-12-22: 4 times in 3 minutes, 3 of them
   with not one pixel to change).
 - **The first refresh of a boot wipes the glass.**  E-ink keeps the image
   from before the reset, and one grey full to white left it showing
-  through.  The first full now starts with the inverse pass the sleep
-  screen uses (all black, then the image), ~0.8 s more; skipped on a low
-  battery.  Whether one pass is enough has to be judged on the glass.
+  through.  The first full is now the black and white one.  Whether one is
+  enough has to be judged on the glass.
+
+## Black and white fulls
+
+On the Sticky the screen turned grey and dirty within some ten partials of
+a clean, however the cleans were counted.  Four other firmwares for this
+panel ([MicroPython](https://github.com/carlosperate/micropython-reterminal-sticky),
+[Sticky OS](https://github.com/Sticky-OS/sticky-os),
+[Sticky Bunny](https://github.com/limengdu/reTerminal_Sticky_Bunny),
+[Tesserae](https://github.com/dmellok/tesserae-device-firmware)) differ
+from what this driver did in two ways, both changed on 2026-12-24:
+
+- **They clean with the panel's black and white full** (`0x22=0xF7`,
+  `0x21=0x40`).  We used the 4-grey waveform (`0xD7`), which expects a
+  white glass and does not clear what is on it.  Every full is now `0xF7`,
+  greys as the dither.  True greys are left for the sleep screen, after a
+  `0xF7` that clears the glass, and for `dither off`.  No partial runs over
+  a grey image: the next refresh is a full (`why=greys`).
+- **None has a reinforcing partial.**  Ours drove every pixel towards the
+  colour it already had, every 4 partials, which charges the glass (the
+  MicroPython driver warns about it).  It is off (`EPDREINF=0`).
+
+The cost is a longer flash: the `0xF7` time on the Sticky is not measured
+yet (the log line `epd: mono full, wave=` has it), and the manual of a
+similar panel gives 3.5 s, against 1.2 s of the 4-grey one.
+
+This is inferred from the code of those firmwares, not yet proven on the
+glass.  To compare, photograph the screen after each of these; `fadetest N`
+does one clean and then N partials of a small block, with no other clean:
+
+```
+echo full grey > /dev/epdctl; echo reinforce 4 > /dev/epdctl; echo fadetest 20 > /dev/epdctl
+echo full mono > /dev/epdctl; echo reinforce 0 > /dev/epdctl; echo fadetest 20 > /dev/epdctl
+```
 
 `scripts/test-epd.sh` runs the driver on the host against a model of the
 panel and causes each of these failures.
@@ -93,13 +125,13 @@ panel and causes each of these failures.
 ## Switching it at run time
 
 ```
-cat /dev/epdctl              # scale 2 / dither on / reinforce 4 / maxwait 500 / cleanidle 5000
+cat /dev/epdctl              # scale 2 / dither on / reinforce 0 / maxwait 500 / cleanidle 5000 / full mono
 echo dither off > /dev/epdctl   # true greys, grey full on every grey change
 echo dither on > /dev/epdctl
 echo maxwait 800 > /dev/epdctl  # wait longer for a client that keeps drawing
 echo cleanidle 15000 > /dev/epdctl  # flash only after 15 s without drawing
 ```
 
-Turning it off asks for a grey clean at the next quiet moment, so the
+Turning dither off asks for a clean at the next quiet moment, so the
 dithered greys on the glass become true greys.  It is not saved across a
 reboot yet; that belongs in the settings app.

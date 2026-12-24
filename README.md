@@ -231,7 +231,7 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `BEAT=1` | kernel heartbeat and stall warnings on the console |
 | `KEYRING=0` | leave out `Keyring`/`IPints`/`Crypt`, `devssl`, libsec and libmp (about 71 KB of flash and 33 KB of DRAM); the default is `KEYRING=1` |
 | `LATEINIT=1` | initialise touch and sensors after the first frame, off the pixel-critical path |
-| `BATGUARD=1` / `BATLOW=n` | low-battery guard: below `n`% (default 15) keep the mono partial and defer the periodic grey full refresh; the state of charge comes from the BQ27220 cache, never from I2C in the refresh path |
+| `BATGUARD=1` / `BATLOW=n` | low-battery guard: below `n`% (default 15) keep the mono partial and defer the periodic full refresh; the state of charge comes from the BQ27220 cache, never from I2C in the refresh path |
 | `IDLEGC=1` | idle GC only when the heap changed and at most once a minute (G3 of [`docs/gc-options.md`](docs/gc-options.md)); on in the delivery image |
 | `JIT=0` | boot interpreted. The JIT (Dis modules compiled to Xtensa when they load, `libinterp/comp-xtensa.c`, code in executable PSRAM) is on by default; `echo 0 > /dev/jit` / `echo 1 > /dev/jit` switch it at run time, `2` also logs each module; see [`docs/dis-jit.md`](docs/dis-jit.md) |
 | `JITTEST=1` | boot self-test of executable PSRAM (build, run, rewrite and rerun a function) |
