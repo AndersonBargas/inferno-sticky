@@ -798,7 +798,8 @@ btwrite(s: string): string
 # blefs in a group of its own: it outlives Virgil's window
 runblefs(c: Command, hci: string, done: chan of string)
 {
-	sys->pctl(Sys->NEWPGRP, nil);
+	# only the standard descriptors: see runproc in sysupdate.b
+	sys->pctl(Sys->NEWPGRP|Sys->NEWFD, 0 :: 1 :: 2 :: nil);
 	{
 		c->init(nil, "blefs" :: "-d" :: hci :: "-m" :: BleMnt :: nil);
 		done <-= nil;
