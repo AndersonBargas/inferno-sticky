@@ -37,7 +37,14 @@ Toolbar: module
 	getself: fn(): Shellbuiltin;
 };
 
-MAXCONSOLELINES:	con 1024;
+# The Log keeps this many lines.  A line of a Tk text widget costs about
+# 250 bytes of the kernel's main pool (two items, the line, the text), so
+# the 1024 lines of the stock window were 260 KB that filled up over the
+# first hours of use and looked like a leak (docs/soak.md); 256 lines are
+# 65 KB, and more than the 16 KB ring of /dev/log holds.  Trimmed a few
+# lines at a time, so that the memory at rest does not swing.
+MAXCONSOLELINES:	con 256;
+TRIMCONSOLELINES:	con 32;
 
 # opcoes que o consoleproc consulta (ver init)
 showlog:	int;	# -L: nao iconifica a janela do Log (bom para depurar boot)
@@ -869,8 +876,9 @@ logappend(top: ref Tk->Toplevel, s: string)
 		if(s[i] == '\n')
 			nlines++;
 	if(nlines > MAXCONSOLELINES){
-		cmd(top, ".cons.t delete 1.0 " + string (nlines/4) + ".0; update");
-		nlines -= nlines / 4;
+		over := nlines - MAXCONSOLELINES + TRIMCONSOLELINES;
+		cmd(top, ".cons.t delete 1.0 " + string (over+1) + ".0; update");
+		nlines -= over;
 	}
 
 	tk->cmd(top, ".cons.t see end; update");

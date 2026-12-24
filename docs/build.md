@@ -119,6 +119,11 @@ esptool e do Python saem do mesmo `tools.json` da IDF que a imagem usa.
 | `qemu` | compila o QEMU da Espressif com `qemu/patches`; fica em cache pelo hash dos patches e do `qemu/build.sh` (a primeira vez leva uns 15 min) |
 | `smoke` | QEMU do cache + imagens do `build`: smoke das duas placas e os testes de falta de memória (`faulttest-qemu.sh run`), de travamento (`healthtest-qemu.py`) e de queda de energia (`powerloss-qemu.py`); publica os logs e o screendump |
 
+O teste de resistência (`scripts/soak-qemu.py`, horas no QEMU abrindo e
+fechando programas e medindo a memória em repouso) fica fora do `ci`, para
+não atrasar os pull requests: roda à mão, em qualquer branch, pelo workflow `soak`
+(a execução noturna está escrita e desligada). Ver [`soak.md`](soak.md).
+
 ## Montar o mesmo ambiente sem Docker
 
 O build nativo do Mac (`scripts/env.sh`, README) continua igual. No Linux sem
