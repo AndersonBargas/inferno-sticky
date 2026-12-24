@@ -27,10 +27,11 @@ open it from the toolbar menu (**apps ▸ Charon**) or from a shell in `wm`:
 | User-Agent | `Mozilla/4.08 (Charon; Inferno)` | `Mozilla/5.0 (Inferno) Charon/2.0` |
 | in the image | no | not any more: an app from Virgil's catalog (`apps/charon/app`: `charon.dis`, `charon/`, `convcs`, `cfg`, `dialog`, `strinttab`); the plain files stay in the image: fonts in `/fonts/charon` (on the lucidasans subfonts already there), the charset tables in `/lib/convcs`, the start page in `/services/webget` |
 
-The TLS client is TLS 1.3 only, with `TLS_AES_128_GCM_SHA256` (the suite
-every TLS 1.3 server must offer) over P-256 or X25519; servers that only
-speak TLS 1.2 fail with a handshake alert. The cryptography is in the
-kernel's `Keyring` (AES-GCM, X25519, ECDSA P-256/P-384) and `IPints` (RSA).
+The TLS client is TLS 1.3 only, with `TLS_CHACHA20_POLY1305_SHA256` or
+`TLS_AES_128_GCM_SHA256` (the suite every TLS 1.3 server must offer) over
+X25519 or P-256 ([`tls.md`](tls.md)); servers that only speak TLS 1.2 fail
+with a handshake alert. The cryptography is in the kernel's `Keyring`
+(ChaCha20-Poly1305, AES-GCM, X25519, ECDSA P-256/P-384) and `IPints` (RSA).
 
 ## How the body decoding works
 

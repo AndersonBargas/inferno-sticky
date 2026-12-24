@@ -47,6 +47,9 @@ jobs:
       - name: I2C, touch and microSD drivers on the host, with faults
         run: ./scripts/test-bus.sh
 
+      - name: ChaCha20-Poly1305 against the RFC 8439 vectors
+        run: ./scripts/test-ccpoly.sh
+
       - name: Power loss on /data (ramfs.c on a simulated flash)
         run: ./scripts/test-datafs.sh
 
