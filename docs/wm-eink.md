@@ -117,21 +117,28 @@ The cost is a longer flash: 1.7 s on the Sticky, against 1.2 s of the
 `echo wipe 3 > /dev/epdctl` drives the whole glass black and then white
 three times and shows the screen again, for a glass that holds a charge.
 
-On the glass (photos, 2026-12-24) this was not enough.  Right after the
-new full the blacks are solid; after 20 partials of a small block, the
-block is still solid and the black nobody redrew is blotchy, with either
-waveform.  So it is the partial that spoils the pixels it leaves alone.
+## The partial's own waveform
 
-The next suspect is what we do around each partial: a reset before and a
-power-off after.  The Seeed-derived firmwares run partials in a row with
-neither.  `keep on` does the same: the power goes off after 1.5 s of
-quiet, and before a sleep.  It is off by default until the glass shows
-that it helps.  `fadetest N` does one clean and then N partials of a small
-block, with no other clean (0 = the clean alone); photograph after each:
+On the glass (photos, 2026-12-24) a better clean was not enough.  Right
+after it the blacks are solid; after 20 partials of a small block, the
+block is still solid and the black nobody redrew is blotchy.  So it is the
+partial that spoils the pixels it leaves alone.
+
+The panel's own fast partial (`0x22=0xFC`) decides what those pixels get.
+SolarOS runs well on the same device with a waveform of its own: five
+pulses of 8 frames, only for the pixels that change, and 0 V for the
+others.  The partial does the same now (`loadlut()` in `epd.c`; the
+waveform is Apache 2.0, see `NOTICE.fastwave` next to it).  It is loaded
+after a reset or a full, partials in a row go without a reset, and the
+power goes off after each one.  About 0.45 s, as before.
+
+**Not proven on our glass yet.**  To compare, on a glass that a clean
+leaves solid, photograph after each line (`fadetest N` is one clean and
+then N partials of a small block; 0 is the clean alone):
 
 ```
-echo keep off > /dev/epdctl; echo fadetest 20 > /dev/epdctl
-echo keep on > /dev/epdctl; echo fadetest 20 > /dev/epdctl
+echo partial otp > /dev/epdctl; echo fadetest 20 > /dev/epdctl
+echo partial pulse > /dev/epdctl; echo fadetest 20 > /dev/epdctl
 ```
 
 `scripts/test-epd.sh` runs the driver on the host against a model of the
@@ -140,7 +147,7 @@ panel and causes each of these failures.
 ## Switching it at run time
 
 ```
-cat /dev/epdctl              # scale 2 / dither on / maxwait 500 / cleanidle 5000 / full mono / keep off
+cat /dev/epdctl              # scale 2 / dither on / maxwait 500 / cleanidle 5000 / full mono / partial pulse
 echo dither off > /dev/epdctl   # true greys, grey full on every grey change
 echo dither on > /dev/epdctl
 echo maxwait 800 > /dev/epdctl  # wait longer for a client that keeps drawing

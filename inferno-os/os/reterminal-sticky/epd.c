@@ -597,19 +597,21 @@ ulong	epdfails;		/* refreshes that did not complete */
 static int ramsync;
 static int epdwarm;
 /*
- * Partials in a row without a reset in between, and with the high voltage
- * left on until the screen goes quiet (EPDIDLEMS) or the machine sleeps, as
- * the other firmwares for this panel run them.  Off, each partial starts
- * from a reset and powers off at its end.  After a clean the blacks are
- * full; some partials later the ones nobody redrew are blotchy (photos of
- * the Sticky, 2026-12-24), so the partial spoils the pixels it leaves
- * alone.  Whether the reset and the power cycles are what does it is what
- * this switch is for: /dev/epdctl "keep on|off", then "fadetest N".
+ * The partial's waveform.
+ *   1  "pulse", our own: only the pixels that change get a voltage, the
+ *      others stay at VSS from the first frame to the last.  This is how
+ *      SolarOS drives this panel.
+ *   0  "otp", the panel's own fast one (0x22=0xFC), the only one until
+ *      2026-12-24.  It spoils the pixels it leaves alone: after a clean the
+ *      blacks are solid, and some partials later the ones nobody redrew are
+ *      blotchy (photos of the Sticky).
+ * /dev/epdctl "partial pulse|otp".
  */
-#ifndef EPDKEEP
-#define EPDKEEP	0
+#ifndef EPDPULSE
+#define EPDPULSE	1
 #endif
-int	epdkeep = EPDKEEP;
+int	epdpulse = EPDPULSE;
+static int lutok;		/* our waveform is in the controller */
 /*
  * Deferred work (EPDIDLEMS without a flush): after a mono partial the
  * high voltage stays on (`hvon') so a burst of partials does not pay the
@@ -1301,6 +1303,7 @@ softinit(int fills)
 	 */
 	tmo = (spihw && !spiprovoked) ? 300000UL : INITWAIT*1000UL;
 	filloldus = fillnewus = 0;
+	lutok = 0;
 	reset();
 	cmd(0x12);			/* SW reset */
 	epdms(10);			/* o pos-SW reset precisa de ~10 ms */
@@ -1713,7 +1716,7 @@ poweroff(void)
 	return r < 0 || spierr ? -1 : 0;
 }
 
-/* the power-off a mono partial left for later (EPDWIN, epdkeep) */
+/* the power-off a mono partial left for later (EPDWIN) */
 static void
 hvoff(void)
 {
@@ -1726,6 +1729,57 @@ hvoff(void)
 		panelunk = 1;
 		print("epd: power-off not confirmed; the next refresh is a full\n");
 	}
+}
+
+/*
+ * Our partial waveform.  It takes the same planes as the panel's own: a
+ * pixel is driven by old -> new (0x26 -> 0x24), 0 -> 1 to white and 1 -> 0
+ * to black, and the rows of the table for 0 -> 0 and 1 -> 1 stay at zero,
+ * which is VSS.  A refresh is Pulses activations of 8 frames driving and
+ * one at rest, ~10 ms each (frame rate code 8).
+ *
+ * The voltages are the controller's power-on values: gates 20 V, sources
+ * 15, 5 and -15 V (the panel's limit is 17), VCOM -1.2 V.
+ *
+ * The table, the pulses and the register values come from the SSD1677
+ * driver of SolarOS, whose waveform is from Fastwave
+ * (https://github.com/bootdsc/Fastwave-Eink-Driver), Copyright 2026
+ * Bootdsc; both under the Apache License 2.0: see NOTICE.fastwave.
+ * Changed here: written again for this driver, which sends the frame and
+ * the one before it instead of a mask for each colour.
+ */
+enum {
+	Pulses	= 5,
+};
+
+static int
+loadlut(void)
+{
+	static uchar volts[] = { 0x41, 0xa8, 0x32 };
+	static uchar zero[10];
+	uchar lut[105];
+
+	lutok = 0;
+	cmd1(0x22, 0x80);		/* the clock on */
+	cmd(0x20);
+	epdms(1);
+	if(waitidleus(BUSYMAX*1000UL, "clock on") < 0)
+		return -1;
+	memset(lut, 0, sizeof lut);
+	lut[10] = 0x80;			/* 0 -> 1: VSL in the first phase */
+	lut[20] = 0x40;			/* 1 -> 0: VSH1 */
+	lut[50] = 8;			/* frames of the first phase */
+	lut[51] = 1;			/* and of the second, at VSS */
+	memset(lut+100, 0x88, 5);	/* frame rate */
+	cmddata(0x32, lut, sizeof lut);
+	cmd1(0x03, 0x17);
+	cmddata(0x04, volts, sizeof volts);
+	cmd1(0x2c, 0x30);
+	cmddata(0x37, zero, sizeof zero);
+	if(spierr)
+		return -1;
+	lutok = 1;
+	return 0;
 }
 
 static int
@@ -1861,7 +1915,7 @@ dorefresh(void)
 	ulong dfirst, dlast, drawus, waitus, gmax;
 	int g150, g400;
 	int gen, dcount, dinref, dr[4], n, riseus, fills, bw;
-	int win, keep, py0, py1, fy0, fy1;
+	int win, pulse, npulse, keep, py0, py1, fy0, fy1;
 	ulong tprep, tsync;
 	ulong updus;
 	uchar ywin[4], yhome[2];
@@ -2093,10 +2147,11 @@ nolowclean:
 	}
 #endif
 	/*
-	 * The controller is as the last partial left it (epdkeep): both
-	 * planes are sent whole again, the rest of the set-up still holds.
+	 * Our waveform is still in the controller since the last partial: no
+	 * reset, both planes are sent whole again.
 	 */
-	keep = part && !win && epdkeep && lastpart && epdwarm;
+	pulse = part && !EPDWIN && epdpulse;
+	keep = pulse && lutok && epdwarm;
 	/*
 	 * Marca de inicio (round 77): a linha de fim (`epd: r#...') so'
 	 * aparece quando o refresh termina.  Se o painel travar no meio, o
@@ -2120,9 +2175,11 @@ nolowclean:
 		resetus = swus = filloldus = fillnewus = 0;
 	}else if(hvoff(), invclean(part || bw, fills, fb, w, h), softinit(fills) < 0)
 		return failed("softinit without BUSY", asked);
+	if(pulse && !keep && loadlut() < 0)
+		return failed("waveform not loaded", asked);
 	tinit = usince(t1);
 	/* border: HiZ in the partial, 0 in the grey, the vendor's 0x01 in the mono full */
-	cmd1(0x3c, part ? 0xc0 : bw ? 0x01 : 0x00);
+	cmd1(0x3c, pulse ? 0x80 : part ? 0xc0 : bw ? 0x01 : 0x00);
 	memset(nlev, 0, sizeof nlev);
 	/*
 	 * O histograma de niveis custa ~31 ms por refresh (192.000
@@ -2187,7 +2244,12 @@ nolowclean:
 		return failed("transfer", asked);
 	phase(PH_UPDATE);
 	cmd1(0x21, bw && epdfullmono == 2 ? 0x40 : 0x00);	/* UPDATE_1; 0x40: 0x26 taken as 0 */
-	if(part)
+	npulse = 0;
+	twave = 0;
+again:
+	if(pulse)
+		cmd1(0x22, npulse == 0 ? 0xcc : 0x0c);	/* power up; show */
+	else if(part)
 		cmd1(0x22, 0xfc);	/* UPDATE_2 mono/partial: LUT rapido */
 	else if(bw)
 		cmd1(0x22, 0xf7);	/* load the temperature, mono full, power off */
@@ -2205,7 +2267,7 @@ nolowclean:
 	riseus = 0;
 	for(n = 0; !(rose = busy()); n++){
 		riseus = usince(tupd);
-		if(riseus > 20000 || n > 2000000){
+		if(riseus > (pulse ? 50000 : 20000) || n > 2000000){
 			rose = busy();	/* the CPU may have been away meanwhile */
 			break;
 		}
@@ -2222,7 +2284,11 @@ nolowclean:
 	if(waitidleus((bw ? MONOMAX : BUSYMAX)*1000UL,
 	    part ? "partial" : bw ? "mono full" : "grey refresh") < 0)
 		return failed("waveform never ends", asked);
-	twave = lwus;
+	twave += lwus;
+	if(pulse && ++npulse < Pulses){
+		phase(PH_UPDATE);
+		goto again;
+	}
 	if(bw)
 		print("epd: mono full, wave=%ludus\n", twave);
 	if(spihw)
@@ -2233,7 +2299,7 @@ nolowclean:
 	 */
 	lastoffus = 0;
 	phase(PH_OFF);
-	if(part && (EPDWIN || epdkeep))
+	if(part && EPDWIN)
 		hvon = 1;	/* powered off by the kproc when the screen goes quiet */
 	else if(part && poweroff() < 0)
 		return failed("power-off", asked);
@@ -2288,13 +2354,13 @@ nolowclean:
 	 * aconteceu (M>0) e de que nao houve uma fila de refreshes.
 	 * `dirty=D+I' continua sendo os flushes dentro e fora do refresh.
 	 */
-	print("epd: r#%d gen=%d dirty=%d+%d coalesced=%d [%d %d %d %d] draw=%ludus wait=%ludus quiet=%ludus it=%d gap=%ludus gmax=%ludus g150=%d g400=%d blast=%ludus qt=%d part=%d nchg=%d off=%ludus grey=%d why=%s win=%d rows=%d cap=%d keep=%d\n",
+	print("epd: r#%d gen=%d dirty=%d+%d coalesced=%d [%d %d %d %d] draw=%ludus wait=%ludus quiet=%ludus it=%d gap=%ludus gmax=%ludus g150=%d g400=%d blast=%ludus qt=%d part=%d nchg=%d off=%ludus grey=%d why=%s win=%d rows=%d cap=%d pulse=%d\n",
 		epdn, gen, dcount, dinref,
 		(dcount + dinref) > 0 ? dcount + dinref - 1 : 0,
 		dr[0], dr[1], dr[2], dr[3],
 		drawus, waitus, quietus, quietit,
 		lastrefend ? (ulong)usince(lastrefend) : 0UL, gmax, g150, g400,
-		blastus, epdquiet, part, nchg, lastoffus, ngrey, why, win, py1-py0, quietcap, keep);
+		blastus, epdquiet, part, nchg, lastoffus, ngrey, why, win, py1-py0, quietcap, pulse);
 	print("epd: r#%d hash=%ludus init=%ludus(rst=%ludus sw=%ludus f1=%ludus f2=%ludus) "
 		"p0=%ludus(b=%ludus s=%ludus) p1=%ludus(b=%ludus s=%ludus) "
 		"upd=%ludus rise=%d wave=%ludus sync=%ludus prep=%ludus total=%ludus lev=%d/%d/%d/%d\n",
@@ -2403,6 +2469,7 @@ epdsleeplock(void)
 		nexterror();
 	}
 	hvoff();
+	epdwarm = 0;		/* start from a reset after the sleep */
 	poperror();
 }
 
@@ -2802,7 +2869,7 @@ epdwipe(int n)
  * The fade test (/dev/epdctl "fadetest N"): one clean, then N partials
  * that invert a small block and nothing else, with no clean in between.
  * What the rest of the screen loses is the doing of the partials alone, so
- * two settings (keep, full) compare from two photos.  An even N gives
+ * two settings (partial, full) compare from two photos.  An even N gives
  * the block back; 0 is the clean alone.  Runs in the kproc, one step a
  * call.
  */
@@ -2826,8 +2893,8 @@ fadestep(void)
 		return;
 	}
 	if(fadeleft == fademax){
-		print("epd: fadetest %d full=%s keep=%s\n", fademax-1,
-			fullname(), epdkeep ? "on" : "off");
+		print("epd: fadetest %d full=%s partial=%s\n", fademax-1,
+			fullname(), epdpulse ? "pulse" : "otp");
 		cleandue = 1;
 		epdforceclean = 1;
 		epdlast = epdgen;
@@ -2846,7 +2913,7 @@ fadestep(void)
 	epdlast = epdgen;
 	refresh();
 	cleandue = 0;
-	idlems = EPDIDLEMS;		/* the power-off keep left for later */
+	idlems = EPDIDLEMS;		/* the power-off EPDWIN left for later */
 next:
 	if(--fadeleft == 0)
 		print("epd: fadetest done: take the photo\n");

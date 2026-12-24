@@ -101,7 +101,7 @@ void	epdsetmaxwait(int);
 extern	int	epdcleanms;	/* quiet ms before a clean that is due (epd.c) */
 void	epdsetcleanidle(int);
 extern	int	epdfullmono;	/* fulls with the 0xF7 waveform (epd.c) */
-extern	int	epdkeep;	/* no reset or power-off between partials (epd.c) */
+extern	int	epdpulse;	/* partials with our waveform (epd.c) */
 void	epdfadetest(int);
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);

@@ -143,6 +143,7 @@ sleep(Rendez *r, int (*cond)(void*), void *a)
 	tsleep(r, cond, a, 1<<21);
 }
 
+#define	Partial	(EPDWIN ? 0xfc : 0xcc)	/* how a partial starts */
 static int	nodith;			/* no memory for dithfb, once */
 static int	maxmem = -1;		/* no memory after this many buffers */
 static int	nmem, memsize;
@@ -255,6 +256,9 @@ static struct {
 	int	hung;			/* SPI2: USR does not clear */
 
 	int	nreset;			/* hardware resets */
+	uchar	lut[105];		/* 0x32 */
+	int	nlut, lutok;
+	int	pulses;			/* of our waveform, since the planes were written */
 	int	nact, nfull, nmono, npart, noff;	/* waveforms asked; nmono: the 0xF7 of nfull */
 	int	painted;		/* images that reached the glass */
 	int	unswept;		/* last full: pixels that did not come from their opposite */
@@ -349,7 +353,7 @@ refplanes(void)
 	if(nerr)
 		bad("wrong bits in the planes", nerr, pan.nact);
 
-	if(refinv || pan.upd != 0xfc || wearfb == nil)
+	if(refinv || pan.upd != 0xfc && pan.upd != 0xcc || wearfb == nil)
 		return;
 	nwear = 0;
 	for(i = 0; i < W*H; i++){
@@ -455,7 +459,29 @@ activate(void)
 		f = pan.fault;
 	if(f == Norise)
 		return;
-	if(pan.upd == 0x03){
+	if(pan.upd == 0x03 && pan.pulses > 0 && pan.pulses < 5)
+		bad("powered off in the middle of the pulses", pan.pulses, 5);
+	if(pan.upd & 0x10)
+		pan.lutok = 0;		/* the panel's own waveform again */
+	if(pan.upd == 0x80)
+		pan.busyend = now + 1*Ms;
+	else if(pan.upd == 0xcc || pan.upd == 0x0c){
+		if(!pan.lutok || pan.lut[10] != 0x80 || pan.lut[20] != 0x40 ||
+		    pan.lut[0] != 0 || pan.lut[30] != 0)
+			bad("pulse without our waveform", pan.lutok, pan.nlut);
+		if(pan.upd == 0x0c && !pan.hv)
+			bad("pulse without the high voltage", 0, 0);
+		if(pan.pulses == 0){
+			refplanes();
+			pan.npart++;
+		}
+		pan.pulses++;
+		pan.hv = 1;
+		pan.image = pan.pulses == 5 ? 0xfc : 0;
+		if(pan.pulses > 5)
+			bad("too many pulses", pan.pulses, 5);
+		pan.busyend = now + 89*Ms;
+	}else if(pan.upd == 0x03){
 		pan.noff++;
 		pan.hv = 0;
 		pan.busyend = now + 50*Ms;
@@ -485,7 +511,11 @@ panbyte(int b, int dc)
 	if(!dc){
 		pan.cmd = b;
 		pan.argn = 0;
+		pan.nlut = b == 0x32 ? 0 : pan.nlut;
 		if(b == 0x24 || b == 0x26){
+			if(pan.pulses > 0 && pan.pulses < 5 && pan.hv)
+				bad("planes written between pulses", pan.pulses, 0);
+			pan.pulses = 0;
 			pan.plane = b == 0x26;
 			pan.col = pan.xa;
 			pan.row = pan.ya;
@@ -501,6 +531,10 @@ panbyte(int b, int dc)
 			pan.row--;
 		}
 		return;
+	}
+	if(pan.cmd == 0x32 && pan.nlut < sizeof pan.lut){
+		pan.lut[pan.nlut++] = b;
+		pan.lutok = pan.nlut == sizeof pan.lut;
 	}
 	if(pan.argn < 8)
 		pan.arg[pan.argn++] = b;
@@ -540,6 +574,8 @@ panreset(void)
 	pan.image = 0;
 	pan.hung = 0;
 	pan.hv = 0;
+	pan.lutok = 0;
+	pan.pulses = 0;
 }
 
 static void
@@ -801,8 +837,8 @@ static void
 testfaults(void)
 {
 	static struct { char *name; int what, kind, at, full; } f[] = {
-		{"partial: BUSY does not rise", 0xfc, Norise, 0, 0},
-		{"partial: waveform never ends", 0xfc, Stuck, 0, 0},
+		{"partial: BUSY does not rise", Partial, Norise, 0, 0},
+		{"partial: waveform never ends", Partial, Stuck, 0, 0},
 		{"partial: power-off never ends", 0x03, Stuck, 0, 0},
 		{"full: BUSY does not rise", 0xf7, Norise, 0, 1},
 		{"full: waveform never ends", 0xf7, Stuck, 0, 1},
@@ -853,7 +889,7 @@ testfaults(void)
 	test = "failures far apart";
 	plain();
 	for(i = 0; i < 4; i++){
-		setfault(0xfc, Stuck, 0, 1);
+		setfault(Partial, Stuck, 0, 1);
 		noise(0);
 		run(20*Sec);
 		setfault(0xf7, Stuck, 0, 2);
@@ -1037,45 +1073,44 @@ testmonofull(void)
 		bad("a wipe that fails", panelunk, pan.nmono - n);
 	checkglass("after the failure");
 
-	/* partials in a row with no reset and the power left on, until quiet */
-	test = "keep";
-	epdkeep = 1;
-	for(i = 0; i < 2; i++){
-		settle();
-		n = pan.nreset;
-		p = pan.noff;
-		epdfadetest(20);
-		run(1*Sec);		/* the kproc goes through it in one go */
-		if(fadeleft || pan.nreset > n + 2 || pan.noff != p)
-			bad("resets and power-offs between partials", pan.nreset - n, pan.noff - p);
-		run(3*Sec);
-		if(pan.hv || pan.noff != p + 1)
-			bad("powered off when quiet", pan.hv, pan.noff - p);
-	}
-	checkglass("after the fade test");
+	/* partials in a row: one reset, and the power off after each */
+	test = "pulse";
+	settle();
 	n = pan.nreset;
-	noise(1);
-	run(1200*Ms);
-	if(!pan.hv || pan.nreset != n)
-		bad("a partial after the power-off", pan.hv, pan.nreset - n);
+	p = pan.noff;
+	epdfadetest(20);
+	run(1*Sec);			/* the kproc goes through it in one go */
+	if(!EPDWIN && (fadeleft || pan.nreset != n + 2 || pan.noff != p + 20))
+		bad("resets and power-offs", pan.nreset - n, pan.noff - p);
+	checkglass("after the fade test");
 	epdsleeplock();
 	if(pan.hv)
 		bad("sleeping with the power on", 0, 0);
 	epdsleepunlock();
-	checkglass("after the sleep");
-	setfault(0xfc, Stuck, 0, 1);
+	n = pan.nreset;
 	noise(1);
-	run(20*Sec);
-	if(pan.times || panelunk || pan.hv)
-		bad("a kept partial that fails", panelunk, pan.hv);
-	checkglass("after the failure");
-	for(i = 0; i < 40; i++){
+	run(5*Sec);
+	if(pan.nreset != n + 1)
+		bad("a reset after the sleep", pan.nreset - n, 1);
+	checkglass("after the sleep");
+	for(i = 0; i < 3; i++){
+		plain();
+		setfault(i < 2 ? 0xcc : 0x0c, i ? Stuck : Norise, i == 2 ? 2 : 0, 1);
+		noise(0);
+		run(20*Sec);
+		if(!EPDWIN && pan.times || panelunk || pan.hv)
+			bad("a pulse that fails", i, pan.times);
+		pan.fault = None;
+		checkglass("after the failure");
+	}
+	for(i = 0; i < 80; i++){	/* the two waveforms, one after the other */
+		epdpulse = rnd(3) != 0;
 		noise(i & 1);
 		run((300 + rnd(2500))*Ms);
 	}
+	epdpulse = EPDPULSE;
 	run(20*Sec);
 	checkglass("mixed use");
-	epdkeep = 0;
 
 	test = "mono full that fails";
 	setfault(0xf7, Stuck, 0, 1);
@@ -1152,7 +1187,7 @@ testdead(void)
 
 	test = "dead panel";
 	plain();
-	setfault(0xfc, Stuck, 0, 1);
+	setfault(Partial, Stuck, 0, 1);
 	pan.fault = None;
 	setfault(0xf7, Stuck, 0, 1<<30);
 	epdcleansoon(1);

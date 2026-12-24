@@ -423,9 +423,9 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
 	case Qepdctl:
-		snprint(buf, sizeof buf, "scale %d\ndither %s\nmaxwait %d\ncleanidle %d\nfull %s\nkeep %s\n", scrscale,
+		snprint(buf, sizeof buf, "scale %d\ndither %s\nmaxwait %d\ncleanidle %d\nfull %s\npartial %s\n", scrscale,
 			epddither ? "on" : "off", epdmaxwait, epdcleanms,
-			fullname(), epdkeep ? "on" : "off");
+			fullname(), epdpulse ? "pulse" : "otp");
 		break;
 	case Qmemstat:
 		memstatstr(buf, sizeof buf);
@@ -731,8 +731,8 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		 *               one, or the panel's black and white full
 		 *               (greys as the dither pattern); bypass:
 		 *               the same with 0x21=0x40
-		 *   keep on|off no reset and no power-off between partials
-		 *               in a row
+		 *   partial pulse|otp  the waveform of the partials: ours, or
+		 *               the panel's own
 		 *   fadetest N  a clean and N partials of a small block, to
 		 *               compare settings on the glass
 		 */
@@ -773,16 +773,16 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 				error("full: use grey, mono or bypass");
 			break;
 		}
-		if(strncmp(p, "keep", 4) == 0){
-			p += 4;
+		if(strncmp(p, "partial", 7) == 0){
+			p += 7;
 			while(*p == ' ' || *p == '\t')
 				p++;
-			if(strncmp(p, "on", 2) == 0)
-				epdkeep = 1;
-			else if(strncmp(p, "off", 3) == 0)
-				epdkeep = 0;
+			if(strncmp(p, "pulse", 5) == 0)
+				epdpulse = 1;
+			else if(strncmp(p, "otp", 3) == 0)
+				epdpulse = 0;
 			else
-				error("keep: use on or off");
+				error("partial: use pulse or otp");
 			break;
 		}
 		if(strncmp(p, "fadetest", 8) == 0){
@@ -819,7 +819,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			epdsetmaxwait(strtoul(p+7, nil, 10));
 			break;
 		}
-		error("epdctl: use scale 1|2, dither on|off, wipe N, maxwait N, cleanidle N, full grey|mono|bypass, keep on|off, fadetest N, clean [grey] or reboot");
+		error("epdctl: use scale 1|2, dither on|off, wipe N, maxwait N, cleanidle N, full grey|mono|bypass, partial pulse|otp, fadetest N, clean [grey] or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)
