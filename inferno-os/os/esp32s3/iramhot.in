@@ -17,3 +17,4 @@
 *libmemdraw/draw.o(.literal .literal.* .text .text.*)
 *libkern/memmove.o(.literal .literal.* .text .text.*)
 *libkern/memset.o(.literal .literal.* .text .text.*)
+*libkern/memcmp.o(.literal .literal.* .text .text.*)
