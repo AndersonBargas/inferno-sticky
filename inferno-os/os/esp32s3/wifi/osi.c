@@ -486,15 +486,15 @@ osi_get_random(uchar *buf, ulong len)
 vlong
 osi_esp_timer_get_time(void)
 {
-	/* clockus() e' o SYSTIMER em us (32 bits, ~71 min de volta).  A
-	 * acumulacao de 64 bits no ISR do relogio e' Fase B. */
-	return (vlong)clockus();
+	/* 64 bits: the blob takes this clock for monotonic, and clockus()
+	 * goes back to 0 every 71.6 min */
+	return (vlong)clockus64();
 }
 
 uint
 osi_log_timestamp(void)
 {
-	return (uint)(clockus() / 1000);
+	return (uint)(clockus64() / 1000);
 }
 
 uint
@@ -523,7 +523,7 @@ osi_get_time(void *t)
 
 	if(tv == nil)
 		return ESP_ERR_INVALID_ARG;
-	us = clockus();
+	us = clockus64();
 	tv->tv_sec = us / 1000000;
 	tv->tv_usec = us % 1000000;
 	return ESP_OK;
@@ -1763,7 +1763,12 @@ wt_arm(ETSTimer *t, uvlong us, int repeat)
 		w->used = 1;
 		w->t = t;
 	}
-	w->when = (uvlong)clockus() + us;
+	/*
+	 * 64 bits here and in wifi_timer_poll.  With clockus(), a timer
+	 * whose time fell past the counter's wrap (every 71.6 min) never
+	 * fired, and one due right before it waited for the next turn.
+	 */
+	w->when = clockus64() + us;
 	t->expire = (uint)w->when;
 	t->period = repeat ? (uint)us : 0;
 }
@@ -1823,7 +1828,7 @@ wifi_timer_poll(void)
 	uvlong now;
 	ulong a[6];
 
-	now = clockus();
+	now = clockus64();
 	for(i = 0; i < NTIMER; i++){
 		Wtimer *w = &wtimers[i];
 
@@ -1840,6 +1845,38 @@ wifi_timer_poll(void)
 		}
 	}
 }
+
+#ifdef FAULTTEST
+/*
+ * A timer of the blob, armed now, must fire on time.  When the clock is
+ * less than 2 min from the end of its 32 bits of microseconds
+ * (scripts/clocktest-qemu.py starts it there), the time is past that end.
+ */
+void
+wifi_timertest(void)
+{
+	static ETSTimer t;	/* no function: firing it only frees the entry */
+	uvlong t0;
+	ulong left, us, took;
+
+	left = -clockus();
+	us = 2000000;
+	if(left < 120*1000000)
+		us += left;
+	osi_timer_setfn(&t, nil, nil);
+	t0 = clockus64();
+	wt_arm(&t, us, 0);
+	do{
+		tsleep(&up->sleep, return0, nil, 20);
+		wifi_timer_poll();
+		took = clockus64() - t0;
+	}while(wt_find(&t) != nil && took < us + 5000000);
+	print("wifi: timertest %s (armed for %lud ms, %s after %lud ms)\n",
+		wt_find(&t) == nil && took >= us ? "ok" : "FAILED", us/1000,
+		wt_find(&t) == nil ? "fired" : "still waiting", took/1000);
+	osi_timer_disarm(&t);
+}
+#endif
 
 /* ---- PHY / clock / MAC (Fase B) ------------------------------------ */
 /*

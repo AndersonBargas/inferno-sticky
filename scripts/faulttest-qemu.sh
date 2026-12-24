@@ -31,13 +31,15 @@
 #              mount, and of processes and channels, refused in turn.
 #
 # `build' needs the boot loader and the .dis of scripts/build-all.sh.
+# BOARD and OUT make the same image of another board, elsewhere:
+# scripts/clocktest-qemu.py needs the Sticky's too.
 # The log goes to out/smoke/faulttest.log.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUT=$ROOT/out/faulttest
+OUT=${OUT:-$ROOT/out/faulttest}
 LOG=$ROOT/out/smoke/faulttest.log
-BOARD=esp32s3-devkitc
+BOARD=${BOARD:-esp32s3-devkitc}
 STEP=${1:-all}
 
 if [ "$STEP" = build ] || [ "$STEP" = all ]; then
