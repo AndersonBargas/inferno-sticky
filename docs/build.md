@@ -76,6 +76,10 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   uns 5 minutos): corta e devolve a conexão de montagens 9P, também com o
   kernel sem memória na hora da volta:
   [`9p-resilient.md`](9p-resilient.md#tested-in-qemu).
+- **ChaCha20-Poly1305** (`scripts/test-ccpoly.sh`): os vetores da RFC 8439,
+  todos os tamanhos até 256 bytes em todos os alinhamentos e etiquetas
+  forjadas, no host. O cliente TLS inteiro é testado no QEMU por
+  `scripts/tlstest/` ([`tls.md`](tls.md)), fora da CI.
 - **I2C, touch e microSD com falhas** (`scripts/test-bus.sh`): os drivers no
   host contra escravos e um cartão simulados, que somem, travam o barramento
   e voltam. Também a decisão de desligar com a bateria vazia

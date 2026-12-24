@@ -232,6 +232,11 @@ Keyring: module
 	aesgcmdecrypt: fn(state: ref AESGCMstate, dat: array of byte, aad: array of byte,
 		tag: array of byte): array of byte;
 
+	# ChaCha20-Poly1305 (RFC 8439): 32-byte key, 12-byte nonce; encrypt
+	# returns (ciphertext, tag), decrypt nil if the tag is wrong
+	ccpolyencrypt: fn(key, nonce, dat, aad: array of byte): (array of byte, array of byte);
+	ccpolydecrypt: fn(key, nonce, dat, aad, tag: array of byte): array of byte;
+
 	# X25519 (RFC 7748): 32-byte scalars and points; x25519 is nil for
 	# an all-zero result
 	x25519:      fn(scalar: array of byte, point: array of byte): array of byte;

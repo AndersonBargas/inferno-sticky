@@ -1,6 +1,6 @@
 # The system's TLS 1.3 client (RFC 8446), and the handshake alone for
-# QUIC (RFC 9001).  One suite (TLS_AES_128_GCM_SHA256), groups x25519 and
-# P-256.  Charon, the updater (lib/https, lib/sysupdate) and cftunnel
+# QUIC (RFC 9001).  Suites TLS_CHACHA20_POLY1305_SHA256 (preferred; not
+# over QUIC) and TLS_AES_128_GCM_SHA256, groups x25519 (preferred) and P-256.  Charon, the updater (lib/https, lib/sysupdate) and cftunnel
 # share it; it lives in /dis/lib, in the base system, so the programs
 # that use it can be optional.  init() takes the roots: CAFILE is the
 # Cloudflare roots cloudflared carries (cftunnel); Charon and the updater
@@ -67,7 +67,7 @@ Cftls: module
 	keys:	fn(secret: array of byte, quic: int): ref Keys;
 	sha256:	fn(a: array of byte): array of byte;
 
-	# AEAD: AES-128-GCM with the TLS 1.3 nonce (iv xor sequence number)
+	# AEAD: AES-128-GCM, or ChaCha20-Poly1305 for a 32-byte key, with the TLS 1.3 nonce (iv xor sequence number)
 	seal:	fn(k: ref Keys, seq: big, aad, pt: array of byte): array of byte;
 	open:	fn(k: ref Keys, seq: big, aad, ct: array of byte): array of byte;
 	# one AES block, for QUIC header protection

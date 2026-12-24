@@ -39,6 +39,7 @@ are translated; see the "Language" column below.
 | [`health.md`](health.md) | The watchdog of normal running, the crash record kept across a reset, the safe boot after crashes in a row; `/dev/health`, `/dev/crashlog`, `/dev/stackstat`; tests and limits. | English |
 | [`datafs.md`](datafs.md) | `/data` and power loss: what each operation leaves after a cut, how the log and `compact` keep it so, a log filled by an older kernel, the tests. | English |
 | [`cftunnel.md`](cftunnel.md) | The native Cloudflare Tunnel client (`cftunnel`): TLS 1.3, HTTP/2, HPACK, QUIC and Cap'n Proto in Limbo; usage, ingress, remote 9P access through the tunnel, the QEMU mock-edge tests and limits. | English |
+| [`tls.md`](tls.md) | The TLS 1.3 client: ChaCha20-Poly1305 first and AES-GCM in reserve, X25519 and P-256, what each costs, measuring with `tlsbench`, the tests. | English |
 | [`release.md`](release.md) | Releases built by CI (`release.yml`, `mkrelease.py`), the files of a release, the web flasher at andersonbargas.com/infernoos, and install (erases `/data`) vs. update (keeps it). | English |
 | [`float.md`](float.md) | Floating point: libgcc's Xtensa soft-float assembled for call0, the `Math` module (fdlibm, dtoa), the limbo word-order bug on 64-bit hosts, flash/DRAM cost and timings, and the utilities it enabled (awk, seq, calc, units, fc). | English summary; body pt-BR |
 | [`roadmap.md`](roadmap.md) | Phases from the first boot to networking, memory and display; open items and the project's working principles. | English |

@@ -18,8 +18,8 @@ speaks the same protocol natively, in about 125 KB of Dis:
 | TLS 1.3 | `appl/cmd/cftunnel/cftls.b` | TLS 1.3 client (RFC 8446) for both transports; X.509 chain checked against the package's `ca.pem`; this one stays in the system (`/dis/lib/cftls.dis`), the updater and the browser use it too |
 | Cap'n Proto | `appl/lib/capnp.b` | reader and builder for the tunnel's RPC messages |
 
-The cryptography is in the kernel's `Keyring` (C): AES-128-GCM, X25519, ECDSA
-P-256 and P-384 (from InferNode), SHA-256 and HMAC. RSA signatures go through
+The cryptography is in the kernel's `Keyring` (C): ChaCha20-Poly1305, AES-128-GCM,
+X25519, ECDSA P-256 and P-384 (from InferNode), SHA-256 and HMAC. RSA signatures go through
 `IPints`.
 
 ## Installing it: a service
@@ -261,7 +261,10 @@ Tested on the Sticky over WiFi (2026-12-16):
   connections over QUIC to both regions (`gru11`, `gru22`), and the dashboard
   shows the tunnel as Healthy.
 - The edge only accepts the key-exchange groups `cloudflared` offers
-  (X25519MLKEM768 and P-256), not plain X25519; `cftls` offers P-256.
+  (X25519MLKEM768 and P-256), not plain X25519. Over QUIC `cftls` sends a
+  P-256 share at once; over HTTP/2 it sends X25519 first and the edge has to ask
+  for P-256 (HelloRetryRequest), one more round trip. That retry is tested
+  against the mock edge only, not yet against Cloudflare's.
 
 ## Memory
 
@@ -274,8 +277,9 @@ acknowledged. In QEMU one idle connection and the loaded modules take about
 
 ## Limits
 
-- One cipher suite, `TLS_AES_128_GCM_SHA256`, and X25519 key exchange: what the
-  Cloudflare edge picks first. No session resumption and no 0-RTT.
+- QUIC has one cipher suite, `TLS_AES_128_GCM_SHA256`; HTTP/2 offers
+  ChaCha20-Poly1305 too ([`tls.md`](tls.md)). No session resumption and no
+  0-RTT.
 - QUIC: no connection migration, no path MTU discovery (datagrams stay at 1200
   bytes), no DATAGRAM frames (so no UDP/ICMP proxying for WARP).
 - No post-quantum key exchange (`cloudflared --post-quantum`).
