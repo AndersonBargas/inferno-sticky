@@ -369,8 +369,8 @@ enum {
 
 int	epdok;			/* painel inicializado e respondendo */
 static int epdn;		/* numero de refreshes */
-static int hadfb;		/* lastfbfnv e' valido */
-static ulong lastfbfnv;		/* hash do framebuffer do ultimo refresh */
+static int hadfb;		/* a frame reached the glass */
+static ulong lastfbfnv;		/* its hash; only while there is no shadow */
 static Rendez epdr;		/* acorda o kproc quando ha' desenho novo */
 static volatile int epdgen;	/* cada flushmemscreen incrementa */
 static int epdlast;		/* ultima geracao ja' enviada (so' o kproc) */
@@ -477,19 +477,24 @@ epdsetmaxwait(int ms)
 
 
 
-/* Partial mono (0x22=0xFC): tabelas e sombra do que esta' no vidro */
-static uchar mnew[256], mold[256];
-static uchar *prevfb;		/* GREY8 do ultimo frame mostrado */
 /*
- * EPDDITHER: one byte per framebuffer pixel, 1 when the glass shows the
- * pixel's grey as the dither pattern (painted by a mono partial) instead
- * of the true grey of a grey full.  It tells the row builder which panel
- * pixels are black and which white under that pixel.
+ * What is kept of a frame is what the panel can show: the 2-bit level of
+ * each pixel (v>>6), 4 pixels to a byte, the left one in the high bits,
+ * the rows LEVWORDS(w) words apart.  A plane has the same order, so 16
+ * pixels go through the row builder in one word.  The two widths there
+ * are, 400 and 800, are whole words (screensetscale).
+ */
+#define	LEVWORDS(w)	((w)/16)
+#define	DITBYTES(w)	((w)/8)
+static ulong *prevfb;		/* levels of the last frame shown */
+/*
+ * EPDDITHER: one bit per framebuffer pixel (bit 7 = left), 1 when the
+ * glass shows the pixel's grey as the dither pattern (painted by a mono
+ * partial) instead of the true grey of a grey full.  It tells the row
+ * builder which panel pixels are black and which white under that pixel.
  */
 static uchar *dithfb;
 int	epddither = EPDDITHER;	/* /dev/epdctl "dither on|off" */
-/* scale 2: (row parity, level, previous level, dithered) -> 2 bits */
-static uchar dnew[2][2][4][4][2], dold[2][2][4][4][2];	/* [reinforce][row parity]... */
 /*
  * Reinforcing partial.  The fast mono LUT only drives a pixel whose old and
  * new bits differ; a pixel that stays black or white is left floating, and
@@ -537,7 +542,7 @@ ulong	epdinvpasses;
 static int nreinf;		/* real partials since the last reinforce or grey full */
 static int reinfnow;		/* the current partial re-drives every B/W pixel */
 ulong	epdreinfs;
-static uchar *snapfb;		/* copia estavel do frame do refresh corrente */
+static ulong *snapfb;		/* levels of the frame of the current refresh */
 static int prevok;
 /*
  * What one refresh did.  Only Rfull and Rpart put the frame on the glass:
@@ -593,14 +598,13 @@ static int epdcleannext;
 ulong	epdidleoffs, epdidlecleans;
 ulong	epdwinrefs, epdwinrows;		/* windowed partials, rows sent */
 static int lastpart;		/* o ultimo refresh foi partial */
-static uchar *wearfb;		/* partials that drove each pixel since the last grey full */
+static uchar *wearfb;		/* partials that drove each pixel since the last grey full; a byte each */
 static int nworn;		/* pixels with wearfb >= EPDWEARK */
 static int wearhot;		/* some pixel reached EPDWEARCAP */
 static int npartdue;		/* partials since the clean became due (EPDPARTCAP) */
 static int npartrun;		/* partials since the last grey full (log only) */
 static int npartfade;		/* partials >= EPDFADEPX since the last grey full */
 static ulong epdcleans;		/* cleans completed, asked by wear or by epdctl */
-static ulong epdskipempty;	/* refresh avoided: 2-bit diff of 0 pixels */
 static ulong lastoffus;		/* custo do power-off do partial */
 static int lastnchg;		/* pixels que mudaram no ultimo partial */
 
@@ -1305,19 +1309,56 @@ fnv(ulong h, uchar *p, int n)
 }
 
 /*
- * Hash do que o painel MOSTRA: o nivel de 2 bits (v>>6) de cada pixel.
- * O wm as vezes redesenha a mesma tela com bytes de cinza diferentes que
- * caem no mesmo nivel (texto re-renderizado, realce, etc.); o hash do
- * framebuffer cru nao via isso e gastava um refresh grey de 1,42 s para
- * mostrar exatamente a mesma imagem.  O log da prof3 tem um caso: o r#3
- * saiu com os MESMOS hashes de plano do r#2 (hi=01c8f645 lo=ae50cfa9).
+ * Pack one row of the framebuffer into levels, four pixels per load: the
+ * framebuffer is in PSRAM.  The CPU is little-endian, the first pixel is
+ * the low byte of the word; the product brings the four levels together in
+ * its top byte, the first one highest, and no two terms overlap.
+ */
+static void
+packrow(ulong *lev, uchar *fb, int w)
+{
+	ulong *p, *e, v;
+	int i;
+
+	p = (ulong*)fb;
+	for(e = lev + LEVWORDS(w); lev < e; lev++){
+		v = 0;
+		for(i = 0; i < 4; i++)
+			v = v>>8 | (*p++>>6 & 0x03030303UL)*0x40100401UL & 0xff000000UL;
+		*lev = v;
+	}
+}
+
+/*
+ * Row `sy' of the frame being sent.  It comes from the snapshot; without
+ * memory for one, from the live framebuffer, a row at a time.
+ */
+static ulong*
+framerow(uchar *fb, int w, int sy)
+{
+	static ulong lev[LEVWORDS(PANELW)];
+
+	if(snapfb != nil)
+		return snapfb + sy*LEVWORDS(w);
+	packrow(lev, fb + sy*w, w);
+	return lev;
+}
+
+/*
+ * Hash of what the panel SHOWS, for the refreshes with no shadow to
+ * compare with.  The wm sometimes draws the same screen again with other
+ * grey bytes of the same level: that is not a new image.
  */
 static ulong
-fnvlev(ulong h, uchar *p, int n)
+framehash(uchar *fb, int w, int h)
 {
-	while(n-- > 0)
-		h = (h ^ (*p++ >> 6)) * 16777619UL;
-	return h;
+	ulong hash;
+	int y;
+
+	hash = 2166136261UL;
+	for(y = 0; y < h; y++)
+		hash = fnv(hash, (uchar*)framerow(fb, w, y), LEVWORDS(w)*4);
+	return hash;
 }
 
 /*
@@ -1337,78 +1378,56 @@ allaa(uchar *p, int n)
 }
 
 /*
- * Tabelas de expansao (round 63): cada byte do plano cobre 8 pixels do
- * painel, que ve^m de 4 pixels do framebuffer (cada um vira 2x2).  O
- * indice e' (n0<<6)|(n1<<4)|(n2<<2)|n3, ni = v>>6; a saida ja' sai com o
- * bit 7 = pixel da esquerda, igual ao buildrowgen.  Conferido byte a byte
- * contra ele em 200 framebuffers (planos e histograma identicos), o que
- * torna a troca segura: o que muda e' so' o custo.
+ * Words of levels: 16 pixels, two bits each.  A mask has both bits of a
+ * pixel set or clear.
  */
-static uchar pl0[256], pl1[256];
+#define	LOBITS	0x55555555UL
 
-static void
-buildtabs(void)
+/* one bit per pixel, in the low bit of the pair -> mask */
+static ulong
+pairs(ulong v)
 {
-	int i, k, n, sh, b0, b1;
-
-	for(i = 0; i < 256; i++){
-		b0 = b1 = 0;
-		for(k = 0; k < 4; k++){
-			n = (i >> (6 - 2*k)) & 3;
-			sh = 6 - 2*k;
-			if(n < 2)
-				b0 |= 3 << sh;
-			if((n & 1) == 0)
-				b1 |= 3 << sh;
-		}
-		pl0[i] = b0;
-		pl1[i] = b1;
-	}
+	v &= LOBITS;
+	return v | v<<1;
 }
 
-/* 400 pixels de fonte -> 100 bytes do plano, sem laco por pixel */
-static void
-buildrowfast(uchar *src, int plane, uchar *row, int *nlev)
+/* how many pixels: one bit per pixel, in the low bit of the pair */
+static int
+npix(ulong v)
 {
-	uchar *tab, *p;
-	int j;
-
-	tab = plane ? pl1 : pl0;
-	p = src;
-	for(j = 0; j < ROWBYTES; j++){
-		row[j] = tab[(p[0]&0xc0) | (p[1]&0xc0)>>2 | (p[2]&0xc0)>>4 | (p[3]&0xc0)>>6];
-		p += 4;
-	}
-	if(nlev)
-		for(j = 0; j < PANELW/2; j++)
-			nlev[src[j] >> 6] += 2;	/* 2 pixels de painel por pixel */
+	v &= LOBITS;
+	v = (v & 0x33333333UL) + (v>>2 & 0x33333333UL);
+	v = v + (v>>4) & 0x0f0f0f0fUL;
+	v *= 0x01010101UL;
+	return v >> 24;
 }
 
 /*
- * Linha do plano mono (partial): compara o frame com a sombra do que esta'
- * no vidro.  Pixel que nao mudou fica com velho == novo (o LUT nao aciona);
- * pixel que mudou vira preto (1) ou branco (2) no codigo da tabela, com
- * velho = !novo -- o LUT entao o leva ate' o alvo.  `plane' 0 = 0x24 (novo),
- * 1 = 0x26 (velho).
+ * One bit of each pair, for 8 pixels to a byte: the left one of the even
+ * pixels and the right one of the odd.  At scale 1 those are the panel
+ * pixel's own columns in the pair that ditpair() makes; in a mask the two
+ * are the same.
  */
 static void
-buildmonorow(uchar *src, uchar *prev, int plane, uchar *row)
+squeeze(ulong v, uchar *p)
 {
-	uchar *tab, *p, *q;
-	int j, c0, c1, c2, c3, l, pl;
+	v = v>>4 & 0x08080808UL | v>>2 & 0x06060606UL | v & 0x01010101UL;
+	p[0] = v<<4 & 0xf0 | v>>8 & 0x0f;
+	p[1] = v>>12 & 0xf0 | v>>24 & 0x0f;
+}
 
-	tab = plane ? mold : mnew;
-	p = src;
-	q = prev;
-	for(j = 0; j < ROWBYTES; j++){
-		l = p[0]>>6; pl = q[0]>>6; c0 = (l == 3)<<1 | (pl == 3);
-		l = p[1]>>6; pl = q[1]>>6; c1 = (l == 3)<<1 | (pl == 3);
-		l = p[2]>>6; pl = q[2]>>6; c2 = (l == 3)<<1 | (pl == 3);
-		l = p[3]>>6; pl = q[3]>>6; c3 = (l == 3)<<1 | (pl == 3);
-		row[j] = tab[(c0<<6)|(c1<<4)|(c2<<2)|c3];
-		p += 4;
-		q += 4;
-	}
+/* and back: 16 pixels of the dither map -> mask */
+static ulong
+spread(uchar *p)
+{
+	ulong v;
+
+	if((p[0] | p[1]) == 0)
+		return 0;
+	v = p[0]>>4 | (p[0]&15)<<8 | (ulong)(p[1]>>4)<<16 | (ulong)(p[1]&15)<<24;
+	v = (v & 0x08080808UL)<<3 | (v & 0x04040404UL)<<2 |
+		(v & 0x02020202UL)<<1 | v & 0x01010101UL;
+	return pairs(v);
 }
 
 /*
@@ -1435,298 +1454,204 @@ epdsetdither(int on)
 }
 
 /*
- * EPDDITHER: the panel pixel (x, y) of level `l' as a mono partial draws
- * it: 1 = white.  Dark grey is a checkerboard, light grey one black pixel
- * in each 2x2 cell.
+ * EPDDITHER: the levels `v' as a mono partial draws them on panel row `y',
+ * two panel pixels per pixel, 1 = white.  Dark grey is a checkerboard,
+ * light grey one black pixel in each 2x2 cell.
  */
-static int
-ditbit(int l, int x, int y)
+static ulong
+ditpair(ulong v, int y)
 {
-	switch(l){
-	case 0:
-		return 0;
-	case 1:
-		return (x + y) & 1;
-	case 2:
-		return ((x | y) & 1) != 0;
-	}
-	return 1;
+	ulong hi, lo;
+
+	hi = v>>1 & LOBITS;
+	lo = v & LOBITS;
+	if(y & 1)
+		return (hi | lo)<<1 | hi;
+	return (hi & lo)<<1 | hi | lo;
 }
 
 /*
- * The (new, old) bits of one panel pixel in a dithered mono partial.  The
- * controller drives a pixel by the transition old -> new, so the old bit
- * has to be what the glass really shows:
+ * The new or the old plane of a dithered mono partial.  The controller
+ * drives a pixel by the transition old -> new, so the old bit has to be
+ * what the glass really shows:
  *   unchanged, true grey on the glass: 0/0, as the plain mono partial;
  *   unchanged otherwise: the pixel's own bit in both planes;
  *   changed: new is the target bit; old is the glass bit when it is known
  *   (black, white or dithered), and the opposite of new over a true grey,
  *   so that pixel is always driven (the plain mono coding left a grey
  *   going to black untouched).
+ * A reinforcing partial has old = !new in every pixel but the untouched
+ * greys.  `d' is the mask of the pixels dithered on the glass.
  */
-static void
-ditpix(int l, int pl, int d, int rf, int x, int y, int *nb, int *ob)
+static ulong
+dithplane(ulong s, ulong p, ulong d, int y, int plane)
 {
-	int t;
+	ulong t, x, tg, keep;
 
-	t = ditbit(l, x, y);
-	if(l == pl){
-		if(!d && pl != 0 && pl != 3){
-			*nb = *ob = 0;	/* true grey: never driven */
-			return;
-		}
-		*nb = t;
-		*ob = rf ? !t : t;
-		return;
-	}
-	*nb = t;
-	if(rf || pl == 0 || pl == 3 || d){
-		if(rf)
-			*ob = !t;
-		else if(pl == 0 || pl == 3)
-			*ob = pl == 3;
+	t = ditpair(s, y);
+	tg = pairs(p ^ p>>1) & ~d;		/* true grey on the glass */
+	x = s ^ p;
+	keep = tg & ~pairs(x | x>>1);		/* ... and it stays */
+	if(plane){
+		if(reinfnow)
+			t = ~t;
 		else
-			*ob = ditbit(pl, x, y);
-	}else
-		*ob = !t;
-}
-
-static void
-builddithtabs(void)
-{
-	int rf, yp, l, pl, d, k, nb, ob, n, o;
-
-	for(rf = 0; rf < 2; rf++)
-	for(yp = 0; yp < 2; yp++)
-	for(l = 0; l < 4; l++)
-	for(pl = 0; pl < 4; pl++)
-	for(d = 0; d < 2; d++){
-		n = o = 0;
-		for(k = 0; k < 2; k++){	/* left panel pixel = high bit */
-			ditpix(l, pl, d, rf, k, yp, &nb, &ob);
-			n = n<<1 | nb;
-			o = o<<1 | ob;
-		}
-		dnew[rf][yp][l][pl][d] = n;
-		dold[rf][yp][l][pl][d] = o;
+			t = ~t & tg | ditpair(p, y) & ~tg;
 	}
-}
-
-/* scale 2: one framebuffer row -> 100 plane bytes, 4 pixels per byte */
-static void
-builddithrow(uchar *src, uchar *prev, uchar *dith, int y, int plane, uchar *row)
-{
-	uchar (*tab)[4][4][2];
-	int j, k, b, yp;
-
-	yp = y & 1;
-	tab = plane ? dold[reinfnow] : dnew[reinfnow];
-	for(j = 0; j < ROWBYTES; j++){
-		b = 0;
-		for(k = 0; k < 4; k++)
-			b = b<<2 | tab[yp][src[k]>>6][prev[k]>>6][dith[k]];
-		row[j] = b;
-		src += 4;
-		prev += 4;
-		dith += 4;
-	}
-}
-
-/* scale 1: one framebuffer pixel per panel pixel */
-static void
-builddithrow1(uchar *src, uchar *prev, uchar *dith, int y, int plane, uchar *row)
-{
-	int j, k, b, x, nb, ob;
-
-	x = 0;
-	for(j = 0; j < ROWBYTES; j++){
-		b = 0;
-		for(k = 0; k < 8; k++, x++){
-			ditpix(src[x]>>6, prev[x]>>6, dith[x], reinfnow, x, y, &nb, &ob);
-			b = b<<1 | (plane ? ob : nb);
-		}
-		row[j] = b;
-	}
+	return t & ~keep;
 }
 
 /*
  * After a dithered partial: a pixel that changed now shows its target as
- * drawn by the partial (dithered if grey, exact if black or white).  Only
- * the rows that differ are scanned.
+ * drawn by the partial (dithered if grey, exact if black or white).
  */
 static void
-dithupdate(uchar *fb, uchar *prev, uchar *dith, int w, int h)
+dithupdate(ulong *s, ulong *p, uchar *dith, int w, int h)
 {
-	int y, x, l;
-	uchar *s, *p, *d;
+	int y, j;
+	ulong x, g;
+	uchar ch[2], gr[2], *d;
 
 	for(y = 0; y < h; y++){
-		s = fb + y*w;
-		p = prev + y*w;
-		if(memcmp(s, p, w) == 0)
-			continue;
-		d = dith + y*w;
-		for(x = 0; x < w; x++){
-			l = s[x] >> 6;
-			if(l != (p[x] >> 6))
-				d[x] = l == 1 || l == 2;
+		d = dith + y*DITBYTES(w);
+		for(j = 0; j < LEVWORDS(w); j++, s++, p++, d += 2){
+			x = *s ^ *p;
+			if(x == 0)
+				continue;
+			x = pairs(x | x>>1);
+			g = pairs(*s ^ *s>>1);
+			squeeze(x, ch);
+			squeeze(x & g, gr);
+			d[0] = d[0] & ~ch[0] | gr[0];
+			d[1] = d[1] & ~ch[1] | gr[1];
 		}
 	}
 }
 
 /*
- * Decide whether the change fits a mono partial: every changed pixel must
- * go to black (level 0) or white (level 3).  Grey at the *destination* of a
- * changed pixel disqualifies it (mono cannot write grey); grey that does
- * not change stays (the LUT does not drive that pixel).
+ * Compare the frame with the one on the glass.  A change to black (level
+ * 0) or white (level 3) fits a mono partial; grey at the *destination* of
+ * a changed pixel needs the grey waveform or the dither (mono cannot write
+ * grey); grey that does not change stays (the LUT does not drive that
+ * pixel).
  *
- * *nchg counts EVERY pixel whose 2-bit level changed, even when the answer
- * is 0: the log needs the real number.  Before, the count was only stored
- * on the mono path, so a grey full printed `nchg=0' and looked like a
- * refresh with zero pixels changed -- the false "empty full" the field log
- * showed.  *ngrey counts the pixels that changed *to* grey; that is the
- * reason a full is needed.
+ * Returns the number of pixels whose level changed; *ngrey counts the ones
+ * that changed *to* grey, and [*y0, *y1) are the rows that changed.
  */
 static int
-monoable(uchar *fb, uchar *prev, int n, int *nchg, int *ngrey)
+framediff(int w, int h, int *ngrey, int *y0, int *y1)
 {
-	int i, c, g;
-	uchar l, p;
+	ulong *s, *p, x;
+	int y, j, n, c, g;
 
-	c = 0;
-	g = 0;
-	for(i = 0; i < n; i++){
-		l = fb[i] >> 6;
-		p = prev[i] >> 6;
-		if(l == p)
-			continue;
-		c++;
-		if(l != 0 && l != 3)
-			g++;
+	s = snapfb;
+	p = prevfb;
+	c = g = 0;
+	*y0 = *y1 = 0;
+	for(y = 0; y < h; y++){
+		n = c;
+		for(j = 0; j < LEVWORDS(w); j++, s++, p++){
+			x = *s ^ *p;
+			if(x == 0)
+				continue;
+			x |= x>>1;
+			c += npix(x);
+			g += npix(x & (*s ^ *s>>1));
+		}
+		if(c != n){
+			if(n == 0)
+				*y0 = y;
+			*y1 = y + 1;
+		}
 	}
-	*nchg = c;
 	*ngrey = g;
-	return g == 0;
+	return c;
 }
 
 /*
- * Wear of a mono partial: every pixel whose 2-bit level changes is driven
- * by the waveform once more.  Returns how many pixels became worn (reached
- * EPDWEARK) and sets `wearhot' when one reaches EPDWEARCAP.
+ * Wear of a mono partial, rows [y0, y1): every pixel whose level changes
+ * is driven by the waveform once more.  Returns how many pixels became
+ * worn (reached EPDWEARK) and sets `wearhot' when one reaches EPDWEARCAP.
  */
 static int
-wearadd(uchar *fb, uchar *prev, uchar *wear, int n)
+wearadd(int w, int y0, int y1)
 {
-	int i, worn;
+	ulong *s, *p, x;
+	uchar *wear;
+	int y, j, k, worn;
 
 	worn = 0;
-	for(i = 0; i < n; i++){
-		if((fb[i] >> 6) == (prev[i] >> 6) || wear[i] == 255)
-			continue;
-		wear[i]++;
-		if(wear[i] == EPDWEARK)
-			worn++;
-		if(wear[i] == EPDWEARCAP)
-			wearhot = 1;
-	}
+	s = snapfb + y0*LEVWORDS(w);
+	p = prevfb + y0*LEVWORDS(w);
+	for(y = y0; y < y1; y++)
+		for(j = 0; j < LEVWORDS(w); j++){
+			x = *s++ ^ *p++;
+			if(x == 0)
+				continue;
+			x |= x>>1;
+			wear = wearfb + y*w + j*16;
+			for(k = 0; k < 16; k++, wear++){
+				/* byte k/4 of the word, the left pixel on top */
+				if((x>>(k ^ 3)*2 & 1) == 0 || *wear == 255)
+					continue;
+				++*wear;
+				if(*wear == EPDWEARK)
+					worn++;
+				if(*wear == EPDWEARCAP)
+					wearhot = 1;
+			}
+		}
 	return worn;
 }
 
 /*
- * Monta uma linha do plano (100 bytes, 8 pixels cada, bit 7 = pixel da
- * esquerda) a partir do framebuffer GREY8, ampliando para 800x480.  O
- * mapeamento 8 -> 2 bits e' v>>6; `plane' 0 = 0x24 (1 nos niveis 0/1),
- * 1 = 0x26 (1 nos niveis 0/2).  A contagem dos niveis so' e' feita na
- * primeira passada, para nao contar duas vezes.
+ * One row of a plane of the current refresh: panel row `y' of the frame.
+ * Everything that sends a row goes through here, so that a plane written
+ * again (the EPDWIN sync) is the plane written before.  Without memory for
+ * dithfb nothing goes out dithered, so every grey on the glass is true.
+ *
+ * A full has the two bits of the level inverted: 0x24 is 1 in the levels
+ * 0 and 1, 0x26 in the levels 0 and 2.
  */
 static void
-buildrowgen(uchar *fb, int w, int h, int y, int plane, uchar *row, int *nlev)
+buildrow(uchar *fb, int w, int h, int y, int part, int plane, ulong *row, int *nlev)
 {
-	int x, sx, sy, acc, b, lvl;
-	uchar *src;
+	ulong *lev, *prev, s, v, hi;
+	uchar *dith, *out;
+	int j, sy, n1, n2, n3, big;
 
 	sy = y*h/PANELH;
-	src = fb + sy*w;
-	memset(row, 0, ROWBYTES);
-	acc = 0;
-	sx = 0;
-	for(x = 0; x < PANELW; x++){
-		lvl = src[sx] >> 6;
-		b = 7 - (x & 7);
-		if(plane == 0){
-			if(lvl < 2)
-				row[x>>3] |= 1<<b;
-			if(nlev != nil)		/* nil: levels already counted */
-				nlev[lvl]++;
-		}else{
-			if((lvl & 1) == 0)
-				row[x>>3] |= 1<<b;
-		}
-		/* sx = x*w/800, sem divisao no laco */
-		acc += w;
-		while(acc >= PANELW){
-			acc -= PANELW;
-			sx++;
-		}
-	}
-}
-
-/*
- * Scale 1: one framebuffer pixel per panel pixel, 8 per byte.  Same
- * coding as buildmonorow: the new plane is white unless the pixel turned
- * black, the old plane is white unless it turned white.
- */
-static void
-buildmonorow1(uchar *src, uchar *prev, int plane, uchar *row)
-{
-	int j, k, l, pl, b;
-
-	for(j = 0; j < ROWBYTES; j++){
-		b = 0;
-		for(k = 0; k < 8; k++){
-			l = src[k]>>6;
-			pl = prev[k]>>6;
-			b <<= 1;
-			if(plane ? pl == 3 : l == 3)	/* true level, as buildmonorow */
-				b |= 1;
-		}
-		row[j] = b;
-		src += 8;
-		prev += 8;
-	}
-}
-
-/*
- * One row of a plane of the current refresh: panel row `y' of the frame
- * `ref'.  Everything that sends a row goes through here, so that a plane
- * written again (the EPDWIN sync) is the plane written before.  The coding that
- * knows the dithered pixels is used with "dither off" too: the plain one
- * (only without memory for dithfb) leaves a grey going to black undriven.
- */
-static void
-buildrow(uchar *ref, int w, int h, int y, int part, int plane, uchar *row, int *nlev)
-{
-	uchar *src, *prev, *dith;
-	int o;
-
-	o = (y*h/PANELH)*w;
-	src = ref + o;
-	if(part){
-		prev = prevfb + o;
-		if(dithfb != nil){
-			dith = dithfb + o;
-			if(w == PANELW)
-				builddithrow1(src, prev, dith, y, plane, row);
-			else
-				builddithrow(src, prev, dith, y, plane, row);
-		}else if(w == PANELW)
-			buildmonorow1(src, prev, plane, row);
+	lev = framerow(fb, w, sy);
+	prev = part ? prevfb + sy*LEVWORDS(w) : nil;
+	dith = part && dithfb != nil ? dithfb + sy*DITBYTES(w) : nil;
+	big = w == PANELW/2;
+	out = (uchar*)row;
+	for(j = 0; j < LEVWORDS(w); j++){
+		s = lev[j];
+		if(part)
+			v = dithplane(s, prev[j], dith != nil ? spread(dith + 2*j) : 0, y, plane);
 		else
-			buildmonorow(src, prev, plane, row);
-	}else if(w*2 == PANELW)
-		buildrowfast(src, plane, row, nlev);
-	else
-		buildrowgen(ref, w, h, y, plane, row, nlev);
+			v = pairs(plane ? ~s : ~s>>1);
+		if(big)
+			row[j] = v;		/* a pixel is a pair of the panel's */
+		else
+			squeeze(v, out + 2*j);
+	}
+	if(nlev != nil){
+		n1 = n2 = n3 = 0;
+		for(j = 0; j < LEVWORDS(w); j++){
+			s = lev[j];
+			hi = s>>1;
+			n1 += npix(s & ~hi);
+			n2 += npix(hi & ~s);
+			n3 += npix(hi & s);
+		}
+		big++;
+		nlev[0] += (w - n1 - n2 - n3)*big;
+		nlev[1] += n1*big;
+		nlev[2] += n2*big;
+		nlev[3] += n3*big;
+	}
 }
 
 /*
@@ -1783,8 +1708,8 @@ invpass(uchar *fb, int w, int h)
 {
 	static uchar homex[] = { 0x00, 0x00 };
 	static uchar homey[] = { 0xdf, 0x01 };
-	uchar row[ROWBYTES], *src;
-	int pass, y, x, b, bit;
+	ulong row[ROWBYTES/4], *lev, v;
+	int pass, y, j;
 
 	cmd1(0x3c, 0xc0);		/* border HiZ, as the mono partial */
 	for(pass = 0; pass < 2; pass++){
@@ -1797,19 +1722,17 @@ invpass(uchar *fb, int w, int h)
 		for(y = 0; y < PANELH; y++){
 			if(epdabort)
 				break;
-			src = fb + (y*h/PANELH)*w;
-			b = 0;
-			for(x = 0; x < PANELW; x++){
-				bit = ditbit(src[x*w/PANELW] >> 6, x, y);
+			lev = framerow(fb, w, y*h/PANELH);
+			for(j = 0; j < LEVWORDS(w); j++){
+				v = ditpair(lev[j], y);
 				if(pass == 0)
-					bit = !bit;	/* new: the opposite */
-				b = b<<1 | bit;
-				if((x & 7) == 7){
-					row[x>>3] = b;
-					b = 0;
-				}
+					v = ~v;		/* new: the opposite */
+				if(w == PANELW)
+					squeeze(v, (uchar*)row + 2*j);
+				else
+					row[j] = v;
 			}
-			spiwrite(row, ROWBYTES);
+			spiwrite((uchar*)row, ROWBYTES);
 		}
 		CS_HI();
 	}
@@ -1833,7 +1756,7 @@ invpass(uchar *fb, int w, int h)
  * only costs the pre-pass: the grey full still runs after its softinit.
  */
 static void
-invclean(int part, char *why, int fills, uchar *ref, int w, int h)
+invclean(int part, char *why, int fills, uchar *fb, int w, int h)
 {
 	USED(why);
 	if(part || !epdinvclean || !invthis)
@@ -1841,7 +1764,7 @@ invclean(int part, char *why, int fills, uchar *ref, int w, int h)
 	invthis = 0;
 	if(softinit(fills) < 0)
 		return;
-	if(invpass(ref, w, h) < 0)
+	if(invpass(fb, w, h) < 0)
 		print("epd: inverse pass failed; grey clean only\n");
 }
 
@@ -1870,9 +1793,10 @@ dorefresh(void)
 	static uchar homey[] = { 0xdf, 0x01 };
 	static uchar tempset[] = { 0x67, 0x00 };	/* waveform grey do OTP */
 	int w, h, pass, y, nlev[4];
-	int countlev, part, nchg, ngrey, rose, asked;
+	int countlev, part, nchg, ngrey, rose, asked, same, ndiff, diffgrey;
 	char *why;
-	uchar *fb, *ref, row[ROWBYTES];
+	uchar *fb;
+	ulong *t, row[ROWBYTES/4];
 	ulong hi, lo, hash, fbhash;
 	ulong t0, t1, thash, tinit, tp[2], tb[2], ts[2], tupd, twave, tend;
 	ulong dfirst, dlast, drawus, waitus, gmax;
@@ -1922,10 +1846,33 @@ dorefresh(void)
 		return Rskip;
 	}
 	t1 = nowus();
-	fbhash = fnvlev(2166136261UL, fb, w*h);
+#if EPDPARTIAL
+	/*
+	 * Freeze the frame this refresh sends, in levels.  The wm can draw
+	 * during the refresh (the epd does not block it): the frame compared,
+	 * counted and sent has to be the one that becomes the shadow.  Only
+	 * without memory for the copy is the live framebuffer read again.
+	 */
+	if(prevfb == nil)
+		prevfb = malloc(h*LEVWORDS(w)*4);
+	if(snapfb == nil)
+		snapfb = malloc(h*LEVWORDS(w)*4);
+	if(snapfb != nil)
+		for(y = 0; y < h; y++)
+			packrow(snapfb + y*LEVWORDS(w), fb + y*w, w);
+#endif
+	fbhash = 0;
+	ndiff = diffgrey = fy0 = fy1 = 0;
+	if(prevok){			/* the two buffers are there */
+		ndiff = framediff(w, h, &diffgrey, &fy0, &fy1);
+		same = ndiff == 0;
+	}else{
+		fbhash = framehash(fb, w, h);
+		same = fbhash == lastfbfnv;
+	}
 	thash = usince(t1);
 #if !EPDNOSKIP
-	if(hadfb && fbhash == lastfbfnv && !epdforceclean && !panelunk){
+	if(hadfb && same && !epdforceclean && !panelunk){
 		epdskiphash++;
 		if(epdskiphash <= 3 || epdskiphash % 100 == 0)
 			print("epd: framebuffer same as the last refresh; nothing to send (skip=%lud gen=%d dirty=%d)\n",
@@ -1952,56 +1899,21 @@ dorefresh(void)
 	ngrey = 0;
 	why = epdn == 0 ? "boot" : panelunk ? "recover" : "full";
 #if EPDPARTIAL
-	/*
-	 * A sombra (prevfb) e a copia do frame corrente (snapfb) existem
-	 * desde o primeiro refresh.  O plano e' montado a partir de snapfb,
-	 * nao do framebuffer vivo: a Mesa pode desenhar durante o refresh
-	 * (o epd nao bloqueia o desenho) e o frame enviado tem que ser o
-	 * que foi comparado, senao a sombra do fim vira o frame novo e o
-	 * partial seguinte acha que nada mudou (nchg=0).
-	 */
-	if(prevfb == nil)
-		prevfb = malloc(w*h);
-	if(snapfb == nil)
-		snapfb = malloc(w*h);
-	if(hadfb && prevfb != nil && prevok && !panelunk){
-		/*
-		 * Only the rows that differ can hold a changed pixel: a row
-		 * compare (memcmp) is much cheaper than the per-pixel level
-		 * test over the whole 96000-pixel frame.
-		 */
-		for(fy0 = 0; fy0 < h && memcmp(fb + fy0*w, prevfb + fy0*w, w) == 0; fy0++)
-			;
-		for(fy1 = h; fy1 > fy0 && memcmp(fb + (fy1-1)*w, prevfb + (fy1-1)*w, w) == 0; fy1--)
-			;
-		part = monoable(fb + fy0*w, prevfb + fy0*w, (fy1-fy0)*w, &nchg, &ngrey);
-		if(dithfb == nil && (dithfb = malloc(w*h)) != nil)
-			memset(dithfb, 0, w*h);
+	if(hadfb && prevok && !panelunk){
+		nchg = ndiff;
+		ngrey = diffgrey;
+		part = ngrey == 0;
+		if(dithfb == nil && (dithfb = malloc(h*DITBYTES(w))) != nil)
+			memset(dithfb, 0, h*DITBYTES(w));
 		if(epddither && dithfb != nil)
 			part = 1;	/* grey goes out dithered */
 		/*
-		 * nchg == 0: the 2-bit content is the same as the last frame
-		 * sent.  This used to turn into `part = 0' and pay the 1.2 s
-		 * grey full with no pixel to change.  There is nothing to
-		 * send: the shadow is already this frame.  The hash above
-		 * covers the same case (`skip=1'); this guard is the explicit
-		 * rule from the field report and also protects a future diff
-		 * path that does not hash.  EPDNOSKIP=1 keeps forcing the
-		 * refresh, as its name promises.
+		 * nchg == 0 gets here only for a clean, or with EPDNOSKIP=1,
+		 * which forces the refresh as its name promises.
 		 */
 		if(nchg == 0 && !epdforceclean){
-#if EPDNOSKIP
 			part = 0;
 			why = "noskip";
-#else
-			epdskipempty++;
-			if(epdskipempty <= 3 || (epdskipempty % 100) == 0)
-				print("epd: no change (nchg=0), refresh skipped (reason=diff; gen=%d dirty=%d skip=%lud)\n",
-					gen, dcount, epdskipempty);
-			epdinrefresh = 0;
-			phase(PH_IDLE);
-			return Rskip;
-#endif
 		}else{
 			if(part)
 				why = ngrey ? "dith" : "mono";
@@ -2017,7 +1929,7 @@ dorefresh(void)
 		 * passava de 90% da tela) SAIU -- sessao de performance, §77.
 		 * Numa troca de ficha de texto o diff cobria o palco quase
 		 * inteiro, entao TODA troca virava grey full de 1,42 s.  O
-		 * `monoable' acima ja' garante que todo pixel que MUDA vai para
+		 * `framediff' acima ja' garante que todo pixel que MUDA vai para
 		 * L0/L3, e o parcial mono so' aciona o pixel que muda.
 		 *
 		 * The grey clean is earned by wear, not by the number of
@@ -2027,7 +1939,7 @@ dorefresh(void)
 		if(part && wearfb == nil && (wearfb = malloc(w*h)) != nil)
 			memset(wearfb, 0, w*h);
 		if(part && wearfb != nil){
-			nworn += wearadd(fb + fy0*w, prevfb + fy0*w, wearfb + fy0*w, (fy1-fy0)*w);
+			nworn += wearadd(w, fy0, fy1);
 			if(nchg >= EPDFADEPX)
 				npartfade++;
 			if(!cleandue && (npartfade >= EPDPARTMAX ||
@@ -2092,17 +2004,6 @@ nolowclean:
 	epdcleannext = 0;
 	invthis = asked && hadfb || epdn == 0 && !batlow();
 	/*
-	 * Congela o frame que este refresh vai mandar.  Sem EPDPARTIAL
-	 * nao ha' sombra e o caminho antigo (fb direto) continua.
-	 */
-	ref = fb;
-#if EPDPARTIAL
-	if(snapfb != nil && prevfb != nil){
-		memmove(snapfb, fb, w*h);
-		ref = snapfb;
-	}
-#endif
-	/*
 	 * Changed rows of the framebuffer (mono partial only): the window
 	 * the controller has to see.  Grey levels never matter here: a mono
 	 * partial only changes pixels to L0/L3.
@@ -2122,11 +2023,7 @@ nolowclean:
 	}
 #endif
 #if EPDPARTIAL && EPDWIN
-	if(part && prevfb != nil){
-		for(fy0 = 0; fy0 < h && memcmp(ref + fy0*w, prevfb + fy0*w, w) == 0; fy0++)
-			;
-		for(fy1 = h; fy1 > fy0 && memcmp(ref + (fy1-1)*w, prevfb + (fy1-1)*w, w) == 0; fy1--)
-			;
+	if(part){
 		if(fy1 > fy0){
 			py0 = fy0*PANELH/h;
 			py1 = fy1*PANELH/h;
@@ -2155,7 +2052,7 @@ nolowclean:
 	t1 = nowus();
 	if(win){
 		resetus = swus = filloldus = fillnewus = 0;
-	}else if(hvoff(), invclean(part, why, fills, ref, w, h), softinit(fills) < 0)
+	}else if(hvoff(), invclean(part, why, fills, fb, w, h), softinit(fills) < 0)
 		return failed("softinit without BUSY", asked);
 	tinit = usince(t1);
 	cmd1(0x3c, part ? 0xc0 : 0x00);	/* border: HiZ no mono, 0 no grey */
@@ -2201,12 +2098,12 @@ nolowclean:
 			if(epdabort)
 				break;
 			t1 = nowus();
-			buildrow(ref, w, h, y, part, pass, row,
+			buildrow(fb, w, h, y, part, pass, row,
 				(pass == 0 && countlev) ? nlev : nil);
 			tb[pass] += usince(t1);
 			t1 = nowus();
-			spiwrite(row, ROWBYTES);
-			hash = fnv(hash, row, ROWBYTES);
+			spiwrite((uchar*)row, ROWBYTES);
+			hash = fnv(hash, (uchar*)row, ROWBYTES);
 			ts[pass] += usince(t1);
 		}
 		tp[pass] = usince(tp[pass]);
@@ -2289,9 +2186,9 @@ nolowclean:
 		for(y = py0; y < py1; y++){
 			if(epdabort)
 				break;
-			buildrow(ref, w, h, y, part, 0, row, nil);
-			hash = fnv(hash, row, ROWBYTES);
-			spiwrite(row, ROWBYTES);
+			buildrow(fb, w, h, y, part, 0, row, nil);
+			hash = fnv(hash, (uchar*)row, ROWBYTES);
+			spiwrite((uchar*)row, ROWBYTES);
 		}
 		CS_HI();
 		if(spierr || epdabort)
@@ -2343,9 +2240,12 @@ nolowclean:
 			if(part)
 				dithupdate(snapfb, prevfb, dithfb, w, h);
 			else
-				memset(dithfb, 0, w*h);	/* a grey full paints true greys */
+				memset(dithfb, 0, h*DITBYTES(w));	/* a grey full paints true greys */
 		}
-		memmove(prevfb, snapfb, w*h);
+		/* the frame sent is the shadow; the next one goes over the old */
+		t = prevfb;
+		prevfb = snapfb;
+		snapfb = t;
 		prevok = 1;
 	}
 #endif
@@ -2797,41 +2697,6 @@ epdkproc(void *arg)
  * e o driver volta ao comportamento antigo: nada de espera por timestamp.
  */
 static void
-buildmonotabs(void)
-{
-	int i, k, c, nb, ob, sh;
-
-	for(i = 0; i < 256; i++){
-		nb = ob = 0;
-		for(k = 0; k < 4; k++){
-			c = (i >> (6 - 2*k)) & 3;
-			sh = 6 - 2*k;
-			/*
-			 * c: 0 = nao mudou, 1 = virou preto, 2 = virou branco.
-			 * Plano novo (0x24): 1 = branco.  Plano velho (0x26):
-			 * 1 = branco.  Pixel que nao muda fica com velho ==
-			 * novo (branco) -> o LUT nao o aciona (e' o que evita
-			 * o flash da tela toda).  Mudou: velho = !novo, entao
-			 * o LUT aciona ate' o alvo.
-			 */
-			/*
-			 * 2026-12-16: c is now (new white)<<1 | (old white),
-			 * the true levels in both planes.  The old coding
-			 * (unchanged = white in both) drove every unchanged
-			 * black pixel as white->white: the text that stayed on
-			 * the glass faded a little at each partial.
-			 */
-			if(c & 2)
-				nb |= 3 << sh;
-			if(c & 1)
-				ob |= 3 << sh;
-		}
-		mnew[i] = nb;
-		mold[i] = ob;
-	}
-}
-
-static void
 clockprobe(void)
 {
 	volatile ulong *conf;
@@ -2888,17 +2753,13 @@ int
 epdinit(void)
 {
 	int rev, idle;
-	ulong t0, tc, tt, tp, tpin, tprobe, tsoft, tspi;
+	ulong t0, tt, tp, tpin, tprobe, tsoft, tspi;
 
 	epdok = 0;
 	epdlast = 0;
 
 	clockprobe();
 	t0 = nowus();
-	buildtabs();
-	buildmonotabs();
-	builddithtabs();
-	tc = nowus();
 
 	/* trilhos: painel ligado, cartao SD alimentado e desselecionado */
 	gpioconf(PEPD_EN, 0, 0);
@@ -2959,8 +2820,8 @@ epdinit(void)
 	 * time of a message never lands inside a stage.
 	 */
 	if(epdclockok)
-		print("epd: init clock=%ludus tab=%ludus pwr=%ludus pins=%ludus probe=%ludus soft=%ludus spi=%ludus total=%ludus delayus=%ludus\n",
-			epdclockus, tc-t0, tt-tc, tp-tt, tpin-tp, tsoft-tpin, tspi-tsoft,
+		print("epd: init clock=%ludus pwr=%ludus pins=%ludus probe=%ludus soft=%ludus spi=%ludus total=%ludus delayus=%ludus\n",
+			epdclockus, tt-t0, tp-tt, tpin-tp, tsoft-tpin, tspi-tsoft,
 			tspi-t0, delay1us);
 	else
 		print("epd: init (no clock: stages at 0)\n");
