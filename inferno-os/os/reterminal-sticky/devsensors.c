@@ -423,8 +423,8 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
 	case Qepdctl:
-		snprint(buf, sizeof buf, "scale %d\ndither %s\nmaxwait %d\ncleanidle %d\nfull %s\npartial %s\n", scrscale,
-			epddither ? "on" : "off", epdmaxwait, epdcleanms,
+		snprint(buf, sizeof buf, "scale %d\ndither %s\nmaxwait %d\ncleanidle %d\ncleanevery %d\nfull %s\npartial %s\n", scrscale,
+			epddither ? "on" : "off", epdmaxwait, epdcleanms, epdpartall,
 			fullname(), epdpulse ? "pulse" : "otp");
 		break;
 	case Qmemstat:
@@ -725,6 +725,8 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		 *   maxwait N   a client that never stops drawing gets a
 		 *               refresh N ms after its first drawing not yet
 		 *               shown; 0 = only when it stops
+		 *   cleanevery N partials of any size before a clean is
+		 *               due; 0: the small ones do not count
 		 *   cleanidle N the clean the partials earned (a flash)
 		 *               waits for N ms without drawing
 		 *   full grey|mono|bypass  the waveform of the cleans: the 4-grey
@@ -793,6 +795,10 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			epdsetcleanidle(strtoul(p+9, nil, 10));
 			break;
 		}
+		if(strncmp(p, "cleanevery", 10) == 0){
+			epdsetcleanevery(strtoul(p+10, nil, 10));
+			break;
+		}
 		if(strncmp(p, "clean", 5) == 0){
 			for(p += 5; *p == ' ' || *p == '\t'; p++)
 				;
@@ -819,7 +825,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			epdsetmaxwait(strtoul(p+7, nil, 10));
 			break;
 		}
-		error("epdctl: use scale 1|2, dither on|off, wipe N, maxwait N, cleanidle N, full grey|mono|bypass, partial pulse|otp, fadetest N, clean [grey] or reboot");
+		error("epdctl: use scale 1|2, dither on|off, wipe N, maxwait N, cleanidle N, cleanevery N, full grey|mono|bypass, partial pulse|otp, fadetest N, clean [grey] or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)

@@ -944,6 +944,30 @@ testclean(void)
 	if(idle < EPDPARTMAX + EPDPARTCAP || idle > EPDPARTMAX + EPDPARTCAP + 1)
 		bad("partials before the clean", idle, EPDPARTMAX + EPDPARTCAP);
 
+	/* the clock alone: small partials earn a clean too, more slowly */
+	test = "clean after small partials";
+	settle();
+	block(40, 40, 40, 20, 0xff);
+	epdcleansoon(0);		/* count from zero */
+	settle();
+	n = pan.nfull;
+	for(idle = 0; idle < 60 && pan.nfull == n; idle++){
+		block(40, 40, 6, 6, idle&1 ? 0xff : 0);
+		run(60*(uvlong)Sec);
+	}
+	if(idle != EPDPARTALL)
+		bad("small partials before the clean", idle, EPDPARTALL);
+	checkglass("after the clean");
+	epdsetcleanevery(0);
+	n = pan.nfull;
+	for(idle = 0; idle < 2*EPDPARTALL; idle++){
+		block(40, 40, 6, 6, idle&1 ? 0xff : 0);
+		run(60*(uvlong)Sec);
+	}
+	if(pan.nfull != n)
+		bad("cleaned with the count off", pan.nfull - n, 0);
+	epdsetcleanevery(EPDPARTALL);
+
 	test = "clean on a low battery";
 	wearout(20);
 	bqpct = 5;

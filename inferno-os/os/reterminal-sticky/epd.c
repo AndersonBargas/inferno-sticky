@@ -188,10 +188,16 @@
  * partial of a few dozen pixels (the tray clock: 29-63 px) does not fade
  * it in practice: the old 5-minute idle cleans had nothing to clean.
  *
+ * It does, only more slowly than anyone looked.  Every partial scans the
+ * whole glass, whatever it changes: after 20 of a small block, with the
+ * waveform that leaves the still pixels at 0 V, the black nobody redrew
+ * was weaker (photo, 2026-12-24) and a clean brought it back.  So all of
+ * them count, with a limit of their own (EPDPARTALL).
+ *
  * So the clean is due when
  *   - EPDPARTMAX partials of at least EPDFADEPX changed pixels ran since
- *     the last grey full (the fade; tiny ones such as the clock do not
- *     count), or
+ *     the last grey full, or
+ *   - EPDPARTALL partials of any size did, the clock's too, or
  *   - EPDWEARPM per mille of the frame has been driven EPDWEARK times or
  *     more (a real area of worn pixels), or
  *   - one pixel has been driven EPDWEARCAP times (a small spot that keeps
@@ -207,6 +213,13 @@
 #endif
 #ifndef EPDFADEPX
 #define EPDFADEPX	200	/* smaller partials do not count for EPDPARTMAX */
+#endif
+/*
+ * Provisional: 20 is where the black was seen weaker, not where it starts.
+ * /dev/epdctl "cleanevery N" changes it; 0 = small partials do not count.
+ */
+#ifndef EPDPARTALL
+#define EPDPARTALL	20	/* partials of any size before a clean */
 #endif
 #ifndef EPDWEARK
 #define EPDWEARK	10	/* partials on one pixel before it counts as worn */
@@ -497,6 +510,19 @@ epdsetcleanidle(int ms)
 	epdcleanms = ms;
 }
 
+int	epdpartall = EPDPARTALL;	/* /dev/epdctl "cleanevery N" */
+
+/* 0 = only the partials of EPDFADEPX or more count */
+void
+epdsetcleanevery(int n)
+{
+	if(n < 0)
+		n = 0;
+	if(n > 1000)
+		n = 1000;
+	epdpartall = n;
+}
+
 /* 0 = no limit */
 void
 epdsetmaxwait(int ms)
@@ -642,6 +668,7 @@ static int wearhot;		/* some pixel reached EPDWEARCAP */
 static int npartdue;		/* partials since the clean became due (EPDPARTCAP) */
 static int npartrun;		/* partials since the last grey full (log only) */
 static int npartfade;		/* partials >= EPDFADEPX since the last grey full */
+static int npartall;		/* partials of any size since then */
 static ulong epdcleans;		/* cleans completed, asked by wear or by epdctl */
 static ulong lastoffus;		/* custo do power-off do partial */
 static int lastnchg;		/* pixels que mudaram no ultimo partial */
@@ -2071,7 +2098,9 @@ dorefresh(void)
 			nworn += wearadd(w, fy0, fy1);
 			if(nchg >= EPDFADEPX)
 				npartfade++;
+			npartall++;
 			if(!cleandue && (npartfade >= EPDPARTMAX ||
+			    epdpartall != 0 && npartall >= epdpartall ||
 			    nworn >= (w*h/1000)*EPDWEARPM || wearhot)){
 				cleandue = 1;
 				npartdue = 0;
@@ -2414,6 +2443,7 @@ again:
 		nworn = 0;
 		wearhot = 0;
 		npartfade = 0;
+		npartall = 0;
 		npartdue = 0;
 		npartrun = 0;
 		cleandue = 0;
@@ -2926,6 +2956,7 @@ fadestep(void)
 	tsleep(&up->sleep, return0, nil, Fadems);
 	cleandue = 0;
 	npartfade = 0;
+	npartall = 0;
 	epdlast = epdgen;
 	refresh();
 	cleandue = 0;

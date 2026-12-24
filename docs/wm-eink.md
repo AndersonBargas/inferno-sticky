@@ -78,8 +78,8 @@ clean, has to be judged on the glass.
 - **A clean is owed until a full ran.**  The battery guard holds it
   back (checked again once a minute); a failed one does not count.
 - **The clean goes where it shows least.**  It is a flash: the glass goes
-  white and the same image comes back.  Once due (`EPDPARTMAX` partials or
-  worn pixels) it replaces the next change of 10% of the screen or more
+  white and the same image comes back.  Once due (`EPDPARTMAX` partials of
+  200 pixels or more, `EPDPARTALL` of any size, or worn pixels) it replaces the next change of 10% of the screen or more
   (`EPDCLEANPCT`), or waits for 5 s without drawing (`EPDCLEANMS`;
   `cleanidle N` in `/dev/epdctl`), or goes after 14 more partials
   (`EPDPARTCAP`).  At 1.5 s and 10 partials it flashed in the pauses of
@@ -132,7 +132,11 @@ waveform is Apache 2.0, see `NOTICE.fastwave` next to it).  It is loaded
 after a reset or a full, partials in a row go without a reset, and the
 power goes off after each one.  About 0.45 s, as before.
 
-**Not proven on our glass yet.**  To compare, on a glass that a clean
+On the glass (photos, 2026-12-24): after 20 partials there are no
+blotches, but the still black is weaker all over, and a plain `clean`
+brings it back.  Every partial scans the whole glass, so the small ones,
+the clock's too, now count towards a clean: `cleanevery N`, 20 for now.
+The limit is not settled.  To compare, on a glass that a clean
 leaves solid, photograph after each line (`fadetest N` is one clean and
 then N partials of a small block; 0 is the clean alone):
 
@@ -147,7 +151,7 @@ panel and causes each of these failures.
 ## Switching it at run time
 
 ```
-cat /dev/epdctl              # scale 2 / dither on / maxwait 500 / cleanidle 5000 / full mono / partial pulse
+cat /dev/epdctl              # scale 2 / dither on / maxwait 500 / cleanidle 5000 / cleanevery 20 / full mono / partial pulse
 echo dither off > /dev/epdctl   # true greys, grey full on every grey change
 echo dither on > /dev/epdctl
 echo maxwait 800 > /dev/epdctl  # wait longer for a client that keeps drawing

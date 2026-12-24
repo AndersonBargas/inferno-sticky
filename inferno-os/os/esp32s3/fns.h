@@ -100,6 +100,8 @@ extern	int	epdmaxwait;	/* ms a pending drawing may wait for quiet (epd.c) */
 void	epdsetmaxwait(int);
 extern	int	epdcleanms;	/* quiet ms before a clean that is due (epd.c) */
 void	epdsetcleanidle(int);
+extern	int	epdpartall;	/* partials of any size before a clean (epd.c) */
+void	epdsetcleanevery(int);
 extern	int	epdfullmono;	/* fulls with the 0xF7 waveform (epd.c) */
 extern	int	epdpulse;	/* partials with our waveform (epd.c) */
 void	epdfadetest(int);
