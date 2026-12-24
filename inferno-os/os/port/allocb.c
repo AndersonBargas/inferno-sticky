@@ -160,6 +160,13 @@ checkb(Block *b, char *msg)
 
 }
 
+/* over half of the interrupt time allocation in use? (tcp.c, addreseq) */
+int
+iallochigh(void)
+{
+	return ialloc.bytes > conf.ialloc/2;
+}
+
 void
 iallocsummary(void)
 {

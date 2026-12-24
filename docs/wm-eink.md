@@ -28,6 +28,10 @@ refresh every 500 ms, which the next tap had to wait behind.
    clean, a change over `EPDAREAPCT`) keep the dither: see "Black and
    white fulls" below.  As a side effect a true grey
    going to black is now driven (the plain mono coding left it grey).
+   The driver keeps the last frame and the one being sent as 2-bit levels,
+   this shadow as one bit a pixel and the wear as one byte: 156000 bytes at
+   scale 2 and 624000 at scale 1, besides the GREY8 framebuffer.  Without
+   memory for one of them the screen is still right, with more fulls.
 2. **Area limit 75 %** (`EPDAREAPCT`, was a fixed 40 %): opening a large
    window (About, the shell) changes 50-65 % of the pixels and used to be a
    full; the `wm` starting (88 %) still is.

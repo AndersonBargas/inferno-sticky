@@ -159,7 +159,7 @@ plano).
 
 ### 4.3 Os 4 tons
 
-O `epd.c` codifica o nível em dois planos (`buildtabs`), e a relação é:
+O `epd.c` codifica o nível em dois planos (`buildrow`), e a relação é:
 
 ```
 level = ((!plane0_bit) << 1) | (!plane1_bit)     plane0 = 0x24, plane1 = 0x26

@@ -20,7 +20,7 @@ full refreshes apart:
 |---|---|---|
 | `draw` | `draw=` | first to last flush of the image: the program drawing |
 | `coalesce` | `wait=` | last flush to the start of the refresh: the quiet window |
-| `prep` | `prep=` (`hash=` in old logs) | hash, compare and copy of the frame |
+| `prep` | `prep=` (`hash=` in old logs) | copy of the frame, in 2-bit levels, and compare |
 | `init` | `init=` | reset and fills of the controller |
 | `build` | `p0`/`p1` `b=` | the rows of the two planes |
 | `spi` | `p0`/`p1` `s=` | sending them; the hash of each row is inside |
