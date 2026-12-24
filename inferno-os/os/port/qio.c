@@ -52,7 +52,6 @@ struct Queue
 enum
 {
 	Maxatomic	= 64*1024,
-	Byteblock	= 64,		/* qputbyte fills blocks of this */
 };
 
 uint	qiomaxatomic = Maxatomic;
@@ -1358,6 +1357,11 @@ qiwrite(Queue *q, void *vp, int len)
 
 	return sofar;
 }
+
+enum
+{
+	Byteblock	= 64,		/* qputbyte fills blocks of this */
+};
 
 /*
  *  queue one byte of a stream, and never wait: 0 if the queue is full or

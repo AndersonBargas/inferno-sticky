@@ -100,11 +100,11 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
 - **Travamentos e quedas do kernel** ([`health.md`](health.md)):
   `scripts/healthtest-qemu.py` trava e derruba a imagem com `FAULTTEST=1` de
   13 jeitos e confere o watchdog, o registro da falha e o boot seguro.
+- **Relógios no fim da faixa** ([`stability.md`](stability.md#clocks-151)):
+  `scripts/clocktest-qemu.py` começa os contadores a um minuto do estouro.
 - **Teclas que ninguém lê** ([`stability.md`](stability.md#keys-nobody-reads-142)):
   `scripts/keytest-qemu.py` digita até 3000 teclas para um programa que não lê o
   teclado e confere que o console continua e o aparelho não reinicia.
-- **Relógios no fim da faixa** ([`stability.md`](stability.md#clocks-151)):
-  `scripts/clocktest-qemu.py` começa os contadores a um minuto do estouro.
 
 ## Caminho do fonte dentro do `.dis`
 
