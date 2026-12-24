@@ -139,6 +139,9 @@ requests. For now it runs only by hand, on any branch: Actions, soak, Run
 workflow, with the minutes (120 by default) and the growth limit. It builds
 nothing: it takes the `images` artifact of the newest green `ci` run of the
 branch and the QEMU from the cache.
+While the `ci` of the newest commit of the branch is
+still running, the workflow stops at once and says so: run it again when
+that `ci` is green.
 
 The nightly run is written and switched off (the `schedule` lines of the
 workflow are comments). With it on, the test runs on master at 02:23 in
