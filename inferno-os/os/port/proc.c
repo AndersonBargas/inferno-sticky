@@ -652,7 +652,7 @@ sleep(Rendez *r, int (*f)(void*), void *arg)
 int
 tfn(void *arg)
 {
-	return MACHP(0)->ticks >= up->twhen || (*up->tfn)(arg);
+	return (long)(MACHP(0)->ticks - up->twhen) >= 0 || (*up->tfn)(arg);
 }
 
 void
@@ -665,6 +665,8 @@ tsleep(Rendez *r, int (*fn)(void*), void *arg, int ms)
 		panic("tsleep() not in process (0x%lux)", getcallerpc(&r));
 
 	when = MS2TK(ms)+MACHP(0)->ticks;
+	if(when == 0)
+		when = 1;	/* 0 marks an entry that is over */
 	lock(&talarm);
 	/* take out of list if checkalarm didn't */
 	if(up->trend) {
@@ -677,10 +679,14 @@ tsleep(Rendez *r, int (*fn)(void*), void *arg, int ms)
 			l = &f->tlink;
 		}
 	}
-	/* insert in increasing time order */
+	/*
+	 * Insert in increasing time order.  The tick count wraps, so times
+	 * are compared by their difference; an entry that is over (twhen 0)
+	 * waits for checkalarms to drop it and has no place in the order.
+	 */
 	l = &talarm.list;
 	for(f = *l; f; f = f->tlink) {
-		if(f->twhen >= when)
+		if(f->twhen != 0 && (long)(f->twhen - when) >= 0)
 			break;
 		l = &f->tlink;
 	}

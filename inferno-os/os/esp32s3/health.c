@@ -795,7 +795,9 @@ stackstr(char *p, char *e)
  *   stack	break the guard of its own stack, as an overflow does
  *   deep	recursion without end, until the guard is found broken
  *   bootstack	break the guard of the boot stack
+ *   clock s	every clock goes s seconds ahead (clock.c clockjump)
  */
+extern void	clockjump(ulong);
 extern int	heapstacks(void);	/* port/proc.c */
 extern int	mallocfailat, mallocfailevery, mallocfailmax, mallocfails;	/* port/alloc.c */
 
@@ -847,6 +849,8 @@ healthtest(char *s)
 		((ulong*)up->kstack)[2] = 0;
 	else if(strcmp(f[0], "deep") == 0)
 		deeper(0);
+	else if(strcmp(f[0], "clock") == 0)
+		clockjump(t);
 	else if(strcmp(f[0], "bootstack") == 0)
 		*(ulong*)(DRAM_TOP - KSTACK_RESERVE) = 0;
 	else if(strcmp(f[0], "nomem") == 0){
