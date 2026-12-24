@@ -723,11 +723,27 @@ nowus(void)
 	return last;
 }
 
-/* delta em us que sobrevive ao wrap de 32 bits (~71 min) */
+/*
+ * Microseconds since t.  The counter is 32 bits (it wraps every ~71.6
+ * min) and the difference is taken modulo 2^32, so it survives the wrap;
+ * but as an int it went NEGATIVE once t was more than 2^31 us (35.8 min)
+ * old.  Every t here is a nowus() of the past, so a "negative" delta is
+ * an old one: it saturates.  Before this, a screen left alone for 36 to
+ * 71 min (awake, or in a light sleep, where the SYSTIMER may keep
+ * counting) had usince(lastrefend) < 0: quietover() never saw the panel
+ * idle and the next refresh waited until the delta turned positive
+ * again, up to 35.8 min -- the Sticky that took "minutes to wake" after
+ * hours asleep, with the sleep screen still on the glass.
+ */
 static int
 usince(ulong t)
 {
-	return (int)(nowus() - t);
+	ulong d;
+
+	d = nowus() - t;
+	if(d > 0x7FFFFFFFUL)
+		return 0x7FFFFFFF;
+	return (int)d;
 }
 
 static void
@@ -2418,7 +2434,7 @@ epdwatch(void)
 				print("epd: %d flush(es) for %d ms without a refresh; waking the kproc again (%d) phase=%s gen=%d last=%d quiet=%d refend=%dms\n",
 					ndirty, usince(since)/1000, ++nstale,
 					phasename[epdphase], epdgen, epdlast, epdquiet,
-					lastrefend ? (int)(nowus() - lastrefend)/1000 : -1);
+					lastrefend ? usince(lastrefend)/1000 : -1);
 			}
 			wakeup(&epdr);
 		}
