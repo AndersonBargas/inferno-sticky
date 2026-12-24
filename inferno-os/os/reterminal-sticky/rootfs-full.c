@@ -9,4 +9,4 @@
 
 /* as tabelas e os bytes do FS da particao ficam em rootfs.img */
 /* magic, nqid, nbytes, soma (area de dados); rootsel.c confere */
-__attribute__((section(".iromdata"))) ulong fullhdr[4] = {0x52465331, 530, 2154837, 0xe70beab6};
+__attribute__((section(".iromdata"))) ulong fullhdr[4] = {0x52465331, 530, 2154837, 0x30eb9f8d};

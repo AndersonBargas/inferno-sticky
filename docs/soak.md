@@ -113,6 +113,13 @@ of 64 bytes a round under `tkparse`: Tk's `focus` command parsed the window
 name into a list and never freed it (`libtk/ebind.c`, as in the stock
 Inferno), one block lost for every `focus .w`.
 
+The third find was the test itself. Two hours in CI, 29 rounds, passed
+with 1.2 KB a round still climbing in the same three callers: the shell
+window the script runs in, where every round left five lines (`sh: 2118
+"WmAbout":killed`, acme's complaint about the plumber). `wm/sh` kept 2000
+lines, up to 500 KB a window; it keeps 600 now, and the script's output
+goes to the console.
+
 ## Files
 
 In `out/soak/` (the `soak` artifact in CI):
