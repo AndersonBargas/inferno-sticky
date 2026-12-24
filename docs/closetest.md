@@ -77,6 +77,8 @@ Close what is left with its X and compare `ps` as above.
 - QEMU has no radio and no real panel timing, as in `soak.md`.
 - The apps are opened and closed, hardly used: a leak in a page of Virgil or
   in a game is the soak test's to find.
+- On an image without the corrections of #198 and #199, `about` (kill) and
+  `todo-kbd` fail: that is the test at work.
 - Tetris and the keyboard cover the start button, so only their own button
   is tried.
 - It does not run in CI.
