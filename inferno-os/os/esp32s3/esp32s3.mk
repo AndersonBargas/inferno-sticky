@@ -309,7 +309,8 @@ endif
 # A kproc breaks the scheduler and the stacks on purpose (port/faulttest.c).
 # scripts/faulttest-qemu.sh builds with it and runs them all.  It also puts
 # /dev/healthtest in (health.c), which hangs and crashes the kernel for
-# scripts/healthtest-qemu.py.
+# scripts/healthtest-qemu.py, and /dev/faultctl (devfault.c), which makes
+# I2C and the flash fail for scripts/faultio-qemu.py.
 ifdef FAULTTEST
 CFLAGS += -DFAULTTEST=$(FAULTTEST)
 MEMTEST ?= 1
@@ -553,7 +554,7 @@ wtest.o: wtest.c
 
 # SoC objects; the board Makefile lists its own in BOARDOBJ (board.o,
 # conf.o, the root FS tables and its drivers).
-SOCOBJ = boarddef.o jitmem.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o health.o perf.o profile.o sleep.o psram.o flash.o flashwr.o ota.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o $(if $(MEMTEST),memtest.o,) trap.o trap_asm.o
+SOCOBJ = boarddef.o jitmem.o devuart.o random.o devether.o $(ETHEROE) i2c.o klog.o beat.o health.o perf.o profile.o sleep.o psram.o flash.o flashwr.o ota.o ramfs.o l.o main.o uart.o clock.o intr.o stubs.o rootsel.o modtab.o $(if $(MEMTEST),memtest.o,) $(if $(FAULTTEST),devfault.o,) trap.o trap_asm.o
 AOBJ = $(BOARDOBJ) $(SOCOBJ) $(WIN_OBJ)
 
 # iramhot.ld is INCLUDEd by linker.ld inside .iram.hot: the list of hot

@@ -330,6 +330,7 @@ static int
 rgnerase(int marks, ulong base, ulong len, ulong off, ulong n)
 {
 	ulong a, st;
+	int r, fault;
 
 	if(n == 0 || !rgnok(base, len, off, n))
 		return -1;
@@ -337,7 +338,15 @@ rgnerase(int marks, ulong base, ulong len, ulong off, ulong n)
 		return -1;
 	flashlock(marks);
 	healthop("flash erase");
+	r = 0;
 	for(a = off; a < off+n; a += SECTORSIZE){
+		fault = faultop(FaultErase, 0);
+		if(fault == FaultErasefail){
+			r = -1;
+			break;
+		}
+		if(fault == FaultEraselost)
+			continue;
 		st = flashwipstall;
 		flashcmd(MODE_SLOWRD, CMD_WREN, 8, 0, 0, 0, nil, 0, nil, 0, 1);
 		flashcmd(MODE_SLOWRD, CMD_SE, 8, base + a, 24, 0,
@@ -347,7 +356,18 @@ rgnerase(int marks, ulong base, ulong len, ulong off, ulong n)
 	}
 	healthop(nil);
 	flashunlock();
-	return 0;
+	return r;
+}
+
+/* FaultWritebit: the first bit to be programmed stays at 1 */
+static void
+losebit(uchar *p, ulong n)
+{
+	for(; n > 0; n--, p++)
+		if(*p != 0xff){
+			*p |= *p + 1;
+			return;
+		}
 }
 
 /*
@@ -360,10 +380,12 @@ rgnprog(int marks, ulong base, ulong len, ulong off, void *va, ulong n)
 {
 	uchar *p;
 	ulong left, chunk, a;
+	int r, fault;
 
 	if(!rgnok(base, len, off, n))
 		return -1;
 	p = va;
+	r = 0;
 	flashlock(marks);
 	while(n > 0){
 		a = off & ~(PAGESIZE-1);
@@ -376,16 +398,25 @@ rgnprog(int marks, ulong base, ulong len, ulong off, void *va, ulong n)
 		 * na DRAM (flashio), nao na pilha/PSRAM de quem chamou. */
 		memset(flashio, 0xff, sizeof flashio);
 		memmove(flashio, p, chunk);
-		flashcmd(MODE_SLOWRD, CMD_WREN, 8, 0, 0, 0, nil, 0, nil, 0, 1);
-		flashcmd(MODE_SLOWRD, CMD_PP, 8, base + off, 24, 0,
-			flashio, chunk*8, nil, 0, 1);
+		fault = faultop(FaultProg, 0);
+		if(fault == FaultWritefail){
+			r = -1;
+			break;
+		}
+		if(fault == FaultWritebit)
+			losebit(flashio, chunk);
+		if(fault != FaultWritelost){
+			flashcmd(MODE_SLOWRD, CMD_WREN, 8, 0, 0, 0, nil, 0, nil, 0, 1);
+			flashcmd(MODE_SLOWRD, CMD_PP, 8, base + off, 24, 0,
+				flashio, chunk*8, nil, 0, 1);
+		}
 
 		off += chunk;
 		p += chunk;
 		n -= chunk;
 	}
 	flashunlock();
-	return 0;
+	return r;
 }
 
 /*
@@ -399,7 +430,7 @@ static int
 rgnread(int marks, ulong base, ulong len, ulong off, void *va, ulong n)
 {
 	uchar *p, chunk;
-	int lead;
+	int lead, r, fault;
 
 	/* reading the table/bootloader is harmless: only the write guard */
 	if(base >= FLASHTOP || len > FLASHTOP - base || off > len || n > len - off)
@@ -412,20 +443,28 @@ rgnread(int marks, ulong base, ulong len, ulong off, void *va, ulong n)
 	 * them, so the byte that can come back wrong is never used.
 	 */
 	p = va;
+	r = 0;
 	flashlock(marks);
 	while(n > 0){
+		fault = faultop(FaultRead, 0);
+		if(fault == FaultReadfail){
+			r = -1;
+			break;
+		}
 		lead = base + off >= 4 ? 4 : base + off;
 		chunk = n < MAXPROG-4 ? n : MAXPROG-4;
 		memset(flashio, 0, sizeof flashio);
 		flashcmd(MODE_SLOWRD, CMD_READ, 8, base + off - lead, 24, 0,
 			nil, 0, flashio, (chunk+lead)*8, 0);
+		if(fault == FaultReadbit)
+			flashio[lead] ^= 1;
 		memmove(p, flashio+lead, chunk);
 		off += chunk;
 		p += chunk;
 		n -= chunk;
 	}
 	flashunlock();
-	return 0;
+	return r;
 }
 
 int

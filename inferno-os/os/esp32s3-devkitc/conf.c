@@ -19,6 +19,9 @@ extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab,
 #ifdef KEYRING
 extern Dev ssldevtab;
 #endif
+#ifdef FAULTTEST
+extern Dev faultdevtab;
+#endif
 
 Dev *devtab[] =
 {
@@ -37,6 +40,9 @@ Dev *devtab[] =
 	&dupdevtab,	/* #d: /fd, the process's open files (/fd/0, /fd/1, ...) */
 #ifdef KEYRING
 	&ssldevtab,	/* #D: SSL record layer; encrypts and signs an authenticated channel */
+#endif
+#ifdef FAULTTEST
+	&faultdevtab,	/* #F: /dev/faultctl, failures made on purpose; never in a release */
 #endif
 	&pipedevtab,	/* #|: pipes; the shell uses them in `{cmd}' and `cmd | cmd'
 			 * (without it: `panic: devno | 0x7c') */
