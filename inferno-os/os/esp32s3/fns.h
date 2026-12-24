@@ -333,6 +333,36 @@ void	i2crevive(int);			/* re-arms the disabled table */
 char*	i2cstatstr(char*, int);		/* summary for /dev/i2cctl and the beat */
 
 /*
+ * devfault.c: failures made on purpose, /dev/faultctl.  In an image without
+ * FAULTTEST=1 there is none, and what asks for them compiles to nothing.
+ */
+enum {
+	/* the operations that are counted */
+	FaultI2c,
+	FaultProg,
+	FaultErase,
+	FaultRead,
+	NFaultclass,
+};
+enum {
+	/* what the driver acts out; 0 = nothing */
+	FaultNack	= 1,
+	FaultTimeout,
+	FaultWritefail,
+	FaultWritelost,
+	FaultWritebit,
+	FaultErasefail,
+	FaultEraselost,
+	FaultReadfail,
+	FaultReadbit,
+};
+#ifdef FAULTTEST
+int	faultop(int, ulong);
+#else
+#define	faultop(class, addr)	0
+#endif
+
+/*
  * pdm.c: PDM microphone on I2S0 + GDMA, 16 kHz 16-bit mono PCM (boards
  * that define BOARD_MIC_CLK/DATA/EN link it)
  */

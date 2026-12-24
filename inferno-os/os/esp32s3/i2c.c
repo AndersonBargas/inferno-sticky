@@ -175,6 +175,9 @@ struct Bus
 	int	stuck;		/* SCL nao subiu: sem pull-up (QEMU) */
 	int	phase;		/* fase corrente (log de timeout) */
 	int	addr;		/* endereco da transacao corrente */
+#ifdef FAULTTEST
+	int	fault;		/* what this transaction acts out (devfault.c) */
+#endif
 
 	/* orcamento da transacao corrente */
 	ulong	vus;		/* tudo (espera + clock) */
@@ -344,6 +347,17 @@ maybeYield(Bus *b)
 		sched();
 }
 
+/* SCL as the driver sees it: low while a FaultTimeout holds it */
+static int
+sclread(Bus *b)
+{
+#ifdef FAULTTEST
+	if(b->fault == FaultTimeout)
+		return 0;
+#endif
+	return i2cpinread(b->scl);
+}
+
 /*
  * Libera o SCL e espera ele subir de verdade: um escravo pode segurar o
  * clock (clock stretching).  Devolve 0 se subiu e -1 se estourou (uma
@@ -357,7 +371,7 @@ sclhigh(Bus *b)
 	int i, n;
 
 	sclout(b, 1);
-	if(i2cpinread(b->scl))
+	if(sclread(b))
 		return 0;
 	n = b->sclwait && !b->nopullup ? b->sclwait : SCLWAIT;
 	for(i = 0; i < n; i++){
@@ -365,7 +379,7 @@ sclhigh(Bus *b)
 		b->wus++;
 		b->vus++;
 		maybeYield(b);
-		if(i2cpinread(b->scl)){
+		if(sclread(b)){
 			if(i+1 > b->maxstretch)
 				b->maxstretch = i+1;
 			return 0;
@@ -521,6 +535,10 @@ putbyte(Bus *b, int v)
 		return -1;
 	i2cdelay(b);
 	ack = i2cpinread(b->sda);
+#ifdef FAULTTEST
+	if(b->fault == FaultNack && b->phase == PHADDR)
+		ack = 1;
+#endif
 	sclout(b, 0);
 	i2cdelay(b);
 	return ack ? 1 : 0;
@@ -863,8 +881,15 @@ i2cxfer(int bi, int addr, int reg, int regsz, void *buf, int n, int rd)
 	if(!i2cpinread(b->sda)){
 		b->phase = PHSTART;
 		r = I2CTMO;
-	}else
+	}else{
+#ifdef FAULTTEST
+		b->fault = faultop(FaultI2c, addr);
+#endif
 		r = xfer(b, addr, reg, regsz, buf, n, rd);
+#ifdef FAULTTEST
+		b->fault = 0;		/* the bus is free for the recovery below */
+#endif
+	}
 	if(b->tbuf)
 		microdelay(b->tbuf);	/* bus-free time before the next packet */
 	/* a fase e o orcamento consumido sao os da transacao que falhou:

@@ -375,7 +375,8 @@ killdhcp()
 
 dhcpproc(sync: chan of int)
 {
-	pid := sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	# only the standard descriptors: see runproc in sysupdate.b
+	pid := sys->pctl(Sys->NEWPGRP|Sys->NEWFD, 0 :: 1 :: 2 :: nil);
 	writefile(Pidfile, string pid);
 	fd := sys->open("/net/ipifc/clone", Sys->ORDWR);
 	if(fd == nil){
