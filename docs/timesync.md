@@ -73,7 +73,7 @@ ntp=pool.ntp.org      # the server: a name or an address (the default)
 ntpsync=6h            # how often (the default)
 ```
 
-`ntpsync` is a number with `s`, `m`, `h` or `d` (5 minutes at least: the
+`ntpsync` is a number with `s`, `m`, `h` or `d` (5 minutes at least, 24 days at most: the
 pool is a shared, volunteer service), `boot` (once at start, retried until
 it works) or `off` (only on `sync`).
 

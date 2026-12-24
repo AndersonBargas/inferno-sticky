@@ -584,7 +584,8 @@ extern uchar IPnoaddr[IPaddrlen];
 extern uchar v4prefix[IPaddrlen];
 extern uchar IPallbits[IPaddrlen];
 
-#define	NOW	TK2MS(MACHP(0)->ticks)
+#define	NOW	TK2MS(MACHP(0)->ticks)	/* wraps in 49.7 days: compare differences */
+#define	NOWSEC	TK2SEC(MACHP(0)->ticks)	/* not NOW/1000, whose differences break at the wrap */
 
 /*
  *  media

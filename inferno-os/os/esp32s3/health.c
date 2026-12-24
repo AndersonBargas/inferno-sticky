@@ -782,7 +782,9 @@ stackstr(char *p, char *e)
  *   vmlock	who runs the Dis VM wants a lock, and who has it wants the VM
  *   slow ms	no fault: a lock held that long by a process asleep, two
  *		that wait for it, and readers and a writer that take turns
+ *   clock s	every clock goes s seconds ahead (clock.c clockjump)
  */
+extern void	clockjump(ulong);
 extern int	heapstacks(void);	/* port/proc.c */
 extern int	mallocfailat, mallocfailevery, mallocfailmax, mallocfails;	/* port/alloc.c */
 
@@ -980,6 +982,8 @@ healthtest(char *s)
 		((ulong*)up->kstack)[2] = 0;
 	else if(strcmp(f[0], "deep") == 0)
 		deeper(0);
+	else if(strcmp(f[0], "clock") == 0)
+		clockjump(t);
 	else if(strcmp(f[0], "bootstack") == 0)
 		*(ulong*)(DRAM_TOP - KSTACK_RESERVE) = 0;
 	else if(strcmp(f[0], "nomem") == 0){

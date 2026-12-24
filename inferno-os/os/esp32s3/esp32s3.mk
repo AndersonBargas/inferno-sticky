@@ -691,6 +691,10 @@ main.o: main.c $(REVSTAMP)
 # The rootfs partition size (rootfs0 in the board's partitions.csv, or the
 # top-level one): mkroot fails when rootfs.img does not fit.  ROOTEXCLUDE
 # (set by the board) lists paths of rootimg/ that it leaves out.
+# ROOTDIR is another tree to build the image from: a copy of rootimg/ with
+# more in it (scripts/mksoakimage.sh).  The kernel only mounts the image
+# it was built with, so `make image' goes with it.
+ROOTDIR ?= $(WS)/rootimg
 ROOTPARTS = $(firstword $(wildcard partitions.csv) $(WS)/partitions.csv)
 ROOTFSMAX = $(shell awk -F, '$$1 ~ /^rootfs0/ {gsub(/ /,"",$$5); print $$5}' $(ROOTPARTS))
 
@@ -722,7 +726,7 @@ rootfs:
 		$(WS)/rootimg/keydb $(WS)/rootimg/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
-	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg \
+	python3 $(WS)/hostbuild/mkroot.py $(ROOTDIR) \
 		--prefix full --image rootfs.img --c rootfs-full.c \
 		--max $(ROOTFSMAX) $(foreach e,$(ROOTEXCLUDE),--exclude $(e))
 

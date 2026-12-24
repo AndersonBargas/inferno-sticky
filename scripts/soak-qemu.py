@@ -188,14 +188,14 @@ class Guest:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-STEPS = ["memory", "todo", "about", "shell", "editor", "keyboard", "virgil"]
+STEPS = ["memory", "todo", "about", "shell", "editor", "keyboard", "virgil", "charon", "chess"]
 MORE = ["pages", "board", "wallpaper", "nothing"]   # parts of virgil, and a pause
 
 
-def guest_script(hold, board, settle, steps):
+def guest_script(hold, board, settle, steps, plain):
     """The lines of soak-cycle.sh, without comments, after the settings."""
     out = ["hold=%d" % hold, "board=%d" % board, "settle=%d" % settle,
-           "steps=(%s)" % " ".join(steps)]
+           "steps=(%s)" % " ".join(steps), "plain=%d" % plain]
     with open(os.path.join(ROOT, "scripts/soak-cycle.sh")) as f:
         for line in f:
             line = line.rstrip()
@@ -227,6 +227,8 @@ def main():
                     help="KB that what the allocator handed out may climb over the judged rounds")
     ap.add_argument("--max-slope", type=float, default=8,
                     help="KB a round the memory in use may climb (judged from 4 rounds on)")
+    ap.add_argument("--plain", type=int, default=4,
+                    help="every Nth round runs with the JIT off (0: none; default %(default)s)")
     ap.add_argument("--hold", type=int, default=12, help="seconds each program stays open")
     ap.add_argument("--board", type=int, default=30, help="seconds on Virgil's Board page")
     ap.add_argument("--settle", type=int, default=20, help="seconds of rest before the reading")
@@ -258,6 +260,7 @@ def main():
     g = Guest(img, a.psram, os.path.join(a.out, "uart.log"))
     t0 = time.time()
     problems = []
+    skipped = set()
     rounds = []     # one dict per finished round
 
     def say(s):
@@ -274,7 +277,7 @@ def main():
         if g.wait(r"wm: join client", 60, at) < 0:
             return "the start menu did not open a shell"
         time.sleep(6)
-        script = guest_script(a.hold, a.board, a.settle, steps)
+        script = guest_script(a.hold, a.board, a.settle, steps, a.plain)
         g.type("rm -f /tmp/soak")
         for line in script:
             g.type("echo '%s' >> /tmp/soak" % line.replace("'", "''"))
@@ -336,10 +339,15 @@ def main():
                 word = text[6:].strip()
                 if word == "round":
                     round_start = idx
-                    cur = {"t": when - t0, "pools": {}, "ps": [], "tags": {}}
+                    cur = {"t": when - t0, "pools": {}, "ps": [], "tags": {}, "plain": 0}
                     section = None
                 elif word.startswith("gone "):
                     problems.append("round %d: %s exited on its own" % (len(rounds) + 1, word[5:]))
+                elif word == "plain":
+                    if cur is not None:
+                        cur["plain"] = 1
+                elif word.startswith("skip "):
+                    skipped.add(word[5:])
                 elif word == "tap tray":
                     threading.Thread(target=g.tap, args=(TRAY,), daemon=True).start()
                 elif word == "tap keyboard":
@@ -372,8 +380,8 @@ def main():
                         cur["secs"] = when - t0 - cur["t"]
                         rounds.append(cur)
                         r = cur
-                        say("round %d: in use %d KB (main %d heap %d image %d), handed %d KB, %d procs, %.0f s" % (
-                            len(rounds), r["inuse"], r["pools"]["main"], r["pools"]["heap"],
+                        say("round %d%s: in use %d KB (main %d heap %d image %d), handed %d KB, %d procs, %.0f s" % (
+                            len(rounds), " (no JIT)" if r["plain"] else "", r["inuse"], r["pools"]["main"], r["pools"]["heap"],
                             r["pools"]["image"], r["sram"] + r["psram"], r["procs"], r["secs"]))
                     else:
                         problems.append("round %d: no reading" % (len(rounds) + 1))
@@ -396,7 +404,7 @@ def main():
 
     g.shot(os.path.join(a.out, "final.png"))
     g.stop()
-    return verdict(a, rounds, problems)
+    return verdict(a, rounds, problems, skipped)
 
 
 def tail(out, n=40):
@@ -444,17 +452,17 @@ def callers(a, judged):
     return out
 
 
-def verdict(a, rounds, problems):
+def verdict(a, rounds, problems, skipped=()):
     out = a.out
     with open(os.path.join(out, "samples.csv"), "w") as f:
         f.write("round,start_s,secs,inuse_kb,main_kb,heap_kb,image_kb,handed_kb,sram_kb,psram_kb,"
-                "pools_kb,live_blocks,procs,vm_idle_pct,cpu_pct\n")
+                "pools_kb,live_blocks,procs,vm_idle_pct,cpu_pct,jit\n")
         for i, r in enumerate(rounds, 1):
-            f.write("%d,%.0f,%.0f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s\n" % (
+            f.write("%d,%.0f,%.0f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%d\n" % (
                 i, r["t"], r["secs"], r["inuse"], r["pools"]["main"], r["pools"]["heap"],
                 r["pools"]["image"], r["sram"] + r["psram"], r["sram"], r["psram"],
                 r["mem"], r["live"], r["procs"], r["vmidle"],
-                "" if r["cpu"] < 0 else r["cpu"]))
+                "" if r["cpu"] < 0 else r["cpu"], 0 if r.get("plain") else 1))
     if rounds:
         for name, r in (("ps-first.txt", rounds[0]), ("ps-last.txt", rounds[-1])):
             with open(os.path.join(out, name), "w") as f:
@@ -504,6 +512,12 @@ def verdict(a, rounds, problems):
         f.write("### Soak test: %s\n\n" % ("FAIL" if fails else "pass"))
         f.write("%d rounds in %.0f minutes of guest use; the first %d are warm-up. Steps: %s.\n\n" % (
             len(rounds), total / 60.0, a.warmup, a.steps.replace(",", " ")))
+        nplain = sum(1 for r in rounds if r.get("plain"))
+        if nplain:
+            f.write("%d of the rounds ran with the JIT off (--plain %d).\n\n" % (nplain, a.plain))
+        if skipped:
+            f.write("Not in this image, so not run: %s (scripts/mksoakimage.sh builds one that has them).\n\n"
+                    % ", ".join(sorted(skipped)))
         if fails:
             f.write("".join("- %s\n" % x for x in fails) + "\n")
         if rows:

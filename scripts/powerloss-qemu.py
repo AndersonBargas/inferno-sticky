@@ -40,7 +40,7 @@ CUTS = [0.02, 0.15, 0.3, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95]	# of the time it ta
 
 
 class Machine:
-    def __init__(self, img, log, wdt=False):
+    def __init__(self, img, log, wdt=False, args=()):
         self.out = b""
         self.log = open(log, "ab")
         self.p = subprocess.Popen(
@@ -48,7 +48,7 @@ class Machine:
              "-drive", "file=%s,if=mtd,format=raw" % img,
              "-global", "driver=ssi_psram,property=is_octal,value=true",
              "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=%s"
-             % ("false" if wdt else "true")],
+             % ("false" if wdt else "true"), *args],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self.reader, daemon=True).start()
 
