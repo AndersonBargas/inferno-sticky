@@ -1072,13 +1072,8 @@ keyboard(on: int)
 	k := load Kbd "/dis/wm/keyboard.dis";
 	if(k == nil)
 		return;
-	spawn kbdproc(k);
-}
-
-kbdproc(k: Kbd)
-{
-	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
-	k->init(drawctxt, "keyboard" :: nil);
+	# not through a function of ours: see keyboard in wm/todo.b
+	spawn k->init(drawctxt, "keyboard" :: nil);
 }
 
 showntheme(): string

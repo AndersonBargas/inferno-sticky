@@ -75,10 +75,14 @@ Close what is left with its X and compare `ps` as above.
 ## Limits
 
 - QEMU has no radio and no real panel timing, as in `soak.md`.
+- A few rounds show a coarse leak only, a window or a stack, hence 10 KB a
+  round. Below that the readings carry the text of the test's own windows
+  (the shell's transcript goes from 500 to 600 lines and back, the Log
+  has its own limit), about 2 to 4 KB a round, and now and then the 8 KB
+  stack of a kernel process that stays for the next use. The soak test,
+  over hours, has the finer limit.
 - The apps are opened and closed, hardly used: a leak in a page of Virgil or
   in a game is the soak test's to find.
-- On an image without the corrections of #198 and #199, `about` (kill) and
-  `todo-kbd` fail: that is the test at work.
 - Tetris and the keyboard cover the start button, so only their own button
   is tried.
 - It does not run in CI.

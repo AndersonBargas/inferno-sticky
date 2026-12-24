@@ -374,7 +374,15 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		}
 		# no per-request print: the console is a synchronous UART, and a
 		# gesture makes several requests (raise, reshape, task...)
-		err := handlerequest(win, wmctxt, c, string data);
+		# out of memory refuses the request: the wm goes on, and the
+		# client gets its answer
+		err: string;
+		{
+			err = handlerequest(win, wmctxt, c, string data);
+		} exception e {
+		"out of memory*" =>
+			err = e;
+		}
 		if(err != nil)
 			sys->print("wm: handlerequest error: %s\n", err);
 		n := len data;
@@ -896,6 +904,25 @@ pgrpof(pid: int): int
 	return int hd tl f;
 }
 
+# A process still in the group that pid, gone, was the leader of (a group
+# has its leader's number), or -1.  A program whose main process died
+# leaves its helpers, a timer say, and they keep its window: nobody there
+# answers "exit" any more.
+memberof(pid: int): int
+{
+	fd := sys->open("/prog", Sys->OREAD);
+	if(fd == nil)
+		return -1;
+	for(;;){
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			return -1;
+		for(i := 0; i < n; i++)
+			if(pgrpof(int d[i].name) == pid)
+				return int d[i].name;
+	}
+}
+
 # The killing tap of "kill" landed at xy.  The bar (the controller) and
 # the desktop are never killed: a tap there gives up.  Neither is a
 # program that shares the wm's or the bar's process group: killgrp
@@ -909,8 +936,11 @@ killat(xy: Point)
 	}
 	pid := pidof(c);
 	g := -1;
-	if(pid > 0)
+	if(pid > 0){
 		g = pgrpof(pid);
+		if(g < 0 && (pid = memberof(pid)) > 0)
+			g = pgrpof(pid);
+	}
 	safe := g > 0 && g != pgrpof(sys->pctl(0, nil));
 	if(safe && controller != nil && (cp := pidof(controller)) > 0)
 		safe = g != pgrpof(cp);

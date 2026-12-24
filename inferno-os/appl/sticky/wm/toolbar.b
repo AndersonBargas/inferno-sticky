@@ -228,9 +228,12 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		# guard against parallel access to the shctxt environment
 		if (donesetup){
 			{
- 				shctxt.run(ref Listnode(nil, s) :: nil, 0);
-			} exception {
-			"fail:*" =>	;
+				copied := chan of int;
+				spawn menurun(shctxt, s, copied);
+				<-copied;
+			} exception e {
+			"out of memory*" =>
+				sys->print("toolbar: %s\n", e);
 			}
 		}
 	detask := <-task =>
@@ -262,6 +265,31 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		rc <-= (snarf[off:e], "");	# XXX alt
 	donesetup = <-setupfinished =>
 		;	
+	}
+}
+
+# A command of the start menu, away from the bar: in a process group of its
+# own, since the wm ends a program by its group and one that makes none
+# (the About did not) took the bar with it; and with only the standard
+# descriptors, not a copy of the bar's connection to the wm.  It runs in a
+# copy of the shell context: what it assigns is not seen by the next one.
+menurun(shctxt: ref Context, s: string, copied: chan of int)
+{
+	sys->pctl(Sys->NEWPGRP|Sys->NEWFD, 0 :: 1 :: 2 :: nil);
+	c: ref Context;
+	{
+		c = shctxt.copy(1);
+	} exception e {
+	"*" =>
+		sys->print("toolbar: menu: %s\n", e);
+	}
+	copied <-= 1;
+	if(c == nil)
+		return;
+	{
+		c.run(ref Listnode(nil, s) :: nil, 0);
+	} exception {
+	"fail:*" =>	;
 	}
 }
 
@@ -933,7 +961,7 @@ powerkeyd(ctxt: ref Draw->Context)
 
 powerrun(p: Client, ctxt: ref Draw->Context)
 {
-	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
+	sys->pctl(Sys->NEWPGRP|Sys->NEWFD, 0 :: 1 :: 2 :: nil);
 	{
 		p->init(ctxt, "power" :: "-d" :: nil);
 	}exception e{
@@ -944,7 +972,6 @@ powerrun(p: Client, ctxt: ref Draw->Context)
 
 kbdrun(kbd: Client, ctxt: ref Draw->Context)
 {
-	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
 	{
 		kbd->init(ctxt, "keyboard" :: nil);
 	} exception e {

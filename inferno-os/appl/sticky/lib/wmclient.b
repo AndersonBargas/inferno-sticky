@@ -226,7 +226,12 @@ Window.onscreen(w: self ref Window, how: string)
 {
 	if(how == nil)
 		how = "place";
-	w.wmctl(sys->sprint("!reshape . -1 %s %q", r2s(w.r), how));
+	err := w.wmctl(sys->sprint("!reshape . -1 %s %q", r2s(w.r), how));
+	# as in tkclient: no program without a window
+	if(err != nil && w.image == nil){
+		sys->fprint(sys->fildes(2), "wmclient: no window: %s\n", err);
+		raise "fail:no window";
+	}
 }
 
 Window.startinput(w: self ref Window, devs: list of string)

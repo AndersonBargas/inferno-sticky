@@ -375,7 +375,7 @@ def main():
     ap.add_argument("--how", default="close,kill", help="close (its own button), kill (the start menu's), or both")
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--warmup", type=int, default=2, help="rounds left out of the slope")
-    ap.add_argument("--max-slope", type=float, default=4, help="KB a round the memory in use may climb")
+    ap.add_argument("--max-slope", type=float, default=10, help="KB a round the memory in use may climb")
     ap.add_argument("--settle", type=int, default=20, help="seconds a program has to be gone")
     ap.add_argument("--nojit", action="store_true", help="modules loaded by the test are interpreted")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="QEMUs at a time")
