@@ -161,7 +161,7 @@ static void	mkdefaults(Rfs*);
 static void	settrunc(Rfs*, Rnode*, ulong);
 static void	wapply(Rfs*, Rnode*, ulong, uchar*, ulong);
 static char	Elog[] = "flash log full or failing (see /data/ctl)";
-static char	Ero[] = "read-only (image built without writes)";
+static char	Ero[] = "read-only (the flash failed, or an image without writes)";
 
 /* ------------------------------------------------------------------ */
 /* utilidades                                                          */
