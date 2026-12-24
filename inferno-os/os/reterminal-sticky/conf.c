@@ -18,6 +18,9 @@ extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab,
 #ifdef KEYRING
 extern Dev ssldevtab;
 #endif
+#ifdef FAULTTEST
+extern Dev faultdevtab;
+#endif
 #ifdef BLE
 extern Dev btdevtab;
 #endif
@@ -50,6 +53,9 @@ Dev *devtab[] =
 #endif
 #ifdef BLE
 	&btdevtab,	/* #b: Bluetooth LE controller, raw HCI (/dev/hci, /dev/hcictl) */
+#endif
+#ifdef FAULTTEST
+	&faultdevtab,	/* #F: /dev/faultctl, failures made on purpose; never in a release */
 #endif
 	&pipedevtab,	/* #|: pipes; the shell uses them in `{cmd}' and `cmd | cmd'
 			 * (without it: `panic: devno | 0x7c') */

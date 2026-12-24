@@ -375,7 +375,8 @@ start(s: ref Service): string
 # system's /dis and its folder as the current directory (as cmd/app.b)
 startproc(dir, path: string, av: list of string, r: chan of (int, string))
 {
-	pid := sys->pctl(Sys->NEWPGRP|Sys->FORKNS|Sys->FORKFD|Sys->FORKENV, nil);
+	# only the standard descriptors: see runproc in sysupdate.b
+	pid := sys->pctl(Sys->NEWPGRP|Sys->FORKNS|Sys->NEWFD|Sys->FORKENV, 0 :: 1 :: 2 :: nil);
 	bindtree(dir+"/dis", "/dis");
 	sys->chdir(dir);
 	c := load Command path;

@@ -166,6 +166,52 @@ screen left alone for 37 minutes does. `scripts/clocktest-qemu.py` does both.
 `Sys->millisec` and `/dev/msec` still go round, by definition: a program must
 use only their differences, and no value of theirs can mean "none".
 
+## Failing I2C and flash (#151)
+
+A kernel built with `FAULTTEST=1` has `/dev/faultctl` (`esp32s3/devfault.c`),
+which makes chosen operations fail inside the drivers:
+
+```
+echo 'i2c nack 5' > /dev/faultctl            # the 5th transaction from now
+echo 'i2c timeout 1 3 0x5d' > /dev/faultctl  # the next 3 of the touch screen
+echo 'flash writelost 1 0' > /dev/faultctl   # every program, until `reset'
+echo 'flash readbit 2%' > /dev/faultctl      # each read with a chance of 2 %
+echo 'seed 7' > /dev/faultctl                # another draw for the chances
+cat /dev/faultctl                            # what was seen and what failed
+echo reset > /dev/faultctl                   # none, counters at 0, seed 1
+```
+
+- An I2C operation is one transaction on the bus; a flash operation is one
+  command to the chip (a program of up to 64 bytes, the erase of a sector, a
+  read of up to 60 bytes), of `/data` or of an update.
+- `writefail`, `erasefail` and `readfail` return an error to the caller.
+  `writelost`, `eraselost`, `writebit` and `readbit` return success with the
+  flash or the data wrong, as a bad chip does.
+- The same seed and the same operations fail at the same places.
+
+A normal build has none of it: the Sticky's kernel came out with the same
+bytes before and after the failpoints were added. `scripts/mkrelease.py`
+refuses a kernel that has the device.
+
+What `scripts/faultio-qemu.py` checks:
+
+| Failure | What happens |
+|---|---|
+| one program lost, refused or with a wrong bit, at each part of a record | the record is written again in the next sector; the file is right |
+| 2 % of the reads with a wrong bit | read again; the files are right |
+| every program or erase fails from one moment on, in a write or at four points of a compaction | the write says so and `/data` turns read-only with the files as they were; after a reboot they are all there and `/data` takes writes |
+| a failure in the image of an update, or in the record of the next slot | `commit` is refused, the old system boots, a clean try works |
+| the touch screen answers nothing, or holds the clock | it is turned off after 50 NACKs or 3 timeouts, tried again after 10 s and comes back by itself |
+| 1 in 10 transactions of the touch screen fails | taps still work |
+
+No failure of these lost a file. One message was wrong and changed: a write
+to a `/data` that a flash failure made read-only said the image had been
+built without writes.
+
+Not covered: the BUSY line and the SPI of the panel (`test-epd.c` does them on
+the host), the microSD card (`test-sd.c`; QEMU has none), and the sensors,
+which QEMU does not have either.
+
 ## Tests
 
 | Command | Where | Covers |
@@ -174,6 +220,7 @@ use only their differences, and no value of theirs can mean "none".
 | `scripts/healthtest-qemu.py` | the same image | the watchdog and the crash record, a recursion that overflows its stack ([`health.md`](health.md)) |
 | `scripts/clocktest-qemu.py` | the same image, and two of the Sticky | processes asleep, `/dev/time`, `timesync`, the panel, the touch and a Wi-Fi timer while each clock passes its limit |
 | `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
+| `scripts/faultio-qemu.py` | the same image, and the Sticky's | I2C transactions and flash commands that fail while `/data` is written and compacted, in an update, and with the touch in use |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |

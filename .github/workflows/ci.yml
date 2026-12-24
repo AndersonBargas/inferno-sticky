@@ -14,6 +14,8 @@
 #                 same image (scripts/healthtest-qemu.py).
 #   clocks        the kernel's clocks at the end of their range, on images
 #                 with failpoints (scripts/clocktest-qemu.py).
+#   faultio       I2C and flash that fail inside the kernel, on the same images
+#                 (scripts/faultio-qemu.py).
 #   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
 #                 QEMU, and the ESP32-S31 image on Espressif's emulator.
 name: ci
@@ -116,6 +118,7 @@ jobs:
           # linker.ld: dram ends at 0x3FCEF000, the last 16 KB are kept for the
           # boot stack (12 KB) and the pool
           free=$(( 0x3FCEB000 - end ))
+          ! grep -aE 'faultctl|healthtest' $K/kernel.elf || { echo "failpoints in the release kernel"; exit 1; }
           echo "DRAM free under the boot stack: $free bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           # fail before the linker would: leave room for the next features
           [ "$free" -ge 8192 ] || { echo "less than 8 KB of DRAM left with the release flags"; exit 1; }
@@ -138,6 +141,16 @@ jobs:
           OUT=$PWD/out/clocktest ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log; exit 1; }
           WIFI=3 WIFIPHY=0 OUT=$PWD/out/clockwifi ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log | cut -c1-2000; exit 1; }
           git status --short
+
+      # and the same check finds them where they are
+      - name: No failpoints in a release (mkrelease.py)
+        run: |
+          python3 scripts/mkrelease.py --out /tmp/release
+          mkdir -p out/failpoints
+          cp out/clocktest/flash.bin out/clocktest/kernel.bin out/clocktest/rootfs.img out/failpoints/
+          if python3 scripts/mkrelease.py --board failpoints --out /tmp/release 2> /tmp/refused; then exit 1; fi
+          grep 'built with FAULTTEST=1' /tmp/refused
+          rm -r out/failpoints
 
       - name: Network-drop image (scripts/netdrop, FAULTTEST=1)
         run: |
@@ -341,6 +354,42 @@ jobs:
         if: always()
         with:
           name: clocks
+          path: out/smoke/
+          retention-days: 14
+
+  # I2C and flash commands that fail, one by one or all from a moment on.
+  faultio:
+    needs: [build, qemu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore QEMU
+        uses: actions/cache/restore@v4
+        with:
+          path: qemu/build
+          key: qemu-${{ runner.os }}-24.04-${{ hashFiles('qemu/patches/*', 'qemu/build.sh') }}
+          fail-on-cache-miss: true
+
+      - name: QEMU runtime libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libglib2.0-dev libpixman-1-dev libsdl2-dev \
+            libgcrypt20-dev libslirp-dev
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: out
+
+      - name: I2C and flash that fail
+        run: python3 scripts/faultio-qemu.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: faultio
           path: out/smoke/
           retention-days: 14
 
