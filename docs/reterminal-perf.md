@@ -48,13 +48,13 @@ the Sticky (2026-12-24, one boot, each figure the least of 5 runs):
 | set | 722,765 | 618,329 | -14% |
 | cmp | 1,391,174 | 664,142 | -52% |
 | PSRAM, 4 bytes: move | 63 | 82 | +19 cycles |
-| move, different alignments | 63 | 90 | +27 cycles |
 | DRAM, 4 bytes: move | 77 | 79 | +2 cycles |
-| move, different alignments | 77 | 95 | +18 cycles |
 | set, 4 bytes | 52 | 57 | +5 cycles |
 
 At 1024 aligned bytes the three are 8 to 13 times faster, in DRAM and in
 PSRAM; `memcmp` of 98304 bytes with different alignments is 0.4% slower.
+A 4-byte move with different alignments now takes 90 cycles in PSRAM and 95
+in DRAM.
 
 To measure again, build with `MEMTEST=1`: at boot the kernel checks the
 three against the byte loops and prints the cycles of both (`memtest:`
