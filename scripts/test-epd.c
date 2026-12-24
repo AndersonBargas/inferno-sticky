@@ -6,7 +6,8 @@
  * decoding of qemu/patches/0001, on SPI2 and on the bit-bang) and a clock
  * that only advances when the driver waits, so minutes of idle screen take
  * no time.  The model can lose a transfer, never raise BUSY or never lower
- * it, at a chosen moment; what the test looks at is the glass.
+ * it, at a chosen moment; what the test looks at is the glass, and the two
+ * planes the driver sent for it, bit by bit against refplanes().
  */
 #define _DEFAULT_SOURCE
 #include <setjmp.h>
@@ -142,13 +143,19 @@ sleep(Rendez *r, int (*cond)(void*), void *a)
 	tsleep(r, cond, a, 1<<21);
 }
 
-static int	nodith;			/* no memory for dithfb */
+static int	nodith;			/* no memory for dithfb, once */
+static int	maxmem = -1;		/* no memory after this many buffers */
+static int	nmem, memsize;
 static void*
 hmalloc(int n)
 {
 	static int k;
 
-	return ++k == 3 && nodith ? nil : malloc(n);
+	if(++k == 3 && nodith || nmem == maxmem)
+		return nil;
+	nmem++;
+	memsize += n;
+	return malloc(n);
 }
 
 static void delay(int ms) { now += (uvlong)ms*Ms; }
@@ -168,9 +175,12 @@ qunlock(QLock *q)
 		bad("qunlock", q->held, 0);
 }
 
+static uchar	refnew[PANELW*PANELH];	/* the frame of this refresh */
+
 static uchar*
 screenfb(int *w, int *h)
 {
+	memmove(refnew, fb, sizeof fb);	/* a refresh starts here */
 	*w = W;
 	*h = H;
 	return fb;
@@ -272,6 +282,99 @@ garbage(void)
 		pan.glass[rnd(PANELW*PANELH)] = rnd(4);
 }
 
+/*
+ * What the driver has to know, a byte a pixel and one pixel at a time: the
+ * level on the glass, whether it is there as the dither pattern, and the
+ * partials that drove the pixel since the last full.
+ */
+static uchar	refold[PANELW*PANELH], refdith[PANELW*PANELH], refwear[PANELW*PANELH];
+static int	refinv;			/* the waveform is the inverse pass */
+
+/* the panel pixel (x, y) of level `l' as a partial draws it: 1 = white */
+static int
+refbit(int l, int x, int y)
+{
+	switch(l){
+	case 0:
+		return 0;
+	case 1:
+		return (x + y) & 1;
+	case 2:
+		return ((x | y) & 1) != 0;
+	}
+	return 1;
+}
+
+/* the bits a waveform has to find in the planes, for every panel pixel */
+static void
+refplanes(void)
+{
+	int x, y, i, l, pl, t, n, o, a, b, r, nerr, nwear;
+
+	refinv = epdphase == PH_INIT;
+	nerr = 0;
+	for(y = 0; y < PANELH; y++){
+		r = (PANELH-1-y)*ROWBYTES;
+		for(x = 0; x < PANELW; x++){
+			i = y/scrscale*W + x/scrscale;
+			l = refnew[i]>>6;
+			pl = refold[i];
+			t = refbit(l, x, y);
+			if(refinv){
+				n = !t;
+				o = t;
+			}else if(pan.upd == 0xd7){
+				n = l < 2;
+				o = (l & 1) == 0;
+			}else if(l == pl && !refdith[i] && (l == 1 || l == 2))
+				n = o = 0;	/* a true grey stays */
+			else{
+				n = t;
+				if(reinfnow || !refdith[i] && (pl == 1 || pl == 2))
+					o = !t;
+				else
+					o = refbit(pl, x, y);
+			}
+			a = pan.ram[0][r + x/8]>>(7 - x%8) & 1;
+			b = pan.ram[1][r + x/8]>>(7 - x%8) & 1;
+			if(a != n || b != o)
+				nerr++;
+		}
+	}
+	if(nerr)
+		bad("wrong bits in the planes", nerr, pan.nact);
+
+	if(refinv || pan.upd != 0xfc || wearfb == nil)
+		return;
+	nwear = 0;
+	for(i = 0; i < W*H; i++){
+		if(refnew[i]>>6 != refold[i] && refwear[i] < 255)
+			refwear[i]++;
+		if(wearfb[i] != refwear[i])
+			nwear++;
+	}
+	if(nwear)
+		bad("wrong wear", nwear, pan.nact);
+}
+
+/* the waveform ended: its frame is on the glass */
+static void
+refshown(void)
+{
+	int i, l;
+
+	if(refinv)
+		return;
+	for(i = 0; i < W*H; i++){
+		l = refnew[i]>>6;
+		if(pan.image == 0xd7)
+			refdith[i] = refwear[i] = 0;
+		else if(l != refold[i])
+			refdith[i] = l == 1 || l == 2;
+		refold[i] = l;
+	}
+}
+
 static void
 paint(void)
 {
@@ -293,6 +396,7 @@ paint(void)
 				pan.glass[y*PANELW + x] = a ? 3 : 0;
 		}
 	}
+	refshown();
 	pan.painted++;
 	if(first && now - first > worst)
 		worst = now - first;
@@ -344,6 +448,7 @@ activate(void)
 		pan.hv = 0;
 		pan.busyend = now + 50*Ms;
 	}else{
+		refplanes();
 		pan.image = pan.upd;
 		pan.hv = pan.upd == 0xfc;
 		if(pan.upd == 0xfc)
@@ -511,7 +616,7 @@ wrong(void)
 		for(x = 0; x < PANELW; x++){
 			l = fb[y*H/PANELH*W + x*W/PANELW]>>6;
 			g = pan.glass[y*PANELW + x];
-			if(g != l && (l == 0 || l == 3 || g != (ditbit(l, x, y) ? 3 : 0)))
+			if(g != l && (l == 0 || l == 3 || g != (refbit(l, x, y) ? 3 : 0)))
 				n++;
 		}
 	return n;
@@ -614,14 +719,15 @@ setfault(int what, int kind, int at, int times)
 static void
 testimages(void)
 {
-	int i;
+	int i, wait;
 
 	test = "images";
+	wait = maxmem >= 0 ? 4*Sec : 0;	/* time for a full each time */
 	for(i = 0; i < 60 && !nodith; i++){
 		epddither = i/15 != 1;
 		epdreinf = i/15 == 2 ? 0 : 2;
 		noise(i%3 == 0);
-		run(1200*Ms);
+		run(wait ? wait : 1200*Ms);
 		checkglass("image");
 	}
 	epddither = 1;
@@ -631,11 +737,35 @@ testimages(void)
 	epddither = 0;
 	for(i = 0; i < 12; i++){
 		noise(0);
-		run(600*Ms);
+		run(wait ? wait : 600*Ms);
 		checkglass("mono image");
 	}
 	epddither = 1;
 	settle();
+}
+
+/*
+ * With memory for only the first `maxmem' buffers the screen still has to
+ * be right, with more fulls; and then the rest of them appear.
+ */
+static void
+testmem(void)
+{
+	int n;
+
+	testimages();
+	if(nmem != maxmem)
+		bad("buffers", nmem, maxmem);
+	test = "same frame, little memory";
+	n = pan.nact;
+	epdmarkdirty(0, 0, W, H);
+	run(5*Sec);
+	if(pan.nact != n)
+		bad("sent again", pan.nact - n, 0);
+	maxmem = -1;
+	testimages();
+	if(nmem != 4)
+		bad("buffers once there is memory", nmem, 4);
 }
 
 /*
@@ -889,7 +1019,8 @@ main(int argc, char **argv)
 	memset(fb, 0xff, sizeof fb);
 	garbage();
 
-	nodith = argc > 2;
+	if(argc > 2 && !(nodith = strcmp(argv[2], "nodith") == 0))
+		maxmem = atoi(argv[2]);
 
 	test = "boot";
 	epdinit();
@@ -902,8 +1033,11 @@ main(int argc, char **argv)
 	if(pan.nfull != 1 || epdinvpasses != 1 || pan.unswept != 0)
 		bad("the old image was not wiped", pan.nfull, pan.unswept);
 
-	testimages();
-	if(!nodith){
+	if(maxmem >= 0)
+		testmem();
+	else
+		testimages();
+	if(argc == 2){
 		testflushes();
 		testclean();
 		testfaults();
@@ -913,7 +1047,7 @@ main(int argc, char **argv)
 		printf("test-epd: %d FAILED\n", nbad);
 		return 1;
 	}
-	printf("test-epd: ok (%d waveforms, %d s of panel time)\n",
-		pan.nact, (int)(now/Sec));
+	printf("test-epd: ok (%d waveforms, %d s of panel time, %d bytes of buffers)\n",
+		pan.nact, (int)(now/Sec), memsize);
 	return 0;
 }

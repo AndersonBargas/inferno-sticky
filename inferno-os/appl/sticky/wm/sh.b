@@ -39,8 +39,12 @@ ESC:		con 27;		# hold mode
 
 # XXX line-based limits are inadequate - memory is still
 # blown if a client writes a very long line.
-HIWAT:	con 2000;	# maximum number of lines in transcript
-LOWAT:	con 1500;	# amount to reduce to after high water
+# Sticky: a line of the transcript costs about 250 bytes of the kernel's
+# main pool (as in the Log, wm/toolbar.b), so the stock 2000 lines were
+# up to 500 KB for each shell window, taken a little at a time (the soak
+# test saw 1.2 KB a round, docs/soak.md).  600 lines are 150 KB.
+HIWAT:	con 600;	# maximum number of lines in transcript
+LOWAT:	con 500;	# amount to reduce to after high water
 
 Name:	con "Shell";
 

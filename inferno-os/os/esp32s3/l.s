@@ -513,6 +513,15 @@ psram_romcall:
 	 * Foi o fault de `nivel 64` do primeiro WINTEST=2 com a tabela de
 	 * derrame (fill com SP que nunca foi spillado).
 	 */
+	/*
+	 * With interrupts off: the MAC interrupt calls the blob too, and on
+	 * a deep chain it spills this process's older windows, clearing their
+	 * WINDOWSTART bits.  An interrupt between the rsr and the wsr had
+	 * those bits set again from the old value, so the hardware took
+	 * windows that were in the spill table for live ones (code-64 fault
+	 * in the wifi process, during a long download).
+	 */
+	rsil	a5, 15
 	rsr	a6, windowbase
 	movi	a7, 1
 	ssl	a6
@@ -520,6 +529,8 @@ psram_romcall:
 	rsr	a6, windowstart
 	or	a6, a6, a7
 	wsr	a6, windowstart
+	rsync
+	wsr	a5, ps
 	rsync
 	callx8	a2
 	mov	a2, a10

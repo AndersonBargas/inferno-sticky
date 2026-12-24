@@ -45,6 +45,7 @@ cmd/blesim.b                              rootimg/dis/blesim.dis
 bench/bench.b                             rootimg/dis/bench.dis
 bench/jitcheck.b                          rootimg/dis/jitcheck.dis
 bench/jitload.b                           rootimg/dis/jitload.dis
+bench/tlsbench.b                          rootimg/dis/tlsbench.dis
 test/apptest.b                            rootimg/dis/apptest.dis
 test/chtest.b                             rootimg/dis/chtest.dis
 test/hello.b                              rootimg/dis/hello.dis
