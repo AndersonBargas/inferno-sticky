@@ -52,6 +52,8 @@ struct Queue
 enum
 {
 	Maxatomic	= 64*1024,
+	Shortblock	= 512,		/* qpassstream copies up to this */
+	Streamblock	= 2048,		/* into blocks of this */
 };
 
 uint	qiomaxatomic = Maxatomic;
@@ -660,6 +662,46 @@ qpassnolim(Queue *q, Block *b)
 		wakeup(&q->rr);
 
 	return len;
+}
+
+/*
+ *  qpassnolim for a stream of bytes: a short block is copied to the end of
+ *  the last one queued.  A window full of segments of a few bytes, each in
+ *  its own block, would take a hundred times the memory the window offers.
+ */
+void
+qpassstream(Queue *q, Block *b)
+{
+	Block *nb;
+	int n;
+
+	n = BLEN(b);
+	if(b->next == nil && n <= Shortblock){
+		ilock(q);
+		nb = q->bfirst != nil ? q->blast : nil;
+		if(nb != nil && nb->lim - nb->wp >= n){
+			memmove(nb->wp, b->rp, n);
+			nb->wp += n;
+			q->dlen += n;
+			iunlock(q);
+			freeb(b);
+			return;
+		}
+		iunlock(q);
+
+		/* the first takes what it needs, the next leaves room for more */
+		if(nb != nil)
+			nb = iallocb(Streamblock);
+		else if((n<<2) < BALLOC(b))
+			nb = iallocb(n);
+		if(nb != nil){
+			memmove(nb->wp, b->rp, n);
+			nb->wp += n;
+			freeb(b);
+			b = nb;
+		}
+	}
+	qpassnolim(q, b);
 }
 
 /*
@@ -1452,6 +1494,41 @@ int
 qlen(Queue *q)
 {
 	return q->dlen;
+}
+
+/*
+ *  return bytes allocated to what is queued
+ */
+int
+qalloced(Queue *q)
+{
+	return q->len;
+}
+
+/*
+ *  is a process asleep until something is queued?
+ */
+int
+qwaited(Queue *q)
+{
+	return q->rr.p != nil;
+}
+
+/*
+ *  call kick at the next read that leaves the queue under half its limit,
+ *  even if it was never full.  Returns the bytes allocated, as they were
+ *  when that was set: a later read calls kick, an earlier one is counted.
+ */
+int
+qaskkick(Queue *q)
+{
+	int n;
+
+	ilock(q);
+	q->state |= Qflow;
+	n = q->len;
+	iunlock(q);
+	return n;
 }
 
 /*

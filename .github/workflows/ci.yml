@@ -283,6 +283,10 @@ jobs:
       - name: 9P over a link that is cut
         run: python3 scripts/netdrop/run.py
 
+      - name: Connections nobody reads
+        if: ${{ !cancelled() }}
+        run: python3 scripts/netdrop/hold.py
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
