@@ -43,6 +43,9 @@ enum {
 	SYSTIMER	= 0x60023000,
 	STCONF		= 0x00,		/* CLK_EN[31] UNIT0_WORK_EN[30] T0_WORK_EN[24] */
 	STUNIT0_OP	= 0x04,		/* UPDATE[30] -> VALUE_VALID[29] */
+	STUNIT0_LOADHI	= 0x0c,		/* what UNIT0_LOAD puts in the counter */
+	STUNIT0_LOADLO	= 0x10,
+	STUNIT0_LOAD	= 0x5c,
 	STTARGET0_LO	= 0x20,
 	STTARGET0_HI	= 0x1c,
 	STTARGET0_CONF	= 0x34,		/* PERIOD[25:0] PERIOD_MODE[30] UNIT_SEL[31] */
@@ -204,16 +207,21 @@ static uvlong
 stread(void)
 {
 	volatile ulong *op;
-	int i;
-	uvlong hi;
+	int i, s;
+	uvlong v;
 
+	/* one latch for everybody: an interrupt that reads the clock between
+	 * HI and LO would leave halves of two different times */
+	s = splhi();
 	op = (volatile ulong*)(SYSTIMER+STUNIT0_OP);
 	*op = STUPDATE;
 	for(i = 0; i < 200; i++)
 		if((*op & STVALID) != 0)
 			break;
-	hi = streg(STUNIT0_VALUE_HI) & 0xfffff;
-	return (hi << 32) | streg(STUNIT0_VALUE_LO);
+	v = (uvlong)(streg(STUNIT0_VALUE_HI) & 0xfffff) << 32;
+	v |= streg(STUNIT0_VALUE_LO);
+	splx(s);
+	return v;
 }
 
 /* time in microseconds since boot, 64 bits (the BLE controller's clock) */
@@ -256,6 +264,69 @@ clockadvance(uvlong us)
 	rem = us % (1000000/HZ);
 	clocklastcount = stread() / (STTICKHZ/HZ);
 }
+
+#ifdef FAULTTEST
+/*
+ * Clocks near the end of their range (scripts/clocktest-qemu.py, never in
+ * a release).  QEMU's command line leaves four words in RTC slow memory,
+ * which the ROM and the boot loader do not touch:
+ *
+ *	Presetmagic, m->ticks, the SYSTIMER in us (64 bits)
+ *
+ * and the kernel starts from there instead of 0, so a counter that takes
+ * weeks to go round does it a minute after boot.
+ */
+enum {
+	PRESET		= 0x50001FF0,
+	Presetmagic	= 0x4B434C43,
+};
+
+static void
+stload(uvlong v)
+{
+	stset(STUNIT0_LOADHI, (ulong)(v >> 32) & 0xfffff);
+	stset(STUNIT0_LOADLO, (ulong)v);
+	stset(STUNIT0_LOAD, 1);
+}
+
+/* first thing in main: before anybody reads the SYSTIMER */
+void
+clockpreset(void)
+{
+	volatile ulong *w = (ulong*)PRESET;
+
+	if(w[0] != Presetmagic)
+		return;
+	stset(STCONF, streg(STCONF) | STCLK_EN | STUNIT0_WORK_EN);
+	stload(((uvlong)w[3]<<32 | w[2]) * STTICKUS);
+}
+
+static void
+tickspreset(void)
+{
+	volatile ulong *w = (ulong*)PRESET;
+
+	if(w[0] != Presetmagic)
+		return;
+	m->ticks = w[1];
+	print("clock: preset ticks=%lud us=%llud\n", m->ticks, clockus64());
+}
+
+/*
+ * Every clock goes secs ahead at once, as after a light sleep in which
+ * the SYSTIMER counted: what was stamped before is that much older.
+ */
+void
+clockjump(ulong secs)
+{
+	int s;
+
+	s = splhi();
+	stload(stread() + (uvlong)secs*STTICKHZ);
+	clockadvance((uvlong)secs*1000000);
+	splx(s);
+}
+#endif
 
 /* ------------------------------------------------------------------ */
 /* periodic callbacks (the other ports' addclock0link) */
@@ -454,6 +525,9 @@ clockinit(void)
 
 	clocklastcount = stread() / (STTICKHZ/HZ);
 	clockok = 1;
+#ifdef FAULTTEST
+	tickspreset();
+#endif
 
 #ifdef IRQTEST
 	clockirqtrace = 1;
@@ -1007,9 +1081,8 @@ cpubusy(uvlong *lastus, uvlong *lastidle)
 /*
  * Kernel uptime in ms: this is what /dev/power (energy profile) and card
  * 09 show as "on for".  It comes from the clock ticks (HZ), not from the
- * RTC: the RTC is wall time (it can be set) and uptime is not.  After
- * ~49 days the tick counter still fits in a ulong (10 ms x 4294967296 =
- * 1.3 years), so there is no wrap in real use.
+ * RTC: the RTC is wall time (it can be set) and uptime is not.  It goes
+ * round in 49.7 days: compare differences only.
  */
 ulong
 clockuptimems(void)
