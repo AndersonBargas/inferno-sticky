@@ -167,6 +167,7 @@ use only their differences, and no value of theirs can mean "none".
 | `scripts/clocktest-qemu.py` | the same image, and two of the Sticky | processes asleep, `/dev/time`, `timesync`, the panel, the touch and a Wi-Fi timer while each clock passes its limit |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
+| `scripts/test-draw.sh` | host | `memimagedraw`: 600,000 random drawings (formats, operators, masks, clipping, alignments, overlaps) hash to the pixels of the version before issue #153 |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
 
 All run in CI. Given the previous drivers (`SDC=`, `I2CC=`, `TOUCHC=`),
