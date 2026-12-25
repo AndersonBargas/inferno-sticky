@@ -52,7 +52,8 @@ start                                        keyboard  tray
   rows end at the bar, so the menu never covers the start button).
   **apps ▸** opens a second list beside it with
   the apps installed from Virgil's catalog (`apps/README.md`) and *Get
-  apps...*; the toolbar remakes it when `/data/apps` or `/n/sd/apps`
+  apps...*, eight to a column (`-columnbreak` of the Tk menu, menu(9));
+  the toolbar remakes it when `/data/apps` or `/n/sd/apps`
   changed, checked at each press on the bar. **kill** works like rio's
   Delete: the bar says *Tap to kill* beside a **Cancel** button, and the next
   tap on a window ends the program that owns it, even one stuck in a loop (the wm
