@@ -63,6 +63,19 @@ int	epdbusy(void);
 void	epdmarkdirty(int, int, int, int);
 char	*epdwatch(void);
 
+/* /dev/faultctl (os/esp32s3/devfault.c): the `at'th operation fails, `n' times */
+enum { FaultUpdate, FaultWait, FaultSpi, NFaultclass };
+static struct { int class, at, n, hits; } fpoint = { -1 };
+static int
+faultop(int class, ulong addr)
+{
+	if(class != fpoint.class || --fpoint.at > 0 || fpoint.n <= 0)
+		return 0;
+	fpoint.n--;
+	fpoint.hits++;
+	return 1;
+}
+
 static void *hmalloc(int);
 #define malloc	hmalloc
 #include "epd-host.c"
@@ -80,6 +93,7 @@ static uchar	fb[PANELW*PANELH];
 static int	W, H;
 static int	nbad, verbose;
 static char	*test = "?";
+static int	nstuck;		/* the watch said that the kproc is stuck */
 
 /* one client: `left' drawings, `every' us apart, from `next' on */
 static struct { uvlong next; int every, left; void (*draw)(void); } client;
@@ -121,11 +135,20 @@ pass(uvlong until, int (*cond)(void*), void *a)
 	}
 }
 
+static int	waiting;
+static void	run(uvlong);
+
 static void
 tsleep(Rendez *r, int (*cond)(void*), void *a, int ms)
 {
 	uvlong t;
 
+	if(waiting){		/* epdwaitshown, of another process: the kproc runs */
+		waiting = 0;
+		run(3*Sec);	/* a shorter one would begin the wait for epdidle() again */
+		waiting = 1;
+		return;
+	}
 	t = now + (uvlong)ms*Ms;
 	if(cond == epdcond){
 		if(t > stopat)
@@ -196,6 +219,8 @@ print(char *f, ...)
 	unsigned v, base;
 	int n, i;
 
+	if(strstr(f, "waking the kproc") != nil)
+		nstuck++;
 	if(!verbose)
 		return;
 	va_start(a, f);
@@ -1170,9 +1195,132 @@ testflushes(void)
 	settle();
 }
 
+/* the failures that /dev/faultctl makes: the same recovery as the model's */
+static void
+testfaultctl(void)
+{
+	static struct { int class, at, n; } f[] = {
+		{FaultUpdate, 1, 1}, {FaultUpdate, 3, 1}, {FaultUpdate, 1, 2},
+		{FaultWait, 1, 1}, {FaultWait, 3, 1}, {FaultWait, 6, 1}, {FaultWait, 3, 2},
+		{FaultSpi, 1, 1}, {FaultSpi, 700, 1}, {FaultSpi, 1500, 1},
+	};
+	int i, spi, n, fails;
+
+	spi = spihw;
+	for(i = 0; i < nelem(f); i++){
+		if(f[i].class == FaultSpi && !spi)
+			continue;
+		test = "faultctl";
+		spihw = spi;
+		spipins(spi);
+		plain();
+		noise(0);		/* the waveform is loaded: a partial has 6 waits */
+		run(5*Sec);
+		n = pan.nfull;
+		fails = epdfails;
+		fpoint.class = f[i].class;
+		fpoint.at = f[i].at;
+		fpoint.n = f[i].n;
+		fpoint.hits = 0;
+		noise(0);
+		run(30*Sec);
+		fpoint.class = -1;
+		if(fpoint.hits != f[i].n || epdfails != fails + f[i].n)
+			bad("the failures", i, epdfails - fails);
+		if(pan.nfull == n || panelunk || !epdok || pan.hv)
+			bad("no full after it", i, panelunk);
+		checkglass("no recovery");
+	}
+	spihw = spi;
+	spipins(spi);
+	settle();
+}
+
+/* a screen left alone past the ends of the 32-bit clock (2^31, 2^32 us) */
+static void
+testrest(void)
+{
+	static int min[] = {10, 36, 50, 71, 72, 100};
+	int i, n;
+
+	for(i = 0; i < nelem(min); i++){
+		test = "drawing after a rest";
+		settle();
+		n = nstuck;
+		now += min[i]*60*(uvlong)Sec;
+		block(0, 0, 8, 8, fb[0] ? 0 : 0xff);
+		run(10*Sec);
+		if(nstuck != n)
+			bad("false alarm of a stuck kproc", min[i], nstuck - n);
+		checkglass("the drawing");
+	}
+}
+
+/* "shown N" and "blank 1" of /dev/epdctl, which wm/power sleeps with */
+static char*
+shown(int ms)
+{
+	char *e;
+
+	waiting = 1;
+	e = epdwaitshown(ms);
+	waiting = 0;
+	return e;
+}
+
+static void
+testsleep(void)
+{
+	uvlong t;
+	int i, n;
+
+	test = "shown";
+	settle();
+	t = now;
+	if(shown(1000) != nil || now - t > Ms)
+		bad("waited with nothing drawn", (int)((now - t)/Ms), 0);
+	epdcleansoon(1);
+	noise(1);
+	if(shown(20000) != nil)
+		bad("not shown", 0, 0);
+	checkglass("shown");
+
+	test = "shown, after both tries failed";
+	plain();
+	n = epdfails;
+	setfault(0xf7, Stuck, 0, 2);
+	epdcleansoon(1);
+	noise(0);
+	if(shown(60000) != nil)
+		bad("not shown", 0, 0);
+	if(epdfails != n + 2)
+		bad("failures", epdfails - n, 2);
+	checkglass("shown");
+	settle();
+
+	test = "blank for the sleep";
+	epdblank = 1;
+	epdsleeplock();
+	run(0);
+	for(i = n = 0; i < PANELW*PANELH; i++)
+		n += pan.glass[i] != 3;
+	if(n)
+		bad("not blank", n, 0);
+	epdsleepunlock();
+	run(10*Sec);
+	checkglass("the wake");
+	n = pan.nact;
+	epdsleeplock();
+	epdsleepunlock();
+	run(1*Sec);
+	if(pan.nact != n)
+		bad("blank a second time", pan.nact - n, 0);
+}
+
 static void
 testdead(void)
 {
+	uvlong t;
 	int n;
 
 	test = "dead panel";
@@ -1185,6 +1333,10 @@ testdead(void)
 	run(60*Sec);
 	if(epdok)
 		bad("still trying", 0, 0);
+	noise(0);
+	t = now;
+	if(shown(20000) == nil || now - t > Ms)
+		bad("shown on a dead panel, or waited for it", (int)((now - t)/Ms), 0);
 	n = pan.nact;
 	noise(0);
 	run(600*(uvlong)Sec);
@@ -1230,6 +1382,9 @@ main(int argc, char **argv)
 		testclean();
 		testmonofull();
 		testfaults();
+		testfaultctl();
+		testrest();
+		testsleep();
 		testdead();
 	}
 	if(nbad){

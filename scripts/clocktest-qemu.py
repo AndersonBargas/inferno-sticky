@@ -8,7 +8,7 @@ the system after 36 minutes, 72 minutes, 25 days, 50 days or more.  This gets
 there in a minute, with kernels built with FAULTTEST=1 (never a release):
 
     ./scripts/faulttest-qemu.sh build                       # out/faulttest
-    BOARD=reterminal-sticky OUT=$PWD/out/clocktest \\
+    BOARD=reterminal-sticky EPDPARTIAL=1 OUT=$PWD/out/clocktest \\
         ./scripts/faulttest-qemu.sh build                   # out/clocktest
     WIFI=3 WIFIPHY=0 BOARD=reterminal-sticky OUT=$PWD/out/clockwifi \\
         ./scripts/faulttest-qemu.sh build                   # out/clockwifi
@@ -203,11 +203,20 @@ def idle(secs):
         c.boot()
         # not while the panel shows the command itself: the jump is for a
         # screen at rest, and in a waveform it is a waveform that never ends
+        start = len(c.m.out)
         c.m.type("sleep 8; echo clock %d > /dev/healthtest" % secs)
-        time.sleep(9)
+        # nor while a drawing waits for its refresh: it would seem to have
+        # waited for the whole jump.  Any line of the log tells the new time.
+        end = time.time() + 40
+        while time.time() < end and not any(
+                int(t) >= secs for t in re.findall(rb"\n\[ *(\d+)\.", c.m.out[start:])):
+            time.sleep(0.2)
+        c.expect("no jump of the clock", time.time() < end)
+        time.sleep(1)
         c.draws("typing", lambda: c.m.type("echo clock"))
         c.menu()
         c.expect("the jump hit a refresh", b"WATCHDOG" not in c.m.out)
+        c.expect("a false alarm of the panel", b"without a refresh" not in c.m.out)
     f.__doc__ = "a screen left alone for %d s" % secs
     return f
 

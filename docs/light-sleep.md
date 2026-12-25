@@ -115,12 +115,25 @@ in the theme's colours: ink on paper, or paper on ink with
 `sleepscreen=dark` (Virgil, Sleep screen). The picture is one mask per
 scale in the panel's 4 tones (`/icons/sleep-<k>.bit`, drawn by
 `scripts/sleepscreen.py`), so the edges are smooth; the grey full refresh
-(`clean`) shows the 4 tones. wm/power waits for the panel to show it and
-writes `sleep` to `/dev/power`. The e-ink keeps the picture on the glass
+(`clean`) shows the 4 tones. The e-ink keeps the picture on the glass
 while the device sleeps.
+
+The device does not sleep with the old screen on the glass, which looks like
+a hang:
+
+| What goes wrong | What wm/power does |
+|---|---|
+| the panel is late (a refresh before this one, the CPU taken) | waits for it: `echo 'shown 20000' > /dev/epdctl` returns when all that was drawn is on the glass, or an error after 20 s |
+| a refresh fails | the driver tries again, inside the same wait |
+| 20 s went by, or the panel was given up | sleeps all the same, to save the battery |
+| no memory for the window (96 KB at 2x, 384 KB at 1x) | a small window, "Sleeping", in the middle of the old screen (8 KB, 31 KB at 1x) |
+| no memory for that either | `echo 'blank 1' > /dev/epdctl`: the kernel leaves the glass white in this sleep, with no memory, and the wake brings the screen back |
+
 wm/power appends a `sleep` line before and a `woke` line after each sleep
 to `/data/sleeplog` (with the `/dev/power` line; it starts over past 8 KB):
-a `sleep` with no `woke` after it is a wake that never came.
+a `sleep` with no `woke` after it is a wake that never came. The `sleep` line
+ends with what the glass shows: `screen=full`, `notice` or `blank`, with
+`-not-shown` after it when the panel did not confirm it.
 
 ### Autosleep
 
