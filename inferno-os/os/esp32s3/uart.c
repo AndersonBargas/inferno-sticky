@@ -63,7 +63,7 @@ enum {
 /*
  * Raw mode (#t, devuart.c): while /dev/eia0 is open the UART carries a
  * byte stream (a 9P connection, typically) instead of the console:
- *   - RX goes to uartiq, untouched (no Ctrl-P, no echo, no kbdq);
+ *   - RX goes to uartiq, untouched (no Ctrl-P, no touch, no echo, no kbdq);
  *   - the console output (kernel print and /dev/cons) stops going to
  *     UART0 -- it still reaches /dev/log and the screen.
  * The USB-Serial/JTAG mirror is not connected on the Sticky (the USB-C
@@ -602,7 +602,8 @@ uartsetbaud(ulong baud)
  * otherwise.  It also carries the heartbeat and the epd watchdog.
  *
  * Press Ctrl-P to dump the framebuffer (RLE) at any time; there is also an
- * automatic FBDUMPMS dump after boot, in main.c.
+ * automatic FBDUMPMS dump after boot, in main.c.  Ctrl-_ starts a touch
+ * (ptrline).
  */
 void
 uartkproc(void *arg)
@@ -629,6 +630,73 @@ uartkproc(void *arg)
 		 */
 		epdwatch();
 	}
+}
+
+/*
+ * A touch sent by the host: Ctrl-_, then "x y b" and a newline, in pixels
+ * of the logical screen, b=1 pressed and b=0 released.  The host makes a tap
+ * of two lines (scripts/stickyctl.py).  It enters where touch.c delivers
+ * what the GT911 reports, so it needs no shell open; the chip, its bus and
+ * the mapping of the glass are not in the way, nor tested.
+ */
+enum {
+	Ptrkey	= 0x1f,
+};
+
+static void
+ptrline(char *s)
+{
+	static int lastb;
+	char *e;
+	int i, v[3], w, h;
+
+	for(i = 0; i < nelem(v); i++){
+		v[i] = strtoul(s, &e, 10);
+		if(e == s)
+			break;
+		s = e;
+	}
+	if(screenfb(&w, &h) == nil)
+		w = h = 0;
+	if(i != nelem(v) || *s != 0 || v[0] < 0 || v[0] >= w || v[1] < 0 || v[1] >= h
+	|| (v[2] != 0 && v[2] != 1)){
+		print("uart: bad touch (x y b, screen %dx%d)\n", w, h);
+		return;
+	}
+	mousetrack(v[2], v[0], v[1], 0);
+	if(v[2] != lastb)
+		print("uart: touch %s %d %d\n", v[2]? "down": "up", v[0], v[1]);
+	lastb = v[2];
+}
+
+/*
+ * One console character, if it belongs to a touch: all until the newline,
+ * so what is left of a bad line does not run in a shell.
+ */
+static int
+ptrchar(int c)
+{
+	static char buf[24];
+	static int n, on;
+
+	if(c == Ptrkey){
+		on = 1;
+		n = 0;
+		return 1;
+	}
+	if(!on)
+		return 0;
+	if(c != '\n' && c != '\r'){
+		if(n < sizeof buf-1)
+			buf[n++] = c;
+		else
+			buf[0] = '?';	/* too long: a bad touch */
+		return 1;
+	}
+	on = 0;
+	buf[n] = 0;
+	ptrline(buf);
+	return 1;
 }
 
 /*
@@ -670,6 +738,8 @@ uartpoll(void)
 			continue;
 		}
 		consrxchars++;
+		if(ptrchar(c))
+			continue;
 		if(qlen(kbdq) == 0)
 			full = 0;
 		if(!qputbyte(kbdq, c)){
