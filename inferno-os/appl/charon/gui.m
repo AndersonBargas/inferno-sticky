@@ -46,4 +46,5 @@ Gui: module {
 	cancelpopup: fn(): int;
 
 	exitcharon: fn();
+	disconnect: fn();
 };

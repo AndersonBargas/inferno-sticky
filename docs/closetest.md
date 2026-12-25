@@ -8,15 +8,21 @@ time it compares the system with what it was before. The soak test
 code an app runs when it is closed, and what it forgets there, never ran in
 a test.
 
+    IDLEGC=1 ./scripts/mksoakimage.sh                      # after build-all.sh
     python3 scripts/closetest-qemu.py                      # the image's own programs
     python3 scripts/closetest-qemu.py --apps todo,about --rounds 6
     python3 scripts/closetest-qemu.py --nojit
 
 The apps of Virgil's catalog need an image that has them:
 
-    APPS="charon chess clock connect4 minesweeper music reversi snake stopwatch tetris" \
-        ./scripts/mksoakimage.sh
-    python3 scripts/closetest-qemu.py --img out/soak-image/flash.bin --apps all
+    SOAK_APPS="charon chess clock connect4 minesweeper music reversi snake stopwatch tetris" \
+        IDLEGC=1 ./scripts/mksoakimage.sh
+    python3 scripts/closetest-qemu.py --apps all
+
+`IDLEGC=1` is the collector option of the device's image
+([`release.md`](release.md)): the idle collector waits between two rounds.
+Without it the collector runs at every idle moment and hides what an app
+leaves for it, so the test refuses such a kernel (`--anygc` takes it).
 
 Each app has a QEMU of its own, `--jobs` at a time. Two rounds of an app
 take about three minutes. The exit status is 0 for a pass, 1 for a fail and
@@ -29,7 +35,7 @@ of the screen when something stayed are in `out/closetest/`.
 |---|---|---|
 | processes | `ps` | a pid that was not there before, or one that is gone |
 | windows | `ps`, `/prog/*/fd` | the wm keeps one `Wmsrv` process for each client: one too many is a window nobody can close. The report says who holds `/chan/wmctl` |
-| memory | `/dev/memory` | `main`+`heap`+`image` climb more than `--max-slope` KB a round; `/dev/memtags` then names the callers of malloc |
+| memory | `/dev/memory` | `main`+`heap`+`image`, read once they stopped falling for 12 s, climb more than `--max-slope` KB a round; `/dev/memtags` then names the callers of malloc |
 | the log | the console | the errors the soak test looks for (`Broken`, a refused draw, ...) |
 
 Processes are compared by pid, not by name: `ps` shows the module that is
@@ -46,7 +52,7 @@ running on purpose. The test allows that one process, once.
 ## Why a dead window stays
 
 A window lives as long as somebody holds the app's connection to the wm, an
-open `/chan/wmctl`. Three ways to hold it were found with this test:
+open `/chan/wmctl`. Four ways to hold it were found with this test:
 
 - **A copy of the fd in a program the app started.** `pctl(NEWFD)` in the
   child is not enough when the child still runs a function of the app's own
@@ -60,6 +66,16 @@ open `/chan/wmctl`. Three ways to hold it were found with this test:
 - **A helper process that outlives the main one**, a timer for instance. The
   X is answered by the main process, so it does nothing any more; the
   menu's `kill` ends the group, helper included.
+
+- **The app's own data, after its last process.** Modules that refer to each
+  other (Acme, Charon) are a cycle: no reference count frees them, only the
+  collector, and the `Sys->FD` in them stays open until then. So who exits
+  lets go of the connection first: `wmctl("exit")` does it in `tkclient` and
+  `wmclient`, and Charon's `hangup()` also for its cookie server. When the
+  app is killed none of its code runs; for that the kernel collects 2 s after
+  the last process of a group is gone, not the usual minute
+  (`Exitgcgap`, `os/port/dis.c`). That round runs while the machine is idle:
+  with a program that keeps the CPU busy it took half a minute in QEMU.
 
 And one way to lose too much: `tkclient`'s `exit` and the menu's `kill` both
 write `killgrp`. An app that never called `pctl(NEWPGRP)` is in the group of
