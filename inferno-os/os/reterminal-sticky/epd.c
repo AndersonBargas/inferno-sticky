@@ -2519,6 +2519,7 @@ epdsleeplock(void)
 		epdsleepunlock();
 		nexterror();
 	}
+	faultstep(StepPaneloff);
 	hvoff();
 	epdwarm = 0;		/* start from a reset after the sleep */
 	poperror();

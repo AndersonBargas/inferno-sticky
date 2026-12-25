@@ -16,6 +16,7 @@ para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
 python3 scripts/healthtest-qemu.py        # a mesma imagem: travamentos e quedas do kernel
 python3 scripts/keytest-qemu.py           # a mesma imagem: teclas que nenhum programa lê
 python3 scripts/faultio-qemu.py           # I2C e flash que falham dentro do kernel (imagens: topo do script)
+python3 scripts/sleeptest-qemu.py         # dormir e acordar, com erro ou kill em cada etapa (imagem: topo do script)
 python3 scripts/clocktest-qemu.py         # relógios no fim da faixa (o topo do script diz como fazer as imagens)
 ```
 
@@ -140,7 +141,7 @@ esptool e do Python saem do mesmo `tools.json` da IDF que a imagem usa.
 | `qemu` | compila o QEMU da Espressif com `qemu/patches`; fica em cache pelo hash dos patches e do `qemu/build.sh` (a primeira vez leva uns 15 min) |
 | `smoke` | QEMU do cache + imagens do `build`: smoke das duas placas e os testes de falta de memória (`faulttest-qemu.sh run`), de travamento (`healthtest-qemu.py`) e de queda de energia (`powerloss-qemu.py`); publica os logs e o screendump |
 | `clocks` | `clocktest-qemu.py`: os contadores de tempo passam do limite com o sistema em uso |
-| `faultio` | `faultio-qemu.py`: transações do I2C e comandos da flash que falham dentro do kernel |
+| `faultio` | `faultio-qemu.py`: transações do I2C e comandos da flash que falham dentro do kernel; `sleeptest-qemu.py`: o sono que falha, ou perde quem o pediu, em cada etapa |
 
 O teste de resistência (`scripts/soak-qemu.py`, horas no QEMU abrindo e
 fechando programas e medindo a memória em repouso) fica fora do `ci`, para
