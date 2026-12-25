@@ -100,8 +100,14 @@ The longest time a second program went without running, in QEMU with
 
 The curve itself takes longer because the others now run meanwhile. Beside a
 program that never sleeps, the P-384 check took about 2 s. `tlsbench` prints the
-same column; it has not been read on the Sticky yet. The touch driver, every
-5 s without a touch, can add some 30 ms.
+same column. On the Sticky (25 December 2026) the P curves made the others
+wait 10 to 30 ms, with P-256 checked in 307 ms and P-384 in 895.
+
+One row or two may show 110 to 140 ms: the touch driver wakes its chip every
+5 s without a touch and holds the CPU meanwhile, whatever is running. In QEMU
+it fell on X25519 or P-256 alike, and the rows without it stayed at 10 to
+20 ms. The Sticky's one run had 50 and 110 ms on the X25519 rows, which that
+would explain; run it again and see whether they move.
 
 ## Tests
 
