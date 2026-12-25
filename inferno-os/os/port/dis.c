@@ -153,6 +153,10 @@ accountant(void)
 		p->ticks++;
 }
 
+enum {
+	Busygcgap	= 40,	/* ms: about what 256 slices of a program that computes take */
+};
+static ulong	busygctick;	/* tick of the last pass of the collector, or of the last sleep */
 static int	gccounter;	/* passos da VM entre fatias de GC (ver vmachine) */
 
 /*
@@ -194,6 +198,20 @@ idlegcdue(void)
 	return (long)(MACHP(0)->ticks - idlegclast) >= MS2TK(Idlegcgap);
 }
 #endif
+
+/*
+ * A slice of the collector with programs to run.
+ */
+static void
+execatbusy(void)
+{
+	up->type = BusyGC;
+	pushrun(up->prog);
+	rungc(isched.head);
+	up->type = Interp;
+	delrunq(up->prog);
+	busygctick = MACHP(0)->ticks;
+}
 
 static void
 execatidle(void)
@@ -1218,7 +1236,18 @@ vmachine(void*)
 			execatidle();
 #endif
 			idlesleep();
+			busygctick = MACHP(0)->ticks;
 		}
+
+		/*
+		 * The count of slices below says little of a program that
+		 * is always in system calls: one slice of it lasts tens of
+		 * milliseconds, and the VM is never idle in between.  So
+		 * the collector also goes by the clock while the VM does
+		 * not sleep.
+		 */
+		if(MACHP(0)->ticks - busygctick >= MS2TK(Busygcgap))
+			execatbusy();
 
 		/*
 		 * vmq has only those that want the VM.  One that computes
@@ -1267,11 +1296,7 @@ vmachine(void*)
 			 */
 			gccounter++;
 			if(isched.runhd != nil && ((gccounter & 0xFF) == 0 || memlow())){
-				up->type = BusyGC;
-				pushrun(up->prog);
-				rungc(isched.head);
-				up->type = Interp;
-				delrunq(up->prog);
+				execatbusy();
 			}
 #ifdef DISPROF
 			/*

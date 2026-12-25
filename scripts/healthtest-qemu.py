@@ -161,6 +161,17 @@ def busy(c):
     c.expect("the slowness is counted", rb"schedmax=\d+", c.health())
 
 
+def gc(c):
+    """the collector advances beside a program always in system calls"""
+    start = len(c.m.out)
+    c.m.type("load std; while {~ 1 1} {echo collect}")
+    time.sleep(25)
+    epochs = [int(n) for n in re.findall(rb"beat: .* gc=\d+/\d+/(\d+)", c.m.out[start:])]
+    # an epoch takes about 1 s; without the slices by the clock it was 6 s
+    if len(epochs) < 3 or epochs[-1] - epochs[0] < 2 * (len(epochs) - 1):
+        c.bad.append("the collector advances: epochs %s" % epochs)
+
+
 def halt(c):
     start = len(c.m.out)
     c.m.type("echo halt > /dev/sysctl")
@@ -201,7 +212,7 @@ def ota(c):
     c.expect("the record", rb"message: sysctl\n", c.crashlog())
 
 
-CASES = [clean, panic, trap, stack, deep, spin, mask, vm, busy, halt, loop, recover, ota]
+CASES = [clean, panic, trap, stack, deep, spin, mask, vm, busy, gc, halt, loop, recover, ota]
 
 
 def slot1(img, src):

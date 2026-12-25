@@ -83,10 +83,11 @@ keep them going:
 - This kernel does not preempt among processes of one priority
   (`CLOCKPREEMPT` is off), so that alone changed little. The curves call
   `curveyield` every few milliseconds, which gives the CPU to whoever waits
-  (`politecurve` in `health.c`). In the other direction the VM gives it up
-  after a whole tick (`yieldtick` in `proc.c`): without that a program that
-  never sleeps kept the curve from ever ending. WPA3's curves, inside the
-  radio's code, do not yield.
+  (`politeshare` in `health.c`), and so does `mpexp`, for RSA and the search
+  for primes. In the other direction the VM gives it up after a whole tick
+  (`yieldtick` in `proc.c`): without that a program that never sleeps kept
+  the curve from ever ending. WPA3's curves, inside the radio's code, do not
+  yield.
 
 The longest time a second program went without running, in QEMU with
 `ICOUNT=2`. That program sleeps 10 ms at a time, so 10 to 20 ms is its normal:
