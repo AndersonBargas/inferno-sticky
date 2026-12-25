@@ -231,6 +231,10 @@ findfid(fid: int): ref Reply
 	return nil;
 }
 
+# Forget what fid asked for.  The request itself runs to its end, unheard
+# (its reply channels are buffered): killing it, as this once did, could
+# find it with the lock of the database in its hands (Dbf.lockc in
+# attrdb.b), and then no name was ever looked up again.
 cleanfid(fid: int)
 {
 	rl := rlist;
@@ -239,17 +243,6 @@ cleanfid(fid: int)
 		r := hd rl;
 		if(r.fid != fid)
 			rlist = r :: rlist;
-		else
-			killgrp(r.pid);
-	}
-}
-
-killgrp(pid: int)
-{
-	if(pid != 0){
-		fd := sys->open("#p/"+string pid+"/ctl", Sys->OWRITE);
-		if(fd == nil || sys->fprint(fd, "killgrp") < 0)
-			sys->fprint(stderr, "dns: can't killgrp %d: %r\n", pid);
 	}
 }
 
