@@ -14,7 +14,8 @@
 # reterminal-sticky: the window system is the init.  Taps the start menu
 #   and its "shell" item, types the setting commands (power, charge,
 #   sound) on the UART into that shell, opens and hides the on-screen
-#   keyboard, then opens the About from the menu; saves a screendump next
+#   keyboard, opens it again and closes the shell (the keyboard goes
+#   too), then opens the About from the menu; saves a screendump next
 #   to the log.
 #
 # Fails on a kernel panic, a Dis exception, a link typecheck, or when the
@@ -86,13 +87,15 @@ reterminal-sticky)
 	# "about" (30,195) items (eight 25 px rows that end at the bar; apps,
 	# kill and shell are the first three, about is the last),
 	# the keyboard button (318,224) and the
-	# keyboard's hide key (370,226), then the tray (370,226) opens Virgil
+	# keyboard's hide key (370,226), the keyboard again and the shell's X
+	# (385,12), which takes the keyboard with it (nothing else takes
+	# text), then the menu's about; the tray (370,226) opens Virgil,
 	# its Bluetooth tile (100,45), Back (40,35) and the Time zone tile
 	# (100,180)
 	python3 "$ROOT/scripts/qemu-session.py" --img "$IMG" \
-		--clicks '28:15,224;31:30,70;48:318,224;56:370,226;60:15,224;63:30,195;67:370,226;72:100,45;75:40,35;78:100,180' \
+		--clicks '28:15,224;31:30,70;48:318,224;56:370,226;60:318,224;66:385,12;72:15,224;75:30,195;79:370,226;84:100,45;87:40,35;90:100,180' \
 		--sendat 40 'power -t balanced; charge -t off; charge -t on; sound -t on; sound -t off' \
-		--shotat 84 --shot "$SMOKE/$BOARD.png" \
+		--shotat 96 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true
 	expect "boot reaches the Dis VM"     'Initial Dis: "/dis/sysinit.dis"'
 	expect "sysinit applies the settings" 'sysinit: /data/config applied'
@@ -116,11 +119,19 @@ reterminal-sticky)
 	expect "sound off"                   'buttons: sound off.?$'
 	expect "keyboard docks"              '^wm: dock 112'
 	expect "keyboard hides"              '^wm: dock 0'
-	# the wm reuses the keyboard's client id: the About is the fifth join
-	if [ "$(grep -c '^wm: join client' "$LOG")" -ge 5 ]; then
+	# hidden by its key once, and once by the end of the shell
+	if [ "$(grep -c '^wm: dock 0' "$LOG")" -eq 2 ]; then
+		echo "smoke: ok   keyboard goes with the last window that takes text"
+	else
+		echo "smoke: FAIL keyboard goes with the last window that takes text (not two 'dock 0')" >&2
+		FAIL=1
+	fi
+	# the wm reuses client ids, so count: toolbar, Log, shell, keyboard
+	# twice, About, Virgil
+	if [ "$(grep -c '^wm: join client' "$LOG")" -ge 7 ]; then
 		echo "smoke: ok   menu opens About"
 	else
-		echo "smoke: FAIL menu opens About (fewer than 5 clients joined)" >&2
+		echo "smoke: FAIL menu opens About (fewer than 7 clients joined)" >&2
 		FAIL=1
 	fi
 	expect "tray opens Virgil"           '^virgil: 400x208 u=1'

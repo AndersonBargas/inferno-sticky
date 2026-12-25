@@ -39,18 +39,24 @@ CSS: module
 		important:	int;
 	};
 
+	Ent: adt {
+		key:	string;
+		rules:	list of ref Rule;
+	};
+
 	Sheet: adt {
 		vw:	int;		# viewport width for @media, in pixels
 		nrules:	int;
-		byid:	array of list of (string, list of ref Rule);
-		byclass:	array of list of (string, list of ref Rule);
-		bytag:	array of list of (string, list of ref Rule);
+		ncolor:	int;		# of them, those that only set a color
+		byid:	array of list of ref Ent;
+		byclass:	array of list of ref Ent;
+		bytag:	array of list of ref Ent;
 		any:	list of ref Rule;
 		imports:	list of string;	# @import URLs, for the caller to fetch
 		nbytes:	int;		# CSS text parsed so far
 
 		new:	fn(vw: int): ref Sheet;
-		parse:	fn(s: self ref Sheet, text: string);
+		parse:	fn(s: self ref Sheet, text: array of byte);	# overwrites text
 		match:	fn(s: self ref Sheet, path: list of ref Elem, inline: string): array of string;
 	};
 

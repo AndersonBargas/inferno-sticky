@@ -116,7 +116,15 @@ status inside the bar (`docs/ux-design.md` §3.2).
 * a tap on it never takes the keyboard focus: the key goes, through the
   wm's `key` request, to the window you were typing into;
 * the ⌨↓ key, the toolbar button, or `echo toggle > /chan/keyboard` hides
-  it (the program ends).
+  it (the program ends);
+* it also goes when the last window that takes text closes, by its X or
+  because the program ended. It stays while another such window is on the screen, and that
+  window gets the focus. Minimised windows do not count: the Log is always
+  one of them, and their buttons are on the bar, under the keyboard.
+  "Takes text" is any program that asks the wm for the keyboard, which
+  includes games such as Chess; Memory and About do not. Minimising the
+  last window leaves the keyboard up, and so does opening it with no
+  window at all.
 
 Four pages on the same grid; the bottom row never moves (page key, Ctrl,
 comma, space, full stop, a second page key, hide):

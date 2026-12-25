@@ -21,6 +21,8 @@ include "string.m";
 include "css.m";
 
 Nbucket: con 64;
+MAXCOLOR: con 500;	# rules with nothing but a color kept per document: icon sets have thousands
+MAXRULES: con 3000;
 MAXSHEET: con 256*1024;	# CSS text taken per document
 
 propnames := array[] of {
@@ -73,10 +75,10 @@ init()
 
 Sheet.new(vw: int): ref Sheet
 {
-	return ref Sheet(vw, 0,
-		array[Nbucket] of list of (string, list of ref Rule),
-		array[Nbucket] of list of (string, list of ref Rule),
-		array[Nbucket] of list of (string, list of ref Rule),
+	return ref Sheet(vw, 0, 0,
+		array[Nbucket] of list of ref Ent,
+		array[Nbucket] of list of ref Ent,
+		array[Nbucket] of list of ref Ent,
 		nil, nil, 0);
 }
 
@@ -88,31 +90,22 @@ hash(s: string): int
 	return h % Nbucket;
 }
 
-tabadd(t: array of list of (string, list of ref Rule), key: string, r: ref Rule)
+tabadd(t: array of list of ref Ent, key: string, r: ref Rule)
 {
 	h := hash(key);
-	nl: list of (string, list of ref Rule);
-	found := 0;
-	for(l := t[h]; l != nil; l = tl l) {
-		(k, rl) := hd l;
-		if(k == key) {
-			rl = r :: rl;
-			found = 1;
+	for(l := t[h]; l != nil; l = tl l)
+		if((hd l).key == key) {
+			(hd l).rules = r :: (hd l).rules;
+			return;
 		}
-		nl = (k, rl) :: nl;
-	}
-	if(!found)
-		nl = (key, r :: nil) :: nl;
-	t[h] = nl;
+	t[h] = ref Ent(key, r :: nil) :: t[h];
 }
 
-tabget(t: array of list of (string, list of ref Rule), key: string): list of ref Rule
+tabget(t: array of list of ref Ent, key: string): list of ref Rule
 {
-	for(l := t[hash(key)]; l != nil; l = tl l) {
-		(k, rl) := hd l;
-		if(k == key)
-			return rl;
-	}
+	for(l := t[hash(key)]; l != nil; l = tl l)
+		if((hd l).key == key)
+			return (hd l).rules;
 	return nil;
 }
 
@@ -120,31 +113,35 @@ tabget(t: array of list of (string, list of ref Rule), key: string): list of ref
 # parsing
 #
 
-# the text without comments
-nocomments(t: string): string
+# A sheet is parsed from its bytes, and only the piece in hand (a selector,
+# the declarations of a rule) becomes a string: one character past Latin-1
+# makes a string take four bytes a character, and a site may send all its
+# sheets as one of 300 KB.
+
+# drop the comments, in place; returns the new length
+nocomments(t: array of byte, n: int): int
 {
-	r := "";
-	n := 0;
-	for(i := 0; i < len t; ) {
-		if(t[i] == '/' && i+1 < len t && t[i+1] == '*') {
-			for(i += 2; i+1 < len t && !(t[i] == '*' && t[i+1] == '/'); i++)
+	w := 0;
+	for(i := 0; i < n; ) {
+		if(t[i] == byte '/' && i+1 < n && t[i+1] == byte '*') {
+			for(i += 2; i+1 < n && !(t[i] == byte '*' && t[i+1] == byte '/'); i++)
 				;
 			i += 2;
-			r[n++] = ' ';
+			t[w++] = byte ' ';
 			continue;
 		}
-		r[n++] = t[i++];
+		t[w++] = t[i++];
 	}
-	return r;
+	return w;
 }
 
 # index of the brace that closes the block opened just before i
-blockend(t: string, i: int): int
+blockend(t: array of byte, i, n: int): int
 {
 	depth := 1;
 	q := 0;
-	for(; i < len t; i++) {
-		c := t[i];
+	for(; i < n; i++) {
+		c := int t[i];
 		if(q) {
 			if(c == '\\')
 				i++;
@@ -162,64 +159,76 @@ blockend(t: string, i: int): int
 				return i;
 		}
 	}
-	return len t;
+	return n;
 }
 
-Sheet.parse(s: self ref Sheet, text: string)
+Sheet.parse(s: self ref Sheet, text: array of byte)
 {
-	if(s.nbytes >= MAXSHEET)
+	n := len text;
+	if(s.nbytes + n > MAXSHEET)
+		n = MAXSHEET - s.nbytes;
+	if(n <= 0)
 		return;
-	if(s.nbytes + len text > MAXSHEET)
-		text = text[0:MAXSHEET - s.nbytes];
-	s.nbytes += len text;
-	parseblock(s, nocomments(text));
+	s.nbytes += n;
+	parseblock(s, text, 0, nocomments(text, n));
 }
 
-parseblock(s: ref Sheet, t: string)
+parseblock(s: ref Sheet, t: array of byte, i, n: int)
 {
-	i := 0;
-	n := len t;
 	while(i < n) {
 		# prelude: up to { or ; (for statement at-rules)
 		j := i;
-		while(j < n && t[j] != '{' && t[j] != ';' && t[j] != '}')
+		while(j < n && t[j] != byte '{' && t[j] != byte ';' && t[j] != byte '}')
 			j++;
-		pre := trim(t[i:j]);
 		if(j >= n)
 			break;
-		if(t[j] == '}' || (t[j] == ';' && (pre == "" || pre[0] != '@'))) {
+		pre := trim(string t[i:j]);
+		if(t[j] == byte '}' || (t[j] == byte ';' && (pre == "" || pre[0] != '@'))) {
 			# stray: skip it
 			i = j+1;
 			continue;
 		}
-		if(t[j] == ';') {
+		if(t[j] == byte ';') {
 			# @import, @charset, @namespace
 			if(S->prefix("@import", pre))
 				doimport(s, trim(pre[7:]));
 			i = j+1;
 			continue;
 		}
-		e := blockend(t, j+1);
-		body := t[j+1:e];
+		b := j+1;
+		e := blockend(t, b, n);
 		i = e+1;
 		if(pre != "" && pre[0] == '@') {
 			(kw, rest) := S->splitl(pre, " \t\n(");
 			case S->tolower(kw) {
 			"@media" =>
 				if(mediaok(rest, s.vw))
-					parseblock(s, body);
+					parseblock(s, t, b, e);
 			"@supports" or "@layer" or "@document" or "@container" =>
-				parseblock(s, body);
+				parseblock(s, t, b, e);
 			}
 			continue;
 		}
-		decls := parsedecls(body);
+		decls := parsedecls(string t[b:e]);
 		if(decls == nil)
 			continue;
+		bgonly := coloronly := 1;
+		for(dl := decls; dl != nil; dl = tl dl) {
+			if((hd dl).prop != Pbgcolor)
+				bgonly = 0;
+			if((hd dl).prop != Pcolor)
+				coloronly = 0;
+		}
 		for(sl := splitsels(pre); sl != nil; sl = tl sl) {
 			(sel, spec) := parsesel(hd sl);
 			if(sel == nil)
 				continue;
+			# only the page's own background is drawn
+			if(bgonly && sel.tag != "" && sel.tag != "body" && sel.tag != "html")
+				continue;
+			if(s.nrules >= MAXRULES || coloronly && s.ncolor >= MAXCOLOR)
+				continue;
+			s.ncolor += coloronly;
 			r := ref Rule(sel, spec, s.nrules++, decls);
 			if(sel.id != "")
 				tabadd(s.byid, sel.id, r);

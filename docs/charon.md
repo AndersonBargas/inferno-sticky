@@ -108,6 +108,9 @@ in this order:
   a page a picture that will not come takes no room, and one that was a link
   is lost. All this puts the first headline of www.uol.com.br on the first
   screen. The menus need the element stack, so it is off with `-css 0`.
+- Then the style sheets go (`dropsheet` in `build.b`): what is open keeps its
+  looks, the rest is shown plain. A sheet that does not fit, or leaves less
+  than 800 KB, is dropped as soon as it is read.
 - If that is not enough, the page ends there: what came stays, the
   last line is "[The rest of this page did not fit in the memory]" and the
   status line says so too. An allocation that fails in the middle does the
@@ -121,6 +124,12 @@ form (`runnetconn`). Before, the page stayed at "Fetching" for ever.
 Stopping a page could also hang every later name lookup until a restart:
 `ndb/cs` and `ndb/dns` killed the lookups of a client that went away, and one
 killed while it read the database kept its lock. They now run to their end.
+
+Style sheets are parsed from their bytes, one rule at a time (`css.b`). As one
+string, the 304 KB sheet of www.dragonflydigest.com took over 1 MB, since a few
+characters past Latin-1 make a string take four bytes for each. At most 256 KB
+of CSS and 3000 rules are kept for a page, 500 of them with nothing but a
+color: 4200 of the 5600 in that sheet only give icons theirs.
 
 ## Small screen, few glyphs
 

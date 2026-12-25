@@ -720,6 +720,48 @@ wifioff(void)
 	qunlock(&wifictl);
 }
 
+/*
+ * The PHY for the sleep.  Leaving the network does not turn the radio
+ * off: out of a network the blob has no modem sleep, the PHY stays up
+ * and its analog half keeps its current while the digital clocks are
+ * gated -- 8 h of light sleep took 62 mA on average, against ~70 mA
+ * awake.  So the PHY goes down the way modem sleep takes it down between
+ * beacons (osi_phy_disable: registers saved, RF closed) and comes back
+ * the same way (osi_phy_enable, no calibration), after the Bluetooth
+ * controller's reset and before anything else at the wake
+ * (sleephooklast).  `sleep idle' in the ctl file leaves the PHY alone,
+ * as before.
+ */
+extern int	wifi_phy_isup(void);
+extern void	osi_phy_enable(void);
+extern void	osi_phy_disable(void);
+static int	wifi_sleepphy = 1;	/* PHY off for the sleep */
+static int	wifi_physlept;		/* we turned it off */
+
+static void
+wifiphyoff(void)
+{
+	int up;
+
+	if(!wifi_inited || wifi_stopped || !wifi_sleepphy || wifi_phy != 1)
+		return;
+	up = wifi_phy_isup();
+	if(up){
+		osi_phy_disable();
+		wifi_physlept = 1;
+	}
+	print("wifi: phy %s for the sleep\n", up ? "off" : "was already off");
+}
+
+static void
+wifiphyon(void)
+{
+	if(!wifi_physlept)
+		return;
+	wifi_physlept = 0;
+	osi_phy_enable();
+}
+
 static void
 wifirejoin(void *a)
 {
@@ -936,8 +978,9 @@ wifi_ctl(char *cmd)
 		wifi_rejoin = 0;
 	}else if(strcmp(f[0], "sleep") == 0 && nf == 2){
 		wifi_sleepstop = strcmp(f[1], "stop") == 0;
+		wifi_sleepphy = strcmp(f[1], "idle") != 0;
 	}else
-		error("wifi: ctl is scan, essid, key, wpa3, join, leave or sleep leave|stop");
+		error("wifi: ctl is scan, essid, key, wpa3, join, leave or sleep leave|stop|idle");
 	poperror();
 	qunlock(&wifictl);
 	return 0;
@@ -1166,6 +1209,7 @@ wifishiminit(void)
 	if(wifi_inited){
 		wifipshook = wifipsset;
 		sleephook("wifi", wifioff, wifion);
+		sleephooklast(wifiphyoff, wifiphyon);
 	}
 	{
 		extern int wpa_selftest(void);

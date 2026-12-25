@@ -62,7 +62,8 @@ Bar: con 32;
 # it covers the bar and the h px above it, maximised windows shrink to
 # what is left above it, taps on it never take the keyboard focus from
 # the window being typed into, and it stays on top of the other windows.
-# "dock 0", or the client leaving, gives the space back.
+# "dock 0", or the client leaving, gives the space back.  When the last
+# window that takes text closes, the wm tells the keyboard to exit.
 dockc: ref Client;
 wmwin: ref Wmclient->Window;
 dockh := 0;
@@ -374,9 +375,15 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			if(c == dockc)
 				setdock(nil, 0);
 			controlevent("delclient " + string c.id);
-			for(z := wmsrv->top(); z != nil; z = z.znext)
-				if(z.flags & Kbdstarted)
-					break;
+			z := textclient();
+			if(z == nil){
+				# nothing left to type into: the keyboard goes too
+				if(dockc != nil && (c.flags & Kbdstarted))
+					dockc.ctl <-= "exit";
+				for(z = wmsrv->top(); z != nil; z = z.znext)
+					if(z.flags & Kbdstarted)
+						break;
+			}
 			setfocus(win, z);
 			c.stop <-= 1;
 			break;
@@ -946,6 +953,21 @@ offscreenwin(w: ref Wmsrv->Window)
 {
 	if((i := w.img) != nil)
 		i.origin(i.r.min, (screen.image.r.max.x + 16, i.r.min.y));
+}
+
+# The topmost program that reads the keyboard and has a window on the
+# glass, or nil.  A minimised one does not count: the Log is always there,
+# and the way back to it is the bar, under the docked keyboard.  A Tk
+# window is deleted when minimised; a wmclient one goes past the corner of
+# the screen (see sanitizerect).
+textclient(): ref Client
+{
+	for(z := wmsrv->top(); z != nil; z = z.znext)
+		if(z.flags & Kbdstarted)
+			for(l := z.wins; l != nil; l = tl l)
+				if((hd l).r.Xrect(screen.image.r))
+					return z;
+	return nil;
 }
 
 # Whatever comes to the front, the docked keyboard stays above it.
