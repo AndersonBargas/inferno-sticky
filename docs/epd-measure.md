@@ -26,7 +26,7 @@ full refreshes apart:
 | `spi` | `p0`/`p1` `s=` | sending them; the hash of each row is inside |
 | `wave` | `wave=` | BUSY high: the waveform, the physical part |
 | `off` | `off=` | high voltage off, when the refresh does it |
-| `sync` | `sync=` | second plane brought in line (`EPDWIN=1`) |
+| `sync` | `sync=` | second plane rewritten; only in logs older than 63.9 |
 | `total` | `total=` | the refresh, from `prep` to `sync` |
 | `latency` | sum | first flush to the image on the glass |
 
