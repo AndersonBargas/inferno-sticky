@@ -112,6 +112,8 @@
  * a quiet moment is tried again this much later: the battery guard reads a
  * charge that is refreshed once a minute.
  */
+#define	EPDSHOWNMAX	60000	/* longest wait of "shown N", ms */
+#define	EPDSHOWNPOLL	20
 #ifndef EPDRETRYMS
 #define	EPDRETRYMS	60000
 #endif
@@ -388,6 +390,7 @@ static ulong lastfbfnv;		/* its hash; only while there is no shadow */
 static Rendez epdr;		/* acorda o kproc quando ha' desenho novo */
 static volatile int epdgen;	/* cada flushmemscreen incrementa */
 static int epdlast;		/* ultima geracao ja' enviada (so' o kproc) */
+static volatile int epdshown;	/* the glass has every drawing up to this epdgen */
 
 /*
  * Contadores do caminho flush -> refresh (round 77).  O beat mostra
@@ -2506,6 +2509,17 @@ spibusunlock(void)
 static int	epdsleepheld;
 void	epdsleepunlock(void);
 
+/*
+ * /dev/epdctl "blank 1": the next sleep leaves the glass white, and the wake
+ * brings the screen back.  For a sleep screen there was no memory for
+ * (wm/power): with the old screen on it the device looks hung.  It takes no
+ * memory and touches no window.
+ */
+int	epdblank;
+static int blanked;
+static int wiping;		/* the waveform is one colour, not the frame */
+static int solid(int);
+
 void
 epdsleeplock(void)
 {
@@ -2520,6 +2534,18 @@ epdsleeplock(void)
 		nexterror();
 	}
 	faultstep(StepPaneloff);
+	if(epdblank){
+		epdblank = 0;
+		blanked = 1;
+		panelunk = 1;		/* the wake sends the whole screen */
+		ramsync = 0;
+		epdabort = 0;
+		wiping = 1;
+		if(solid(1) < 0)
+			print("epd: the glass did not go blank for the sleep\n");
+		wiping = 0;
+		phase(PH_SLEEP);
+	}
 	hvoff();
 	epdwarm = 0;		/* start from a reset after the sleep */
 	poperror();
@@ -2532,13 +2558,18 @@ epdsleepunlock(void)
 		return;
 	epdsleepheld = 0;
 	qunlock(&spibus);
+	if(blanked){
+		blanked = 0;
+		epdgen++;
+		wakeup(&epdr);
+	}
 }
 
 /* returns what reached the glass: see Rfail... */
 static int
 refresh(void)
 {
-	int i, r;
+	int i, r, gen;
 
 	qlock(&spibus);
 	if(waserror()){
@@ -2546,10 +2577,14 @@ refresh(void)
 		nexterror();
 	}
 	r = Rfail;
+	gen = epdgen;
 	for(i = 0; i < 2 && r == Rfail; i++){
 		epdabort = 0;
+		gen = epdgen;	/* what is drawn from here on may miss this image */
 		r = dorefresh();
 	}
+	if(r != Rfail)
+		epdshown = gen;
 	epdabort = 0;
 	poperror();
 	qunlock(&spibus);
@@ -2830,7 +2865,6 @@ enum {
 	Wipemax	= 20,
 	Wipems	= 1000,		/* rest between waveforms */
 };
-static int wiping;		/* the waveform is a wipe, not the frame */
 
 static int
 solid(int white)
@@ -3118,6 +3152,36 @@ int
 epdbusy(void)
 {
 	return ndirty > 0 || epdinrefresh != 0;
+}
+
+/*
+ * /dev/epdctl "shown N": wait until all that was drawn before the call is on
+ * the glass, for N ms at most.  Returns nil, or why it is not there.  A
+ * refresh that failed is tried again by the kproc, so it is not the end of
+ * the wait; a panel that was given up is.  Nor may a waveform be running
+ * (panelunk): a later refresh, or a wipe, which the sleep would stop half way.
+ */
+char*
+epdwaitshown(int ms)
+{
+	int want, i;
+	ulong t;
+
+	if(ms <= 0 || ms > EPDSHOWNMAX)
+		ms = EPDSHOWNMAX;
+	want = epdgen;
+	t = nowus();
+	for(i = 0; (int)(epdshown - want) < 0 || panelunk || wipeleft > 0; i++){
+		if(!epdok)
+			return "the panel is off";
+		if((epdclockok ? usince(t)/1000 : i*EPDSHOWNPOLL) >= ms){
+			print("epd: a drawing is not on the glass after %d ms (phase=%s fails=%lud)\n",
+				ms, phasename[epdphase], epdfails);
+			return "the panel did not show it in time";
+		}
+		tsleep(&up->sleep, return0, nil, EPDSHOWNPOLL);
+	}
+	return nil;
 }
 
 int

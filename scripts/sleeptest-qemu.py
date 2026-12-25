@@ -20,6 +20,8 @@ kill    the program that asked for the sleep is killed at each step.
 two     two programs ask at once, and one of them is killed.
 chip    many sleeps in a row: slept, refused by the chip, and never started.
 screen  a sleep on a schedule, with the sleep screen of wm/power.
+busy    the glass while it sleeps: the sleep screen, also with the CPU taken,
+        and a notice or a blank glass when there is no memory for it.
 
 After each one the glass shows the start menu when it is tapped, a recording
 goes on, /dev/msec agrees with the clock of this machine plus the time slept,
@@ -103,6 +105,10 @@ class Sticky(ct.Sticky):
         while n != len(re.findall(rb"epd: r#\d+ gen", self.m.out)) and time.time() < end:
             n = len(re.findall(rb"epd: r#\d+ gen", self.m.out))
             time.sleep(3)
+        return self.dump()
+
+    def dump(self):
+        """what the panel shows now"""
         if os.path.exists(self.shot):
             os.remove(self.shot)
         self.mon("screendump " + self.shot)
@@ -263,7 +269,81 @@ def screen(c):
     c.end()
 
 
-CASES = {"error": error, "kill": kill, "two": two, "chip": chip, "screen": screen}
+def asleep(c, what, load=None):
+    """a sleep on a schedule; the glass at its last step, all of it stopped.
+    `load' is typed last: the shell may have no CPU after it"""
+    c.fault("reset")
+    c.fault("sleep hold 1 1 %d" % QUIET)
+    c.fault("sleep woke 1")
+    c.run("echo wakein 600 > /dev/power; echo sleepin 10 > /dev/power", 60)
+    start = len(c.m.out)
+    if load:
+        c.type(load)
+    c.expect(what + ": no sleep", c.seen(rb"held at step %d" % QUIET, 60, start))
+    shot = c.dump()
+    c.expect(what + ": the glass was seen too late", b"sleep: woke" not in c.m.out[start:])
+    c.expect(what + ": no wake", c.seen(rb"sleep: woke by timer after (\d+)", 30, start))
+    c.slept += 1000*int((re.findall(rb"woke by timer after (\d+)", c.m.out[start:]) or [b"0"])[0])
+    c.sleeps += 1
+    if load:
+        c.expect(what + ": the load did not end", c.seen(rb"load ends", 90, start))
+    c.run("echo wakein off > /dev/power", 60)
+    return shot
+
+
+# eight programs that take the CPU, and a panel that has 7 s of work when the
+# sleep screen is drawn
+LOAD = ("{for i in 1 2 3 4 5 6 7 8 {{while {! ftest -e /tmp/stop} {}}&}; sleep 6; "
+        "echo wipe 2 > /dev/epdctl; sleep 25; echo > /tmp/stop; echo load ends > '#c/cons'}&")
+
+
+def pixels(shot):
+    """the 800x480 of a screendump, one byte each"""
+    return shot[-800*480*3::3]
+
+
+def notice(shot):
+    """the four sides of the 160x48 in the middle of a 400x240 screen"""
+    p = pixels(shot)
+    x0, y0, x1, y1 = 240, 192, 559, 287
+    side = [p[y0*800+x0:y0*800+x1+1], p[y1*800+x0:y1*800+x1+1],
+            p[y0*800+x0:y1*800+x0+1:800], p[y0*800+x1:y1*800+x1+1:800]]
+    return all(max(s) < 0x80 for s in side)
+
+
+def busy(c):
+    """the sleep screen is on the glass before the sleep, also with the CPU
+    taken; with no memory for its window a small notice is, and with none
+    at all the glass goes blank"""
+    c.start(mic=False)
+    awake = c.glass()
+    ref = asleep(c, "idle")
+    c.expect("idle: the glass did not change", ref != awake)
+    c.alive("idle")
+
+    c.expect("busy: not the sleep screen", asleep(c, "busy", LOAD) == ref)
+    c.alive("busy")
+
+    for kb, what in (40, b"notice"), (0, b"blank"):
+        name = "%d KB for images" % kb
+        start = len(c.m.out)
+        c.type("{pctl newpgrp; imgfill %d > '#c/cons'} &" % kb)
+        c.type("p=$apid")
+        c.expect(name + ": the memory was not taken", c.seen(rb"imgfill: \d+ KB taken", 30, start))
+        shot = asleep(c, name)
+        if what == b"blank":
+            c.expect(name + ": the glass is not blank", len(set(pixels(shot))) == 1)
+        else:
+            c.expect(name + ": no frame of the notice", notice(shot) and not notice(awake))
+        c.type("echo killgrp > /prog/$p/ctl")
+        c.alive(name)
+    log = re.findall(rb"(?m)^(sleep|woke) .*?(?:screen=(\S+))?$", c.run("cat /data/sleeplog"))
+    c.expect("/data/sleeplog has %s" % log, log == [
+        x for s in (b"full", b"full", b"notice", b"blank") for x in ((b"sleep", s), (b"woke", b""))])
+    c.end()
+
+
+CASES = {"error": error, "kill": kill, "two": two, "chip": chip, "screen": screen, "busy": busy}
 
 
 def run(name, tmp):
