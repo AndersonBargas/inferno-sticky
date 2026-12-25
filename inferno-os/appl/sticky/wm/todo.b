@@ -43,6 +43,8 @@ include "tk.m";
 
 include "tkclient.m";
 	tkclient: Tkclient;
+include "titlebar.m";
+	titlebar: Titlebar;
 
 include "sysset.m";
 	ss: Sysset;
@@ -115,13 +117,20 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	if(ss != nil)
 		ss->init();
 	tkclient->init();
+	titlebar = load Titlebar Titlebar->PATH;
+	if(titlebar == nil){
+		sys->fprint(sys->fildes(2), "todo: cannot load %s: %r\n", Titlebar->PATH);
+		raise "fail:bad module";
+	}
+	titlebar->init();
 	drawctxt = ctxt;
 	sys->pctl(Sys->NEWPGRP, nil);
 	cctl := sys->file2chan("/chan", "todo");
 
 	load_();
 
-	(t, nil) = tkclient->toplevel(ctxt, "", "Tasks", Tkclient->Plain);
+	wmctl: chan of string;
+	(t, wmctl) = tkclient->toplevel(ctxt, "", "Tasks", Tkclient->Hide);
 	cmd := chan of string;
 	tk->namechan(t, cmd, "cmd");
 
@@ -137,9 +146,10 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		TITLE = "/fonts/lucidasans/boldlatin1.13.font";
 		SMALL = "/fonts/lucidasans/latin1.10.font";
 	}
-	tkcmd(". configure -width "+string W+" -height "+string H+
-		" -x "+string r.min.x+" -y "+string r.min.y);
+	# before the size: the bar is packed already and would set its own
 	tkcmd("pack propagate . 0");
+	tkcmd(". configure -width "+string (W-2)+" -height "+string (H-2)+
+		" -x "+string r.min.x+" -y "+string r.min.y);
 	tkcmd("label .probe");
 	paper = colour(tkcmd(".probe cget -bg"), "white");
 	ink = colour(tkcmd(".probe cget -fg"), "black");
@@ -161,7 +171,10 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	s := <-t.ctxt.ptr =>
 		tk->pointer(t, *s);
 	s := <-t.ctxt.ctl or
-	s = <-t.wreq =>
+	s = <-t.wreq or
+	s = <-wmctl =>
+		if(s == "exit")
+			docmd("close");
 		tkclient->wmctl(t, s);
 	(nil, data, nil, wc) := <-cw =>
 		if(wc == nil)
@@ -334,7 +347,7 @@ pagerows(): (string, string, array of ref Row)
 	if(len a == 0)
 		a = array[] of {
 			ref Row("Nothing on the list yet", "Tap + to add an item", "go add", nil, nil, 0)};
-	title := "Tasks";
+	title := "Nothing to do";
 	if(len items != 0){
 		n := left();
 		if(n == 0)
@@ -476,9 +489,16 @@ keyboard(on: int)
 # share the height left.
 #
 
+# what is above and under the rows: the window's border, its title bar
+# (the app's name, nothing else), the page line and its rule
 hh(): int
 {
-	return 30*u;
+	return 2 + titlebar->height(t) + lineh() + 1;
+}
+
+lineh(): int
+{
+	return 24*u;
 }
 
 rowh(): int
@@ -488,7 +508,7 @@ rowh(): int
 
 nrows(): int
 {
-	n := (H - hh() - 1) / rowh();
+	n := (H - hh()) / rowh();
 	if(n < 1)
 		n = 1;
 	return n;
@@ -514,7 +534,7 @@ render()
 	drawn = 1;
 	tkcmd("frame .p -bg "+paper);
 
-	tkcmd("frame .p.h -height "+string hh()+" -bg "+paper);
+	tkcmd("frame .p.h -height "+string lineh()+" -bg "+paper);
 	tkcmd("pack propagate .p.h 0");
 	if(parent != nil){
 		tkcmd("frame .p.h.back -bg "+paper);
@@ -527,9 +547,6 @@ render()
 		vline(".p.h.s0");
 		tkcmd("pack .p.h.back .p.h.s0 -side left -fill y");
 	}else{
-		button(".p.h.close", "gclose", 44*u, "close");
-		vline(".p.h.s0");
-		tkcmd("pack .p.h.close .p.h.s0 -side right -fill y");
 		button(".p.h.add", "gplus", 44*u, "go add");
 		vline(".p.h.s3");
 		tkcmd("pack .p.h.add .p.h.s3 -side right -fill y");
@@ -550,15 +567,15 @@ render()
 			tkcmd(".p.h.up configure -image gnone");
 		if(pg == npages-1)
 			tkcmd(".p.h.dn configure -image gnone");
-		tkcmd("pack .p.h.dn .p.h.s1 .p.h.up .p.h.s2 -side right -fill y");
-		if(page != "list")
-			title += sys->sprint("  %d/%d", pg+1, npages);
+		tkcmd("label .p.h.n -font "+SMALL+" -bg "+paper+" -fg "+ink+
+			" -text "+sys->sprint("%d/%d", pg+1, npages));
+		tkcmd("pack .p.h.dn .p.h.s1 .p.h.up .p.h.s2 .p.h.n -side right -fill y");
 	}
-	if(msg != "")
-		title = msg;
-	tkcmd("label .p.h.t -font "+TITLE+" -anchor w"+
-		" -bg "+paper+" -fg "+ink+" -text "+tk->quote(title));
-	tkcmd("pack .p.h.t -side left -fill both -expand 1 -padx "+string (8*u));
+	tkcmd("label .p.h.t -font "+TITLE+" -anchor w -bg "+paper+" -fg "+ink);
+	tkcmd("label .p.h.st -font "+SMALL+" -anchor w -bg "+paper+" -fg "+ink);
+	tkcmd("pack .p.h.t -side left -fill y -padx "+string (8*u));
+	tkcmd("pack .p.h.st -side left -fill both -expand 1");
+	linetext(title, msg);
 	tkcmd("pack .p.h -side top -fill x");
 	hline(".p.hs");
 	tkcmd("pack .p.hs -side top -fill x");
@@ -679,7 +696,6 @@ glyphs(d: ref Display)
 	glyph(d, "gup", s, 'u');
 	glyph(d, "gdown", s, 'd');
 	glyph(d, "gback", s, 'b');
-	glyph(d, "gclose", s, 'x');
 	glyph(d, "gnone", s, 0);
 }
 
@@ -727,6 +743,16 @@ glyph(d: ref Display, name: string, s: int, kind: int)
 hline(w: string)
 {
 	tkcmd("frame "+w+" -height 1 -bg "+ink);
+}
+
+# the page line's words: the page's name, and beside it what is going on;
+# a long message (an error) takes the place of the name
+linetext(name, status: string)
+{
+	if(len status > 30)
+		(name, status) = (status, "");
+	tkcmd(".p.h.t configure -text "+tk->quote(name));
+	tkcmd(".p.h.st configure -text "+tk->quote(status));
 }
 
 vline(w: string)

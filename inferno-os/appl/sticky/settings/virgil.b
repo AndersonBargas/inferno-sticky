@@ -71,6 +71,8 @@ include "tk.m";
 
 include "tkclient.m";
 	tkclient: Tkclient;
+include "titlebar.m";
+	titlebar: Titlebar;
 
 include "daytime.m";
 	daytime: Daytime;
@@ -252,6 +254,12 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	ss->init();
 	theme->init();
 	tkclient->init();
+	titlebar = load Titlebar Titlebar->PATH;
+	if(titlebar == nil){
+		sys->fprint(sys->fildes(2), "virgil: cannot load %s: %r\n", Titlebar->PATH);
+		raise "fail:bad module";
+	}
+	titlebar->init();
 	sys->pctl(Sys->NEWPGRP, nil);
 	vctl := sys->file2chan("/chan", "virgil");
 
@@ -261,7 +269,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		themes[i++] = hd nl;
 	readzones();
 
-	(t, nil) = tkclient->toplevel(ctxt, "", "Virgil", Tkclient->Plain);
+	wmctl: chan of string;
+	(t, wmctl) = tkclient->toplevel(ctxt, "", "Virgil", Tkclient->Hide);
 	cmd := chan of string;
 	tk->namechan(t, cmd, "cmd");
 
@@ -278,9 +287,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		TITLE = "/fonts/lucidasans/boldlatin1.13.font";
 		SMALL = "/fonts/lucidasans/latin1.10.font";
 	}
-	tkcmd(". configure -width "+string W+" -height "+string H+
-		" -x "+string r.min.x+" -y "+string r.min.y);
+	# before the size: the bar is packed already and would set its own
 	tkcmd("pack propagate . 0");
+	tkcmd(". configure -width "+string (W-2)+" -height "+string (H-2)+
+		" -x "+string r.min.x+" -y "+string r.min.y);
 	tkcmd("label .probe");
 	paper = colour(tkcmd(".probe cget -bg"), "white");
 	ink = colour(tkcmd(".probe cget -fg"), "black");
@@ -316,7 +326,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	s := <-t.ctxt.ptr =>
 		tk->pointer(t, *s);
 	s := <-t.ctxt.ctl or
-	s = <-t.wreq =>
+	s = <-t.wreq or
+	s = <-wmctl =>
+		if(s == "exit")
+			docmd("close");
 		# hidden in the task list: the Board's sensors and microphone
 		# stop until it comes back (see onscreen)
 		if(s == "task" || (len s > 5 && s[0:5] == "task "))
@@ -414,7 +427,7 @@ pageitems(p: string): (string, string, array of ref Item, int)
 	(what, arg) := split(p);
 	case what {
 	"home" =>
-		return ("Virgil", nil, homeitems(), 1);
+		return ("Settings", nil, homeitems(), 1);
 	"theme" =>
 		return ("Theme", "home", themeitems(), 0);
 	"scale" =>
@@ -500,7 +513,7 @@ pageitems(p: string): (string, string, array of ref Item, int)
 		(sn, fname) := split(arg);
 		return (fieldlabel(sn, fname), "svc "+sn, nil, 0);
 	}
-	return ("Virgil", nil, homeitems(), 1);
+	return ("Settings", nil, homeitems(), 1);
 }
 
 # sleepscreen=dark in /data/config (wm/power reads it)
@@ -1960,14 +1973,21 @@ reboot(): string
 # the page turners, the name) and rows that share the height left.
 #
 
+# what is above and under the rows: the window's border, its title bar
+# (the app's name, nothing else), the page line and its rule
 hh(): int
 {
-	return 30*u;
+	return 2 + titlebar->height(t) + lineh() + 1;
+}
+
+lineh(): int
+{
+	return 24*u;
 }
 
 nrows(): int
 {
-	n := (H - hh() - 1) / (40*u);
+	n := (H - hh()) / (38*u);
 	if(n < 1)
 		n = 1;
 	return n;
@@ -2037,7 +2057,7 @@ render()
 	tkcmd("frame .p -bg "+paper);
 
 	# header
-	tkcmd("frame .p.h -height "+string hh()+" -bg "+paper);
+	tkcmd("frame .p.h -height "+string lineh()+" -bg "+paper);
 	tkcmd("pack propagate .p.h 0");
 	if(parent != nil){
 		# the chevron and the word are one target
@@ -2050,10 +2070,6 @@ render()
 			tkcmd("bind "+hd bl+" <ButtonRelease-1> {send cmd back}");
 		vline(".p.h.s0");
 		tkcmd("pack .p.h.back .p.h.s0 -side left -fill y");
-	}else{
-		button(".p.h.close", "gclose", 48*u, "close");
-		vline(".p.h.s0");
-		tkcmd("pack .p.h.close .p.h.s0 -side right -fill y");
 	}
 	if(npages > 1){
 		pg := first/per;
@@ -2065,14 +2081,15 @@ render()
 			tkcmd(".p.h.up configure -image gnone");
 		if(pg == npages-1)
 			tkcmd(".p.h.dn configure -image gnone");
-		tkcmd("pack .p.h.dn .p.h.s1 .p.h.up .p.h.s2 -side right -fill y");
-		title += sys->sprint("  %d/%d", pg+1, npages);
+		tkcmd("label .p.h.n -font "+SMALL+" -bg "+paper+" -fg "+ink+
+			" -text "+sys->sprint("%d/%d", pg+1, npages));
+		tkcmd("pack .p.h.dn .p.h.s1 .p.h.up .p.h.s2 .p.h.n -side right -fill y");
 	}
-	if(msg != "")
-		title = msg;
-	tkcmd("label .p.h.t -font "+TITLE+" -anchor w"+
-		" -bg "+paper+" -fg "+ink+" -text "+tk->quote(title));
-	tkcmd("pack .p.h.t -side left -fill both -expand 1 -padx "+string (8*u));
+	tkcmd("label .p.h.t -font "+TITLE+" -anchor w -bg "+paper+" -fg "+ink);
+	tkcmd("label .p.h.st -font "+SMALL+" -anchor w -bg "+paper+" -fg "+ink);
+	tkcmd("pack .p.h.t -side left -fill y -padx "+string (8*u));
+	tkcmd("pack .p.h.st -side left -fill both -expand 1");
+	linetext(title, msg);
 	tkcmd("pack .p.h -side top -fill x");
 	hline(".p.hs");
 	tkcmd("pack .p.hs -side top -fill x");
@@ -2091,7 +2108,7 @@ render()
 	}
 
 	# rows
-	rh := (H - hh() - 1 - (rows-1)) / rows;
+	rh := (H - hh() - (rows-1)) / rows;
 	k := first;
 	for(r := 0; r < rows; r++){
 		f := ".p.r"+string r;
@@ -2205,7 +2222,6 @@ glyphs(d: ref Display)
 	glyph(d, "gup", s, 'u');
 	glyph(d, "gdown", s, 'd');
 	glyph(d, "gback", s, 'b');
-	glyph(d, "gclose", s, 'x');
 	glyph(d, "gnone", s, None);
 }
 
@@ -2250,6 +2266,16 @@ hline(w: string)
 	tkcmd("frame "+w+" -height 1 -bg "+ink);
 }
 
+# the page line's words: the page's name, and beside it what is going on;
+# a long message (an error) takes the place of the name
+linetext(name, status: string)
+{
+	if(len status > 30)
+		(name, status) = (status, "");
+	tkcmd(".p.h.t configure -text "+tk->quote(name));
+	tkcmd(".p.h.st configure -text "+tk->quote(status));
+}
+
 vline(w: string)
 {
 	tkcmd("frame "+w+" -width 1 -bg "+ink);
@@ -2258,7 +2284,8 @@ vline(w: string)
 header(s: string)
 {
 	lastshape = "";		# the header no longer says what render() put there
-	tkcmd(".p.h.t configure -text "+tk->quote(s));
+	(title, nil, nil, nil) := pageitems(page);
+	linetext(title, s);
 	tkcmd("update");
 }
 

@@ -65,10 +65,10 @@ class App:
 
 SYSTEM = {
     "shell": App((378, 22), menu=70),
-    "todo": App((374, 15), menu=95),
+    "todo": App((387, 11), menu=95),
     "acme": App((189, 11), menu=120, draw=7),
     "memory": App((229, 11), menu=145),
-    "virgil": App((374, 15), menu=170, draw=7),
+    "virgil": App((387, 11), menu=170, draw=7),
     "about": App((270, 11), menu=195),
     # it covers the bar while it is up, and the menu's "kill" with it
     "keyboard": App((370, 226), tap=soak.KBD, kill=False),
@@ -85,7 +85,7 @@ CATALOG = {
     "stopwatch": App((169, 11)),
     # as tall as the screen: it covers the start button
     "tetris": App((174, 11), kill=False),
-    "chess": App((376, 15), draw=14),
+    "chess": App((387, 11), draw=14),
     "charon": App((387, 11), draw=14, serves=("Cs",)),
 }
 ALL = dict(SYSTEM, **CATALOG)

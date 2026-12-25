@@ -49,7 +49,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	sys->pctl(Sys->NEWPGRP, nil);
 	# Resize da' o □ de maximizar/restaurar na titlebar.  Antes era 0
 	# (so' o X), entao tocar onde o usuario esperava o □ nao fazia nada.
-	(t, menubut) := tkclient->toplevel(ctxt, "", "About Inferno", Tkclient->Resize);
+	(t, menubut) := tkclient->toplevel(ctxt, "", "About Inferno", Tkclient->Appl);
 
 	tkcmds := tkcfg(rf("/dev/sysctl"));
 	for (i := 0; i < len tkcmds; i++)

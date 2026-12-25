@@ -163,9 +163,9 @@ made for a finger, and nothing is squeezed onto one screen:
   whole page rather than scrolling: on e-ink every move is one clean update
   instead of a smear. The touch panel reports each move of a held finger
   as another press, so Virgil keeps the first press until the release;
-* **Back** at the top left, **×** (close) at the top right of the home
-  page. The marks and arrows are drawn, not font glyphs, so they stay big
-  and crisp at both scales;
+* **Back** is at the left of the page line; **_** (to the task bar) and
+  **×** (close) are in the title bar, on every page. The marks and arrows are drawn, not
+  font glyphs, so they stay crisp at both scales;
 * at scale 1 (800×480) everything, fonts included, is twice the size, so a
   tile is about as big under the finger as at scale 2.
 
@@ -202,9 +202,10 @@ The one-setting shell commands `power`, `charge`, `scale` and `sound` stay
 Virgil is the model for every app of the window system. A new app, or an old one being redone, follows
 these rules:
 
-* **A header that tells what is going on.** One bold line at the top:
-  Back (or ×) on the left, the page's name after it, and that line is
-  also the status. While the app works it says so there, in words, at
+* **A page line that tells what is going on.** The window's title bar has
+  the app's name only, as in every other window. Under it one line has Back
+  on the left, the page's name, beside it the status, and the page arrows
+  on the right. While the app works it says so there, in words, at
   once: *Scanning...*, *Joining casa...*, *Restarting...*. An error goes
   there too, shown once. No dialogs or spinners: on e-ink a word in the
   header is one quick update, and the person always knows why they are
@@ -233,7 +234,7 @@ these rules:
 * **Fonts**: `lucidasans/boldlatin1.8` for names and the header,
   `lucidasans/latin1.7` for the small lines (13 and 10 at scale 1).
 
-`appl/sticky/settings/virgil.b` is the reference code: `header()`,
+`appl/sticky/settings/virgil.b` is the reference code: `render()`,
 `touch()`, the page list with `first`, and the glyph images.
 
 ## Wallpaper
@@ -329,7 +330,7 @@ A theme is the Tk palette, the title bar colours and the desktop colour
 
 | Theme | Look | Why |
 |---|---|---|
-| **Paradiso** (default) | 1 bit: black on white paper, white desktop, windows boxed by a black line, black focused title, dotted grey idle title | every Tk colour is black or white, so the panel only ever needs its fast mono update and nothing ghosts in grey |
+| **Paradiso** (default) | 1 bit: black on white paper, white desktop, windows boxed by a black line, the same dotted title bar on every window | every Tk colour is black or white, so the panel only ever needs its fast mono update and nothing ghosts in grey |
 | **Purgatorio** | paper widgets, grey desktop and grey idle titles | the 4-tone design of `docs/ux-design.md`: grey only where nothing changes often |
 | **Inferno** | the stock Inferno look: grey widgets, blue focus, grey desktop | the classic |
 
@@ -353,18 +354,25 @@ How it works:
   desktop with the theme's colour; the title bars (`appl/sticky/lib/
   titlebar.b`) take the focused and idle colours from it.
 
-The title bars: a bold title a little larger than the text font, and flat
-24×20 buttons that are only a glyph in the bar's own colours (close ×,
-maximise □, to the task bar _), drawn as 1-bit images by
-`scripts/mktitlebits.py`. A window has the focus only when it takes the
-keyboard, as in stock Inferno (a shell does; Memory never does), so in
-Paradiso the focused bar is black and an idle one dotted grey with its
-title on a strip of paper. A 1-pixel rule closes the bar under the title.
+The title bars: every window has the same one (`appl/sticky/lib/titlebar.b`,
+through `tkclient` or `wmclient`), a dotted grey bar with the name on a strip
+of paper. The window that has the keyboard shows only its name reversed,
+white on black. A window has the focus only when it takes the keyboard, as
+in stock Inferno (a shell does; Memory and the clock never do). The stock
+Inferno theme keeps its blue focused bar. The title is bold and a little
+larger than the text font; the buttons are flat, 24×20, only a glyph in the
+bar's own colours (close ×, maximise □ where the window can grow, to the task
+bar _), drawn as 1-bit images by `scripts/mktitlebits.py`. At scale 1 on the
+panel all of it is twice the size. A 1-pixel rule closes the bar.
+
+The bar says the app's name and nothing else. An app with pages (Virgil,
+the tasks) has a **page line** under it, 24 px: Back, the page's name, what is
+going on, and the page arrows.
 
 Open windows keep the colours they were made with, so a new theme waits
 for a restart, like the scale. Images keep their greys (the About
-picture); `wmclient` programs such as acme draw
-their own colours.
+picture). `wmclient` programs draw their own content, but their border
+follows the theme; acme is black, paper and dots in a 1-bit theme.
 
 ## Tarefas, the to-do list
 

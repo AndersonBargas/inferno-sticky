@@ -1,6 +1,7 @@
 implement Acme;
 
 include "common.m";
+include "theme.m";
 
 sys : Sys;
 bufio : Bufio;
@@ -965,6 +966,24 @@ iconinit()
 	textcols[BORD] = display.color(Draw->Yellowgreen); 
 	textcols[TEXT] = black;
 	textcols[HTEXT] = black;
+
+	# Sticky: black, paper and dots in a 1-bit theme, as the windows
+	# around it; the acme-* variables (usercolinit) still win
+	theme := load Theme Theme->PATH;
+	if(theme != nil){
+		theme->init();
+		if((tc := theme->current()) != nil && tc.mono){
+			dots := display.newimage(((0, 0), (2, 2)), mainwin.chans, 1, Draw->White);
+			if(dots == nil)
+				error("failed to get new image");
+			draw(dots, ((0, 0), (1, 1)), black, nil, (0, 0));
+			tagcols[BACK] = textcols[BACK] = white;
+			tagcols[HIGH] = textcols[HIGH] = black;
+			tagcols[HTEXT] = textcols[HTEXT] = white;
+			tagcols[BORD] = black;
+			textcols[BORD] = dots;
+		}
+	}
 
 	if(button != nil)
 		button = modbutton = colbutton = nil;
