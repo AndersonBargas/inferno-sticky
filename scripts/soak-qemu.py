@@ -68,7 +68,7 @@ BEAT = re.compile(r"beat: (\d+) .*mem=(\d+)KB/(\d+) ram=(\d+)/(\d+)K psram=(\d+)
                   r"procs=(\d+)/(\d+) (?:cpu=(\d+)% )?vm=(\d+)%")
 POOL = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(main|heap|image)\s*$")
 TAG = re.compile(r"^0x([0-9a-f]{8})\s+(\d+)\s+(\d+)\s*$")
-BAD = re.compile(r"panic|link typecheck|[Bb]roken:|exception|[Ff]atal|out of memory|no memory|"
+BAD = re.compile(r"panic|deadlock:|link typecheck|[Bb]roken:|exception|[Ff]atal|out of memory|no memory|"
                  r"no executable memory|beat: ALERT the console loop")
 
 
