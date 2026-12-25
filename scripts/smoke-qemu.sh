@@ -138,7 +138,7 @@ reterminal-sticky)
 esac
 
 # what must never show up
-BAD='panic|link typecheck|[Bb]roken:|exception|[Ff]atal'
+BAD='panic|deadlock:|link typecheck|[Bb]roken:|exception|[Ff]atal'
 if grep -Eq "$BAD" "$LOG"; then
 	echo "smoke: FAIL error lines in the log:" >&2
 	grep -En "$BAD" "$LOG" | head -20 >&2

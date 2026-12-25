@@ -109,6 +109,7 @@ SP2 : con 4;			# half of SP
 SP3 : con 2;
 pgrp := 0;
 gopgrp := 0;
+fetching := 0;	# get() waits for the document of top; the old one is still there
 dbg := 0;
 warn := 0;
 dbgres := 0;
@@ -260,6 +261,7 @@ browse(argl: list of string, cksrv: Cookiesrv, ckclient: ref Cookiesrv->Client, 
 
 	sendopener("B");
 
+	wiped := 0;	# a new size took the old page away while another was fetched
 Forloop:
 	for(;;) {
 		ev := <- ech;
@@ -298,13 +300,24 @@ Forloop:
 			mainwin = G->mainwin;
 			redraw(1);
 			curframe = top;
-			g = GoSpec.newspecial(GoHistnode, history.find(0));
+			# A page on its way has not looked at the size yet, and is not
+			# in the history: going there now would stop it and bring the
+			# old page back.  Closing the on-screen keyboard did that to
+			# every address typed on it.
+			if(fetching) {
+				g = nil;
+				wiped = 1;
+			} else
+				g = GoSpec.newspecial(GoHistnode, history.find(0));
 		Equit =>
 			break Forloop;
 		Estop =>
 			if(gopgrp != 0)
 				stop();
 			g = nil;
+			if(wiped && top.doc == nil && history.n > 0)
+				g = GoSpec.newspecial(GoHistnode, history.find(0));
+			wiped = 0;
 		Eback =>
 			g = GoSpec.newspecial(GoHistnode, history.find(-1));
 		Efwd =>
@@ -760,11 +773,13 @@ goproc(g: ref GoSpec)
 	G->progress <-= (-1, G->Pstart, 0, "");
 	err := "";
 	status := "Done";
+	fetching = f == top && origkind != GoSettext;
 
 	if((origkind == GoNormal || origkind == GoReplace || origkind == GoLink) && g.url.frag != "" 
-			&& f.doc != nil && f.doc.src != nil && CU->urlequal(g.url, f.doc.src))
+			&& f.doc != nil && f.doc.src != nil && CU->urlequal(g.url, f.doc.src)) {
+		fetching = 0;
 		go_local(f, g.url.frag);
-	else {
+	} else {
 		if (g.kind == GoSettext)
 			settext(g, f, g.body);
 		else {
@@ -774,6 +789,8 @@ goproc(g: ref GoSpec)
 			{
 				err = get(g, f, origkind, hn);
 				gomain = nil;
+				if(err != nil && fetching)
+					showerr(g, f, origkind, err);
 			} exception {
 			"out of memory*" =>
 				f.reset();
@@ -781,6 +798,12 @@ goproc(g: ref GoSpec)
 					CU->freebs(gomain);	# the document's bytes
 				gomain = nil;
 				err = X("page too large for the memory left", "gui");
+				{
+					showerr(g, f, origkind, err);
+				} exception {
+				"out of memory*" =>
+					f.reset();
+				}
 			}
 		}
 
@@ -793,8 +816,37 @@ goproc(g: ref GoSpec)
 	} else 
 		G->progress <-= (-1, G->Pdone, 0, nil);
 		
+	fetching = 0;
 	G->setstatus(status);
 	checkrefresh(f);
+}
+
+# The document did not come: say so on the page.  The status line alone is
+# easy to miss, under the keyboard or below the page that was there before.
+showerr(g: ref GoSpec, f: ref Frame, origkind: int, err: string)
+{
+	u := g.url.tostring();
+	G->seturl(u);
+	history.add(f, g, origkind);
+	fetching = 0;
+	resetkeyfocus(f);
+	L->layout(f, CU->stringreq("<html><head><title>" + X("Page not opened", "gui") + "</title></head><body><h3>" +
+		X("This page could not be opened", "gui") + "</h3><p>" + htmlquote(u) +
+		"</p><p><b>" + htmlquote(err) + "</b></p></body></html>"), 0);
+	history.update(f);
+}
+
+htmlquote(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++)
+		case s[i] {
+		'<' =>	r += "&lt;";
+		'>' =>	r += "&gt;";
+		'&' =>	r += "&amp;";
+		* =>	r[len r] = s[i];
+		}
+	return r;
 }
 
 settext(g : ref GoSpec, f : ref Frame, text : string) : string
@@ -953,6 +1005,8 @@ get(g: ref GoSpec, f: ref Frame, origkind: int, hn: ref HistNode) : string
 					I->supported(hdr.mtype)) {
 		G->seturl(sdest);
 		history.add(f, g, origkind);
+		if(f == top)
+			fetching = 0;	# after the history, before layout reads the size: see Ereshape
 		resetkeyfocus(f);
 		srcdata := L->layout(f, bsmain, origkind == GoLink);
 		if (J != nil)
@@ -1026,6 +1080,8 @@ get(g: ref GoSpec, f: ref Frame, origkind: int, hn: ref HistNode) : string
 	}
 	else {
 		error = X("Unsupported media type", "gui")+ " "+CU->mnames[hdr.mtype];
+		if(top.doc != nil)
+			fetching = 0;	# not a page: the one there stays
 		# Optionally put a save-as dialog up here.
 		if((CU->config).offersave)
 			dosaveas(bsmain);
@@ -2210,6 +2266,7 @@ stop()
 	G->progress <-= (-1, G->Paborted, 0, stopped);
 	G->setstatus(stopped);
 	CU->abortgo(gopgrp);
+	fetching = 0;
 }
 
 gettop(): ref Layout->Frame
