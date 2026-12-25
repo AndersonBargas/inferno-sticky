@@ -8,7 +8,7 @@ the system after 36 minutes, 72 minutes, 25 days, 50 days or more.  This gets
 there in a minute, with kernels built with FAULTTEST=1 (never a release):
 
     ./scripts/faulttest-qemu.sh build                       # out/faulttest
-    BOARD=reterminal-sticky OUT=$PWD/out/clocktest \\
+    BOARD=reterminal-sticky EPDPARTIAL=1 OUT=$PWD/out/clocktest \\
         ./scripts/faulttest-qemu.sh build                   # out/clocktest
     WIFI=3 WIFIPHY=0 BOARD=reterminal-sticky OUT=$PWD/out/clockwifi \\
         ./scripts/faulttest-qemu.sh build                   # out/clockwifi

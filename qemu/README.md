@@ -19,6 +19,7 @@ the work tree live in `qemu/build/` and `qemu/build-src/`, both git-ignored.
 | patch 4 | `patches/0004-esp32s3-cache-flush-translated-code.patch` |
 | patch 4 sha256 | `e58f006be0ceeeeaef92b36e5a0a7d6e780e85fbdfaca03f2bd1624304f17220` |
 | patch 5 | `patches/0005-esp32s3-timg-watchdog-reset.patch` |
+| patch 6 | `patches/0006-esp32s3-ssd1677-bit-bang.patch` |
 | patch 5 sha256 | `f78f104d4def161265dad2bfdeb1fa4adeb993e755da7d602ef9f1f2341ce4a2` |
 
 It is the same QEMU pin already installed in

@@ -166,7 +166,7 @@ screen left alone for 37 minutes does. `scripts/clocktest-qemu.py` does both.
 `Sys->millisec` and `/dev/msec` still go round, by definition: a program must
 use only their differences, and no value of theirs can mean "none".
 
-## Failing I2C and flash (#151)
+## Failing I2C, flash and e-ink panel (#151)
 
 A kernel built with `FAULTTEST=1` has `/dev/faultctl` (`esp32s3/devfault.c`),
 which makes chosen operations fail inside the drivers:
@@ -176,6 +176,7 @@ echo 'i2c nack 5' > /dev/faultctl            # the 5th transaction from now
 echo 'i2c timeout 1 3 0x5d' > /dev/faultctl  # the next 3 of the touch screen
 echo 'flash writelost 1 0' > /dev/faultctl   # every program, until `reset'
 echo 'flash readbit 2%' > /dev/faultctl      # each read with a chance of 2 %
+echo 'epd timeout 4' > /dev/faultctl         # the 4th wait for the panel's BUSY
 echo 'seed 7' > /dev/faultctl                # another draw for the chances
 cat /dev/faultctl                            # what was seen and what failed
 echo reset > /dev/faultctl                   # none, counters at 0, seed 1
@@ -184,6 +185,10 @@ echo reset > /dev/faultctl                   # none, counters at 0, seed 1
 - An I2C operation is one transaction on the bus; a flash operation is one
   command to the chip (a program of up to 64 bytes, the erase of a sector, a
   read of up to 60 bytes), of `/data` or of an update.
+- On the Sticky's panel, `epd norise` loses the start of a waveform (a partial
+  has five, a full one), `epd timeout` never sees BUSY fall in one wait, and
+  `epd spifail` does not finish one transfer of SPI2 (the driver is in
+  bit-bang from the first failure of any kind to the reboot).
 - `writefail`, `erasefail` and `readfail` return an error to the caller.
   `writelost`, `eraselost`, `writebit` and `readbit` return success with the
   flash or the data wrong, as a bad chip does.
@@ -203,13 +208,13 @@ What `scripts/faultio-qemu.py` checks:
 | a failure in the image of an update, or in the record of the next slot | `commit` is refused, the old system boots, a clean try works |
 | the touch screen answers nothing, or holds the clock | it is turned off after 50 NACKs or 3 timeouts, tried again after 10 s and comes back by itself |
 | 1 in 10 transactions of the touch screen fails | taps still work |
+| the panel does not start the 1st or the 3rd pulse of a partial, BUSY does not fall in one wait or in two in a row, SPI2 stops in the middle of an image | the image is shown again with a full (`why=recover`), and the panel is not given up |
 
 No failure of these lost a file. One message was wrong and changed: a write
 to a `/data` that a flash failure made read-only said the image had been
 built without writes.
 
-Not covered: the BUSY line and the SPI of the panel (`test-epd.c` does them on
-the host), the microSD card (`test-sd.c`; QEMU has none), and the sensors,
+Not covered: the microSD card (`test-sd.c`; QEMU has none), and the sensors,
 which QEMU does not have either.
 
 ## Tests

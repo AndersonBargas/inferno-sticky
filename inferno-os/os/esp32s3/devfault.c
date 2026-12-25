@@ -1,6 +1,6 @@
 /*
- * #F: /dev/faultctl, failures of I2C and of the flash made on purpose, to
- * test what the kernel and the programs do then.  Only in an image built
+ * #F: /dev/faultctl, failures of I2C, of the flash and of the e-ink panel
+ * made on purpose, to test what the kernel and the programs do then.  Only in an image built
  * with FAULTTEST=1 (esp32s3.mk), never in a release: this file is not
  * linked otherwise, and scripts/mkrelease.py refuses a kernel that has it.
  * scripts/faultio-qemu.py is the test that uses it.
@@ -16,6 +16,11 @@
  *	flash eraselost N [count]	the chip ignores the erase; no error
  *	flash readfail N [count]	the read returns an error
  *	flash readbit N [count]		one bit comes back wrong; no error
+ *	epd norise N [count]		the panel ignores the start of a
+ *					waveform: BUSY does not rise
+ *	epd timeout N [count]		BUSY never falls, as the driver sees it;
+ *					what was left of the image is not driven
+ *	epd spifail N [count]		SPI2 does not finish a transfer
  *	seed S				of the failures by chance
  *	reset				no failures, counters at 0, seed 1
  *
@@ -34,6 +39,12 @@
  *	flash	one command to the chip, of /data or of an update: a program
  *		of up to 64 bytes, the erase of a 4 KB sector, a read of up to
  *		60 bytes.  A record of /data takes several.
+ *
+ *	epd	(the Sticky's epd.c) norise: one start of an image's waveform;
+ *		a partial has five, a full one.  timeout: one wait for BUSY to
+ *		fall, those of the reset and the power-off too.  spifail: one
+ *		transfer of up to 64 bytes over SPI2; after the first failure
+ *		the driver goes to bit-bang until the reboot, which has none.
  *
  * What the silicon does on a bad write or erase is `lost' or `bit': the
  * driver does not see it (flashwr.c).  `fail' tests the callers.
@@ -89,6 +100,9 @@ static Point points[] = {
 [FaultEraselost]	{ "flash",	"eraselost",	FaultErase },
 [FaultReadfail]		{ "flash",	"readfail",	FaultRead },
 [FaultReadbit]		{ "flash",	"readbit",	FaultRead },
+[FaultNorise]		{ "epd",	"norise",	FaultUpdate },
+[FaultBusy]		{ "epd",	"timeout",	FaultWait },
+[FaultSpifail]		{ "epd",	"spifail",	FaultSpi },
 };
 
 static ulong	seed = 1;
@@ -235,8 +249,9 @@ faultstr(char *b, char *e)
 	Point *p;
 	int i, j;
 
-	b = seprint(b, e, "seed %lud\nops i2c=%lud write=%lud erase=%lud read=%lud\n",
-		seed, ops[FaultI2c], ops[FaultProg], ops[FaultErase], ops[FaultRead]);
+	b = seprint(b, e, "seed %lud\nops i2c=%lud write=%lud erase=%lud read=%lud update=%lud wait=%lud spi=%lud\n",
+		seed, ops[FaultI2c], ops[FaultProg], ops[FaultErase], ops[FaultRead],
+		ops[FaultUpdate], ops[FaultWait], ops[FaultSpi]);
 	for(i = 1; i < nelem(points); i++){
 		p = &points[i];
 		if(!p->on)

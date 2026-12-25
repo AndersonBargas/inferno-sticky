@@ -339,6 +339,9 @@ enum {
 	FaultProg,
 	FaultErase,
 	FaultRead,
+	FaultUpdate,
+	FaultWait,
+	FaultSpi,
 	NFaultclass,
 };
 enum {
@@ -352,6 +355,9 @@ enum {
 	FaultEraselost,
 	FaultReadfail,
 	FaultReadbit,
+	FaultNorise,
+	FaultBusy,
+	FaultSpifail,
 };
 #ifdef FAULTTEST
 int	faultop(int, ulong);
