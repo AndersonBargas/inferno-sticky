@@ -133,6 +133,17 @@ class Sticky(Case):
         self.s.sendall(s.encode() + b"\n")
 
     def tap(self, x, y):
+        """The driver drops the points it reads during its wake pulse, 5 s
+        after the last report, and a whole tap fits in there.  Its kernel
+        says so, and only then the tap is made again, once: the next pulse
+        is 5 s away.  A tap lost in any other way stays lost."""
+        start = len(self.m.out)
+        self.press(x, y)
+        if self.seen(rb"touch: released in the wake, no press", 1, start):
+            print("clocktest: %s: a tap fell in the wake pulse; again" % self.name, flush=True)
+            self.press(x, y)
+
+    def press(self, x, y):
         self.mon("mouse_move %d %d" % (2*x - self.x, 2*y - self.y))
         self.x, self.y = 2*x, 2*y
         time.sleep(0.4)

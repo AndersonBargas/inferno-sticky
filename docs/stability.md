@@ -77,6 +77,20 @@ stacks: a burst of blocked processes gives its memory back.
   down each time.
 - Killing the process that asked for the sleep, while the panel powers off,
   gives the panel's bus and the touch back.
+- Killed while the devices came back, that process could leave the microphone
+  with no process of its own: a recording of another program stopped, its
+  close never ended, and neither did the next sleep. The process is now made
+  whatever happens to who asked (`kprocsure`), the Wi-Fi's join too.
+- After a sleep, a lock that had been waited for since before it could be said
+  to be a deadlock (`a process waits for itself`) in the instant it was handed
+  over, because the clock had gone ahead by the time slept. Only the message
+  was wrong.
+- `scripts/sleeptest-qemu.py` makes the sleep fail, or kills who asked for it,
+  at each step (`echo 'sleep error 1 1 5' > /dev/faultctl`, `sleep hold`), and
+  makes the chip refuse it or seem to have slept (`sleep reject`, `sleep woke`).
+  The steps are the `Step*` of `esp32s3/fns.h`. After each one a tap opens the
+  start menu on the glass, a recording goes on, `/dev/msec` agrees with the
+  clock of the host plus the time slept, and the next sleep works.
 
 ## Peripherals (#147)
 
@@ -117,6 +131,13 @@ them all (Cyrillic, arrows and Japanese, for instance).
 
 `scripts/fonttest-qemu.py` opens such a text in Acme and checks that the start
 menu still opens a program after it.
+
+## Taps read late
+
+| Found | Effect | Now |
+|---|---|---|
+| a read of `/dev/pointer` gave one press or release and counted all that waited as read (`port/devpointer.c`) | with the window system busy for longer than a tap takes, the release stayed in the queue until the next tap. From there on every tap did what the one before it should have, as a keyboard always one key behind, until a restart | a read never waits while a press or release is in the queue, and the last one is followed by where the finger is, if that is another place |
+| a full queue (16) looked empty to the same read | all 16 were lost | only what does not fit is lost, and never the last state of the finger |
 
 ## 9P (#149)
 
@@ -270,18 +291,21 @@ which QEMU does not have either.
 | `scripts/clocktest-qemu.py` | the same image, and two of the Sticky | processes asleep, `/dev/time`, `timesync`, the panel, the touch and a Wi-Fi timer while each clock passes its limit |
 | `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
 | `scripts/faultio-qemu.py` | the same image, and the Sticky's | I2C transactions and flash commands that fail while `/data` is written and compacted, in an update, and with the touch in use |
+| `scripts/sleeptest-qemu.py` | the Sticky's image with `FAULTTEST=1` | a light sleep that fails, or whose program is killed, at each step; two asked for at once; refused, never started and slept, many times; the sleep screen of `wm/power` |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/netdrop/hold.py` | QEMU, the same Sticky image | 10 TCP and 24 UDP connections that no program reads: a download beside them, then every byte of the TCP ones |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
+| `scripts/test-pointer.sh` | host | the queue of taps (`devpointer.c`) with a reader that comes late |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
 
 All run in CI. Given the previous drivers (`SDC=`, `I2CC=`, `TOUCHC=`),
 `test-bus.sh` fails, and so do `styxfault` with the previous 9P code and the
 lock test with the previous order.
 
-The sleep changes have no automatic test: QEMU never enters light sleep. A
-requested `sleep 2` was run there by hand and gave everything back. The
-power off was run by hand too, with a simulated gauge (`BQTEST=1`,
+QEMU never enters light sleep, so `sleeptest-qemu.py` tests the way there and
+back and not the sleep itself: the wake by a button, the PLL, the current and
+the radios need the device. The power off was run by hand, with a simulated
+gauge (`BQTEST=1`,
 `echo 'battest 3100 0 -120' > /dev/i2cctl`): the warning, the devices stopped
 and the attempt to cut the rail, which stays on in QEMU.
 

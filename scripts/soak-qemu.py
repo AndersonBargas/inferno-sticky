@@ -229,6 +229,8 @@ def main():
                     help="KB a round the memory in use may climb (judged from 4 rounds on)")
     ap.add_argument("--plain", type=int, default=4,
                     help="every Nth round runs with the JIT off (0: none; default %(default)s)")
+    ap.add_argument("--need-apps", action="store_true",
+                    help="fail when a step finds its app missing from the image (the image of mksoakimage.sh has them)")
     ap.add_argument("--hold", type=int, default=12, help="seconds each program stays open")
     ap.add_argument("--board", type=int, default=30, help="seconds on Virgil's Board page")
     ap.add_argument("--settle", type=int, default=20, help="seconds of rest before the reading")
@@ -347,6 +349,8 @@ def main():
                     if cur is not None:
                         cur["plain"] = 1
                 elif word.startswith("skip "):
+                    if a.need_apps and word[5:] not in skipped:
+                        problems.append("%s is not in this image" % word[5:])
                     skipped.add(word[5:])
                 elif word == "tap tray":
                     threading.Thread(target=g.tap, args=(TRAY,), daemon=True).start()
