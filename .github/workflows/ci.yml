@@ -257,6 +257,10 @@ jobs:
         if: success() || failure()
         run: ./scripts/smoke-qemu.sh reterminal-sticky
 
+      - name: Touches and screenshots over the serial line
+        if: success() || failure()
+        run: python3 scripts/stickyctl-qemu.py
+
       - name: Out-of-memory tests (pools, JIT), failpoint image
         if: success() || failure()
         run: ./scripts/faulttest-qemu.sh run
