@@ -26,22 +26,33 @@ command -v "$ESPEMU" >/dev/null || { echo "smoke: no $ESPEMU" >&2; exit 1; }
 
 "$ROOT/scripts/test-epdimg.sh"
 
+# image [make arguments]
+image() {
+	make -C "$K" -j"$(getconf _NPROCESSORS_ONLN)" image "$@" &&
+	make -C "$K" flash BOOTLOADER="$BOOTLOADER" "$@"
+}
+
+# the emulator has no UART2, where the modem is: one more image, with it on
+# UART1, first so that the one left is the device's
 {
 	make -C "$K" rootfs &&
-	make -C "$K" -j"$(getconf _NPROCESSORS_ONLN)" image &&
-	make -C "$K" flash BOOTLOADER="$BOOTLOADER"
+	image MODEMUART=1 &&
+	cp "$K/flash.bin" "$OUT/uart1.bin" &&
+	image
 } >"$SMOKE/metalio-plus-build.log" 2>&1 || {
 	tail -30 "$SMOKE/metalio-plus-build.log" >&2
 	exit 1
 }
 
 # boot <name> <seconds> [emulator options]; ^P asks for the screen.  With
-# TYPE, what to type once a window opens
+# TYPE, what to type once a window opens, and LAST, a line that says all of it
+# happened: the clock of the emulator may run at half the host's, so <seconds>
+# is only the most to wait.  With FLASH, another image
 boot() {
 	name=$1
 	secs=$2
 	shift 2
-	cp "$K/flash.bin" "$OUT/$name.bin"
+	cp "${FLASH:-$K/flash.bin}" "$OUT/$name.bin"
 	: >"$SMOKE/$name.log"		# it is read while it grows
 	(
 		if [ -n "${TYPE:-}" ]; then
@@ -52,17 +63,21 @@ boot() {
 			done
 			sleep 3
 			printf '%s\n' "$TYPE"
-			sleep $((secs-11-i))
+			until grep -Eq "$LAST" "$SMOKE/$name.log" || [ $i -ge $((secs-13)) ]; do
+				sleep 1
+				i=$((i+1))
+			done
+			sleep 2
 		else
 			sleep $((secs-8))
 		fi
 		printf '\020'
 		sleep 6
 	) |
-		"$ESPEMU" --chip esp32s31 --psram-size 16M --timeout "${secs}s" \
+		"$ESPEMU" --chip esp32s31 --psram-size 16M --timeout "${secs}s" --exit-on FBEND \
 		$([ -n "$BOOTLOADER" ] || echo --skip-rom --skip-bootloader) \
 		--firmware "$OUT/$name.bin" "$@" 2>&1 |
-		sed -u -e 's/\r//g' -e '/write8 unmapped 0x0000/d' >"$SMOKE/$name.log" || true
+		sed -u -e 's/\r//g' -e 's/^dhcp: .*; retrying/&\n/' -e '/write8 unmapped 0x0000/d' >"$SMOKE/$name.log" || true
 }
 
 FAIL=0
@@ -99,13 +114,28 @@ if [ -n "$ESPEMU_TOOLS" ]; then
 echo 80 100 > /dev/light
 echo 6 16 > /dev/idle
 cat /dev/light /dev/battery /dev/idle > '#c/cons'" \
-		boot metalio-plus-touch 90 --cosim-tcp "127.0.0.1:$PORT" &
+		LAST='without use: turning off$' boot metalio-plus-touch 180 --cosim-tcp "127.0.0.1:$PORT" &
 	# the key held since before the boot; then an empty battery
 	board metalio-plus-notouch $((PORT+1)) --no-touch --key 0.01:power:6000 \
 		--gauge cx2271 --battery 3050:-200 &
 	boot metalio-plus-notouch 45 --cosim-tcp "127.0.0.1:$((PORT+1))" &
 fi
 wait
+if [ -n "$ESPEMU_TOOLS" ]; then
+	# a modem out of the factory, with the SIM in its second slot
+	# (the emulator puts what is typed on UART1 too, where it spoils a frame:
+	# type nothing, not even ^P, while packets go by)
+	board metalio-plus-modem $((PORT+2)) --modem new --tap 14:30:1184 --tap 18:50:876 &
+	TYPE="echo sim internal > /dev/modem
+echo on > /dev/modem
+sleep 25; ip/ping -n 5 -s 1400 8.8.8.8 > '#c/cons'
+cat /net/ndb /dev/modem > '#c/cons'
+echo at AT+CPIN? > /dev/modem; cat /dev/modem > '#c/cons'
+echo off > /dev/modem; sleep 1; cat /dev/modem > '#c/cons'" \
+		FLASH="$OUT/uart1.bin" LAST='^state off$' \
+		boot metalio-plus-modem 180 --cosim-tcp "127.0.0.1:$((PORT+2))" &
+	wait
+fi
 
 L=metalio-plus
 expect $L "16 MB of PSRAM pass the test"	'^psram: 16 MB, ok$'
@@ -126,7 +156,7 @@ expect $L "the toolbar is up"		'toolbar: menu'
 
 LOGS="metalio-plus metalio-plus-bare"
 if [ -n "$ESPEMU_TOOLS" ]; then
-	LOGS="$LOGS metalio-plus-touch metalio-plus-notouch"
+	LOGS="$LOGS metalio-plus-touch metalio-plus-notouch metalio-plus-modem"
 	L=metalio-plus-touch
 	expect $L "touch controller"	'^touch: FT6336U$'
 	expect $L "a tap reaches wm"	'wm: touch down x=15 y=592'
@@ -166,8 +196,22 @@ if [ -n "$ESPEMU_TOOLS" ]; then
 		FAIL=1
 	fi
 	expect $L "an empty battery turns it off"	'^battery: 30[45][0-9] mV: turning off$'
+	expect $L "says there is no modem"	'^modem: no answer$'
 	expect $L-board "with its pulses"	'^board: off$'
 	expect $L-board "supplies in order"	'^board: ok$'
+	L=metalio-plus-modem
+	expect $L "the modem is found"	'^modem: found at [23]000000 baud$'
+	expect $L-board "its radio is off until asked for"	'^modem: radio off$'
+	expect $L "it connects"		'^modem: connected$'
+	expect $L "/dev/modem"		'^state connected$'
+	expect $L "operator"		'^operator Simulated Net$'
+	expect $L "the other SIM"	'^sim internal 8900'
+	expect $L "an address by DHCP"	'^ip=192\.168\.10\.2 '
+	expect $L "packets of 1400 bytes"	'^4: rtt '
+	expect $L "a command by hand"	'^reply \+CPIN: READY$'
+	expect $L "it turns off"	'^state off$'
+	expect $L-board "it may sleep"	'^modem: 5 pings, slept [1-9]'
+	expect $L-board "the lines and the frames"	'^board: ok$'
 fi
 
 for L in $LOGS; do

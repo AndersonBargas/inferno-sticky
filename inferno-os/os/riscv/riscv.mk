@@ -7,7 +7,7 @@
 # The machine sets MACH_OBJ (its own objects) and MACH_CFLAGS (HEAPLO and
 # HEAPHI, the bounds of its RAM, see include/interp.h), and may set ARCH, ROOTFSMAX,
 # ROOTEXCLUDE, LDSCRIPT, MACHPORT (more files of os/port) and MACHDIR (more
-# headers).  Toolchain: Espressif's riscv32-esp-elf (comes with
+# headers).  MACHSHARED adds to SHARED.  Toolchain: Espressif's riscv32-esp-elf (comes with
 # ESP-IDF), or any riscv32 GCC with an rv32imac/ilp32 libgcc, through
 # RISCV=/path/bin/prefix-.
 
@@ -49,7 +49,7 @@ LI = runt conv string heap gc link load readmod raise sign stack xec alt dec geo
 # Portable files that live in the ESP32-S3 port.  Their #include "mem.h"
 # looks first beside the source, so they are compiled through a link in
 # shared/, where only this machine's headers can be found.
-SHARED = ramfs klog rootsel modtab fpcontrol fdlibmw
+SHARED = ramfs klog rootsel modtab fpcontrol fdlibmw $(MACHSHARED)
 SHARED_OBJ = $(SHARED:%=shared/%.o)
 ARCH_OBJ = l.o trap.o clock.o console.o main.o stubs.o random.o flash.o nojit.o
 
@@ -110,9 +110,10 @@ shared/%.c: $(S3)/%.c
 	@mkdir -p shared
 	ln -sf $< $@
 .PRECIOUS: shared/%.c
-errstr.h: $(S3)/errstr.h
+errstr.h etherif.h: %: $(S3)/%
 	ln -sf $< $@
 os/port/proc.o: errstr.h
+shared/devether.o modem.o: etherif.h
 
 $(SHARED_OBJ): %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -149,7 +150,7 @@ rootfs-console.h rootfs-full.c rootfs-full.h: | rootfs-console.c
 clean:
 	rm -rf os shared lib libs.a libinterp libtk libmemlayer libdraw libmemdraw \
 		libsec libmp libkeyring libkern libmath
-	rm -f *.o *.d .imgconf .kernrev errstr.h kernel.elf kernel.map kernel.bin partitions.bin flash.bin rootfs.img \
+	rm -f *.o *.d .imgconf .kernrev .modemuart errstr.h etherif.h kernel.elf kernel.map kernel.bin partitions.bin flash.bin rootfs.img \
 		rootfs-console.[ch] rootfs-full.[ch]
 
 .PHONY: all rootfs clean FORCE

@@ -169,7 +169,8 @@ epdpoweroff(void)
 
 /*
  * The line also resets the 4G modem and the camera: only for the start,
- * before either is in use.
+ * before either is in use (modem.c looks long enough
+ * for a modem that starts again).
  */
 int
 touchreset(void)
@@ -199,4 +200,5 @@ boardinit(void)
 	keysinit();
 	batteryinit();
 	idleinit();
+	modeminit();
 }

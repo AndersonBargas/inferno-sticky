@@ -298,7 +298,7 @@ the limits (the LUT itself is approximate, so there is no ghosting in QEMU).
 | `inferno-os/os/reterminal-sticky/` | the board, Inferno style: `board.h` (pins, buses, panel geometry), `board.c` (`boardearly`/`boardinit` hooks called by `main.c`), `conf.c` (device table), the board's drivers (SSD1677 panel, GT911 touch, sensors, fuel gauge, buttons, buzzer, power latch, microSD), the root FS tables and the `Makefile` you run; objects and `kernel.bin` land here |
 | `inferno-os/os/esp32s3-devkitc/` | a second board: the bare ESP32-S3-DevKitC-1, console only (see [`docs/boards.md`](docs/boards.md)) |
 | `inferno-os/os/riscv/`, `os/qemu-rv32/`, `os/esp32s31/` | RISC-V (RV32) kernel: the architecture, a QEMU test machine, and the ESP32-S31, so far on an emulator only (see [`docs/riscv.md`](docs/riscv.md)) |
-| `inferno-os/os/metalio-plus/` | Metalio E-Ink4 Plus (ESP32-S31): the e-paper panel, touch, keys, front light, battery and the window system, so far on an emulator only (see [`docs/metalio-plus.md`](docs/metalio-plus.md)) |
+| `inferno-os/os/metalio-plus/` | Metalio E-Ink4 Plus (ESP32-S31): the e-paper panel, touch, keys, front light, battery, 4G modem and the window system, so far on an emulator only (see [`docs/metalio-plus.md`](docs/metalio-plus.md)) |
 | `inferno-os/appl/sticky/` | the Sticky's Limbo programs: the window system as it runs here (`wm/`: wm, toolbar, keyboard, wmstart), Virgil and the settings module (`settings/`), themes and title bars (`lib/`), the one-setting commands (`cmd/`) |
 | `inferno-os/libdraw/`, `libinterp/` | Inferno libraries patched for this target (font packs, Dis VM) |
 | `rootimg/`, `rootimg-console/` | root FS contents: full image and small console fallback |

@@ -18,6 +18,10 @@ extern Dev consdevtab, dupdevtab, pipedevtab, rootdevtab, XXXdevtab, progdevtab,
 #ifdef BOARDDEV
 extern Dev BOARDDEV;
 #endif
+#ifdef ETHER
+extern Dev etherdevtab;
+extern void ETHER(void), ethermediumlink(void);
+#endif
 
 Dev *devtab[] =
 {
@@ -40,6 +44,9 @@ Dev *devtab[] =
 	&dupdevtab,	/* #d: /fd */
 	&ssldevtab,	/* #D: SSL record layer */
 	&pipedevtab,	/* #|: pipes */
+#ifdef ETHER
+	&etherdevtab,	/* #l: ethernet-like interfaces, on /net */
+#endif
 	&ipdevtab,	/* #I: IP stack, on /net */
 	nil
 };
@@ -62,4 +69,8 @@ links(void)
 {
 	loopbackmediumlink();
 	netdevmediumlink();
+#ifdef ETHER
+	ethermediumlink();
+	ETHER();
+#endif
 }

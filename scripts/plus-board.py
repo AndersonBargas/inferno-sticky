@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """The Metalio E-Ink4 Plus around the chip, for esp-emu --cosim-tcp:
 the TCA9555 expander with its keys, the TPS65185 supply, the FT6336U touch
-controller, the front light, the battery's gauge and the charger.
+controller, the front light, the battery's gauge, the charger and the 4G
+modem (nt26.py).
 
     plus-board.py TOOLS PORT [--no-touch] [--tap SECONDS:X:Y[:MS] ...]
                   [--key SECONDS:NAME[:MS] ...] [--battery MV:MA]
-                  [--gauge bq27220|cx2271]
+                  [--gauge bq27220|cx2271] [--modem none|new|used]
 
 TOOLS is the tools/ directory of github.com/espressif/esp-emulator, which has
 the protocol.  X and Y are panel pixels, held upright: 684x1216.  A tap or a
 key (volup, voldown, power) lasts 150 ms, or MS; home, back and next are taps
 at 100, 200 and 300:1600.  SECONDS are of the emulated clock, from the start,
 or written +SECONDS from when the firmware sets the light to warm only, which
-a test does when it is ready for them.  It prints what the light does and when
+a test does when it is ready for them.  A new modem has yet to be set up; its
+SIM is the internal one, and the external slot is empty.  It prints what the light does and when
 it is told to turn off, which it does not, as with a cable; and at the end
 what the firmware did wrong, or `board: ok'.
 """
@@ -28,10 +30,12 @@ ap.add_argument("--tap", action="append", default=[])
 ap.add_argument("--key", action="append", default=[])
 ap.add_argument("--battery", default="3900:-150")
 ap.add_argument("--gauge", choices=("bq27220", "cx2271"), default="bq27220")
+ap.add_argument("--modem", choices=("none", "new", "used"), default="none")
 args = ap.parse_args()
 sys.path.insert(0, args.tools)
 from cosim_tcp import wire                          # noqa: E402
 from cosim_tcp.device import Device, Session        # noqa: E402
+import nt26                                         # noqa: E402
 
 SDA, SCL, XINT, INT, COOL, WARM, XOE = 0, 1, 2, 5, 6, 7, 18
 EXPANDER, TPS, TOUCH = 0x20, 0x68, 0x38
@@ -73,6 +77,13 @@ class Board(Device):
         self.reset_at = None                        # when touch left reset
         self.unread = set()                         # expander ports changed
         self.light = {COOL: 0.0, WARM: 0.0}
+        self.modem = None
+        if args.modem != "none":
+            self.modem = nt26.Nt26(
+                lambda pin, v: self.bus.drive(pin, v),
+                lambda pin, v, w: self.bus.send(wire.pulse_drive(self.bus.now, pin, v, w)),
+                lambda b: self.bus.send(wire.ld(11, wire.ld(1, b))),
+                self.bad, (False, True), args.modem == "new")
         self.events = []                            # (ns, what, value)
         self.later = []                             # the same, for +SECONDS
         for t in args.tap:
@@ -91,9 +102,14 @@ class Board(Device):
 
     def claims(self):
         pwm = wire.field(3, wire.varint(1 << COOL | 1 << WARM))
-        gpio = wire.field(1, wire.varint(1 << INT | 1 << XINT)) \
-            + wire.field(2, wire.varint(1 << XOE)) + pwm
-        return [wire.ld(1, gpio)] + [
+        drive, watch, uart = 1 << INT | 1 << XINT, 1 << XOE, []
+        if self.modem:
+            drive |= 1 << nt26.SRDY
+            watch |= 1 << nt26.MRDY
+            pins = wire.field(1, wire.varint(nt26.TX)) + wire.field(2, wire.varint(nt26.RX))
+            uart = [wire.ld(4, pins)]
+        gpio = wire.field(1, wire.varint(drive)) + wire.field(2, wire.varint(watch)) + pwm
+        return [wire.ld(1, gpio)] + uart + [
             wire.i2c_claim(a, SCL, SDA) for a in self.reg
             if a != TOUCH or not args.no_touch]
 
@@ -107,8 +123,12 @@ class Board(Device):
     def start(self, now):
         self.bus.drive(INT, 1)
         self.bus.drive(XINT, 1)
+        if self.modem:
+            self.bus.drive(nt26.SRDY, 1)
 
     def tick(self, now):
+        if self.modem:
+            self.modem.tick(now)
         while self.events and self.events[0][0] <= now:
             _, what, value = self.events.pop(0)
             what(value)
@@ -149,7 +169,13 @@ class Board(Device):
             self.events += [(self.bus.now + at, *e) for at, *e in self.later]
             self.later = []
 
+    def uart(self, data):
+        if self.modem:
+            self.modem.uart(data)
+
     def gpio(self, pin, level):
+        if pin == nt26.MRDY and self.modem:
+            self.modem.level(level, self.bus.now)
         if pin == XOE and level != self.xoe:
             self.xoe = level
             if level and not self.rails():
@@ -209,6 +235,8 @@ class Board(Device):
             self.reset_at = self.bus.now
         elif not self.pins(1) & TOUCHRST:
             self.reset_at = None
+        if self.modem:
+            self.modem.reset(self.reset_at)
 
     def closed(self):
         c = self.reg[CHARGER]
@@ -219,6 +247,8 @@ class Board(Device):
             self.wrong.append("the panel never had supplies")
         if self.events or self.later:
             self.wrong.append("the emulator left before the last tap")
+        if self.modem:
+            print(f"modem: {self.modem.pings} pings, slept {self.modem.slept} times")
         for w in self.wrong:
             print("board:", w)
         print("board: ok" if not self.wrong else "board: FAIL", flush=True)
@@ -227,7 +257,10 @@ class Board(Device):
 class Bus(Session):
     def frame(self, topic, payload):
         super().frame(topic, payload)
-        state = wire.decode(payload).get(12)        # PwmState
+        msg = wire.decode(payload)
+        if 10 in msg:                               # UartTx
+            self.each("uart", wire.decode(msg[10]).get(2, b""))
+        state = msg.get(12)                         # PwmState
         if state is not None:
             state = wire.decode(state)
             self.each("pwm", state[1], state.get(2, 0), state.get(3, 0))

@@ -32,6 +32,15 @@
 #define	BOARD_CX2271_ADDR	0x18
 #define	BOARD_CHARGER_ADDR	0x6B	/* CX25601N */
 
+/* NT26 4G modem; its reset and supply are on the expander */
+#ifndef BOARD_MODEM_UART
+#define	BOARD_MODEM_UART	2
+#endif
+#define	BOARD_MODEM_TX		58
+#define	BOARD_MODEM_RX		59
+#define	BOARD_MODEM_MRDY	60	/* low: we are awake */
+#define	BOARD_MODEM_SRDY	3	/* low: it is */
+
 /* front light, LED drivers that take a PWM */
 #define	BOARD_LIGHT_COOL	6
 #define	BOARD_LIGHT_WARM	7

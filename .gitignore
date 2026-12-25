@@ -54,6 +54,7 @@ qemu/build-src/
 # per-build configuration stamp (os/*/Makefile)
 inferno-os/os/*/.imgconf
 inferno-os/os/*/.kernrev
+inferno-os/os/*/.modemuart
 
 # generated from iramhot.in by the Makefile (IRAMHOT)
 inferno-os/os/*/iramhot.ld
@@ -86,4 +87,5 @@ inferno-os/os/esp32s31/errstr.h
 inferno-os/os/esp32s31/shared/
 inferno-os/os/metalio-plus/rootfs-*.[ch]
 inferno-os/os/metalio-plus/errstr.h
+inferno-os/os/metalio-plus/etherif.h
 inferno-os/os/metalio-plus/shared/

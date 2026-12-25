@@ -1,12 +1,13 @@
 # Metalio E-Ink4 Plus
 
 > **Resumo em português.** `os/metalio-plus/` é a placa: ESP32-S31, e-paper
-> de 4,7", toque, teclas, luz frontal e bateria. O `wm` abre no emulador da Espressif
+> de 4,7", toque, teclas, luz frontal, bateria e modem 4G. O `wm` abre no emulador da Espressif
 > e responde a toques e teclas simulados, e o driver faz a varredura do
 > painel nele, mas o emulador **não tem painel**: nada disto rodou no
 > aparelho. Segurar power por 3 s desliga; sem uso, ele apaga a luz em 5 min
-> e, sem cabo, desliga em 30 min. O 4G e a câmera ainda não têm
-> driver.
+> e, sem cabo, desliga em 30 min. O 4G começa desligado e
+> liga com `echo on > /dev/modem`; só foi testado com um modem simulado. A
+> câmera ainda não tem driver.
 
 The board is an ESP32-S31 (see [`riscv.md`](riscv.md)) with an E0470A14
 e-paper panel, 1216x684, without a controller: the chip makes the waveform.
@@ -25,7 +26,8 @@ esp-emu --chip esp32s31 --firmware flash.bin --skip-rom --skip-bootloader \
 `^P` on the console sends the screen, for `scripts/fbdump2png.py`.
 `emulator.json` stands in for the board's chips.  `scripts/plus-board.py` does
 too, and can touch the screen (`--tap SECONDS:X:Y`, in panel pixels) and press
-keys (`--key SECONDS:NAME`).
+keys (`--key SECONDS:NAME`); with `--modem`, `scripts/nt26.py` is the 4G
+modem.
 
 ## Files
 
@@ -36,7 +38,8 @@ keys (`--key SECONDS:NAME`).
 | `epd.c` | the scan, and the process that updates the panel |
 | `epdimg.c` | screen to panel: turn, scale, dither, bus lines; tested on the host by `scripts/test-epdimg.sh` |
 | `touch.c` | FT6336U touch controller, to `/dev/pointer` |
-| `keys.c` | the keys, and `#B`: `/dev/buttons`, `/dev/light`, `/dev/battery`, `/dev/poweroff`, `/dev/idle` |
+| `keys.c` | the keys, and `#B`: `/dev/buttons`, `/dev/light`, `/dev/battery`, `/dev/poweroff`, `/dev/idle`, `/dev/modem` |
+| `modem.c` | the 4G modem, as `/net/ether0` |
 | `light.c` | the front light |
 | `battery.c` | the battery's gauge and the charger |
 | `power.c` | turning the board off |
@@ -137,6 +140,36 @@ emulator does not have the wake-up the keys use, so it waits for a device to
 measure.  So does running faster than the 80 MHz the bootloader leaves: the
 chip goes to 320, maybe with another core voltage.
 
+## 4G
+
+```sh
+echo on > /dev/modem           # off after every boot
+cat /dev/modem                 # state, operator, signal, SIM, firmware, IMEI
+echo sim internal > /dev/modem # or external
+echo at AT+CPIN? > /dev/modem  # any command; the reply is in the next read
+echo off > /dev/modem
+```
+
+**It uses the SIM's data from the moment it is on**, and nothing turns it off
+but `off` or a restart.  An address comes by itself some 20 s after `state
+connected`, as `ip/dhcp` tries again only so often.  A failure shows as
+`reason`, and is tried again every minute.  The SIM's choice is the modem's to
+keep; a PIN is not asked for, so the SIM must not have one.  Calls and SMS are
+not done.
+
+The modem is an NT26, on UART2 at 2 or 3 Mbaud, whichever it answers at.  The
+UART carries frames, with an Ethernet packet or the text of an AT command, and
+two pins say which side is awake (`modem.c` has the protocol).  To us it is a
+router at 192.168.10.1.  The first time, if the maker's firmware has not done
+it, the driver sets that network mode, which the modem keeps.
+
+There is an NT26 for each region, and the maker's code does not say which one
+the board has: `firmware` in `/dev/modem` tells.  Without the bands of the
+operator it stays in `searching` and then fails with `no network`.
+
+The emulator has only UART0 and 1, so its tests use an image built with
+`MODEMUART=1`; **that image does not find the modem on the device**.
+
 ## Tested, and not
 
 On the emulator: the supplies come up and go down in order and never without
@@ -147,7 +180,9 @@ and the system runs.  Two simulated taps open the start menu and a shell,
 the keys give their events, and the light gets the duty asked for.
 Both gauges are read, and the board is told to turn off, by the key and by an
 empty battery, with the supplies and the light already off.  Without the touch
-chip the system runs.
+chip the system runs.  With the simulated modem, which does what the maker's
+firmware expects of it, the radio connects, the address comes by DHCP and
+packets of 1400 bytes come back whole.
 
 Only the device can show:
 
@@ -159,6 +194,8 @@ Only the device can show:
 - how bright the light is;
 - how much current each state takes;
 - whether the pulses turn it off, with and without a cable;
+- whether the modem does what the simulated one does, on UART2, and whether
+  the interrupts keep up with it: `lost` in `/net/ether0/ifstats` counts;
 - the sign of the current, and how far the percentage is from the truth;
 - which hardware revision it is.  On 1.2, `XSTL` and `MODE` are other pins.
 
