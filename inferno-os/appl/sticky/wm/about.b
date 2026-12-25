@@ -60,7 +60,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	sys->print("about: modules loaded\n");
 	tkclient->init();
 	sys->print("about: tkclient init ok\n");
-	(t, menubut) := tkclient->toplevel(ctxt, "", "About Inferno", Tkclient->Resize);
+	(t, menubut) := tkclient->toplevel(ctxt, "", "About Inferno", Tkclient->Appl);
 	sys->print("about: toplevel ok\n");
 
 	sys->print("about: before sysctl\n");

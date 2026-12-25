@@ -32,6 +32,7 @@ struct TkLabel
 	int		check;		/* check/radiobutton/choicebutton state */
 	int		indicator;		/* -indicatoron setting */
 	char*		menu;
+	int		colbreak;		/* menu entry that starts a new column */
 
 	char**	values;
 	int nvalues;

@@ -63,7 +63,8 @@ with):
 ```
 
 In any other image the two steps say `soak: skip <name>`, do nothing, and
-the report says they were not run. The sources of the kernel are the same;
+the report says they were not run. With `--need-apps`, which the
+workflow passes when it builds this image, a missing app fails the run. The sources of the kernel are the same;
 the root FS is 1.3 MB larger, and the tables of the root FS in RAM with it.
 
 ### A round without the JIT
@@ -194,6 +195,7 @@ workflow.
 - QEMU has no radio, no battery gauge and no real panel timing: leaks in the
   Wi-Fi path, in sleep and in the drivers of the sensors do not show here.
 - Programs are killed, not closed with their own button (Virgil is the
-  exception: `close` is its Close button).
+  exception: `close` is its Close button). [`closetest.md`](closetest.md)
+  covers the buttons.
 - The apps of the catalog (Charon, chess, ...) are not in the image and are
   not opened.
