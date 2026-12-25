@@ -171,7 +171,7 @@ extern char*	wifi_status(char*, char*, int);
 static long
 wifstat(Ether *e, void *a, long n, ulong off)
 {
-	enum { Nbuf = 192 + 16*80 };
+	enum { Nbuf = 320 + 16*80 };
 	char *buf, *p;
 	long r;
 
@@ -192,7 +192,7 @@ wifstat(Ether *e, void *a, long n, ulong off)
 	return r;
 }
 
-/* scan, essid, key, wpa3, join, leave, sleep (see wifi_ctl in wifi.c) */
+/* scan, essid, key, wpa3, join, leave, roam, sleep (see wifi_ctl in wifi.c) */
 static long
 wctl(Ether *e, void *a, long n)
 {
