@@ -112,8 +112,6 @@
  * a quiet moment is tried again this much later: the battery guard reads a
  * charge that is refreshed once a minute.
  */
-#define	EPDSHOWNMAX	60000	/* longest wait of "shown N", ms */
-#define	EPDSHOWNPOLL	20
 #ifndef EPDRETRYMS
 #define	EPDRETRYMS	60000
 #endif
@@ -387,7 +385,6 @@ static ulong lastfbfnv;		/* its hash; only while there is no shadow */
 static Rendez epdr;		/* acorda o kproc quando ha' desenho novo */
 static volatile int epdgen;	/* cada flushmemscreen incrementa */
 static int epdlast;		/* ultima geracao ja' enviada (so' o kproc) */
-static volatile int epdshown;	/* the glass has every drawing up to this epdgen */
 
 /*
  * Contadores do caminho flush -> refresh (round 77).  O beat mostra
@@ -476,8 +473,8 @@ static int quietcap;		/* this refresh was started by epdmaxwait */
  * The 4-grey full, 0x22=0xD7 with the temperature forced to 0x67 (1.2 s),
  * is not a clearing one: it expects a white glass, and over another image
  * it leaves that image showing through and the levels short.  It is left
- * for the sleep screen, which stays for hours, after a 0xF7 that clears the
- * glass, and for "dither off".  No partial runs over its greys (glassgrey).
+ * for "clean grey", after a 0xF7 that clears the glass, and for "dither
+ * off".  No partial runs over its greys (glassgrey).
  */
 
 /* /dev/epdctl "fadetest N": see fadestep() */
@@ -587,8 +584,8 @@ static int idlems = EPDIDLEMS;	/* quiet time before the next epdidle() */
 static int cleanwait;		/* and how much longer for a clean that is due */
 /*
  * /dev/epdctl "clean": the next refresh is a full whatever it changes.
- * "clean grey" is the one wm/power asks for before the sleep screen, so
- * the mascot goes on clean glass and in true greys.  Only there: no
+ * "clean grey" is for a picture that stays: clean glass, and true greys
+ * (the sleep screen was one, until sleeppic.c).  Only there: no
  * partial runs over true greys, so the refresh after it is a full too,
  * and with the plain "clean" doing it that was the clock's next minute.
  */
@@ -1782,12 +1779,42 @@ bwrow(uchar *fb, int w, int h, int y, ulong *row)
 }
 
 /*
+ * The sleep screen (sleeppic.c, made by scripts/sleepscreen.py): the lengths
+ * of the runs of one colour, row after row, white first.  255 is 255 pixels
+ * and the run goes on.
+ */
+enum {
+	Black, White,		/* the whole glass in one colour */
+	Piclight, Picdark,
+};
+static uchar *runp;
+static int runleft, runlast, runwhite;
+
+static void
+picrow(uchar *row, int dark)
+{
+	int x;
+
+	memset(row, 0, ROWBYTES);
+	for(x = 0; x < PANELW; x++){
+		while(runleft == 0){
+			if(runlast != 255)
+				runwhite = !runwhite;
+			runleft = runlast = *runp++;
+		}
+		runleft--;
+		if(runwhite != dark)
+			row[x>>3] |= 0x80>>(x&7);
+	}
+}
+
+/*
  * The black and white full of one image, reset included: the frame, with
- * the greys as the dither pattern, or with fb == nil the whole glass in one
- * colour.  The panel powers itself off at the end.
+ * the greys as the dither pattern, or with fb == nil what `what' says.  The
+ * panel powers itself off at the end.
  */
 static int
-monofull(uchar *fb, int w, int h, int white, int fills)
+monofull(uchar *fb, int w, int h, int what, int fills)
 {
 	static uchar homex[] = { 0x00, 0x00 };
 	static uchar homey[] = { 0xdf, 0x01 };
@@ -1799,7 +1826,7 @@ monofull(uchar *fb, int w, int h, int white, int fills)
 		return -1;
 	cmd1(0x3c, 0x01);
 	phase(PH_PLANES);
-	memset(row, white ? 0xff : 0, sizeof row);
+	memset(row, what == White ? 0xff : 0, sizeof row);
 	for(pass = 0; pass < 2; pass++){
 		cmddata(0x4e, homex, sizeof homex);
 		cmddata(0x4f, homey, sizeof homey);
@@ -1807,9 +1834,13 @@ monofull(uchar *fb, int w, int h, int white, int fills)
 		DC_LO();
 		spibyte(pass == 0 ? 0x24 : 0x26);
 		DC_HI();
+		runp = sleeppic;
+		runleft = runlast = runwhite = 0;
 		for(y = 0; y < PANELH && !epdabort; y++){
 			if(fb != nil)
 				bwrow(fb, w, h, y, row);
+			else if(what >= Piclight)
+				picrow((uchar*)row, what == Picdark);
 			spiwrite((uchar*)row, ROWBYTES);
 		}
 		CS_HI();
@@ -1820,7 +1851,7 @@ monofull(uchar *fb, int w, int h, int white, int fills)
 	cmd1(0x21, 0x00);
 	cmd1(0x22, 0xf7);
 	cmd(0x20);
-	return waitidleus(MONOMAX*1000UL, fb != nil ? "clear" : "wipe");
+	return waitidleus(MONOMAX*1000UL, fb != nil ? "clear" : what >= Piclight ? "sleep screen" : "wipe");
 }
 
 /*
@@ -2335,38 +2366,49 @@ spibusunlock(void)
 static int	epdsleepheld;
 
 /*
- * /dev/epdctl "blank 1": the next sleep leaves the glass white, and the wake
- * brings the screen back.  For a sleep screen there was no memory for
- * (wm/power): with the old screen on it the device looks hung.  It takes no
- * memory and touches no window.
+ * /dev/epdctl "sleepscreen light|dark": the next sleep shows the sleep
+ * screen, black on white or the other way round, and the wake brings the
+ * screen back.  It goes from the flash to the panel a row at a time: it
+ * takes no memory, and no window or drawing can be over it.
  */
-int	epdblank;
-static int blanked;
+int	epdsleepscreen;		/* 0 none, 1 light, 2 dark */
+static int pictured;
 static int wiping;		/* the waveform is one colour, not the frame */
 
 void
 epdsleeplock(void)
 {
+	int i;
+
 	if(!epdok)
 		return;
 	qlock(&spibus);
 	epdsleepheld = 1;
-	if(waserror()){		/* the failpoint, or killed while the glass goes blank */
+	if(waserror()){		/* the failpoint, or killed while the sleep screen is shown */
 		epdsleepunlock();
 		nexterror();
 	}
 	faultstep(StepPaneloff);
-	if(epdblank){
-		epdblank = 0;
-		blanked = 1;
+	if(epdsleepscreen){
+		pictured = 1;
 		panelunk = 1;		/* the wake sends the whole screen */
 		lutok = 0;
-		spierr = 0;
-		epdabort = 0;
 		wiping = 1;
-		if(monofull(nil, 0, 0, 1, 0) < 0)
-			print("epd: the glass did not go blank for the sleep\n");
+		for(i = 0; i < 2; i++){
+			spierr = 0;
+			epdabort = 0;
+			if(monofull(nil, 0, 0, epdsleepscreen == 2 ? Picdark : Piclight, 1) == 0){
+				print("epd: the sleep screen is on the glass\n");
+				break;
+			}
+			epdfails++;
+			print("epd: the sleep screen failed\n");
+			if(spihw)
+				spifail("sleep screen");	/* the second in bit-bang */
+		}
 		wiping = 0;
+		epdabort = 0;
+		epdsleepscreen = 0;
 		phase(PH_SLEEP);
 	}
 	poperror();
@@ -2380,8 +2422,8 @@ epdsleepunlock(void)
 		return;
 	epdsleepheld = 0;
 	qunlock(&spibus);
-	if(blanked){
-		blanked = 0;
+	if(pictured){
+		pictured = 0;
 		epdgen++;
 		wakeup(&epdr);
 	}
@@ -2391,7 +2433,7 @@ epdsleepunlock(void)
 static int
 refresh(void)
 {
-	int i, r, gen;
+	int i, r;
 
 	qlock(&spibus);
 	if(waserror()){
@@ -2399,14 +2441,10 @@ refresh(void)
 		nexterror();
 	}
 	r = Rfail;
-	gen = epdgen;
 	for(i = 0; i < 2 && r == Rfail; i++){
 		epdabort = 0;
-		gen = epdgen;	/* what is drawn from here on may miss this image */
 		r = dorefresh();
 	}
-	if(r != Rfail)
-		epdshown = gen;
 	epdabort = 0;
 	poperror();
 	qunlock(&spibus);
@@ -2688,7 +2726,7 @@ wipe(void)
 		epdabort = 0;
 		panelunk = 1;
 		wiping = 1;
-		r = monofull(nil, 0, 0, i & 1, 0);
+		r = monofull(nil, 0, 0, i & 1 ? White : Black, 0);
 		wiping = 0;
 		phase(PH_SLEEP);
 		poperror();
@@ -2911,36 +2949,6 @@ int
 epdbusy(void)
 {
 	return ndirty > 0 || epdinrefresh != 0;
-}
-
-/*
- * /dev/epdctl "shown N": wait until all that was drawn before the call is on
- * the glass, for N ms at most.  Returns nil, or why it is not there.  A
- * refresh that failed is tried again by the kproc, so it is not the end of
- * the wait; a panel that was given up is.  Nor may a waveform be running
- * (panelunk): a later refresh, or a wipe, which the sleep would stop half way.
- */
-char*
-epdwaitshown(int ms)
-{
-	int want, i;
-	ulong t;
-
-	if(ms <= 0 || ms > EPDSHOWNMAX)
-		ms = EPDSHOWNMAX;
-	want = epdgen;
-	t = nowus();
-	for(i = 0; (int)(epdshown - want) < 0 || panelunk || wipeleft > 0; i++){
-		if(!epdok)
-			return "the panel is off";
-		if((epdclockok ? usince(t)/1000 : i*EPDSHOWNPOLL) >= ms){
-			print("epd: a drawing is not on the glass after %d ms (phase=%s fails=%lud)\n",
-				ms, phasename[epdphase], epdfails);
-			return "the panel did not show it in time";
-		}
-		tsleep(&up->sleep, return0, nil, EPDSHOWNPOLL);
-	}
-	return nil;
 }
 
 int

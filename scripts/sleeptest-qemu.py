@@ -20,8 +20,8 @@ kill    the program that asked for the sleep is killed at each step.
 two     two programs ask at once, and one of them is killed.
 chip    many sleeps in a row: slept, refused by the chip, and never started.
 screen  a sleep on a schedule, with the sleep screen of wm/power.
-busy    the glass while it sleeps: the sleep screen, also with the CPU taken,
-        and a notice or a blank glass when there is no memory for it.
+busy    the glass while it sleeps: the sleep screen, light and dark, also with
+        the CPU and the panel busy and with no memory left for images.
 
 After each one the glass shows the start menu when it is tapped, a recording
 goes on, /dev/msec agrees with the clock of this machine plus the time slept,
@@ -257,7 +257,7 @@ def screen(c):
         c.run("echo wakein 600 > /dev/power; echo sleepin 10 > /dev/power")
         before = c.glass()
         start = len(c.m.out)
-        c.expect(how + ": no sleep screen", c.seen(rb"power: sleep screen", 30, start))
+        c.expect(how + ": no sleep screen", c.seen(rb"epd: the sleep screen is on the glass", 40, start))
         if "woke" in how:
             c.expect("no wake", c.seen(rb"sleep: woke by timer after (\d+)", 30, start))
             c.slept += 1000*int(re.search(rb"woke by timer after (\d+)", c.m.out[start:]).group(1))
@@ -292,6 +292,8 @@ def asleep(c, what, load=None):
     c.sleeps += 1
     if load:
         c.expect(what + ": the load did not end", c.seen(rb"load ends", 90, start))
+        # it may start only after the wake, when the shell had no CPU before
+        c.expect(what + ": the wipe did not end", c.seen(rb"epd: wipe done", 40, start))
     c.run("echo wakein off > /dev/power", 60)
     return shot
 
@@ -307,44 +309,46 @@ def pixels(shot):
     return shot[-800*480*3::3]
 
 
-def notice(shot):
-    """the four sides of the 160x48 in the middle of a 400x240 screen"""
-    p = pixels(shot)
-    x0, y0, x1, y1 = 240, 192, 559, 287
-    side = [p[y0*800+x0:y0*800+x1+1], p[y1*800+x0:y1*800+x1+1],
-            p[y0*800+x0:y1*800+x0+1:800], p[y0*800+x1:y1*800+x1+1:800]]
-    return all(max(s) < 0x80 for s in side)
+def picture():
+    """the sleep screen, from the runs of sleeppic.c"""
+    with open(os.path.join(ROOT, "inferno-os/os/reterminal-sticky/sleeppic.c")) as f:
+        runs = [int(n) for n in f.read().split("{")[1].split("}")[0].split(",") if n.strip()]
+    out, white = bytearray(), True
+    for n in runs:
+        out += (b"\1" if white else b"\0")*n
+        if n != 255:
+            white = not white
+    return bytes(out)
 
 
 def busy(c):
-    """the sleep screen is on the glass before the sleep, also with the CPU
-    taken; with no memory for its window a small notice is, and with none
-    at all the glass goes blank"""
+    """the sleep screen is on the glass in the sleep, whatever goes on"""
     c.start(mic=False)
-    awake = c.glass()
-    ref = asleep(c, "idle")
-    c.expect("idle: the glass did not change", ref != awake)
-    c.alive("idle")
+    light = picture()
+    dark = bytes(1 - v for v in light)
+    c.expect("sleeppic.c is not 800x480", len(light) == 800*480)
 
-    c.expect("busy: not the sleep screen", asleep(c, "busy", LOAD) == ref)
-    c.alive("busy")
+    def sleep(what, want, load=None):
+        shot = asleep(c, what, load)
+        c.expect(what + ": not the sleep screen", bytes(v >> 7 for v in pixels(shot)) == want)
+        c.alive(what)
 
-    for kb, what in (40, b"notice"), (0, b"blank"):
-        name = "%d KB for images" % kb
+    sleep("idle", light)
+    sleep("busy", light, LOAD)
+    for kb in 40, 0:
         start = len(c.m.out)
         c.type("{pctl newpgrp; imgfill %d > '#c/cons'} &" % kb)
         c.type("p=$apid")
-        c.expect(name + ": the memory was not taken", c.seen(rb"imgfill: \d+ KB taken", 30, start))
-        shot = asleep(c, name)
-        if what == b"blank":
-            c.expect(name + ": the glass is not blank", len(set(pixels(shot))) == 1)
-        else:
-            c.expect(name + ": no frame of the notice", notice(shot) and not notice(awake))
+        c.expect("%d KB: the memory was not taken" % kb, c.seen(rb"imgfill: \d+ KB taken", 30, start))
+        shot = asleep(c, "%d KB" % kb)
+        c.expect("%d KB for images: not the sleep screen" % kb,
+                 bytes(v >> 7 for v in pixels(shot)) == light)
         c.type("echo killgrp > /prog/$p/ctl")
-        c.alive(name)
-    log = re.findall(rb"(?m)^(sleep|woke) .*?(?:screen=(\S+))?$", c.run("cat /data/sleeplog"))
-    c.expect("/data/sleeplog has %s" % log, log == [
-        x for s in (b"full", b"full", b"notice", b"blank") for x in ((b"sleep", s), (b"woke", b""))])
+        c.alive("%d KB for images" % kb)
+    c.run("echo 'sleepscreen=dark' >> /data/config")
+    sleep("dark", dark)
+    log = re.findall(rb"(?m)^(sleep|woke) ", c.run("cat /data/sleeplog"))
+    c.expect("/data/sleeplog has %s" % log, log == [b"sleep", b"woke"]*5)
     c.end()
 
 
