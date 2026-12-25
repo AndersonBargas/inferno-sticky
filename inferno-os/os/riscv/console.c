@@ -62,6 +62,7 @@ uartinstall(void)
 	consolelogputs = klogputs;
 	if(kbdq == nil)
 		kbdq = qopen(2*1024, 0, nil, nil);
+	qnoblock(kbdq, 1);
 }
 
 /* ^P on the console: a machine with a screen sends a copy of it */
@@ -74,10 +75,10 @@ fbdump(void)
 void
 uartkproc(void *a)
 {
-	int c;
-	char ch;
+	int c, full;
 
 	USED(a);
+	full = 0;
 	while(waserror())	/* no memory for a key, say; the console goes on */
 		iprint("uart: %s\n", up->env->errstr);
 	for(;;){
@@ -88,8 +89,15 @@ uartkproc(void *a)
 			}
 			if(c == '\r')
 				c = '\n';
-			ch = c;
-			qwrite(kbdq, &ch, 1);
+			if(qlen(kbdq) == 0)
+				full = 0;
+			/* never wait for whoever reads the keyboard */
+			if(!qputbyte(kbdq, c)){
+				if(!full)
+					print("uart: nobody reads the keyboard: keys dropped\n");
+				full = 1;
+				continue;
+			}
 			consoleecho(c);
 		}
 		tsleep(&up->sleep, return0, nil, 10);

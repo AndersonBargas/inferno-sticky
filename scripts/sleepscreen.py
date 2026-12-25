@@ -8,7 +8,7 @@ fills the window with the theme's ink and paints its paper through the
 mask (the light screen, the default), or the other way round (the dark
 one, sleepscreen=dark), so one file serves both and the colours come
 from the theme.  The sleep screen
-is drawn with a grey full refresh (epdctl "clean"), the mode that shows
+is drawn with a grey full refresh (epdctl "clean grey"), the mode that shows
 the 4 tones.
 
 The emblem: a flame around a serif "I", in two rings with six nodes and

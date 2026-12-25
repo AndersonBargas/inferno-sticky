@@ -250,6 +250,7 @@ int		qpass(Queue*, Block*);
 int		qpassnolim(Queue*, Block*);
 int		qproduce(Queue*, void*, int);
 void		qputback(Queue*, Block*);
+int		qputbyte(Queue*, int);
 long		qread(Queue*, void*, int);
 Block*		qremove(Queue*);
 void		qreopen(Queue*);

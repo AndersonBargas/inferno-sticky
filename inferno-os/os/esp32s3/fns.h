@@ -91,14 +91,20 @@ int	epdinit(void);
 void	epdkproc(void*);
 int	epdbusy(void);		/* dirty/refresh in progress */
 void	epdsetquiet(int);	/* base silence window (energy profile) */
-void	epdcleansoon(void);	/* next refresh is a grey full */
+void	epdcleansoon(int);	/* next refresh is a full; 1: in true greys */
 void	epdsetdither(int);	/* grey dithered in the fast partial, or true grey */
 extern	int	epddither;
-extern	int	epdreinf;	/* re-drive every B/W pixel each N real partials (epd.c) */
+char*	fullname(void);
+void	epdwipe(int);		/* the glass black and white n times (epd.c) */
 extern	int	epdmaxwait;	/* ms a pending drawing may wait for quiet (epd.c) */
 void	epdsetmaxwait(int);
 extern	int	epdcleanms;	/* quiet ms before a clean that is due (epd.c) */
 void	epdsetcleanidle(int);
+extern	int	epdpartall;	/* partials of any size before a clean (epd.c) */
+void	epdsetcleanevery(int);
+extern	int	epdfullmono;	/* fulls with the 0xF7 waveform (epd.c) */
+extern	int	epdpulse;	/* partials with our waveform (epd.c) */
+void	epdfadetest(int);
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);
 extern	volatile int epdphase, epdabort;
@@ -325,6 +331,36 @@ ulong	i2ctmo(int);			/* timeouts acumulados por barramento */
 int	i2cdead(int, int);		/* 1 = endereco desativado */
 void	i2crevive(int);			/* re-arms the disabled table */
 char*	i2cstatstr(char*, int);		/* summary for /dev/i2cctl and the beat */
+
+/*
+ * devfault.c: failures made on purpose, /dev/faultctl.  In an image without
+ * FAULTTEST=1 there is none, and what asks for them compiles to nothing.
+ */
+enum {
+	/* the operations that are counted */
+	FaultI2c,
+	FaultProg,
+	FaultErase,
+	FaultRead,
+	NFaultclass,
+};
+enum {
+	/* what the driver acts out; 0 = nothing */
+	FaultNack	= 1,
+	FaultTimeout,
+	FaultWritefail,
+	FaultWritelost,
+	FaultWritebit,
+	FaultErasefail,
+	FaultEraselost,
+	FaultReadfail,
+	FaultReadbit,
+};
+#ifdef FAULTTEST
+int	faultop(int, ulong);
+#else
+#define	faultop(class, addr)	0
+#endif
 
 /*
  * pdm.c: PDM microphone on I2S0 + GDMA, 16 kHz 16-bit mono PCM (boards
