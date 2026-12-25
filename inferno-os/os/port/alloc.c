@@ -369,6 +369,8 @@ refused(Pool *p)
 #define	refused(p)	0
 #endif
 
+static ulong	poolreclaim(Pool*);
+
 void*
 poolalloc(Pool *p, ulong asize)
 {
@@ -478,6 +480,8 @@ poolalloc(Pool *p, ulong asize)
 
 	p->nbrk++;
 	t = poolbrk(p, alloc, !big);	/* malloc clears what it hands out */
+	if(t == nil && poolreclaim(p) > 0)
+		t = poolbrk(p, alloc, !big);
 	if(t == nil) {
 		/*
 		 * No arena came, so none is charged: left in arenasize, each
@@ -1359,21 +1363,20 @@ poolaudit(char*(*audit)(int, Bhdr *))
  * free arenas stayed with that pool and the others could not use them.
  * One free arena of at most a chunk stays with each pool, so that a pool
  * working near an arena boundary does not xalloc and zero 64 KB on every
- * turn; anything above that is released.
+ * turn (keep); anything above that is released.
  *
  * Called by the garbage collector when a sweep ends (rungc): between
  * slices it keeps pointers into the heap pool's arenas, at that point it
  * holds none.  At most once a second.
  */
 static ulong
-pooltrim1(Pool *p)
+pooltrim1(Pool *p, int keep)
 {
 	Bhdr *bc, *b, **l;
 	ulong got, total;
-	int keep, ldr;
+	int ldr;
 
 	got = 0;
-	keep = 1;
 	ldr = p->quanta+1;
 	ilock(&p->l);
 	l = &p->chain;
@@ -1420,7 +1423,29 @@ pooltrim(void)
 		return;
 	last = now;
 	for(i = 0; i < table.n; i++)
-		pooltrimmed += pooltrim1(&table.pool[i]);
+		pooltrimmed += pooltrim1(&table.pool[i], 1);
+}
+
+/*
+ * xalloc has nothing left for pool p, which is locked: take the free arenas
+ * of the others, all of them, the small pool's included.  pooltrim may have
+ * left them there: it runs at most once a second, and when the machine goes
+ * idle, not again until the next time.  Not the heap's: the collector may
+ * hold pointers into it.  The big blocks of main need none of this: their
+ * arenas go back to xalloc when they are freed (poolfree).
+ */
+static ulong
+poolreclaim(Pool *p)
+{
+	ulong got;
+	int i;
+
+	got = 0;
+	for(i = 0; i < table.n; i++)
+		if(&table.pool[i] != p && &table.pool[i] != heapmem)
+			got += pooltrim1(&table.pool[i], 0);
+	pooltrimmed += got;
+	return got;
 }
 
 void
@@ -1539,14 +1564,125 @@ poolfault1(Pool *p)
 	return ok;
 }
 
+/*
+ * With xalloc dry, a free arena of main must serve another pool.  The sizes
+ * are above what the tests before leave free in the pools.  The block is
+ * taken as main took it before poolsetbig: with an arena of its own it would
+ * go straight back to xalloc when freed, and nothing would be tested.
+ */
+static int
+poolreclaimtest(void)
+{
+	static void *hog[Nhog];
+	void *v, *h;
+	ulong bigmin;
+	int nhog, ok;
+
+	bigmin = mainmem->bigmin;
+	mainmem->bigmin = Nobig;
+	v = poolalloc(mainmem, 3*Tsize);
+	mainmem->bigmin = bigmin;
+	if(v == nil){
+		print("pooltest: reclaim: no memory for it: FAILED\n");
+		return 0;
+	}
+	for(nhog = 0; nhog < Nhog; nhog++)
+		if((hog[nhog] = xallocz(Thog, 0)) == nil)
+			break;
+	h = poolalloc(imagmem, 2*Tsize);
+	ok = h == nil;		/* else it had room, and nothing is tested */
+	tfree(imagmem, h);
+	mainmem->bigmin = Nobig;
+	poolfree(mainmem, v);
+	mainmem->bigmin = bigmin;
+	h = poolalloc(imagmem, 2*Tsize);
+	if(h == nil)
+		ok = 0;
+	tfree(imagmem, h);
+	while(nhog > 0)
+		xfree(hog[--nhog]);
+	print("pooltest: reclaim: %s\n", ok ? "ok" : "FAILED");
+	return ok;
+}
+
+/*
+ * The same for the small pool: the arenas that a burst of small blocks left
+ * free must serve another pool.  Blocks and hogs are chained through their
+ * first word; xalloc is taken down to pieces smaller than what is asked.
+ * The one who asks is main, for a block that gets an arena of its own: that
+ * never comes from what the pool has free, whatever the tests before left.
+ */
+static int
+poolreclaimsmall(void)
+{
+	enum {
+		Tblk	= 64,
+		Tbig	= 48*1024,	/* fits in one arena of the small pool */
+		Tfine	= 4*1024,
+	};
+	void **v, **blks, **hogs, *h;
+	ulong bigmin;
+	int nbrk, ok;
+
+	if(smallq == 0){
+		print("pooltest: reclaim small: no small pool, skipped\n");
+		return 1;
+	}
+	ok = 1;
+	blks = nil;
+	nbrk = smallmem->nbrk;
+	while(smallmem->nbrk < nbrk+2){
+		if((v = poolalloc(smallmem, Tblk)) == nil){
+			print("pooltest: reclaim small: no memory for it: FAILED\n");
+			ok = 0;
+			break;
+		}
+		*v = blks;
+		blks = v;
+	}
+	poolreclaim(heapmem);		/* what main, image and small hold free */
+	hogs = nil;
+	while((v = xallocz(Thog, 0)) != nil || (v = xallocz(Tfine, 0)) != nil){
+		*v = hogs;
+		hogs = v;
+	}
+	bigmin = mainmem->bigmin;
+	mainmem->bigmin = Tfine;
+	h = poolalloc(mainmem, Tbig);
+	if(h != nil){
+		print("pooltest: reclaim small: xalloc still had memory: FAILED\n");
+		ok = 0;
+	}
+	tfree(mainmem, h);
+	while((v = blks) != nil){
+		blks = *v;
+		poolfree(smallmem, v);
+	}
+	h = poolalloc(mainmem, Tbig);
+	if(h == nil)
+		ok = 0;
+	tfree(mainmem, h);
+	mainmem->bigmin = bigmin;
+	while((v = hogs) != nil){
+		hogs = *v;
+		xfree(v);
+	}
+	print("pooltest: reclaim small: %s\n", ok ? "ok" : "FAILED");
+	return ok;
+}
+
 void
 poolfaulttest(void)
 {
 	int i, ok;
 
 	ok = 1;
-	for(i = 0; i < table.n; i++)
+	for(i = 0; i < table.n; i++){
+		poolreclaim(&table.pool[i]);	/* or a refused arena comes from here */
 		ok &= poolfault1(&table.pool[i]);
+	}
+	ok &= poolreclaimtest();
+	ok &= poolreclaimsmall();
 	print("pooltest: %s\n", ok ? "all ok" : "FAILED");
 }
 #endif

@@ -65,7 +65,8 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   falha que uma release nunca leva. No boot, o `pooltest` nega aos três pools
   as arenas que eles pedem (pelo ponto de falha e com o `xalloc` de fato
   esgotado) e confere que `arenasize` e `nbrk` não mudam e que o pool volta a
-  crescer quando a memória é devolvida. No shell, o `jitfault` faz o JIT
+  crescer quando a memória é devolvida. Confere também que, com o `xalloc`
+  esgotado, um pool usa as arenas livres de outro. No shell, o `jitfault` faz o JIT
   falhar em cada uma das suas alocações, uma por vez
   (`echo fail N > /dev/jit`), e confere que o módulo responde certo,
   compilado ou interpretado, e que nada fica alocado depois de 200 cargas.
