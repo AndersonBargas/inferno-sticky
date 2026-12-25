@@ -77,6 +77,7 @@ void	boardsleepprep(void);
 void	boardsleepdone(ulong);
 void	boardsleepwoke(ulong);
 void	sleephook(char*, void(*)(void), void(*)(void));	/* sleep.c */
+void	kprocsure(char*, void(*)(void*));
 void	devsquiet(void);
 void	devsresume(void);
 int	boardsleepdelegate(char*);
@@ -339,6 +340,8 @@ enum {
 	FaultProg,
 	FaultErase,
 	FaultRead,
+	FaultStep,
+	FaultChip,
 	NFaultclass,
 };
 enum {
@@ -352,11 +355,27 @@ enum {
 	FaultEraselost,
 	FaultReadfail,
 	FaultReadbit,
+	FaultError,
+	FaultHold,
+	FaultReject,
+	FaultWoke,
+};
+enum {
+	/* the steps of a light sleep that can fail (faultstep) */
+	StepAsked	= 1,	/* its turn, nothing stopped yet */
+	StepDevoff,		/* before each device of sleephook stops */
+	StepBoard,		/* those stopped; the touch and the panel not */
+	StepTouchoff,		/* the touch too */
+	StepPaneloff,		/* the panel's bus is held (its power is already off) */
+	StepQuiet,		/* everything stopped */
+	StepProc,		/* the process of a device starts (kprocsure) */
 };
 #ifdef FAULTTEST
 int	faultop(int, ulong);
+void	faultstep(int);
 #else
 #define	faultop(class, addr)	0
+#define	faultstep(step)
 #endif
 
 /*
@@ -480,6 +499,13 @@ void	healthstart(void);
 void	healthtick(Ureg*);
 void	healthrun(void);
 void	healthprogress(void);
+/* port/lockstat.c: processes that wait for each other */
+typedef struct Lockstat Lockstat;
+extern ulong	ndeadlock;
+Lockstat*	lockstatalloc(void);
+char*	lockstatstr(Lockstat*, char*, char*);
+void	lockwatch(void);
+int	nqlocked(void);
 void	healthop(char*);
 ulong	excmoff(void);			/* intr.c */
 void	crashrecord(int, ulong, ulong, ulong, ulong, ulong*, char*);

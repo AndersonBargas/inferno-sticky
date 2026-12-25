@@ -422,7 +422,7 @@ endif
 # nunca voltava).  O talarm vem de la'; o stub saiu do stubs.c.
 # A board with a display adds devdraw and devpointer through BOARDPORT
 # (they need its screen.h).
-PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache netif netaux dial $(BOARDPORT)
+PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock lockstat taslock sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache netif netaux dial $(BOARDPORT)
 ifneq ($(KEYRING),0)
 PORT += devssl
 endif
@@ -709,18 +709,18 @@ rootfs:
 	# FS with no /dev, /prog, /chan, /env, /mnt, /tmp or /data, the
 	# boot binds would fail and the terminal would come up with no
 	# /dev/draw.  Recreate them here, before mkroot.py walks the tree.
-	mkdir -p $(WS)/rootimg/dev $(WS)/rootimg/prog $(WS)/rootimg/chan \
-		$(WS)/rootimg/env $(WS)/rootimg/mnt $(WS)/rootimg/tmp \
-		$(WS)/rootimg/data $(WS)/rootimg/net $(WS)/rootimg/n
+	mkdir -p $(ROOTDIR)/dev $(ROOTDIR)/prog $(ROOTDIR)/chan \
+		$(ROOTDIR)/env $(ROOTDIR)/mnt $(ROOTDIR)/tmp \
+		$(ROOTDIR)/data $(ROOTDIR)/net $(ROOTDIR)/n
 	# mount points for authentication (docs/auth.md): factotum and keyfs
 	# serve on /mnt/factotum and /mnt/keys, keys live under /usr and
 	# /keydb (bound to /data or /tmp at run time), /n for mounts
 	# (and /mnt/registry for ndb/registry, which ndb/mdns -r feeds: docs/mdns.md)
 	# (/n/temp: pipefile binds its pipe there; /n/sd: the microSD card, module/sdcard.m)
 	# (/n/ble: blefs, docs/ble.md)
-	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys $(WS)/rootimg/mnt/registry \
-		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/n/temp $(WS)/rootimg/n/sd $(WS)/rootimg/n/ble $(WS)/rootimg/usr \
-		$(WS)/rootimg/keydb $(WS)/rootimg/fd
+	mkdir -p $(ROOTDIR)/mnt/factotum $(ROOTDIR)/mnt/keys $(ROOTDIR)/mnt/registry \
+		$(ROOTDIR)/n/remote $(ROOTDIR)/n/client $(ROOTDIR)/n/temp $(ROOTDIR)/n/sd $(ROOTDIR)/n/ble $(ROOTDIR)/usr \
+		$(ROOTDIR)/keydb $(ROOTDIR)/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
 	python3 $(WS)/hostbuild/mkroot.py $(ROOTDIR) \

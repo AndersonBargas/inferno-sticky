@@ -63,7 +63,8 @@ with):
 ```
 
 In any other image the two steps say `soak: skip <name>`, do nothing, and
-the report says they were not run. The sources of the kernel are the same;
+the report says they were not run. With `--need-apps`, which the
+workflow passes when it builds this image, a missing app fails the run. The sources of the kernel are the same;
 the root FS is 1.3 MB larger, and the tables of the root FS in RAM with it.
 
 ### A round without the JIT

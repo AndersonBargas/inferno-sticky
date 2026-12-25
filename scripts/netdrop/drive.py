@@ -5,7 +5,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 Q = os.environ.get("QEMU", os.path.join(ROOT, "qemu/build/bin/qemu-system-xtensa"))
 class Guest:
     def __init__(self, img, fwd, log):
-        nic = "user,model=open_eth," + ",".join("hostfwd=tcp:127.0.0.1:%d-:%d" % f for f in fwd)
+        nic = ",".join(["user,model=open_eth"] + ["hostfwd=tcp:127.0.0.1:%d-:%d" % f for f in fwd])
         self.p = subprocess.Popen([Q, "-nographic", "-machine", "esp32s3", "-m", "8M", "-nic", nic,
             "-drive", "file=%s,if=mtd,format=raw" % img,
             "-global", "driver=ssi_psram,property=is_octal,value=true",
