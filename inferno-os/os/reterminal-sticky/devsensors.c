@@ -719,6 +719,9 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		 *   clean       the next refresh is a flashing full, whatever
 		 *               it changes; "clean grey" shows true greys (the
 		 *               sleep screen)
+		 *   shown N     returns when all that was drawn before it is
+		 *               on the glass; an error after N ms without it
+		 *   blank 1|0   the next sleep leaves the glass white, or not
 		 *   wipe N      the whole glass black and white N times, then
 		 *               the screen again (a glass that holds a charge)
 		 *   maxwait N   a client that never stops drawing gets a
@@ -772,6 +775,15 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			epdcleansoon(strncmp(p, "grey", 4) == 0);
 			break;
 		}
+		if(strncmp(p, "shown", 5) == 0){
+			if((p = epdwaitshown(strtoul(p+5, nil, 10))) != nil)
+				error(p);
+			break;
+		}
+		if(strncmp(p, "blank", 5) == 0){
+			epdblank = strtoul(p+5, nil, 10) != 0;
+			break;
+		}
 		if(strncmp(p, "dither", 6) == 0){
 			p += 6;
 			while(*p == ' ' || *p == '\t')
@@ -792,7 +804,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			epdsetmaxwait(strtoul(p+7, nil, 10));
 			break;
 		}
-		error("epdctl: use scale 1|2, dither on|off, wipe N, maxwait N, cleanidle N, cleanevery N, fadetest N, clean [grey] or reboot");
+		error("epdctl: use scale 1|2, dither on|off, wipe N, maxwait N, cleanidle N, cleanevery N, fadetest N, clean [grey], shown N, blank 1|0 or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)

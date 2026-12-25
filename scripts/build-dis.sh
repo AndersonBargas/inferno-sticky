@@ -59,6 +59,7 @@ test/styxfault.b                          rootimg/dis/styxfault.dis
 test/procfull.b                           rootimg/dis/procfull.dis
 test/memfault.b                           rootimg/dis/memfault.dis
 test/clocktest.b                          rootimg/dis/clocktest.dis
+test/imgfill.b                            rootimg/dis/imgfill.dis
 lib/aan.b                                 rootimg/dis/lib/aan.dis
 lib/arg.b                                 rootimg/dis/lib/arg.dis
 lib/bufio.b                               rootimg/dis/lib/bufio.dis
