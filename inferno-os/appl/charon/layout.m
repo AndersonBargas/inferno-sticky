@@ -45,6 +45,7 @@ isdirty: int;
 	new: fn() : ref Frame;
 	newkid: fn(parent: ref Frame, ki: ref Build->Kidinfo, r: Draw->Rect) : ref Frame;
 	reset: fn(f: self ref Frame);
+	newheight: fn(f: self ref Frame, cim: ref Draw->Image, r: Draw->Rect);
 	addcontrol: fn(f: self ref Frame, c: ref Control) : int;
 	lptosp: fn(f: self ref Frame, lp: Draw->Point) : Draw->Point;
 	sptolp: fn(f: self ref Frame, sp: Draw->Point) : Draw->Point;
@@ -219,6 +220,8 @@ Lay: adt
 };
 
 #B: Build;
+
+cut: int;	# layout left out the end of a page for lack of memory
 
 init: fn(cu: CharonUtils);
 layout: fn(f: ref Frame, bs: ref CharonUtils->ByteSource, linkclick: int) : array of byte;

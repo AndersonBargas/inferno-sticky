@@ -274,8 +274,17 @@ Forloop:
 			}
 		Emouse =>
 			g = handlemouse(e);
+			if(g != nil)
+				G->claimurl();
 		Ereshape =>
 			mainwin = G->mainwin;
+			if(top.doc != nil && top.layout != nil && top.kids == nil && top.r.dx() == mainwin.r.dx()) {
+				# only the height: the on-screen keyboard came or went.
+				# Nothing to lay out again, and nothing to fetch.
+				top.newheight(mainwin, mainwin.r);
+				g = nil;
+				break;
+			}
 			redraw(1);
 			curframe = top;
 			# A page on its way has not looked at the size yet, and is not
@@ -297,8 +306,10 @@ Forloop:
 				g = GoSpec.newspecial(GoHistnode, history.find(0));
 			wiped = 0;
 		Eback =>
+			G->claimurl();
 			g = GoSpec.newspecial(GoHistnode, history.find(-1));
 		Efwd =>
+			G->claimurl();
 			g = GoSpec.newspecial(GoHistnode, history.find(1));
 		Eform =>
 			formaction(e.frameid, e.formid, e.ftype, 0);
@@ -328,6 +339,7 @@ Forloop:
 				g = GoSpec.newspecial(GoHistnode, history.findurl(e.url));
 			}
 		Esubmit =>
+			G->claimurl();
 			if(e.subkind == CU->HGet)
 				g = GoSpec.newget(GoNormal, e.action, e.target);
 			else {
@@ -752,6 +764,7 @@ goproc(g: ref GoSpec)
 	err := "";
 	status := "Done";
 	fetching = f == top && origkind != GoSettext;
+	L->cut = 0;
 
 	if((origkind == GoNormal || origkind == GoReplace || origkind == GoLink) && g.url.frag != "" 
 			&& f.doc != nil && f.doc.src != nil && CU->urlequal(g.url, f.doc.src)) {
@@ -788,6 +801,8 @@ goproc(g: ref GoSpec)
 		if(doscripts && J->defaultStatus != "")
 			status = J->defaultStatus;
 	}
+	if(err == nil && L->cut)
+		err = X("page cut short: no memory for the rest", "gui");
 	if(err != nil) {
 		status = err;
 		G->progress <-= (-1, G->Perr, 100, err);

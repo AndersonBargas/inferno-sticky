@@ -554,8 +554,12 @@ mainloop:
 			bs.refgo = 0;
 			if(bs.refnc == 0) {
 				bs.free();
+				# not always the one at gocur: a page cut short lets
+				# go of all it asked for, in any order
 				if(nc != nil)
-					nc.queue[nc.gocur] = nil;
+					for(i = 0; i < nc.qlen; i++)
+						if(nc.queue[i] == bs)
+							nc.queue[i] = nil;
 			}
 			if(nc != nil) {
 				# can be nil if no transport was found
@@ -584,7 +588,7 @@ mainloop:
 			pendingchan : chan of ref ByteSource;
 			if(waitpending != nil && nc.gocur < nc.qlen) {
 				bs = nc.queue[nc.gocur];
-				if(dbgproto) {
+				if(dbgproto && bs != nil) {
 					totlen := 0;
 					if(bs.hdr != nil)
 						totlen = bs.hdr.length;
@@ -593,7 +597,7 @@ mainloop:
 					if(bs.err != "")
 						sys->print ("   err=%s\n", bs.err);
 				}
-				if(bs.refgo &&
+				if(bs != nil && bs.refgo &&
 				   (bs.err != "" ||
 				   (bs.hdr != nil && !bs.seenhdr) ||
 				   (nc.gocur == nc.ngcur && nc.state == NCdone) ||
@@ -705,6 +709,11 @@ runnetconn1(nc: ref Netconn, t: Transport, bs: ref ByteSource)
 	ach := chan of ref ByteSource;
 	retry := 4;
 #	retry := 0;
+
+	if(!bs.refgo) {
+		nc.state = NCdone;	# let go of before its turn came: do not ask for it
+		return;
+	}
 
 	# dummy loop, just for breaking out of in error cases
 eloop:
@@ -1344,6 +1353,39 @@ ResourceState.cur() : ResourceState
 	}
 
 	return ResourceState(ms, main, mainlim, heap, heaplim, image, imagelim);
+}
+
+# KB that a page can still take: what the pools have not been given yet,
+# and what the Dis heap once used and has free again.  The limits in /dev/memory
+# do not tell, since the pools share one memory.  Where there is no
+# /dev/memstat (hosted Inferno), as if there were plenty.
+memleft(): int
+{
+	left := 0;
+	fd := sys->open("/dev/memstat", Sys->OREAD);
+	if(fd == nil)
+		return 1<<20;
+	buf := array[700] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 1<<20;
+	for((nil, l) := sys->tokenize(string buf[0:n], "\n"); l != nil; l = tl l) {
+		(nil, w) := sys->tokenize(hd l, " /K");	# "psram 453/7792K fb 400K"
+		if(len w >= 3 && (hd w == "sram" || hd w == "psram"))
+			left += int hd tl tl w - int hd tl w;
+	}
+	fd = sys->open("/dev/memory", Sys->OREAD);
+	if(fd == nil)
+		return left;
+	n = sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return left;
+	for((nil, l) = sys->tokenize(string buf[0:n], "\n"); l != nil; l = tl l) {
+		s := hd l;
+		if(len s > 7*12 && s[7*12:] == "heap")
+			left += max(int s[2*12:3*12] - int s[0:12], int s[6*12:7*12]) / 1024;	# hw, cursize, largest free
+	}
+	return left;
 }
 
 ResourceState.since(rnew: self ResourceState, rold: ResourceState) : ResourceState

@@ -493,6 +493,7 @@ ItemSource: adt
 	cssq: list of ref Url->Parsedurl;	# style sheets to fetch
 	cssurl: ref Url->Parsedurl;	# the sheet being fetched (into reqddata)
 	nsheets: int;
+	nonav: int;			# said that menus are left out
 
 	new: fn(bs: ref CharonUtils->ByteSource, f: ref Layout->Frame, mtype: int) : ref ItemSource;
 	getitems: fn(is: self ref ItemSource) : ref Item;
