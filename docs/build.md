@@ -14,6 +14,7 @@ para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
 ./scripts/smoke-qemu.sh reterminal-sticky
 ./scripts/faulttest-qemu.sh               # imagem com FAULTTEST=1: falta de memória provocada
 python3 scripts/healthtest-qemu.py        # a mesma imagem: travamentos e quedas do kernel
+python3 scripts/keytest-qemu.py           # a mesma imagem: teclas que nenhum programa lê
 python3 scripts/faultio-qemu.py           # I2C e flash que falham dentro do kernel (imagens: topo do script)
 python3 scripts/clocktest-qemu.py         # relógios no fim da faixa (o topo do script diz como fazer as imagens)
 ```
@@ -102,6 +103,9 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   13 jeitos e confere o watchdog, o registro da falha e o boot seguro.
 - **Relógios no fim da faixa** ([`stability.md`](stability.md#clocks-151)):
   `scripts/clocktest-qemu.py` começa os contadores a um minuto do estouro.
+- **Teclas que ninguém lê** ([`stability.md`](stability.md#keys-nobody-reads-142)):
+  `scripts/keytest-qemu.py` digita até 3000 teclas para um programa que não lê o
+  teclado e confere que o console continua e o aparelho não reinicia.
 - **I2C e flash que falham** ([`stability.md`](stability.md#failing-i2c-and-flash-151)):
   `scripts/faultio-qemu.py` usa o `/dev/faultctl`, que só existe com
   `FAULTTEST=1`, para fazer falhar transações do I2C e comandos da flash

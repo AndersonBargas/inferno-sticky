@@ -1,0 +1,19 @@
+The waveform of the partial refresh in epd.c (loadlut() and the pulses that
+use it) derives from the works below, under the Apache License, Version 2.0,
+whose text is in LICENSE.fastwave.  It was written again for this driver:
+the frame and the one before it go in the two planes, instead of a mask for
+each colour, and VCOM is -1.5 V instead of -1.2 V.
+
+SolarOS, src/drivers/epd_ssd1677.c and epd_ssd1677_waveform.c
+
+Fastwave, https://github.com/bootdsc/Fastwave-Eink-Driver; its NOTICE:
+
+fastwave
+Copyright 2026 Bootdsc
+
+Licensed under the Apache License, Version 2.0. See the LICENSE file.
+
+Source: https://github.com/bootdsc/fastwave
+
+Portions of the SSD1683 port descend from the board vendor's demo code for that
+panel; see the "Provenance and licence" section of README.md.

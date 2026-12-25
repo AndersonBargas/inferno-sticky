@@ -23,11 +23,13 @@ Only one process can hold `/dev/eia0` at a time.
 `/dev/eia0status` (and reading `/dev/eia0ctl`):
 
 ```
-b115200 raw=0 intr=1 rx=20 drop=0 ovf=0 irq=1
+b115200 raw=0 intr=1 rx=20 drop=0 ovf=0 irq=1 keys=20/0
 ```
 
 `intr=1` means the RX interrupt is installed; `drop` counts bytes lost because
-a queue was full, `ovf` hardware FIFO overflows. `echo b921600 >
+a queue was full, `ovf` hardware FIFO overflows. `keys` is how many keys were
+typed on the console and how many of them were dropped because no program had
+read the 1000 or so before them. `echo b921600 >
 /dev/eia0ctl` changes the baud rate (the host side must change too).
 
 User programs in the root FS: `mount`, `export`, `bind`, `unmount`, `ns`, and
