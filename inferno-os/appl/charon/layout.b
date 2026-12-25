@@ -342,8 +342,15 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 						startimreq(news, auth);
 					}
 				}
-				if(!use)
+				if(!use) {
 					freeit = 1;
+					# no sheet: let the page go on without it,
+					# or it would ask for the same one for ever
+					pick rs := src {
+					Srequired =>
+						rs.itsrc.reqddata = array [0] of byte;
+					}
+				}
 			}
 			if(!freeit) {
 				pick s := src {
@@ -4743,8 +4750,14 @@ Sources.waitsrc(srcs: self ref Sources) : ref Source
 		if (srcs.reqd == nil || srcs.reqd.bs != bs)
 			break;
 		# only interested in reqd if we have got it all
-		if (bs.err != "" || bs.eof)
+		if (bs.err != "" || bs.eof) {
+			bs.seenhdr = 0;	# layout has yet to look at it
 			return srcs.reqd;
+		}
+		# mark what came as seen, or waitreq answers at once
+		# and this loop spins until the end of the download
+		bs.seenhdr = 1;
+		bs.lim = bs.edata;
 	}
 	if (srcs.main != nil && srcs.main.bs == bs)
 		return srcs.main;
