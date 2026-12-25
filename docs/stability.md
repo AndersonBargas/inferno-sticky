@@ -117,6 +117,13 @@ recovery already ([`wm-eink.md`](wm-eink.md)).
 | each key took a block of its own, and the 2 KB of the queue were full with 25 | the same | keys share blocks (`qputbyte`, `port/qio.c`): about 1000 fit |
 | `snprint` with no room left returned a pointer difference from nil (`port/devcons.c`) | a string of over 500 letters in `sys->sprint`, such as the error for a command of 900 letters, crashed the kernel | returns 0 |
 
+## Taps read late
+
+| Found | Effect | Now |
+|---|---|---|
+| a read of `/dev/pointer` gave one press or release and counted all that waited as read (`port/devpointer.c`) | with the window system busy for longer than a tap takes, the release stayed in the queue until the next tap. From there on every tap did what the one before it should have, as a keyboard always one key behind, until a restart | a read never waits while a press or release is in the queue, and the last one is followed by where the finger is, if that is another place |
+| a full queue (16) looked empty to the same read | all 16 were lost | only what does not fit is lost, and never the last state of the finger |
+
 ## 9P (#149)
 
 Client side (`port/devmnt.c`):
@@ -273,6 +280,7 @@ which QEMU does not have either.
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/netdrop/hold.py` | QEMU, the same Sticky image | 10 TCP and 24 UDP connections that no program reads: a download beside them, then every byte of the TCP ones |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
+| `scripts/test-pointer.sh` | host | the queue of taps (`devpointer.c`) with a reader that comes late |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
 
 All run in CI. Given the previous drivers (`SDC=`, `I2CC=`, `TOUCHC=`),

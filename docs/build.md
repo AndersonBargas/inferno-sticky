@@ -87,6 +87,9 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   todos os tamanhos até 256 bytes em todos os alinhamentos e etiquetas
   forjadas, no host. O cliente TLS inteiro é testado no QEMU por
   `scripts/tlstest/` ([`tls.md`](tls.md)), fora da CI.
+- **Toques lidos tarde** (`scripts/test-pointer.sh`): a fila entre o touch e o
+  sistema de janelas (`devpointer.c`) no host, com um leitor atrasado:
+  [`stability.md`](stability.md#taps-read-late).
 - **I2C, touch e microSD com falhas** (`scripts/test-bus.sh`): os drivers no
   host contra escravos e um cartão simulados, que somem, travam o barramento
   e voltam. Também a decisão de desligar com a bateria vazia
