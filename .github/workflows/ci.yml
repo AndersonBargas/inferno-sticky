@@ -14,9 +14,9 @@
 #                 same image (scripts/healthtest-qemu.py).
 #   clocks        the kernel's clocks at the end of their range, on images
 #                 with failpoints (scripts/clocktest-qemu.py).
-#   faultio       I2C and flash that fail inside the kernel, on the same images
-#                 (scripts/faultio-qemu.py), and light sleep that fails at
-#                 each step (scripts/sleeptest-qemu.py).
+#   faultio       I2C, flash and e-ink panel that fail inside the kernel, on the
+#                 same images (scripts/faultio-qemu.py), and light sleep that
+#                 fails at each step (scripts/sleeptest-qemu.py).
 #   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
 #                 QEMU, and the ESP32-S31 image on Espressif's emulator.
 name: ci
@@ -142,7 +142,7 @@ jobs:
         run: |
           . ./scripts/env.sh
           export BOARD=reterminal-sticky
-          OUT=$PWD/out/clocktest ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log; exit 1; }
+          EPDPARTIAL=1 OUT=$PWD/out/clocktest ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log; exit 1; }
           WIFI=3 WIFIPHY=0 OUT=$PWD/out/clockwifi ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log | cut -c1-2000; exit 1; }
           git status --short
 

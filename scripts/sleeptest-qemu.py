@@ -263,6 +263,10 @@ def screen(c):
             c.sleeps += 1
         else:
             c.expect(how + ": it did not fail", c.seen(rb"on purpose|sleep: rejected", 30, start))
+        # the old screen comes back in a full, 3 s after the sleep or more
+        woke = [m.end() for m in re.finditer(rb"woke by timer after|on purpose|sleep: rejected",
+                                             c.m.out)][-1:] or [start]
+        c.expect(how + ": nothing drawn after it", c.seen(rb"epd: r#\d+ gen", 20, woke[0]))
         c.expect(how + ": the sleep screen stayed", c.glass() == before)
         c.run("echo wakein off > /dev/power")
         c.alive(how)

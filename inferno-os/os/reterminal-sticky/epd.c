@@ -897,7 +897,7 @@ spihwwrite(uchar *p, int n)
 
 	while(n > 0){
 		k = n > SPIFIFO ? SPIFIFO : n;
-		if(spihwchunk(p, k) < 0)
+		if(faultop(FaultSpi, 0) || spihwchunk(p, k) < 0)
 			return -1;
 		p += k;
 		n -= k;
@@ -1126,11 +1126,13 @@ static int
 waitidleus(ulong usmax, char *what)
 {
 	ulong t, ty;
+	int stuck;
 
 	t = ty = nowus();
 	lwwakes = 0;
 	lwname = what;
-	while(busy()){
+	stuck = faultop(FaultWait, 0);	/* /dev/faultctl, test images only */
+	while(stuck || busy()){
 		lwwakes++;
 		if(epdabort){
 			lwus = usince(t);
@@ -2170,7 +2172,8 @@ again:
 		cmd1(0x22, 0xd7);	/* clock+analog, grey, desliga */
 	}
 	tupd = nowus();
-	cmd(0x20);			/* ACTIVATE */
+	if(!faultop(FaultUpdate, 0))
+		cmd(0x20);		/* ACTIVATE */
 	/*
 	 * O BUSY sobe quando o booster liga (o painel levou ate' ~20 ms
 	 * noutros controladores).  Medir esse atraso separa "tempo de
@@ -2458,7 +2461,8 @@ epdwatch(void)
 		 * o beat mostra `epdflush' crescendo e `ref' parado.
 		 */
 		since = tfirstdirty;	/* not the last: flushes may never stop */
-		if(lastrefend && (int)(lastrefend - since) > 0)
+		/* by age: a refresh more than 2^31 us ago must not look newer */
+		if(lastrefend && usince(lastrefend) < usince(since))
 			since = lastrefend;
 		if(!epdinrefresh && ndirty > 0 && usince(since) > 3000000){
 			if(!laststale || usince(laststale) > 5000000){

@@ -1,9 +1,10 @@
 /*
- * #F: /dev/faultctl, failures of I2C, of the flash and of the light sleep
- * made on purpose, to test what the kernel and the programs do then.  Only
- * in an image built with FAULTTEST=1 (esp32s3.mk), never in a release: this
- * file is not linked otherwise, and scripts/mkrelease.py refuses a kernel
- * that has it.  scripts/faultio-qemu.py and scripts/sleeptest-qemu.py use it.
+ * #F: /dev/faultctl, failures of I2C, of the flash, of the e-ink panel and
+ * of the light sleep made on purpose, to test what the kernel and the
+ * programs do then.  Only in an image built with FAULTTEST=1 (esp32s3.mk),
+ * never in a release: this file is not linked otherwise, and
+ * scripts/mkrelease.py refuses a kernel that has it.  scripts/faultio-qemu.py
+ * and scripts/sleeptest-qemu.py use it.
  *
  * A write is one command:
  *
@@ -16,6 +17,11 @@
  *	flash eraselost N [count]	the chip ignores the erase; no error
  *	flash readfail N [count]	the read returns an error
  *	flash readbit N [count]		one bit comes back wrong; no error
+ *	epd norise N [count]		the panel ignores the start of a
+ *					waveform: BUSY does not rise
+ *	epd timeout N [count]		BUSY never falls, as the driver sees it;
+ *					what was left of the image is not driven
+ *	epd spifail N [count]		SPI2 does not finish a transfer
  *	sleep error N [count [step]]	the step raises an error
  *	sleep hold N [count [step]]	it waits HOLDMS, for a test to kill the
  *					process that asked for the sleep
@@ -42,6 +48,12 @@
  *		60 bytes.  A record of /data takes several.
  *	sleep	error, hold: one step, of any kind or only of kind `step' (Step*
  *		of fns.h); reject, woke: one request to the chip.
+ *
+ *	epd	(the Sticky's epd.c) norise: one start of an image's waveform;
+ *		a partial has five, a full one.  timeout: one wait for BUSY to
+ *		fall, those of the reset and the power-off too.  spifail: one
+ *		transfer of up to 64 bytes over SPI2; after the first failure
+ *		the driver goes to bit-bang until the reboot, which has none.
  *
  * What the silicon does on a bad write or erase is `lost' or `bit': the
  * driver does not see it (flashwr.c).  `fail' tests the callers.
@@ -98,6 +110,9 @@ static Point points[] = {
 [FaultEraselost]	{ "flash",	"eraselost",	FaultErase },
 [FaultReadfail]		{ "flash",	"readfail",	FaultRead },
 [FaultReadbit]		{ "flash",	"readbit",	FaultRead },
+[FaultNorise]		{ "epd",	"norise",	FaultUpdate },
+[FaultBusy]		{ "epd",	"timeout",	FaultWait },
+[FaultSpifail]		{ "epd",	"spifail",	FaultSpi },
 [FaultError]		{ "sleep",	"error",	FaultStep },
 [FaultHold]		{ "sleep",	"hold",		FaultStep },
 [FaultReject]		{ "sleep",	"reject",	FaultChip },
@@ -265,8 +280,9 @@ faultstr(char *b, char *e)
 	Point *p;
 	int i, j;
 
-	b = seprint(b, e, "seed %lud\nops i2c=%lud write=%lud erase=%lud read=%lud step=%lud chip=%lud\n",
+	b = seprint(b, e, "seed %lud\nops i2c=%lud write=%lud erase=%lud read=%lud update=%lud wait=%lud spi=%lud step=%lud chip=%lud\n",
 		seed, ops[FaultI2c], ops[FaultProg], ops[FaultErase], ops[FaultRead],
+		ops[FaultUpdate], ops[FaultWait], ops[FaultSpi],
 		ops[FaultStep], ops[FaultChip]);
 	for(i = 1; i < nelem(points); i++){
 		p = &points[i];
