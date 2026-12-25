@@ -14,6 +14,8 @@ P=/dev/cu.usbmodemXXXX
 The steps run in order; the top of the script lists them. Coordinates are
 pixels of the logical screen: 400x240 at scale 2, 800x480 at scale 1. Close any
 serial monitor first: only one program can have the port.
+The script lowers DTR and RTS together when it opens the port, because one before
+the other resets the board (`openserial`).
 
 ## The kernel's side
 

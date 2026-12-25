@@ -43,6 +43,38 @@ class Failed(Exception):
     pass
 
 
+def openserial(name, baud):
+    """Open the port without a reset.
+
+    The open(2) raises DTR and RTS, and RTS without DTR is the reset of the
+    board.  pyserial lowers DTR first and RTS after it, which passes through
+    that state: here both fall in one ioctl.  Without HUPCL the close leaves
+    them alone too.
+    """
+    import fcntl
+    import struct
+    import termios
+
+    import serial
+
+    class Serial(serial.Serial):
+        def _update_dtr_state(self):
+            if self._dtr_state or self._rts_state:
+                return super()._update_dtr_state()
+            fcntl.ioctl(self.fd, termios.TIOCMBIC,
+                        struct.pack("I", termios.TIOCM_DTR | termios.TIOCM_RTS))
+
+    ser = Serial(None, baud, timeout=0.1, write_timeout=5)
+    ser.dtr = False
+    ser.rts = False
+    ser.port = name
+    ser.open()
+    attr = termios.tcgetattr(ser.fd)
+    attr[2] &= ~termios.HUPCL
+    termios.tcsetattr(ser.fd, termios.TCSANOW, attr)
+    return ser
+
+
 class Port:
     """a serial port, or host:port"""
 
@@ -53,13 +85,7 @@ class Port:
             self.sock = socket.create_connection((m.group(1), int(m.group(2))), 10)
             self.sock.settimeout(0.1)
             return
-        import serial
-        # DTR and RTS reach the reset circuit: leave both off before the open
-        self.ser = serial.Serial(None, baud, timeout=0.1, write_timeout=5)
-        self.ser.dtr = False
-        self.ser.rts = False
-        self.ser.port = name
-        self.ser.open()
+        self.ser = openserial(name, baud)
 
     def read(self):
         if self.ser:
