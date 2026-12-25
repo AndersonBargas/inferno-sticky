@@ -16,6 +16,7 @@ para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
 python3 scripts/healthtest-qemu.py        # a mesma imagem: travamentos e quedas do kernel
 python3 scripts/stickyctl-qemu.py         # toques e capturas da tela pela serial
 python3 scripts/keytest-qemu.py           # a mesma imagem: teclas que nenhum programa lê
+python3 scripts/fonttest-qemu.py          # letras cuja fonte não está na imagem
 python3 scripts/faultio-qemu.py           # I2C e flash que falham dentro do kernel (imagens: topo do script)
 python3 scripts/sleeptest-qemu.py         # dormir e acordar, com erro ou kill em cada etapa (imagem: topo do script)
 python3 scripts/clocktest-qemu.py         # relógios no fim da faixa (o topo do script diz como fazer as imagens)
@@ -115,6 +116,9 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
 - **Teclas que ninguém lê** ([`stability.md`](stability.md#keys-nobody-reads-142)):
   `scripts/keytest-qemu.py` digita até 3000 teclas para um programa que não lê o
   teclado e confere que o console continua e o aparelho não reinicia.
+- **Letras sem fonte na imagem** ([`stability.md`](stability.md#letters-with-no-font)):
+  `scripts/fonttest-qemu.py` abre no Acme, a partir do shell, um texto com
+  cirílico, setas e kanji, e confere que as outras janelas continuam.
 - **I2C e flash que falham** ([`stability.md`](stability.md#failing-i2c-and-flash-151)):
   `scripts/faultio-qemu.py` usa o `/dev/faultctl`, que só existe com
   `FAULTTEST=1`, para fazer falhar transações do I2C e comandos da flash

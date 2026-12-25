@@ -269,6 +269,10 @@ jobs:
         if: success() || failure()
         run: python3 scripts/healthtest-qemu.py
 
+      - name: Letters whose font is not in the image
+        if: success() || failure()
+        run: python3 scripts/fonttest-qemu.py
+
       - name: Keys nobody reads
         if: success() || failure()
         run: python3 scripts/keytest-qemu.py
