@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Power loss in the real kernel: kill QEMU while it writes the flash.
+"""Power loss in the real kernel: stop QEMU while it writes the flash.
 
     python3 scripts/powerloss-qemu.py data|ota|app [out/esp32s3-devkitc/flash.bin]
 
 data: one session writes files to /data until its log has many sectors.  Then,
-each on its own copy of that flash, `echo compact > /data/ctl' is cut by a
-SIGKILL at a different moment, and the next boot has to find every file.
+each on its own copy of that flash, `echo compact > /data/ctl' is cut
+at a different moment, and the next boot has to find every file.
 
 ota: the same system is in both slots; the power goes while the other slot is
 written, committed, tried, confirmed or given up, and the next boot has to be
@@ -40,7 +40,7 @@ CUTS = [0.02, 0.15, 0.3, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95]	# of the time it ta
 
 
 class Machine:
-    def __init__(self, img, log, wdt=False):
+    def __init__(self, img, log, wdt=False, args=()):
         self.out = b""
         self.log = open(log, "ab")
         self.p = subprocess.Popen(
@@ -48,7 +48,7 @@ class Machine:
              "-drive", "file=%s,if=mtd,format=raw" % img,
              "-global", "driver=ssi_psram,property=is_octal,value=true",
              "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=%s"
-             % ("false" if wdt else "true")],
+             % ("false" if wdt else "true"), *args],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self.reader, daemon=True).start()
 
@@ -88,8 +88,19 @@ class Machine:
         return self.out[start:]
 
     def kill(self):
-        self.p.kill()
-        self.p.wait()
+        """
+        Cut the power.  SIGTERM, not SIGKILL: QEMU tells the guest that a
+        write to the flash is over before it reaches the image file, and
+        SIGKILL loses the ones still on their way, which a chip does not do.
+        On SIGTERM it stops the guest where it is and finishes those.
+        """
+        self.p.terminate()
+        try:
+            self.p.wait(20)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            self.p.wait()
+            sys.exit("powerloss: QEMU did not stop, see %s" % self.log.name)
 
 
 def sums(m):
@@ -169,7 +180,8 @@ def otatrial(base, case, tmp):
     m.wait(re.escape(cmd.encode()) + rb"\n(?s:.*)" + pat, 60, start)
     time.sleep(delay)
     m.kill()
-    over = pat == b"" and m.out.endswith(b"\n; ")
+    # the prompt was back; QEMU's own last words may follow it
+    over = pat == b"" and re.search(rb"\n; (?:qemu-system.*\s*)?\Z", m.out) is not None
 
     m = Machine(img, log)
     m.boot()

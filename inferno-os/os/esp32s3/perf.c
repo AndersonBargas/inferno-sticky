@@ -32,13 +32,8 @@
 enum {
 	SYSTIMER	= 0x60023000,
 	STCONF		= 0x00,		/* CLK_EN bit31, UNIT0_WORK_EN bit30 */
-	STUNIT0_OP	= 0x04,		/* UPDATE bit30 (W), VALUE_VALID bit29 */
-	STUNIT0_VALUE_LO = 0x44,
-	STTICKUS	= 16,		/* 16 ticks por microssegundo */
 	STCLKEN		= 1UL<<31,
 	STWORKEN	= 1UL<<30,
-	STUPDATE	= 1UL<<30,
-	STVALID		= 1UL<<29,
 
 	NMARK		= 24,
 	NDRAW		= 2,		/* 0 = retangulo ('d'), 1 = string ('s'/'x') */
@@ -57,7 +52,6 @@ extern ulong gcnruns, gcsweeps, gcepochs;
 static Mark	marks[NMARK];
 static int	nmarks;
 static int	perfok;		/* the SYSTIMER counts */
-static int	perfdead;	/* we already gave up waiting for VALID */
 static int	dumped;
 static char	*zeroname = "?";
 
@@ -76,50 +70,14 @@ static struct {
 } drawprof[NDRAW];
 
 /*
- * Read the UNIT0 counter.  The hardware only updates VALUE_LO/HI when
- * UPDATE is triggered; without the snapshot the registers can stay frozen
- * (that is what happened in the prof1 of round 63).
+ * Microseconds since reset, monotonic: everything here takes differences
+ * (the drawing profile, the Dis idle share, the CPU accounting).  It used
+ * to read the low 32 bits of the counter and add up the turns it saw, one
+ * every 268 s; the ones that passed in a light sleep were lost.
  */
-static int
-stsamp(void)
-{
-	volatile ulong *op;
-	int i;
-
-	op = (volatile ulong*)(SYSTIMER+STUNIT0_OP);
-	*op = STUPDATE;
-	for(i = 0; i < 200; i++)
-		if((*op & STVALID) != 0)
-			return 0;
-	return -1;
-}
-
-/*
- * UNIT0 counts 16 MHz ticks in a 32-bit register, so the microsecond value
- * wraps every 2^28 us (~268 s).  Everything here wants a monotonic clock
- * (the drawing profile and the Dis idle share are differences; a wrapped
- * read would turn a short interval into a huge one), so the full wraps are
- * accumulated.  Only this driver and the epd enable UNIT0, and neither ever
- * resets it, so a decrease is a real wrap.
- */
-static uvlong	perfwrap;	/* voltas completas do contador (2^28 us) */
-
 uvlong
 perfnowus(void)
 {
-	static ulong last;
-	ulong v;
-	uvlong t;
-	int s;
-
-	if(perfdead)
-		return perfwrap + last;
-	/*
-	 * splhi: the kernel print stamps its UART lines with this clock and
-	 * print also runs from interrupts; an interrupt landing between the
-	 * read and `last = v' would see a "wrap" and push the clock 268 s.
-	 */
-	s = splhi();
 	if(!perfok){
 		/*
 		 * Turn the clock on at the first call (idempotent and side-effect free:
@@ -129,15 +87,7 @@ perfnowus(void)
 		*(volatile ulong*)(SYSTIMER+STCONF) |= STCLKEN|STWORKEN;
 		perfok = 1;
 	}
-	if(stsamp() == 0){
-		v = *(volatile ulong*)(SYSTIMER+STUNIT0_VALUE_LO)/STTICKUS;
-		if(v < last)
-			perfwrap += 1UL << 28;
-		last = v;
-	}
-	t = perfwrap + last;
-	splx(s);
-	return t;
+	return clockus64();
 }
 
 void

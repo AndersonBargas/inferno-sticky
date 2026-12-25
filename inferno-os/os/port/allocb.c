@@ -9,6 +9,7 @@ enum
 {
 	Allocwait	= 2000,		/* ms allocb waits for memory */
 	Hdrspc		= 64,		/* leave room for high-level headers */
+	Leastdata	= 1460,		/* iallocleast: a full TCP segment */
 	Bdead		= 0x51494F42,	/* "QIOB" */
 };
 
@@ -158,6 +159,38 @@ checkb(Block *b, char *msg)
 	if(b->wp > b->lim)
 		panic("checkb 4 %s %lux %lux", msg, b->wp, b->lim);
 
+}
+
+/*
+ * What a conversation may keep of the data that arrived for it and nobody has
+ * read (tcprcvwin, udpiput).  It counts against the limit of iallocb, and at
+ * the limit every frame is dropped, and the console's input too.
+ *
+ * iallocshare: a conversation holds no more than what is left of 3/4 of the
+ * limit.  One alone never notices; with others that do not read, each one gets
+ * half of what the one before left.
+ *
+ * iallocleast: one that holds nothing may still take a little, out of the
+ * last quarter, so that a program that reads goes on whatever the others hold.
+ * The last 1/16 is for the frames on their way, and for data somebody is
+ * already waiting for.
+ */
+int
+iallocshare(void)
+{
+	return conf.ialloc/4*3 - ialloc.bytes;
+}
+
+int
+iallocleast(int waiting)
+{
+	long n;
+
+	n = conf.ialloc - ialloc.bytes;
+	if(!waiting && n < (long)(conf.ialloc/16))
+		return 0;
+	n /= 16;
+	return n > Leastdata ? n : Leastdata;
 }
 
 void

@@ -21,6 +21,8 @@
 #              guard and high-water mark, nested interrupts, the boot
 #              stack, a broken heap header; and, during procfull, a
 #              process that ends while nobody runs the Dis VM.
+#   memtest    at boot (os/esp32s3/memtest.c): memmove, memset and memcmp
+#              against byte loops.
 #   styxfault  (appl/test/styxfault.b): broken peers on both sides of a
 #              9P connection.
 #   procfull   (appl/test/procfull.b): more blocked Dis processes than
@@ -29,13 +31,15 @@
 #              mount, and of processes and channels, refused in turn.
 #
 # `build' needs the boot loader and the .dis of scripts/build-all.sh.
+# BOARD and OUT make the same image of another board, elsewhere:
+# scripts/clocktest-qemu.py needs the Sticky's too.
 # The log goes to out/smoke/faulttest.log.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUT=$ROOT/out/faulttest
+OUT=${OUT:-$ROOT/out/faulttest}
 LOG=$ROOT/out/smoke/faulttest.log
-BOARD=esp32s3-devkitc
+BOARD=${BOARD:-esp32s3-devkitc}
 STEP=${1:-all}
 
 if [ "$STEP" = build ] || [ "$STEP" = all ]; then
@@ -98,11 +102,12 @@ expect "jitcheck compiled"                  1 '^jitcheck: all ok$'
 expect "jitcheck interpreted"               1 '^jitcheck: 1 FAILED$'
 expect "jitcheck interpreted: only the nil" 1 '^FAIL nil:'
 expect "scheduler, kprocs, stacks, heap"    1 'kerntest: all ok$'
+expect "memmove, memset, memcmp"            1 'memtest: all ok$'
 expect "broken 9P peers"                    1 '^styxfault: all ok$'
 expect "more blocked processes than slots"  1 '^procfull: all ok$'
 expect "each allocation refused: 9P, channels" 1 '^memfault: all ok$'
 expect "a freed slot goes to the VM"        1 'kerntest: the slot of a dead process goes to the VM: ok$'
-if grep -E 'FAIL|panic|lock loop|no procs|Broken:|link typecheck' "$LOG" |
+if grep -E 'FAIL|panic|deadlock:|lock loop|no procs|Broken:|link typecheck' "$LOG" |
    grep -Ev '^FAIL nil:|^jitcheck: 1 FAILED$' >&2; then
 	echo "faulttest: FAIL the log has failures" >&2
 	FAIL=1

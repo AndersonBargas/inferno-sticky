@@ -168,7 +168,11 @@ confinit(void)
 	bank0bytes = conf.npage0*BY2PG;
 	bank1bytes = conf.npage1*BY2PG;
 	conf.npage = conf.npage0 + conf.npage1;
-	conf.ialloc = (conf.npage*BY2PG)/100;
+	/*
+	 * Received frames not yet read (iallocb).  The usual 1% is 80 KB here,
+	 * less than the 128 KB window one TCP connection offers.
+	 */
+	conf.ialloc = (conf.npage*BY2PG)/16;
 	/*
 	 * Procs: each costs sizeof(Proc) (~3 KB, almost all errlab[30]) in
 	 * the pool, plus KSTACK (8 KB) when created.  With PSRAM there is
@@ -320,6 +324,13 @@ main(void)
 	 * clock and console do not exist yet.  See os/<board>/board.c.
 	 */
 	boardearly();
+#ifdef FAULTTEST
+	{
+		extern void clockpreset(void);
+
+		clockpreset();		/* clock.c; before the first perfmark */
+	}
+#endif
 	/*
 	 * The main() mark is the first thing after the latch: the SoC
 	 * SYSTIMER counts from reset, so this number includes ROM + second
@@ -631,6 +642,11 @@ kdemoproc(void *arg)
 	/* health (#h): /dev/health, /dev/crashlog, /dev/stackstat */
 	if(kbind("#h", "/dev", MAFTER) < 0)
 		print("bind #h /dev: %s\n", up->env->errstr);
+#ifdef FAULTTEST
+	/* failures of I2C and of the flash (#F): /dev/faultctl */
+	if(kbind("#F", "/dev", MAFTER) < 0)
+		print("bind #F /dev: %s\n", up->env->errstr);
+#endif
 	otastart();
 #ifdef BLE
 	/* Bluetooth LE (#b): /dev/hci, /dev/hcictl; off until "on" */
@@ -641,6 +657,13 @@ kdemoproc(void *arg)
 	healthstart();
 	/* light sleep after a while without input, when autosleep is set */
 	kproc("sleep", sleepkproc, nil, 0);
+#ifdef MEMTEST
+	{
+		extern void memtest(void*);
+
+		kproc("memtest", memtest, nil, 0);
+	}
+#endif
 #ifdef FAULTTEST
 	{
 		extern void kernfaulttest(void*);

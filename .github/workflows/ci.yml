@@ -12,6 +12,10 @@
 #                 the out-of-memory and fault tests on an image with failpoints
 #                 (scripts/faulttest-qemu.sh) and hangs and crashes on the
 #                 same image (scripts/healthtest-qemu.py).
+#   clocks        the kernel's clocks at the end of their range, on images
+#                 with failpoints (scripts/clocktest-qemu.py).
+#   faultio       I2C and flash that fail inside the kernel, on the same images
+#                 (scripts/faultio-qemu.py).
 #   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
 #                 QEMU, and the ESP32-S31 image on Espressif's emulator.
 name: ci
@@ -46,6 +50,12 @@ jobs:
 
       - name: I2C, touch and microSD drivers on the host, with faults
         run: ./scripts/test-bus.sh
+
+      - name: ChaCha20-Poly1305 against the RFC 8439 vectors
+        run: ./scripts/test-ccpoly.sh
+
+      - name: memmove, memset and memcmp against byte loops
+        run: ./scripts/test-mem.sh
 
       - name: Power loss on /data (ramfs.c on a simulated flash)
         run: ./scripts/test-datafs.sh
@@ -108,6 +118,7 @@ jobs:
           # linker.ld: dram ends at 0x3FCEF000, the last 16 KB are kept for the
           # boot stack (12 KB) and the pool
           free=$(( 0x3FCEB000 - end ))
+          ! grep -aE 'faultctl|healthtest' $K/kernel.elf || { echo "failpoints in the release kernel"; exit 1; }
           echo "DRAM free under the boot stack: $free bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           # fail before the linker would: leave room for the next features
           [ "$free" -ge 8192 ] || { echo "less than 8 KB of DRAM left with the release flags"; exit 1; }
@@ -120,6 +131,26 @@ jobs:
           . ./scripts/env.sh
           ./scripts/faulttest-qemu.sh build > /tmp/faulttest.log 2>&1 || { tail -50 /tmp/faulttest.log; exit 1; }
           git status --short
+
+      # The Sticky's window system, and the same with the Wi-Fi blob but no
+      # radio (scripts/clocktest-qemu.py).
+      - name: Clock-test images (FAULTTEST=1)
+        run: |
+          . ./scripts/env.sh
+          export BOARD=reterminal-sticky
+          OUT=$PWD/out/clocktest ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log; exit 1; }
+          WIFI=3 WIFIPHY=0 OUT=$PWD/out/clockwifi ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log | cut -c1-2000; exit 1; }
+          git status --short
+
+      # and the same check finds them where they are
+      - name: No failpoints in a release (mkrelease.py)
+        run: |
+          python3 scripts/mkrelease.py --out /tmp/release
+          mkdir -p out/failpoints
+          cp out/clocktest/flash.bin out/clocktest/kernel.bin out/clocktest/rootfs.img out/failpoints/
+          if python3 scripts/mkrelease.py --board failpoints --out /tmp/release 2> /tmp/refused; then exit 1; fi
+          grep 'built with FAULTTEST=1' /tmp/refused
+          rm -r out/failpoints
 
       - name: Network-drop image (scripts/netdrop, FAULTTEST=1)
         run: |
@@ -149,6 +180,8 @@ jobs:
             out/esp32s3-devkitc/
             out/faulttest/
             out/netdrop/
+            out/clocktest/flash.bin
+            out/clockwifi/flash.bin
             out/bootloader/bootloader/bootloader.bin
             out/host/limbo
             out/host/build-dis.log
@@ -228,6 +261,10 @@ jobs:
         if: success() || failure()
         run: python3 scripts/healthtest-qemu.py
 
+      - name: Keys nobody reads
+        if: success() || failure()
+        run: python3 scripts/keytest-qemu.py
+
       - name: Power loss while /data is compacted
         if: success() || failure()
         run: python3 scripts/powerloss-qemu.py data
@@ -277,10 +314,86 @@ jobs:
       - name: 9P over a link that is cut
         run: python3 scripts/netdrop/run.py
 
+      - name: Connections nobody reads
+        if: ${{ !cancelled() }}
+        run: python3 scripts/netdrop/hold.py
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: netdrop
+          path: out/smoke/
+          retention-days: 14
+
+  # Counters that go round in 36 minutes to 497 days, a minute after boot.
+  clocks:
+    needs: [build, qemu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore QEMU
+        uses: actions/cache/restore@v4
+        with:
+          path: qemu/build
+          key: qemu-${{ runner.os }}-24.04-${{ hashFiles('qemu/patches/*', 'qemu/build.sh') }}
+          fail-on-cache-miss: true
+
+      - name: QEMU runtime libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libglib2.0-dev libpixman-1-dev libsdl2-dev \
+            libgcrypt20-dev libslirp-dev
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: out
+
+      - name: Clocks at the end of their range
+        run: python3 scripts/clocktest-qemu.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clocks
+          path: out/smoke/
+          retention-days: 14
+
+  # I2C and flash commands that fail, one by one or all from a moment on.
+  faultio:
+    needs: [build, qemu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore QEMU
+        uses: actions/cache/restore@v4
+        with:
+          path: qemu/build
+          key: qemu-${{ runner.os }}-24.04-${{ hashFiles('qemu/patches/*', 'qemu/build.sh') }}
+          fail-on-cache-miss: true
+
+      - name: QEMU runtime libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libglib2.0-dev libpixman-1-dev libsdl2-dev \
+            libgcrypt20-dev libslirp-dev
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: out
+
+      - name: I2C and flash that fail
+        run: python3 scripts/faultio-qemu.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: faultio
           path: out/smoke/
           retention-days: 14
 

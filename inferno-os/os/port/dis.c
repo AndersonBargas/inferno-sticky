@@ -31,6 +31,20 @@ struct
 	Atidle*	idletasks;
 } isched;
 
+/*
+ * The right to run the VM, as a lock: never taken, it only says who runs
+ * the VM and gives those that wait for it something to wait for, so that
+ * lockstat.c can follow a wait through the VM.
+ */
+QLock	disvm;
+
+static void
+vmowner(Proc *p, ulong pc)
+{
+	disvm.qowner = p != nil ? p->pid : 0;
+	disvm.qownerpc = pc;
+}
+
 int	bflag;
 int	cflag;
 
@@ -946,6 +960,7 @@ acquire(void)
 	lock(&isched.l);
 	if(isched.idle) {
 		isched.idle = 0;
+		vmowner(up, getcallerpc(&empty));
 		unlock(&isched.l);
 	}
 	else {
@@ -959,12 +974,14 @@ acquire(void)
 		}
 		isched.vmqt = up;
 
+		qwaits(&disvm, getcallerpc(&empty));
 		up->state = Queueing;
 		up->pc = getcallerpc(&empty);
 		unlock(&isched.l);
 		if(empty)
 			wakeup(&isched.irend);
 		sched();
+		up->qlock = nil;
 	}
 
 	if(up->type == Interp) {
@@ -1000,6 +1017,7 @@ release(void)
 	lock(&isched.l);
 	if(*(pq = &isched.vmq) == nil && *(pq = &isched.idlevmq) == nil) {
 		isched.idle = 1;
+		vmowner(nil, 0);
 		f = isched.creating;
 		isched.creating = 1;
 		unlock(&isched.l);
@@ -1011,6 +1029,7 @@ release(void)
 		isched.nidlevm--;
 	p = *pq;
 	*pq = p->qnext;
+	vmowner(p, p->pc);
 	unlock(&isched.l);
 
 	ready(p);
@@ -1047,6 +1066,7 @@ iyield(void)
 	}
 	isched.nyield++;
 	isched.vmq = p->qnext;
+	vmowner(p, p->pc);
 
 	if(up->iprog != nil)
 		panic("iyield but iprog, type %d", up->type);
@@ -1084,6 +1104,7 @@ startup(void)
 	isched.creating = 0;
 	if(isched.idle) {
 		isched.idle = 0;
+		vmowner(up, getcallerpc(&x));
 		unlock(&isched.l);
 		return;
 	}

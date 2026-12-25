@@ -420,7 +420,7 @@ buttonssample(void)
 				pkpost("hold\n");
 		}
 		/* repeticao independente do long (ux-design: 400 ms) */
-		if(btns[i].repeat && nowms >= nextrep[i]){
+		if(btns[i].repeat && (long)(nowms - nextrep[i]) >= 0){
 			nextrep[i] = nowms + rptms;
 			emit(i, "repeat");
 		}
