@@ -187,6 +187,29 @@ def deadlock(c, cmd, pats, waits, n=1):
 
 
 PC = rb"0x4[0-9a-f]{7}"
+SEEN = rb"at [1-9]\d+ ms: "
+
+
+def kept(c, pats, n=1, waits=1):
+    """the reports are in /dev/crashlog, before a restart and after it"""
+    said = re.findall(rb"(?m)^\[.*\] deadlock: (\d+ \w+ waits at .*)$", c.m.out)
+    for when, state in (rb"this boot", rb"this"), (rb"the last boot", rb"last"), \
+                       (rb"an earlier boot", rb"old"):
+        if state != b"this":
+            out = c.crash("echo reboot > /dev/sysctl")
+            c.expect("%s: a clean restart" % when.decode(), rb"\(software\), 0 crashes in a row\n", out)
+            if (b"health: deadlocks in the last boot: %d (/dev/crashlog)" % n in out) != (state == b"last"):
+                c.bad.append("%s: what the boot says" % when.decode())
+        log = c.crashlog()
+        for pat in (rb"deadlocks: %d\nwhen: %s\nkernel: inferno \w+\n" % (n, when), *pats):
+            c.expect("crashlog, %s: %s" % (when.decode(), pat.decode()), pat, log)
+        if b"crash:" in log:
+            c.bad.append("%s: a crash that was not" % when.decode())
+        # the same lines as on the console
+        if re.findall(rb"(?m)^(\d+ \w+ waits at .*)$", log) != said[:12] or len(said) != waits:
+            c.bad.append("crashlog, %s: not the waits of the console" % when.decode())
+        c.expect("deadlog=" + state.decode(), rb"deadlog=%s deadlocks=%d\n"
+                 % (state, n if state == b"this" else 0), c.health())
 
 
 def cross(c):
@@ -197,15 +220,34 @@ def cross(c):
     c.expect("lockstat: both", rb"(?s)cross1 .* deadlock\n.*cross2 .* deadlock\n", s)
     c.expect("lockstat: the one behind", rb"behind .* waits\n", s)
     c.expect("qlocked=3", rb"qlocked=3 ", c.health())
+    # another one, in the same boot, goes to the same record
+    deadlock(c, "reader", [rb"\d+ reader waits at "], 2, 2)
+    kept(c, [SEEN + rb"2 processes wait for each other\n\d+ cross\d waits (?s:.*)"
+             + SEEN + rb"2 processes wait for each other\n\d+ (reader|writer) waits "], 2, 4)
+    # and one of a later boot takes the place of the record
+    deadlock(c, "self", [rb"\d+ self waits at "], 1)
+    log = c.crashlog()
+    c.expect("a new record", rb"deadlocks: 1\nwhen: this boot\n", log)
+    if b"cross" in log:
+        c.bad.append("the old record is mixed with the new one")
+
+
+def ring(c):
+    """more waits than the record has room for"""
+    deadlock(c, "ring 14", [rb"14 processes wait for each other\n"], 14)
+    kept(c, [SEEN + rb"14 processes wait for each other\n(?:\d+ ring waits .*\n){12}2 more waits not kept\n"],
+         1, 14)
 
 
 def itself(c):
     deadlock(c, "self", [rb"a process waits for itself\n", rb"\d+ self waits at "], 1)
+    kept(c, [SEEN + rb"a process waits for itself\n"])
 
 
 def left(c):
     deadlock(c, "left", [rb"a lock was left by a process that ended\n", rb"\d+ want\d waits at "], 1)
     c.expect("lockstat", rb"want1 .* ended\n", c.m.run("cat /dev/lockstat"))
+    kept(c, [SEEN + rb"a lock was left by a process that ended\n"])
 
 
 def reader(c):
@@ -221,7 +263,10 @@ def vmlock(c):
     c.expect("the circle", rb"2 processes wait for each other\n(?s:.*)wantsvm waits at "
              + PC + rb" for the Dis VM, taken by \d+ at " + PC + rb"(?s:.*)Dis VM stalled",
              c.m.out[start:])
-    c.expect("the record", rb"crash: Dis VM stalled\n", c.crashlog())
+    log = c.crashlog()
+    c.expect("the record", rb"crash: Dis VM stalled\n", log)
+    c.expect("and the circle", rb"deadlocks: 1\nwhen: the last boot\n(?s:.*)wantsvm waits at "
+             + PC + rb" for the Dis VM, taken by \d+ at " + PC, log)
 
 
 def slow(c):
@@ -275,10 +320,10 @@ def ota(c):
     c.expect("the record", rb"message: sysctl\n", c.crashlog())
 
 
-CASES = [clean, panic, trap, stack, deep, spin, mask, vm, busy, gc, cross, itself, left, reader, vmlock,
-         slow, halt, loop, recover, ota]
+CASES = [clean, panic, trap, stack, deep, spin, mask, vm, busy, gc, cross, ring, itself, left, reader,
+         vmlock, slow, halt, loop, recover, ota]
 
-LOCKED = [cross, itself, left, reader, vmlock]
+LOCKED = [cross, ring, itself, left, reader, vmlock]
 
 
 def slot1(img, src):

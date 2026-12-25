@@ -14,8 +14,9 @@
  *	a lock left	taken by a process that ended.
  *
  * A long wait alone is not reported: whoever reads the console holds its
- * lock until somebody types.  /dev/lockstat shows those as well.  It only
- * prints: nothing is killed and nothing resets.
+ * lock until somebody types.  /dev/lockstat shows those as well.  It
+ * prints, and gives the waits to the board to keep across a reset
+ * (lockrecord): nothing is killed and nothing resets.
  *
  * Not seen: a wait in sleep() (a pipe, a 9P reply), because nobody knows
  * who would do the wakeup, and a writer that waits for several readers.
@@ -159,6 +160,17 @@ told(Wait *w)
 		w->p->qtold = 1;
 }
 
+/*
+ * Every wait of a report is kept before the first is printed: the console
+ * may be slow, or be what is stuck.
+ */
+static void
+keepwait(Wait *w, int what)
+{
+	lockrecord(what, w->pid, w->p->text, w->pc,
+		w->q == &disvm ? 0 : (ulong)w->q, w->owner, w->ownerpc);
+}
+
 static void
 saywait(Wait *w)
 {
@@ -183,6 +195,7 @@ look(Lockstat *l, int i)
 				return;
 			}
 		ndeadlock++;
+		keepwait(w, Lockleft);
 		print("deadlock: a lock was left by a process that ended\n");
 		saywait(w);
 		told(w);
@@ -195,6 +208,8 @@ look(Lockstat *l, int i)
 		if(l->w[j].ms < Stuckms)
 			return;		/* it will still be there */
 	ndeadlock++;
+	for(j = i, k = 0; k < n; k++, j = l->w[j].next)
+		keepwait(&l->w[j], k == 0 ? n : Lockmore);
 	if(n == 1)
 		print("deadlock: a process waits for itself\n");
 	else

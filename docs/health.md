@@ -40,8 +40,9 @@ more:
 | a circle of processes, or one that waits for its own lock | from each wait to who holds the lock, back to the first. Who runs the Dis VM counts as a lock too |
 | a lock left behind | whoever took it has ended |
 
-It says so once in the log, and does nothing else: no process is killed and the
-chip does not reset, because the rest of the system may be in use.
+It says so once in the log, and keeps the same lines for after a restart
+([below](#deadlocks-after-a-restart)). No process is killed and the chip does not
+reset, because the rest of the system may be in use.
 
 ```
 deadlock: 2 processes wait for each other
@@ -51,7 +52,8 @@ deadlock: 10 cross2 waits at 0x42001c14 for lock 0x3fcb40d8, taken by 9 at 0x420
 
 `addr2line` (below) turns the addresses into the lines of code that wait and
 that took the lock. A circle through the VM also stops the VM, so
-the watchdog still resets the chip at 60 s, with the circle already in the log.
+the watchdog still resets the chip at 60 s, with the circle already in the log
+and in `/dev/crashlog`.
 
 A long wait by itself is not reported: whoever reads the console holds its lock
 until somebody types.
@@ -74,6 +76,32 @@ clean restart, a power-on, or a boot of another kernel version.
 To leave a safe boot, restart after fixing the cause. A crash in a trial boot
 resets as any other, and the bootloader goes back to the old slot at once.
 
+## Deadlocks after a restart
+
+Whoever finds the machine stuck restarts it, and that is no crash: there is no
+crash record. So the reports of a boot go to a record of their own in the RTC
+memory, before they are printed. The next boot says
+
+```
+health: deadlocks in the last boot: 1 (/dev/crashlog)
+```
+
+and `/dev/crashlog` has them, after the crash if there was one too:
+
+```
+deadlocks: 1
+when: the last boot
+kernel: inferno 4e
+at 14210 ms: 2 processes wait for each other
+9 cross1 waits at 0x42001c14 for lock 0x3fcb40b4, taken by 10 at 0x42001bfc
+10 cross2 waits at 0x42001c14 for lock 0x3fcb40d8, taken by 9 at 0x42001bfc
+```
+
+`when` is `this boot`, `the last boot` or `an earlier boot`. The record holds the
+first 12 waits of a boot and says how many more there were. It stays until
+a later boot has a deadlock of its own, or the power goes. A deadlock does not count
+toward the safe boot.
+
 ## The files
 
 `/dev/health`, one line of `key=value` per subject:
@@ -82,7 +110,7 @@ resets as any other, and the bootloader goes back to the old slot at once.
 boot=normal crashes=0 crash=none reset=0x1 cause='power on' uptime=3044ms
 watchdog=on tick=4000 stall=60000 slow=0 schedage=10 schedmax=120
 vm=idle vmage=10 vmmax=40 steps=10
-procs=6/64 qlocked=0 stackfree=2808 stackproc='kdemoproc' deadlocks=0
+procs=6/64 qlocked=0 stackfree=2808 stackproc='kdemoproc' deadlog=none deadlocks=0
 sram=49248/167936 psram=1890144/8257536
 ```
 
@@ -91,10 +119,12 @@ sram=49248/167936 psram=1890144/8257536
 - `schedage` and `vmage` are the ms since the last progress, `schedmax` and
   `vmmax` the worst of this boot, `slow` how many times the scheduler went over 5 s.
 - `qlocked` is how many processes wait for a lock at this moment, and
-  `deadlocks` how many deadlocks were reported since the boot; `stackfree` the least kernel
+  `deadlocks` how many deadlocks were reported since the boot; `deadlog` is
+  whether `/dev/crashlog` has any: `none`, `this` boot, `last` or `old`; `stackfree` the least kernel
   stack that any live process has left untouched, and `stackproc` which one.
 
-`/dev/crashlog` is the last record, empty if there is none: the kind of crash,
+`/dev/crashlog` is the last crash record, and then the deadlocks; empty if there
+is neither. The crash record has the kind of crash,
 the kernel version it happened in, message, uptime, process, pc, registers, up
 to 12 code addresses found on the stack, the age of the last progress and the
 critical operation under way (an erase of the flash). It has addresses and
@@ -116,7 +146,7 @@ it, and `alive`, `waits` (it waits too), `deadlock`, `ended` or `unknown`. It is
 the place to look when a program does not answer and nothing was reported. Only
 the owner reads it.
 
-The record is of fixed size, in RTC memory. It outlives a reset, not a
+Both records are of fixed size, in RTC memory. They outlive a reset, not a
 power loss.
 
 ## Limits
@@ -128,7 +158,8 @@ power loss.
 - A deadlock is seen only through `QLock` and `RWlock`. A process that sleeps
   for a pipe, a channel or a 9P reply that never comes is not: nobody knows who
   should wake it. Nor is a writer that waits for more than one reader.
-- The report of a deadlock is in the log only, and is lost at a reset.
+- A deadlock is seen after 10 s. If the machine is restarted before that, nothing
+  is kept.
 - The stack addresses are every word that looks like code, not a true backtrace.
 
 ## Tests
@@ -137,7 +168,7 @@ power loss.
 never in a release) in QEMU, in CI: panic, exception, stack overflow (a broken guard, and recursion without end), CPU held with and
 without interrupts, VM held, a long operation that is healthy, the garbage
 collector beside a busy program, `halt`, crashes
-in a row up to the safe boot, five deadlocks, locks held for long that are not one, the way out of it, and a crash in an OTA trial.
+in a row up to the safe boot, six deadlocks and their record after a restart, locks held for long that are not one, the way out of it, and a crash in an OTA trial.
 Stock QEMU does not reset the chip on this watchdog: `qemu/patches/0005` does.
 
 **Still to be checked on the board:** that the RTC memory survives each kind of

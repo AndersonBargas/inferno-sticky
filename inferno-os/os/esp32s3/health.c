@@ -17,7 +17,7 @@
  *
  * Processes that wait for each other leave the CPU free, and all of the
  * above goes on.  Once a second healthrun() has port/lockstat.c look for
- * them.  That only prints: the rest of the system may well be in use.
+ * them.  That resets nothing: the rest of the system may well be in use.
  *
  * Without progress for Stallms the tick writes the crash record, with the
  * registers of whoever held the CPU, and resets the chip.  Before the
@@ -28,6 +28,11 @@
  * no lock, no flash.  It outlives the reset of the core, not a power loss.
  * Alive is the breadcrumb for the case where no code runs at the end: the
  * tick keeps who was running, and the next boot makes the record of it.
+ *
+ * Deadlock record.  The waits that lockstat.c reports go to a record of
+ * their own in the same memory (Locked), because whoever finds the machine
+ * stuck restarts it, and that is no crash.  It holds the reports of one
+ * boot; the first one of a later boot takes its place.
  *
  * Safe boot.  Boots counts the crashes in a row, each within Stables of
  * the boot.  From Nsafe on the boot is safe: no JIT, no radio, and user
@@ -49,11 +54,15 @@ enum {
 	BOOTSADDR	= 0x600FF500,
 	ALIVEADDR	= 0x600FF540,
 	CRASHADDR	= 0x600FF600,
+	DEADADDR	= 0x600FF800,
+	RECEND		= 0x600FFF00,
 
 	BOOTSMAGIC	= 0x424F4F32,	/* "BOO2" */
 	ALIVEMAGIC	= 0x414C4956,	/* "ALIV" */
 	CRASHMAGIC	= 0x43525348,	/* "CRSH" */
 	CRASHVER	= 1,
+	DEADMAGIC	= 0x4C4F434B,	/* "LOCK" */
+	DEADVER		= 1,
 	PENDING		= 0x50454E44,	/* "PEND": the crash of this boot */
 
 	Hwms		= 4000,		/* the tick stopped */
@@ -72,6 +81,7 @@ enum {
 	NNAME		= 7,
 	NMSG		= 32,
 	NTRACE		= 12,
+	NDEADWAIT	= 12,
 };
 
 typedef struct Boots Boots;
@@ -120,13 +130,40 @@ struct Crash {
 	ulong	sum;
 };
 
-typedef char crashfits[CRASHADDR + sizeof(Crash) <= 0x600FFF00 &&
+typedef struct Deadwait Deadwait;
+struct Deadwait {
+	long	what;			/* Lockleft, Lockmore or the size of the circle */
+	ulong	uptime;			/* ms, when it was seen */
+	ulong	pid;
+	ulong	proc[NNAME];
+	ulong	pc;			/* where it waits */
+	ulong	lock;			/* 0: the Dis VM */
+	ulong	owner;			/* pid */
+	ulong	ownerpc;		/* where that one took it */
+};
+
+typedef struct Locked Locked;
+struct Locked {
+	ulong	magic;
+	ulong	version;
+	ulong	size;
+	ulong	ver[NVER];		/* the kernel's version */
+	ulong	age;			/* boots since: 0 is the one that wrote it */
+	ulong	nreport;
+	ulong	nwait;			/* seen; the first NDEADWAIT are kept */
+	Deadwait	w[NDEADWAIT];
+	ulong	sum;
+};
+
+typedef char crashfits[DEADADDR + sizeof(Locked) <= RECEND &&
+	CRASHADDR + sizeof(Crash) <= DEADADDR &&
 	ALIVEADDR + sizeof(Alive) <= CRASHADDR &&
 	BOOTSADDR + sizeof(Boots) <= ALIVEADDR ? 1 : -1];
 
 #define	BOOTS	((volatile Boots*)BOOTSADDR)
 #define	ALIVE	((volatile Alive*)ALIVEADDR)
 #define	CRASH	((volatile Crash*)CRASHADDR)
+#define	DEAD	((volatile Locked*)DEADADDR)
 
 static char *kinds[] = {
 [CrashPanic]	"panic",
@@ -261,6 +298,55 @@ crashok(void)
 
 	return c->magic == CRASHMAGIC && c->version == CRASHVER &&
 		c->size == sizeof(Crash) && c->sum == wordsum(&c->version, &c->sum);
+}
+
+static int
+deadok(void)
+{
+	volatile Locked *d = DEAD;
+
+	return d->magic == DEADMAGIC && d->version == DEADVER &&
+		d->size == sizeof(Locked) && d->sum == wordsum(&d->version, &d->sum);
+}
+
+/*
+ * A wait that cannot end (port/lockstat.c).  As in crashrecord, nothing
+ * here may sleep, lock or allocate.
+ */
+void
+lockrecord(int what, ulong pid, char *name, ulong pc, ulong lock, ulong owner, ulong ownerpc)
+{
+	volatile Locked *d = DEAD;
+	volatile Deadwait *w;
+	int i, s;
+
+	s = splhi();
+	if(!deadok() || d->age != 0){
+		d->magic = 0;
+		for(i = 1; i < sizeof(Locked)/sizeof(ulong); i++)
+			((volatile ulong*)d)[i] = 0;
+		d->version = DEADVER;
+		d->size = sizeof(Locked);
+		putwords(d->ver, kernversion(), NVER);
+	}
+	d->magic = 0;
+	if(what != Lockmore)
+		d->nreport++;
+	if(d->nwait < NDEADWAIT){
+		w = &d->w[d->nwait];
+		w->what = what;
+		w->uptime = clockok ? (ulong)(clockus64()/1000) : 0;
+		w->pid = pid;
+		putwords(w->proc, name, NNAME);
+		w->pc = pc;
+		w->lock = lock;
+		w->owner = owner;
+		w->ownerpc = ownerpc;
+	}
+	d->nwait++;
+	d->sum = wordsum(&d->version, &d->sum);
+	d->magic = DEADMAGIC;		/* last: half a record has no magic */
+	splx(s);
 }
 
 /*
@@ -544,6 +630,7 @@ healthinit(void)
 	volatile Boots *b = BOOTS;
 	volatile Alive *v = ALIVE;
 	volatile Crash *c = CRASH;
+	volatile Locked *d = DEAD;
 	extern void (*panichook)(char*, ulong);
 #ifdef KEYRING
 	extern void (*primeyield)(void), (*curveyield)(void), (*mpyield)(void);
@@ -608,6 +695,10 @@ healthinit(void)
 		c->magic = CRASHMAGIC;
 	}
 	lastbad = fresh || fatalreset(cause);
+	if(deadok()){
+		d->age++;
+		d->sum = wordsum(&d->version, &d->sum);
+	}
 
 	getwords(pver, b->ver, NVER);
 	if(lastbad && strcmp(pver, ver) == 0)
@@ -638,6 +729,9 @@ healthinit(void)
 			c->kind < nelem(kinds) && kinds[c->kind] != nil ? kinds[c->kind] : "?",
 			c->msg[0] != 0 ? ": " : "", getwords(buf, c->msg, NMSG), c->pc, getwords(pver, c->proc, NNAME));
 	}
+	if(deadok() && d->age == 1)
+		print("health: deadlocks in the last boot: %lud (/dev/crashlog)\n",
+			d->nreport);
 	if(b->crashes >= Nhold){
 		print("health: too many crashes: waiting %d s before going on\n", Holds);
 		for(i = 0; i < Holds; i++){
@@ -731,6 +825,40 @@ crashstr(char *p, char *e)
 	return p;
 }
 
+static char*
+deadstr(char *p, char *e)
+{
+	volatile Locked *d = DEAD;
+	volatile Deadwait *w;
+	char buf[4*NVER], lock[24];
+	int i, n;
+
+	if(!deadok())
+		return p;
+	p = seprint(p, e, "deadlocks: %lud\nwhen: %s\nkernel: %s\n", d->nreport,
+		d->age == 0 ? "this boot" : d->age == 1 ? "the last boot" : "an earlier boot",
+		getwords(buf, d->ver, NVER));
+	n = d->nwait < NDEADWAIT ? d->nwait : NDEADWAIT;
+	for(i = 0; i < n; i++){
+		w = &d->w[i];
+		if(w->what == Lockleft)
+			p = seprint(p, e, "at %lud ms: a lock was left by a process that ended\n", w->uptime);
+		else if(w->what == 1)
+			p = seprint(p, e, "at %lud ms: a process waits for itself\n", w->uptime);
+		else if(w->what != Lockmore)
+			p = seprint(p, e, "at %lud ms: %ld processes wait for each other\n", w->uptime, w->what);
+		if(w->lock == 0)
+			strcpy(lock, "the Dis VM");
+		else
+			snprint(lock, sizeof lock, "lock %#.8lux", w->lock);
+		p = seprint(p, e, "%lud %s waits at %#.8lux for %s, taken by %lud at %#.8lux\n",
+			w->pid, getwords(buf, w->proc, NNAME), w->pc, lock, w->owner, w->ownerpc);
+	}
+	if(d->nwait > n)
+		p = seprint(p, e, "%lud more waits not kept\n", d->nwait - n);
+	return p;
+}
+
 /* one key=value line per subject, as /dev/power */
 static char*
 healthstr(char *p, char *e)
@@ -766,8 +894,9 @@ healthstr(char *p, char *e)
 			name = q->text;
 		}
 	}
-	p = seprint(p, e, "procs=%d/%lud qlocked=%d stackfree=%lud stackproc='%s' deadlocks=%lud\n",
-		nprocs(), conf.nproc, nqlocked(), low, name, ndeadlock);
+	p = seprint(p, e, "procs=%d/%lud qlocked=%d stackfree=%lud stackproc='%s' deadlog=%s deadlocks=%lud\n",
+		nprocs(), conf.nproc, nqlocked(), low, name,
+		!deadok() ? "none" : DEAD->age == 0 ? "this" : DEAD->age == 1 ? "last" : "old", ndeadlock);
 	memstat(&su, &st, &pu, &pt);
 	return seprint(p, e, "sram=%lud/%lud psram=%lud/%lud\n", su, st, pu, pt);
 }
@@ -808,6 +937,7 @@ stackstr(char *p, char *e)
  *   bootstack	break the guard of the boot stack
  *   cross	two processes, each with the lock the other wants, and a
  *		third that waits for the first
+ *   ring n	n processes, each with a lock the next one wants
  *   self	a process that takes the same lock twice
  *   left	a process that ends with a lock, and two that want it
  *   reader	a reader that comes back while a writer waits for it
@@ -852,6 +982,42 @@ tcross(void *a)
 	nap(200);
 	qlock(q == &ta ? &tb : &ta);
 	pexit("", 0);
+}
+
+typedef struct Ring Ring;
+struct Ring {
+	QLock	*mine, *next;
+};
+
+static void
+tring(void *a)
+{
+	Ring *r;
+
+	r = a;
+	qlock(r->mine);
+	nap(500);
+	qlock(r->next);
+	pexit("", 0);
+}
+
+static void
+ring(int n)
+{
+	QLock *q;
+	Ring *r;
+	int i;
+
+	if(n < 2 || n > 32)
+		error(Ebadctl);
+	/* never freed: the processes stay there */
+	q = smalloc(n*sizeof(QLock));
+	r = smalloc(n*sizeof(Ring));
+	for(i = 0; i < n; i++){
+		r[i].mine = &q[i];
+		r[i].next = &q[(i+1)%n];
+		kproc("ring", tring, &r[i], 0);
+	}
 }
 
 static void
@@ -945,7 +1111,9 @@ locktest(char *s, ulong t)
 		kproc("cross1", tcross, &ta, 0);
 		kproc("cross2", tcross, &tb, 0);
 		kproc("behind", twant, &ta, 0);
-	}else if(strcmp(s, "self") == 0)
+	}else if(strcmp(s, "ring") == 0)
+		ring(t);
+	else if(strcmp(s, "self") == 0)
 		kproc("self", tself, nil, 0);
 	else if(strcmp(s, "left") == 0){
 		kproc("left", tleft, nil, 0);
@@ -1071,6 +1239,8 @@ healthread(Chan *c, void *va, long n, vlong off)
 	if(c->qid.type & QTDIR)
 		return devdirread(c, va, n, healthtab, nelem(healthtab), devgen);
 	size = 1600;
+	if((ulong)c->qid.path == Qcrashlog)
+		size = 4096;
 	if((ulong)c->qid.path == Qstackstat)
 		size = 40*(conf.nproc+1) + 1;
 	if((ulong)c->qid.path == Qlockstat)
@@ -1087,7 +1257,7 @@ healthread(Chan *c, void *va, long n, vlong off)
 		healthstr(b, e);
 		break;
 	case Qcrashlog:
-		crashstr(b, e);
+		deadstr(crashstr(b, e), e);
 		break;
 	case Qstackstat:
 		stackstr(b, e);

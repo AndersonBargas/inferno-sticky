@@ -103,7 +103,7 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   inteira.
 - **Travamentos e quedas do kernel** ([`health.md`](health.md)):
   `scripts/healthtest-qemu.py` trava e derruba a imagem com `FAULTTEST=1` de
-  19 jeitos e confere o watchdog, o registro da falha, o boot seguro e o aviso
+  21 jeitos e confere o watchdog, o registro da falha, o boot seguro e o aviso
   de processos presos um no outro.
 - **Relógios no fim da faixa** ([`stability.md`](stability.md#clocks-151)):
   `scripts/clocktest-qemu.py` começa os contadores a um minuto do estouro.

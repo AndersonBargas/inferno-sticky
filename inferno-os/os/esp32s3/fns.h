@@ -490,6 +490,12 @@ Lockstat*	lockstatalloc(void);
 char*	lockstatstr(Lockstat*, char*, char*);
 void	lockwatch(void);
 int	nqlocked(void);
+enum {				/* what a wait is, for lockrecord() */
+	Lockleft	= -1,	/* a report of one wait: the owner ended */
+	Lockmore	= 0,	/* the next wait of the same report */
+				/* n > 0: the first wait of a circle of n */
+};
+void	lockrecord(int, ulong, char*, ulong, ulong, ulong, ulong);	/* health.c */
 void	healthop(char*);
 ulong	excmoff(void);			/* intr.c */
 void	crashrecord(int, ulong, ulong, ulong, ulong, ulong*, char*);
