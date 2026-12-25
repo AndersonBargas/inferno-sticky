@@ -191,7 +191,7 @@ ItemSource.new(bs: ref ByteSource, f: ref Layout->Frame, mtype: int) : ref ItemS
 		sheet = Sheet.new(vw);
 	}
 	return ref ItemSource(ts, mtype, di, f, psstk, 0, 0, 0, 0, nil, nil, nil, nil, nil, nil, nil,
-		sheet, nil, nil, nil, nil, 0, 0, 0);
+		sheet, nil, nil, nil, nil, 0, 0, 0, 0);
 }
 
 ItemSource.getitems(is: self ref ItemSource) : ref Item
@@ -242,6 +242,22 @@ TokLoop:
 		tag := tok.tag;
 		if(is.sheet != nil && !ps.skipping) {
 			if(is.pend != nil) {
+				while(maybemenu(is, is.pend) && !heading(toks[toki:]) && tokslen-toki < Lookahead) {
+					# is it a menu?  See what follows it.
+					more := is.ts.gettoks();
+					if(more == nil) {
+						if(is.ts.b.eof && is.ts.b.lim == is.ts.b.edata)
+							break;
+						break TokLoop;	# called again with more input
+					}
+					nt := array[tokslen-toki+len more] of ref Token;
+					nt[0:] = toks[toki:];
+					nt[tokslen-toki:] = more;
+					toks = nt;
+					tokslen = len toks;
+					toki = 0;
+				}
+				is.menu = maybemenu(is, is.pend) && heading(toks[toki:]);
 				applycss(is, ps, is.pend);
 				is.pend = nil;
 			}
@@ -3114,8 +3130,25 @@ undocss(ps: ref Pstate, es: ref Estate)
 # A page that has taken this many bytes before a menu (<nav>) is one that
 # may not fit in the memory: do without the menu, so that what it is there
 # for does.  The front page of a portal has hundreds of links in them.
-# A list (<ul>) before the first heading is taken for a menu too.
+# A list (<ul>) shortly before the first heading is taken for a menu too;
+# one with no heading in the next Lookahead tokens may be the page itself.
 Bigpage: con 100*1024;
+Lookahead: con 400;
+
+maybemenu(is: ref ItemSource, es: ref Estate): int
+{
+	return es.e.tag == "ul" && !is.begun && is.ts.b.lim > Bigpage;
+}
+
+heading(toks: array of ref Token): int
+{
+	for(i := 0; i < len toks; i++)
+		case toks[i].tag {
+		LX->Th1 or LX->Th2 or LX->Th3 or LX->Th4 or LX->Tmain or LX->Tarticle =>
+			return 1;
+		}
+	return 0;
+}
 
 applycss(is: ref ItemSource, ps: ref Pstate, es: ref Estate)
 {
@@ -3134,7 +3167,7 @@ applycss(is: ref ItemSource, ps: ref Pstate, es: ref Estate)
 		is.begun = 1;
 	}
 	if(is.ts.b.lim > Bigpage &&
-	   (es.e.tag == "nav" || es.e.tag == "ul" && !is.begun)) {
+	   (es.e.tag == "nav" || is.menu)) {
 		if(!is.nonav) {
 			is.nonav = 1;
 			addtext(ps, CU->X("[Large page: its menus are left out]", "gui"));

@@ -103,11 +103,11 @@ in this order:
   while the page is read, before it costs any memory, and the page says so:
   "[Large page: its menus are left out]". That is `Bigpage` in `build.b`. The
   links in the menus are lost, the rest of the page is not. A list (`<ul>`)
-  before the first heading counts as a menu, so a large page that is only a
-  list, with no heading, loses it. On such a page a picture that will not come
-  takes no room, and one that was a link is lost. All this puts the first
-  headline of www.uol.com.br on the first screen. The menus need the
-  element stack, so it is off with `-css 0`.
+  counts as a menu when the first heading of the page follows within 400
+  tokens; without one it is shown, since it may be all the page has. On such
+  a page a picture that will not come takes no room, and one that was a link
+  is lost. All this puts the first headline of www.uol.com.br on the first
+  screen. The menus need the element stack, so it is off with `-css 0`.
 - If that is not enough, the page ends there: what came stays, the
   last line is "[The rest of this page did not fit in the memory]" and the
   status line says so too. An allocation that fails in the middle does the
