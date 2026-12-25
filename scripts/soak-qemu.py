@@ -374,6 +374,9 @@ def main():
                     section = "pools"
                 elif word == "tags":
                     section = "tags"
+                elif word == "arenas":
+                    # main's arenas (/dev/memarenas): kept in uart.log
+                    section = "arenas"
                 elif word == "end":
                     section = None
                     if cur is not None and "psram" in cur and len(cur["pools"]) == 3:

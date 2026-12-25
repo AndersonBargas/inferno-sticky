@@ -33,7 +33,10 @@ struct Pool
 	int	lastfree;
 	int	warn;
 	void	(*move)(void*, void*);
+	ulong	bigmin;		/* blocks from this size get an arena each (Nobig: none) */
 };
+
+enum { Nobig = 0x7fffffff };
 
 static
 struct
@@ -42,17 +45,67 @@ struct
 	Pool	pool[MAXPOOL];
 	// Lock	l;
 } table = {
-	3,
+	4,
 	{
-		{ "main",  0,	 4*1024*1024, 31,  128*1024, 15*256*1024 },
-		{ "heap",  1,	16*1024*1024, 31,  128*1024, 15*1024*1024 },
-		{ "image", 2,	 8*1024*1024, 31, 300*1024, 15*512*1024 },
+		{ "main",  0,	 4*1024*1024, 31,  128*1024, 15*256*1024, .bigmin = Nobig },
+		{ "heap",  1,	16*1024*1024, 31,  128*1024, 15*1024*1024, .bigmin = Nobig },
+		{ "image", 2,	 8*1024*1024, 31, 300*1024, 15*512*1024, .bigmin = Nobig },
+		{ "small", 3,	 4*1024*1024, 31,  64*1024, 15*256*1024, .bigmin = Nobig },
 	}
 };
 
 Pool*	mainmem = &table.pool[0];
 Pool*	heapmem = &table.pool[1];
 Pool*	imagmem = &table.pool[2];
+
+/*
+ * The small blocks of the kernel's malloc live in a pool of their own.
+ * In one pool, the small long-lived blocks (the lines of a Tk text, a
+ * Chan, a string) landed wherever there was room at the time, and a few
+ * of them were enough to hold a 64 KB arena that an app had otherwise
+ * left: main reserved 2.3 MB for 1.3 MB in use.  Blocks of about the
+ * same size reuse each other's holes, so the small pool stays compact,
+ * and the arenas of the larger blocks empty out and go back to xalloc
+ * (pooltrim).
+ *
+ * free() has only the pointer, and tells the pool by the size in the
+ * block's header: the small pool hands out blocks of at most smallq
+ * bytes (poolalloc does not round up past that there), and what malloc
+ * asks of main is always larger.  So a small request is
+ * never served from main, even when the small pool cannot grow.
+ * smallq == 0 (the default, and boards without PSRAM) turns this off.
+ * /dev/memory shows main and small as one.
+ */
+static Pool*	smallmem = &table.pool[3];
+static ulong	smallq;		/* largest block of the small pool, header included */
+static ulong	smalln;		/* largest request that fits in one */
+
+#define	BLKSIZE(p, n)	(((n) + BHDRSIZE + (p)->quanta) & ~(p)->quanta)
+
+/* mallocs of up to max bytes go to the small pool */
+void
+poolsetsmall(ulong max)
+{
+	smallq = max != 0 ? BLKSIZE(smallmem, max) : 0;
+	smalln = max != 0 ? smallq - BHDRSIZE : 0;
+}
+
+/* the pool of a block of the kernel's malloc; v is where its tags start */
+static Pool*
+mallocpool(void *v)
+{
+	Bhdr *b;
+
+	D2B(b, v);
+	return b->size <= smallq ? smallmem : mainmem;
+}
+
+/* blocks of the main pool from this size on get an arena each (poolalloc) */
+void
+poolsetbig(ulong min)
+{
+	mainmem->bigmin = min != 0 ? min : Nobig;
+}
 
 extern ulong pooltrimmed;
 static void _auditmemloc(char *, void *);
@@ -275,14 +328,14 @@ poolsummary(void)
 static int brkfail;
 
 static void*
-poolbrk(Pool *p, ulong n)
+poolbrk(Pool *p, ulong n, int zero)
 {
 	USED(p);
 	if(brkfail > 0){
 		brkfail--;
 		return nil;
 	}
-	return xalloc(n);
+	return xallocz(n, zero);
 }
 
 /*
@@ -312,16 +365,18 @@ refused(Pool *p)
 	return r;
 }
 #else
-#define	poolbrk(p, n)	xalloc(n)
+#define	poolbrk(p, n, zero)	xallocz(n, zero)
 #define	refused(p)	0
 #endif
+
+static ulong	poolreclaim(Pool*);
 
 void*
 poolalloc(Pool *p, ulong asize)
 {
 	Bhdr *q, *t;
 	int alloc, ldr, ns, frag;
-	int osize, size;
+	int osize, size, big;
 	Prog *prog;
 
 	if(asize >= 1024*1024*1024)	/* for sanity and to avoid overflow */
@@ -339,6 +394,16 @@ poolalloc(Pool *p, ulong asize)
 
 	t = p->root;
 	q = nil;
+	/*
+	 * A big block gets an arena of its own, which goes back to xalloc
+	 * when the block is freed (poolfree).  Carved from a shared arena,
+	 * a kernel stack or a block of compiled code held 64 KB for as long
+	 * as it lived, and a big transient block split the room the small
+	 * ones then settled in.
+	 */
+	big = size >= p->bigmin;
+	if(big)
+		t = nil;
 	while(t) {
 		if(t->size == size) {
 			t = t->fwd;
@@ -361,7 +426,8 @@ poolalloc(Pool *p, ulong asize)
 		pooldel(p, q);
 		q->magic = MAGIC_A;
 		frag = q->size - size;
-		if(frag < (size>>2) && frag < 0x8000) {
+		/* a block of the small pool never passes smallq: free() goes by that */
+		if(frag < (size>>2) && frag < 0x8000 && (p != smallmem || q->size <= smallq)) {
 			p->cursize += q->size;
 			if(p->cursize > p->hw)
 				p->hw = p->cursize;
@@ -384,7 +450,7 @@ poolalloc(Pool *p, ulong asize)
 	}
 
 	ns = p->chunk;
-	if(size > ns)
+	if(size > ns || big)
 		ns = size;
 	ldr = p->quanta+1;
 
@@ -413,7 +479,9 @@ poolalloc(Pool *p, ulong asize)
 	}
 
 	p->nbrk++;
-	t = poolbrk(p, alloc);
+	t = poolbrk(p, alloc, !big);	/* malloc clears what it hands out */
+	if(t == nil && poolreclaim(p) > 0)
+		t = poolbrk(p, alloc, !big);
 	if(t == nil) {
 		/*
 		 * No arena came, so none is charged: left in arenasize, each
@@ -478,7 +546,8 @@ poolalloc(Pool *p, ulong asize)
 void
 poolfree(Pool *p, void *v)
 {
-	Bhdr *b, *c;
+	Bhdr *b, *c, **l;
+	int ldr;
 	extern Bhdr *ptr;
 
 	D2B(b, v);
@@ -506,6 +575,28 @@ poolfree(Pool *p, void *v)
 		c->size += b->size;
 		b = c;
 		B2T(b)->hdr = b;
+	}
+
+	/* the arena of a big block, now empty: back to xalloc at once */
+	if(b->size >= p->bigmin && b->size != p->chunk){
+		ldr = p->quanta+1;
+		c = B2PT(b)->hdr;
+		if(c->magic == MAGIC_E && c->size == ldr && B2NB(c) == b &&
+		   b->size == c->csize - ldr && B2NB(b)->magic == MAGIC_E){
+			for(l = &p->chain; *l != nil && *l != c; l = &(*l)->clink)
+				;
+			if(*l == c && (p->chain != c || c->clink != nil) &&
+			   xisalloc(c, c->csize + ldr)){
+				*l = c->clink;
+				p->arenasize -= c->csize + ldr;
+				p->nbrk--;
+				c->magic = 0;
+				b->magic = 0;
+				xfree(c);
+				iunlock(&p->l);
+				return;
+			}
+		}
 	}
 
 	pooladd(p, b);
@@ -648,7 +739,7 @@ poolmemtags(char *va, int count)
 				case MAGIC_I:
 					used += b->size;
 					nused++;
-					if(p != mainmem || Npadlong <= MallocOffset)
+					if((p != mainmem && p != smallmem) || Npadlong <= MallocOffset)
 						break;
 					pc = ((ulong*)B2D(b))[MallocOffset];
 					h = (pc>>2) % Ntag;
@@ -691,23 +782,107 @@ poolmemtags(char *va, int count)
 	return n;
 }
 
+/*
+ * /dev/memarenas: the arenas of the main and small pools, one a line --
+ * pool, address, size, bytes in use, blocks in use, largest free block --
+ * and, for an arena less than half in use, the callers with most bytes
+ * there (pc:bytes:blocks; approximate when there are many callers).  It
+ * shows what keeps a mostly free arena from going back to xalloc.
+ */
+int
+poolarenas(char *va, int count)
+{
+	Pool *p;
+	Bhdr *bc, *ec, *b;
+	ulong used, nused, big, pc;
+	int n, k, i, j, pi;
+	enum { Few = 8 };
+	struct { ulong pc, bytes, n; } top[Few];
+
+	n = 0;
+	for(pi = 0; pi < 2; pi++){
+		p = pi == 0 ? mainmem : smallmem;
+		ilock(&p->l);
+		for(bc = p->chain; bc != nil && count-n > 400; bc = bc->clink){
+			ec = B2LIMIT(bc);
+			used = nused = big = 0;
+			for(b = bc; b < ec; b = B2NB(b)){
+				if(b->size <= 0)
+					break;
+				if(b->magic == MAGIC_F){
+					if(b->size > big)
+						big = b->size;
+				}else if(b->magic == MAGIC_A || b->magic == MAGIC_I){
+					used += b->size;
+					nused++;
+				}
+			}
+			n += snprint(va+n, count-n, "%s %#.8lux %7lud %7lud %5lud %7lud",
+				p->name, (ulong)bc, (ulong)bc->csize, used, nused, big);
+			if(used*2 <= bc->csize && nused > 0 && Npadlong > MallocOffset){
+				memset(top, 0, sizeof top);
+				for(b = bc; b < ec; b = B2NB(b)){
+					if(b->size <= 0)
+						break;
+					if(b->magic != MAGIC_A && b->magic != MAGIC_I)
+						continue;
+					pc = ((ulong*)B2D(b))[MallocOffset];
+					j = -1;
+					for(i = 0; i < Few; i++){
+						if(top[i].n != 0 && top[i].pc == pc){
+							j = i;
+							break;
+						}
+						if(j < 0 && top[i].n == 0)
+							j = i;
+					}
+					if(j < 0){
+						/* full: the smallest gives way to a bigger block */
+						j = 0;
+						for(i = 1; i < Few; i++)
+							if(top[i].bytes < top[j].bytes)
+								j = i;
+						if(top[j].bytes >= b->size)
+							continue;
+						top[j].n = 0;
+						top[j].bytes = 0;
+					}
+					top[j].pc = pc;
+					top[j].bytes += b->size;
+					top[j].n++;
+				}
+				for(k = 0; k < Few; k++)
+					if(top[k].n != 0)
+						n += snprint(va+n, count-n, " %#lux:%lud:%lud",
+							top[k].pc, top[k].bytes, top[k].n);
+			}
+			n += snprint(va+n, count-n, "\n");
+		}
+		iunlock(&p->l);
+	}
+	return n;
+}
+
 int
 poolread(char *va, int count, ulong offset)
 {
-	Pool *p;
+	Pool *p, *q;
 	int n, i, signed_off;
 
 	n = 0;
 	signed_off = offset;
 	for(i = 0; i < table.n; i++) {
 		p = &table.pool[i];
+		if(p == smallmem)
+			continue;	/* counted with main */
+		q = p == mainmem ? smallmem : nil;
 		n += snprint(va+n, count-n, "%11lud %11lud %11lud %11lud %11lud %11d %11lud %s\n",
-			p->cursize,
+			p->cursize + (q ? q->cursize : 0),
 			p->maxsize,
-			p->hw,
-			p->nalloc,
-			p->nfree,
-			p->nbrk,
+			p->hw + (q ? q->hw : 0),
+			p->nalloc + (q ? q->nalloc : 0),
+			p->nfree + (q ? q->nfree : 0),
+			p->nbrk + (q ? q->nbrk : 0),
 			poolmax(p),
 			p->name);
 
@@ -725,12 +900,27 @@ poolread(char *va, int count, ulong offset)
 	return n;
 }
 
+/*
+ * poolalloc for the kernel's malloc; n is the size with the tags.  A
+ * failure injected by the health test counts for a small block too.
+ */
+static inline void*
+mallocalloc(ulong n)
+{
+	if(n <= smalln){
+		if(refused(mainmem))
+			return nil;
+		return poolalloc(smallmem, n);
+	}
+	return poolalloc(mainmem, n);
+}
+
 void*
 malloc(ulong size)
 {
 	void *v;
 
-	v = poolalloc(mainmem, size+Npadlong*sizeof(ulong));
+	v = mallocalloc(size+Npadlong*sizeof(ulong));
 	if(v != nil){
 		if(Npadlong){
 			v = (ulong*)v+Npadlong;
@@ -748,7 +938,7 @@ smalloc(ulong size)
 	void *v;
 
 	for(;;) {
-		v = poolalloc(mainmem, size+Npadlong*sizeof(ulong));
+		v = mallocalloc(size+Npadlong*sizeof(ulong));
 		if(v != nil)
 			break;
 		tsleep(&up->sleep, return0, 0, 100);
@@ -767,7 +957,7 @@ mallocz(ulong size, int clr)
 {
 	void *v;
 
-	v = poolalloc(mainmem, size+Npadlong*sizeof(ulong));
+	v = mallocalloc(size+Npadlong*sizeof(ulong));
 	if(v != nil){
 		if(Npadlong){
 			v = (ulong*)v+Npadlong;
@@ -789,7 +979,7 @@ free(void *v)
 		if(Npadlong)
 			v = (ulong*)v-Npadlong;
 		D2B(b, v);
-		poolfree(mainmem, v);
+		poolfree(b->size <= smallq ? smallmem : mainmem, v);
 	}
 }
 
@@ -797,6 +987,8 @@ void*
 realloc(void *v, ulong size)
 {
 	void *nv;
+	Pool *p;
+	ulong osize;
 
 	if(size == 0)
 		return malloc(size);	/* temporary change until realloc calls can be checked */
@@ -804,7 +996,23 @@ realloc(void *v, ulong size)
 		v = (ulong*)v-Npadlong;
 	if(Npadlong!=0 && size!=0)
 		size += Npadlong*sizeof(ulong);
-	nv = poolrealloc(mainmem, v, size);
+	if(v == nil)
+		nv = mallocalloc(size);
+	else if((p = mallocpool(v)) == mainmem)
+		nv = poolrealloc(p, v, size);
+	else{
+		/* from the small pool: stays, or moves to where its new size belongs */
+		osize = poolmsize(p, v);
+		if(osize >= size)
+			nv = v;
+		else{
+			nv = mallocalloc(size);
+			if(nv != nil){
+				memmove(nv, v, osize);
+				poolfree(p, v);
+			}
+		}
+	}
 	if(nv != nil) {
 		nv = (ulong*)nv+Npadlong;
 		setrealloctag(nv, getcallerpc(&v));
@@ -863,7 +1071,8 @@ msize(void *v)
 {
 	if(v == nil)
 		return 0;
-	return poolmsize(mainmem, (ulong*)v-Npadlong)-Npadlong*sizeof(ulong);
+	v = (ulong*)v-Npadlong;
+	return poolmsize(mallocpool(v), v)-Npadlong*sizeof(ulong);
 }
 
 void*
@@ -1154,21 +1363,20 @@ poolaudit(char*(*audit)(int, Bhdr *))
  * free arenas stayed with that pool and the others could not use them.
  * One free arena of at most a chunk stays with each pool, so that a pool
  * working near an arena boundary does not xalloc and zero 64 KB on every
- * turn; anything above that is released.
+ * turn (keep); anything above that is released.
  *
  * Called by the garbage collector when a sweep ends (rungc): between
  * slices it keeps pointers into the heap pool's arenas, at that point it
  * holds none.  At most once a second.
  */
 static ulong
-pooltrim1(Pool *p)
+pooltrim1(Pool *p, int keep)
 {
 	Bhdr *bc, *b, **l;
 	ulong got, total;
-	int keep, ldr;
+	int ldr;
 
 	got = 0;
-	keep = 1;
 	ldr = p->quanta+1;
 	ilock(&p->l);
 	l = &p->chain;
@@ -1215,7 +1423,29 @@ pooltrim(void)
 		return;
 	last = now;
 	for(i = 0; i < table.n; i++)
-		pooltrimmed += pooltrim1(&table.pool[i]);
+		pooltrimmed += pooltrim1(&table.pool[i], 1);
+}
+
+/*
+ * xalloc has nothing left for pool p, which is locked: take the free arenas
+ * of the others, all of them, the small pool's included.  pooltrim may have
+ * left them there: it runs at most once a second, and when the machine goes
+ * idle, not again until the next time.  Not the heap's: the collector may
+ * hold pointers into it.  The big blocks of main need none of this: their
+ * arenas go back to xalloc when they are freed (poolfree).
+ */
+static ulong
+poolreclaim(Pool *p)
+{
+	ulong got;
+	int i;
+
+	got = 0;
+	for(i = 0; i < table.n; i++)
+		if(&table.pool[i] != p && &table.pool[i] != heapmem)
+			got += pooltrim1(&table.pool[i], 0);
+	pooltrimmed += got;
+	return got;
 }
 
 void
@@ -1334,14 +1564,125 @@ poolfault1(Pool *p)
 	return ok;
 }
 
+/*
+ * With xalloc dry, a free arena of main must serve another pool.  The sizes
+ * are above what the tests before leave free in the pools.  The block is
+ * taken as main took it before poolsetbig: with an arena of its own it would
+ * go straight back to xalloc when freed, and nothing would be tested.
+ */
+static int
+poolreclaimtest(void)
+{
+	static void *hog[Nhog];
+	void *v, *h;
+	ulong bigmin;
+	int nhog, ok;
+
+	bigmin = mainmem->bigmin;
+	mainmem->bigmin = Nobig;
+	v = poolalloc(mainmem, 3*Tsize);
+	mainmem->bigmin = bigmin;
+	if(v == nil){
+		print("pooltest: reclaim: no memory for it: FAILED\n");
+		return 0;
+	}
+	for(nhog = 0; nhog < Nhog; nhog++)
+		if((hog[nhog] = xallocz(Thog, 0)) == nil)
+			break;
+	h = poolalloc(imagmem, 2*Tsize);
+	ok = h == nil;		/* else it had room, and nothing is tested */
+	tfree(imagmem, h);
+	mainmem->bigmin = Nobig;
+	poolfree(mainmem, v);
+	mainmem->bigmin = bigmin;
+	h = poolalloc(imagmem, 2*Tsize);
+	if(h == nil)
+		ok = 0;
+	tfree(imagmem, h);
+	while(nhog > 0)
+		xfree(hog[--nhog]);
+	print("pooltest: reclaim: %s\n", ok ? "ok" : "FAILED");
+	return ok;
+}
+
+/*
+ * The same for the small pool: the arenas that a burst of small blocks left
+ * free must serve another pool.  Blocks and hogs are chained through their
+ * first word; xalloc is taken down to pieces smaller than what is asked.
+ * The one who asks is main, for a block that gets an arena of its own: that
+ * never comes from what the pool has free, whatever the tests before left.
+ */
+static int
+poolreclaimsmall(void)
+{
+	enum {
+		Tblk	= 64,
+		Tbig	= 48*1024,	/* fits in one arena of the small pool */
+		Tfine	= 4*1024,
+	};
+	void **v, **blks, **hogs, *h;
+	ulong bigmin;
+	int nbrk, ok;
+
+	if(smallq == 0){
+		print("pooltest: reclaim small: no small pool, skipped\n");
+		return 1;
+	}
+	ok = 1;
+	blks = nil;
+	nbrk = smallmem->nbrk;
+	while(smallmem->nbrk < nbrk+2){
+		if((v = poolalloc(smallmem, Tblk)) == nil){
+			print("pooltest: reclaim small: no memory for it: FAILED\n");
+			ok = 0;
+			break;
+		}
+		*v = blks;
+		blks = v;
+	}
+	poolreclaim(heapmem);		/* what main, image and small hold free */
+	hogs = nil;
+	while((v = xallocz(Thog, 0)) != nil || (v = xallocz(Tfine, 0)) != nil){
+		*v = hogs;
+		hogs = v;
+	}
+	bigmin = mainmem->bigmin;
+	mainmem->bigmin = Tfine;
+	h = poolalloc(mainmem, Tbig);
+	if(h != nil){
+		print("pooltest: reclaim small: xalloc still had memory: FAILED\n");
+		ok = 0;
+	}
+	tfree(mainmem, h);
+	while((v = blks) != nil){
+		blks = *v;
+		poolfree(smallmem, v);
+	}
+	h = poolalloc(mainmem, Tbig);
+	if(h == nil)
+		ok = 0;
+	tfree(mainmem, h);
+	mainmem->bigmin = bigmin;
+	while((v = hogs) != nil){
+		hogs = *v;
+		xfree(v);
+	}
+	print("pooltest: reclaim small: %s\n", ok ? "ok" : "FAILED");
+	return ok;
+}
+
 void
 poolfaulttest(void)
 {
 	int i, ok;
 
 	ok = 1;
-	for(i = 0; i < table.n; i++)
+	for(i = 0; i < table.n; i++){
+		poolreclaim(&table.pool[i]);	/* or a refused arena comes from here */
 		ok &= poolfault1(&table.pool[i]);
+	}
+	ok &= poolreclaimtest();
+	ok &= poolreclaimsmall();
 	print("pooltest: %s\n", ok ? "all ok" : "FAILED");
 }
 #endif

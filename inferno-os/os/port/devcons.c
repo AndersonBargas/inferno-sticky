@@ -700,6 +700,7 @@ enum{
 	Qscancode,
 	Qmemory,
 	Qmemtags,
+	Qmemarenas,
 	Qmsec,
 	Qnull,
 	Qrandom,
@@ -725,6 +726,7 @@ static Dirtab consdir[]=
 	"scancode",	{Qscancode},	0,		0444,
 	"memory",	{Qmemory},	0,		0444,
 	"memtags",	{Qmemtags},	0,		0444,
+	"memarenas",	{Qmemarenas},	0,		0444,
 	"msec",		{Qmsec},	NUMSIZE,	0444,
 	"null",		{Qnull},	0,		0666,
 	"random",	{Qrandom},	0,		0444,
@@ -1109,6 +1111,20 @@ consread(Chan *c, void *buf, long n, vlong offset)
 
 	case Qmemory:
 		return poolread(buf, n, offset);
+
+	case Qmemarenas:
+		p = malloc(16384);
+		if(p == nil)
+			error(Enomem);
+		if(waserror()){
+			free(p);
+			nexterror();
+		}
+		poolarenas(p, 16384);
+		n = readstr(offset, buf, n, p);
+		poperror();
+		free(p);
+		return n;
 
 	case Qmemtags:
 		p = malloc(8192);

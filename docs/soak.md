@@ -34,7 +34,7 @@ that start with `soak:`, and the harness follows them on the UART.
 | Board page for 30 s | the page that rereads `/dev` every second |
 | Wallpaper page: first picture, second picture, none | the decoder and the cache |
 | Charon and Chess, started as the menu's Apps > entries start them (`app <name>`), left 12 s, killed | an app's own Dis tree joined after `/dis`; Charon lays out its start page; Chess loads its 955 KB of weights |
-| Close, 20 s of rest, then `ps`, `/dev/memory` and `/dev/memtags` | the reading |
+| Close, 20 s of rest, then `ps`, `/dev/memory`, `/dev/memtags` and `/dev/memarenas` | the reading |
 
 Virgil takes `go <page>`, `back`, `up`, `down`, `close` and `wall <n>|none`
 on `/chan/virgil` for this, so the test does not depend on where the tiles
@@ -114,6 +114,21 @@ the rest, the test fails when:
 
 The slope is used, and not last minus first, because the collector leaves
 the heap a few KB up or down from round to round.
+
+## What holds the arenas
+
+After `/dev/memtags` each reading has `/dev/memarenas` (in `uart.log`, after
+the line `soak: arenas`): one line per arena of the `main` and `small`
+pools, with its address, size, bytes and blocks in use and its largest free
+block. An arena less than half in use also lists the callers with most
+bytes there, as `pc:bytes:blocks`. That is what tells a pool that grows
+because something leaks from one that grows because a few long-lived
+blocks are spread over arenas it cannot give back.
+
+The kernel's `malloc` keeps blocks of up to 256 bytes in the `small` pool,
+gives each block of 4 KB or more an arena of its own (returned when the
+block is freed), and leaves the rest in `main`; `/dev/memory` shows `main`
+and `small` as one line.
 
 ## Who allocated what grew
 

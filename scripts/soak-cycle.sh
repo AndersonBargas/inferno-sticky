@@ -125,5 +125,6 @@ while {~ 1 1} {
 	say pools
 	cat /dev/memory > $c
 	and {ftest -e /dev/memtags} {say tags; cat /dev/memtags > $c}
+	and {ftest -e /dev/memarenas} {say arenas; cat /dev/memarenas > $c}
 	say end
 }
