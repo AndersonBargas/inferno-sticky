@@ -78,7 +78,10 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
 - **Queda de rede** (`scripts/netdrop/build.sh` e `scripts/netdrop/run.py`,
   uns 5 minutos): corta e devolve a conexão de montagens 9P, também com o
   kernel sem memória na hora da volta:
-  [`9p-resilient.md`](9p-resilient.md#tested-in-qemu).
+  [`9p-resilient.md`](9p-resilient.md#tested-in-qemu). Na mesma imagem,
+  `scripts/netdrop/hold.py` (uns 2 minutos) abre conexões que ninguém lê e
+  confere que a rede continua:
+  [`stability.md`](stability.md#connections-nobody-reads-149).
 - **ChaCha20-Poly1305** (`scripts/test-ccpoly.sh`): os vetores da RFC 8439,
   todos os tamanhos até 256 bytes em todos os alinhamentos e etiquetas
   forjadas, no host. O cliente TLS inteiro é testado no QEMU por
@@ -100,7 +103,8 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   inteira.
 - **Travamentos e quedas do kernel** ([`health.md`](health.md)):
   `scripts/healthtest-qemu.py` trava e derruba a imagem com `FAULTTEST=1` de
-  13 jeitos e confere o watchdog, o registro da falha e o boot seguro.
+  19 jeitos e confere o watchdog, o registro da falha, o boot seguro e o aviso
+  de processos presos um no outro.
 - **Relógios no fim da faixa** ([`stability.md`](stability.md#clocks-151)):
   `scripts/clocktest-qemu.py` começa os contadores a um minuto do estouro.
 - **Teclas que ninguém lê** ([`stability.md`](stability.md#keys-nobody-reads-142)):

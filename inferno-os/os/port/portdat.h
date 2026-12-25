@@ -107,6 +107,8 @@ struct QLock
 	Proc	*head;			/* next process waiting for object */
 	Proc	*tail;			/* last process waiting for object */
 	int	locked;			/* flag */
+	ulong	qowner;			/* pid of who took it, 0 if not known (lockstat.c) */
+	ulong	qownerpc;		/* where */
 };
 
 struct RWlock
@@ -467,7 +469,7 @@ struct Proc
 	char		text[KNAMELEN];
 	Proc*		rnext;		/* next process in run queue */
 	Proc*		qnext;		/* next process on queue for a QLock */
-	QLock*		qlock;		/* addrof qlock being queued for DEBUG */
+	QLock*		qlock;		/* the one it waits for, while Queueing (lockstat.c) */
 	int		state;
 	int		type;
 	void*		prog;		/* Dummy Prog for interp release */
@@ -508,6 +510,8 @@ struct Proc
 	ulong		delaysched;
 	int			preempted;	/* process yielding in interrupt */
 	ulong		qpc;		/* last call that blocked in qlock */
+	ulong		qsince;		/* ticks when it did */
+	int		qtold;		/* that wait was reported as a deadlock */
 	void*		dbgreg;		/* User registers for devproc */
  	int		dbgstop;		/* don't run this kproc */
 	Edf*	edf;	/* if non-null, real-time proc, edf contains scheduling params */
