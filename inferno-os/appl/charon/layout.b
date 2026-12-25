@@ -407,7 +407,7 @@ Srcs:
 						# stop here, where everything is in order, and not
 						# wherever an allocation happens to fail
 						else if(!freeit && l.height > 0 && nomem() &&
-						   !dropimages(f, sources)) {
+						   !dropimages(f, sources) && !s.itsrc.dropsheet()) {
 							cutshort(f, l, sources);
 							break Srcs;
 						}

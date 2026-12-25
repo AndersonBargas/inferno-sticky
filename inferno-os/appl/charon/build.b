@@ -214,8 +214,9 @@ ItemSource.getitems(is: self ref ItemSource) : ref Item
 		is.reqdurl = nil;
 		is.cssurl = nil;
 		if(len d > 0) {
-			is.sheet.parse(string d);
-			queueimports(is, u);
+			parsesheet(is, d);
+			d = nil;
+			sheetdone(is, u);
 		}
 		if(fetchcss(is, docss)) {
 			is.toks = toks;
@@ -1315,9 +1316,11 @@ TokLoop:
 				toks[toki].text = nil;
 			}
 			if(is.sheet != nil && css->mediaok(aval(tok, LX->Amedia), is.sheet.vw)) {
-				is.sheet.parse(sheettext);
+				b := array of byte sheettext;
 				sheettext = nil;
-				queueimports(is, di.base);
+				parsesheet(is, b);
+				b = nil;
+				sheetdone(is, di.base);
 			}
 			if(fetchcss(is, docss)) {
 				toki++;
@@ -3385,6 +3388,46 @@ queueimports(is: ref ItemSource, base: ref Parsedurl)
 		is.cssq = u :: is.cssq;
 	}
 	is.sheet.imports = nil;
+}
+
+# Parse a sheet.  A page is worth more than its looks: if the rules do not
+# leave memory for it, go on with no style sheet at all.  The caller lets go
+# of the text before sheetdone looks at what is left.
+parsesheet(is: ref ItemSource, d: array of byte)
+{
+	{
+		is.sheet.parse(d);
+	} exception {
+	"out of memory*" =>
+		is.sheet = nil;
+	}
+}
+
+sheetdone(is: ref ItemSource, base: ref Parsedurl)
+{
+	if(is.sheet != nil && CU->memleft() < 2*CU->Pagemem) {
+		sys->sleep(500);	# for the collector: much of it is garbage
+		if(CU->memleft() < 2*CU->Pagemem)
+			is.sheet = nil;
+	}
+	if(is.sheet == nil)
+		is.dropsheet();
+	else
+		queueimports(is, base);
+}
+
+# Go on with no rules and fetch no more of them.  What is open keeps its
+# looks.  Returns 0 if there were none to let go of.
+ItemSource.dropsheet(is: self ref ItemSource): int
+{
+	if(is.sheet != nil && is.sheet.nrules == 0)
+		return 0;
+	if(is.sheet == nil && !docss)
+		return 0;
+	is.sheet = Sheet.new((CU->config).defaultwidth);
+	is.nsheets = MAXSHEETS;
+	is.cssq = nil;
+	return 1;
 }
 
 # start fetching the next queued sheet (the layout fetches is.reqdurl
