@@ -292,8 +292,8 @@ def asleep(c, what, load=None):
     c.sleeps += 1
     if load:
         c.expect(what + ": the load did not end", c.seen(rb"load ends", 90, start))
-        c.expect(what + ": the wipe did not end after the wake",    # no line of its own
-                 c.seen(rb"epd: r#\d+ gen[^\n]*why=recover", 30, start))
+        # it may start only after the wake, when the shell had no CPU before
+        c.expect(what + ": the wipe did not end", c.seen(rb"epd: wipe done", 40, start))
     c.run("echo wakein off > /dev/power", 60)
     return shot
 
