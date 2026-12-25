@@ -270,6 +270,7 @@ which QEMU does not have either.
 | `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
 | `scripts/faultio-qemu.py` | the same image, and the Sticky's | I2C transactions and flash commands that fail while `/data` is written and compacted, in an update, and with the touch in use |
 | `scripts/sleeptest-qemu.py` | the Sticky's image with `FAULTTEST=1` | a light sleep that fails, or whose program is killed, at each step; two asked for at once; refused, never started and slept, many times; the sleep screen of `wm/power` |
+| `scripts/svctest-qemu.py` | QEMU, the image of `esp32s3-devkitc` | services that fail, finish, are killed or are stopped: which are started again, when, and what is left of them ([`apps/README.md`](../apps/README.md#a-service-that-fails)) |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/netdrop/hold.py` | QEMU, the same Sticky image | 10 TCP and 24 UDP connections that no program reads: a download beside them, then every byte of the TCP ones |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |

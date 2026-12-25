@@ -35,7 +35,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(argv == nil){
 		a := svc->all();
 		for(i := 0; i < len a; i++)
-			sys->print("%s\t%s\t%s\t%s\n", a[i].name, state(a[i]), mode(a[i]), a[i].title);
+			sys->print("%s\t%s\t%s\t%s\n", a[i].name, svc->state(a[i].name), mode(a[i]), a[i].title);
 		return;
 	}
 	what := hd argv;
@@ -63,7 +63,7 @@ init(nil: ref Draw->Context, argv: list of string)
 			e = svc->start(s);
 		}
 	"status" =>
-		sys->print("%s: %s, %s\n", s.name, state(s), mode(s));
+		sys->print("%s: %s, %s\n", s.name, svc->state(s.name), mode(s));
 		for(l := svc->status(s); l != nil; l = tl l)
 			sys->print("%s\n", hd l);
 		for(f := s.fields; f != nil; f = tl f){
@@ -104,13 +104,6 @@ init(nil: ref Draw->Context, argv: list of string)
 	}
 	if(e != nil)
 		fail(e);
-}
-
-state(s: ref Service): string
-{
-	if(svc->running(s.name))
-		return "running";
-	return "stopped";
 }
 
 mode(s: ref Service): string

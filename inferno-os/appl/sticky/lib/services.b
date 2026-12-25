@@ -31,6 +31,12 @@ Command: module
 
 DIRS: con "/n/sd/apps /data/apps";	# the card first, as lib/sysupdate
 
+# a service that fails is started again after 5, 10, 20, 40 and 80 s, and
+# then given up; one that ran for STEADY starts the count anew
+TRIES: con 5;
+FIRSTWAIT: con 5;		# s
+STEADY: con 10*60*1000;	# ms
+
 init(): string
 {
 	sys = load Sys Sys->PATH;
@@ -280,22 +286,58 @@ setauto(s: ref Service, on: int): string
 # running
 #
 
-pidof(name: string): int
+# /tmp/svc/<name>: the service's process group, its keeper's (0: none)
+# and, when it failed, what happened
+runfile(name: string): (int, int, string)
 {
 	if(!goodname(name))
-		return 0;
-	p := int readfile(RUNDIR+"/"+name);
-	if(p <= 0)
-		return 0;
-	(ok, nil) := sys->stat("/prog/"+string p+"/status");
-	if(ok < 0)
-		return 0;
-	return p;
+		return (0, 0, nil);
+	(n, l) := sys->tokenize(readfile(RUNDIR+"/"+name), "\n");
+	if(n < 1)
+		return (0, 0, nil);
+	pid := int hd l;
+	l = tl l;
+	if(l == nil)
+		return (pid, 0, nil);
+	if(tl l == nil)
+		return (pid, int hd l, nil);
+	return (pid, int hd l, hd tl l);
 }
 
+record(name: string, pid, keeper: int, why: string): string
+{
+	mkdir(RUNDIR);
+	fd := sys->create(RUNDIR+"/"+name, Sys->OWRITE, 8r644);
+	if(fd == nil || sys->fprint(fd, "%d\n%d\n%s\n", pid, keeper, why) < 0)
+		return sys->sprint("cannot write %s/%s: %r", RUNDIR, name);
+	return nil;
+}
+
+alive(pid: int): int
+{
+	if(pid <= 0)
+		return 0;
+	(ok, nil) := sys->stat("/prog/"+string pid+"/status");
+	return ok >= 0;
+}
+
+state(name: string): string
+{
+	(pid, keeper, why) := runfile(name);
+	if(alive(pid))
+		return "running";
+	if(alive(keeper))
+		return "waiting";
+	if(why != nil)
+		return "failed";
+	return "stopped";
+}
+
+# one that waits to be started again counts: it can be stopped
 running(name: string): int
 {
-	return pidof(name) != 0;
+	(pid, keeper, nil) := runfile(name);
+	return alive(pid) || alive(keeper);
 }
 
 # the run line with the fields in: a word that is $name becomes the
@@ -348,49 +390,176 @@ start(s: ref Service): string
 		return "no such service";
 	if(running(s.name))
 		return nil;
+	if(!restarts(s)){
+		(nil, e) := start1(s, 0, nil);
+		return e;
+	}
+	r := chan of string;
+	spawn keep(s, r);
+	return <-r;
+}
+
+# "restart" of service.json, which only start needs
+restarts(s: ref Service): int
+{
+	(j, nil) := json->readjson(bufio->sopen(readfile(s.dir+"/service.json")));
+	return j != nil && j.isobject() && jstr(j, "restart") == "failure";
+}
+
+# start it once; keeper is the process that waits for its end, or 0, and
+# why is where a failure is told to it
+start1(s: ref Service, keeper: int, why: chan of string): (int, string)
+{
 	if((m := missing(s)) != nil)
-		return m.label+" is not set";
+		return (0, m.label+" is not set");
 	av := argv(s);
 	if(av == nil)
-		return "nothing to run";
+		return (0, "nothing to run");
 	path := hd av;
 	if(len path < 4 || path[len path-4:] != ".dis")
 		path += ".dis";
 	if(path[0] != '/')
 		path = "/dis/"+path;
-	r := chan of (int, string);
-	spawn startproc(s.dir, path, av, r);
-	(pid, e) := <-r;
+	pidc := chan of int;
+	r := chan of string;
+	spawn startproc(s.dir, path, av, why, pidc, r);
+	pid := <-pidc;
+	# before it runs, for stop to find it
+	e := record(s.name, pid, keeper, nil);
+	r <-= e;
+	if(e == nil)
+		e = <-r;
 	if(e != nil)
-		return e;
-	mkdir(RUNDIR);
-	fd := sys->create(RUNDIR+"/"+s.name, Sys->OWRITE, 8r644);
-	if(fd == nil)
-		return sys->sprint("cannot write %s/%s: %r", RUNDIR, s.name);
-	sys->fprint(fd, "%d\n", pid);
-	return nil;
+		sys->remove(RUNDIR+"/"+s.name);
+	return (pid, e);
 }
 
 # a group and a namespace of its own, with the package's dis/ after the
 # system's /dis and its folder as the current directory (as cmd/app.b)
-startproc(dir, path: string, av: list of string, r: chan of (int, string))
+startproc(dir, path: string, av: list of string, why: chan of string, pidc: chan of int, r: chan of string)
 {
 	# only the standard descriptors: see runproc in sysupdate.b
 	pid := sys->pctl(Sys->NEWPGRP|Sys->FORKNS|Sys->NEWFD|Sys->FORKENV, 0 :: 1 :: 2 :: nil);
+	pidc <-= pid;
+	if(<-r != nil)
+		return;
 	bindtree(dir+"/dis", "/dis");
 	sys->chdir(dir);
 	c := load Command path;
 	if(c == nil){
-		r <-= (0, sys->sprint("cannot load %s: %r", path));
+		r <-= sys->sprint("cannot load %s: %r", path);
 		return;
 	}
-	r <-= (pid, nil);
+	r <-= nil;
 	{
 		c->init(nil, av);
 	}exception e{
 	"*" =>
 		sys->fprint(sys->fildes(2), "service: %s: %s\n", hd av, e);
+		if(why != nil){
+			if(len e > 5 && e[0:5] == "fail:")
+				e = e[5:];
+			if(e == nil)
+				e = "failed";
+			why <-= e;
+			# what it left behind, before it is started again: the
+			# group but this process, which hears of each one that
+			# is killed if it asked to (exceptions notifyleader)
+			{
+				killgrp(pid);
+			}exception{
+			"*" =>
+				;
+			}
+		}
 	}
+}
+
+#
+# The keeper of a service with "restart": "failure": a process that reads
+# its own /prog/n/wait, so it uses no CPU while the service runs.  An init
+# that returns has finished, and one that is killed was stopped by
+# somebody: neither is started again.
+#
+keep(s: ref Service, r: chan of string)
+{
+	me := sys->pctl(Sys->NEWPGRP|Sys->FORKNS|Sys->NEWFD|Sys->FORKENV, 0 :: 1 :: 2 :: nil);
+	wfd := sys->open("/prog/"+string me+"/wait", Sys->OREAD);
+	if(wfd == nil){
+		r <-= sys->sprint("cannot wait for %s: %r", s.name);
+		return;
+	}
+	why := chan[1] of string;
+	t := sys->millisec();
+	(pid, e) := start1(s, me, why);
+	r <-= e;
+	if(e != nil)
+		return;
+	name := s.name;
+	for(n := 0;; n++){
+		if(e == nil){
+			how := ending(wfd, pid);
+			alt{
+			e = <-why =>
+				;
+			* =>
+				if(how == "killed")
+					log(name+": killed, not started again");
+				return;
+			}
+			ran := sys->millisec() - t;
+			if(ran < 0 || ran >= STEADY)
+				n = 0;
+		}
+		if(n >= TRIES){
+			log(sys->sprint("%s: %s: given up after starting it again %d times", name, e, TRIES));
+			record(name, 0, 0, sys->sprint("given up: %s", e));
+			return;
+		}
+		wait := FIRSTWAIT << n;
+		log(sys->sprint("%s: %s: again in %d s (%d of %d)", name, e, wait, n+1, TRIES));
+		record(name, 0, me, sys->sprint("failed: %s; again in %d s", e, wait));
+		sys->sleep(wait*1000);
+		{
+			if(s.after == "net")
+				waitnet();
+			t = sys->millisec();
+			# the package and its settings as they are now
+			if((s = lookup(name)) == nil){
+				log(name+": not installed any more");
+				sys->remove(RUNDIR+"/"+name);
+				return;
+			}
+			(pid, e) = start1(s, me, why);
+		}exception x{
+		"*" =>	# no memory, say
+			e = x;
+		}
+	}
+}
+
+# wait for the end of pid.  /prog/n/wait has a line for each process this
+# one started: 12 "Module":what it ended with, nothing or "killed"
+ending(wfd: ref Sys->FD, pid: int): string
+{
+	buf := array[512] of byte;
+	while((n := sys->read(wfd, buf, len buf)) > 0){
+		m := string buf[0:n];
+		if(int m == pid){
+			for(i := len m; i > 0 && m[i-1] != ':'; i--)
+				;
+			return m[i:];
+		}
+	}
+	return nil;
+}
+
+# on the kernel's console: the window it was started from may be gone
+log(s: string)
+{
+	fd := sys->open("#c/cons", Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "service: %s\n", s);
 }
 
 bindtree(src, dst: string)
@@ -407,14 +576,28 @@ bindtree(src, dst: string)
 		}
 }
 
+killgrp(pid: int): int
+{
+	fd := sys->open("/prog/"+string pid+"/ctl", Sys->OWRITE);
+	if(fd == nil)
+		return -1;
+	return sys->fprint(fd, "killgrp");
+}
+
 stop(name: string): string
 {
-	p := pidof(name);
-	if(p != 0){
-		fd := sys->open("/prog/"+string p+"/ctl", Sys->OWRITE);
-		if(fd == nil || sys->fprint(fd, "killgrp") < 0)
+	(pid, keeper, nil) := runfile(name);
+	if(alive(keeper)){
+		if(killgrp(keeper) < 0 && alive(keeper))
 			return sys->sprint("cannot stop %s: %r", name);
+		# it may be starting the service right now: once it is gone,
+		# the file says which one is there to stop
+		for(i := 0; alive(keeper) && i < 40; i++)
+			sys->sleep(50);
+		(pid, nil, nil) = runfile(name);
 	}
+	if(alive(pid) && killgrp(pid) < 0 && alive(pid))
+		return sys->sprint("cannot stop %s: %r", name);
 	if(goodname(name))
 		sys->remove(RUNDIR+"/"+name);
 	return nil;
@@ -422,7 +605,15 @@ stop(name: string): string
 
 status(s: ref Service): list of string
 {
-	if(s == nil || s.status == nil || !running(s.name))
+	if(s == nil)
+		return nil;
+	(pid, nil, why) := runfile(s.name);
+	if(!alive(pid)){
+		if(why != nil)
+			return why :: nil;
+		return nil;
+	}
+	if(s.status == nil)
 		return nil;
 	l: list of string;
 	(nil, lines) := sys->tokenize(readfile(s.status), "\n");
@@ -464,19 +655,24 @@ boot1(s: ref Service)
 		sys->print("service: %s started\n", s.name);
 }
 
-# the Wi-Fi joins and gets its address some time after the boot; look
-# every 5 s for the first two minutes, then every 30 s
 netboot(l: list of ref Service)
 {
 	sys->pctl(Sys->NEWPGRP, nil);
+	waitnet();
+	for(; l != nil; l = tl l)
+		boot1(hd l);
+}
+
+# the Wi-Fi joins and gets its address some time after the boot; look
+# every 5 s for the first two minutes, then every 30 s
+waitnet()
+{
 	for(n := 0; !hasaddr(); n++){
 		if(n < 24)
 			sys->sleep(5*1000);
 		else
 			sys->sleep(30*1000);
 	}
-	for(; l != nil; l = tl l)
-		boot1(hd l);
 }
 
 # an interface other than the loopback has an address
