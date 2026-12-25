@@ -112,6 +112,9 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		sys->fprint(sys->fildes(2), "keyboard: no window context\n");
 		raise "fail:bad context";
 	}
+	# whoever starts it, a program's window or the bar, may end before it
+	# does: a group of its own, and no copy of their descriptors
+	sys->pctl(Sys->NEWPGRP|Sys->NEWFD, 0 :: 1 :: 2 :: nil);
 	draw = load Draw Draw->PATH;
 	wmclient = load Wmclient Wmclient->PATH;
 	if(wmclient == nil){

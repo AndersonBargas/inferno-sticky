@@ -135,7 +135,8 @@ power loss.
 
 `scripts/healthtest-qemu.py` runs the `FAULTTEST=1` image (`/dev/healthtest`,
 never in a release) in QEMU, in CI: panic, exception, stack overflow (a broken guard, and recursion without end), CPU held with and
-without interrupts, VM held, a long operation that is healthy, `halt`, crashes
+without interrupts, VM held, a long operation that is healthy, the garbage
+collector beside a busy program, `halt`, crashes
 in a row up to the safe boot, five deadlocks, locks held for long that are not one, the way out of it, and a crash in an OTA trial.
 Stock QEMU does not reset the chip on this watchdog: `qemu/patches/0005` does.
 

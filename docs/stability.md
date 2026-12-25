@@ -85,6 +85,12 @@ stacks: a burst of blocked processes gives its memory back.
   to be a deadlock (`a process waits for itself`) in the instant it was handed
   over, because the clock had gone ahead by the time slept. Only the message
   was wrong.
+- The device could sleep with the old screen on the glass, as if it had hung
+  (Sticky, 2026-12-25, 1 h 22 min with Charon on it). With no memory for the
+  window of the sleep screen the wm refuses it, and nobody looked at the
+  answer; and `wm/power` slept after 2.5 s without asking the panel. It now
+  waits for the panel, and has a smaller screen and a blank one for when
+  memory is short ([`light-sleep.md`](light-sleep.md#the-power-key)).
 - `scripts/sleeptest-qemu.py` makes the sleep fail, or kills who asked for it,
   at each step (`echo 'sleep error 1 1 5' > /dev/faultctl`, `sleep hold`), and
   makes the chip refuse it or seem to have slept (`sleep reject`, `sleep woke`).
@@ -116,6 +122,28 @@ recovery already ([`wm-eink.md`](wm-eink.md)).
 | the process that takes the keys from the UART waited for room in the keyboard queue, and it is the one that feeds the watchdog and watches the panel (`esp32s3/uart.c`, `riscv/console.c`) | 25 keys typed at a program that does not read them, such as `sleep`, stopped the console, and the watchdog reset the chip after 60 s | it never waits. A key that does not fit is dropped, not echoed, counted in `keys=` of `/dev/eia0status`, and said once in the log |
 | each key took a block of its own, and the 2 KB of the queue were full with 25 | the same | keys share blocks (`qputbyte`, `port/qio.c`): about 1000 fit |
 | `snprint` with no room left returned a pointer difference from nil (`port/devcons.c`) | a string of over 500 letters in `sys->sprint`, such as the error for a command of 900 letters, crashed the kernel | returns 0 |
+
+## Letters with no font
+
+A font names one file for each range of letters, and the image does not carry
+them all (Cyrillic, arrows and Japanese, for instance).
+
+| Found | Effect | Now |
+|---|---|---|
+| the error for a missing file went to the program's own output with the display locked (`libdraw/init.c`, `_drawprint`). All windows share one `Display`: a program started from a shell window waited for that window to show the message, and the window waited for the display | one such letter in Acme and every window stopped for good | errors of the draw library go to the kernel's log |
+| the file was looked for again at each letter measured or drawn, five opens each time | slow, and one message per letter | a file that does not exist is looked for and reported once for each font (`libdraw/getsubfont.c`, `_fontsubfont`) |
+| the rest of the text after such a letter was drawn in the default font | letters of another shape and width | only the missing letter changes: the font's own box |
+| `stringwidth` with the default font failing too (read in the code, not reproduced) | an endless loop | returns the width so far |
+
+`scripts/fonttest-qemu.py` opens such a text in Acme and checks that the start
+menu still opens a program after it.
+
+## Taps read late
+
+| Found | Effect | Now |
+|---|---|---|
+| a read of `/dev/pointer` gave one press or release and counted all that waited as read (`port/devpointer.c`) | with the window system busy for longer than a tap takes, the release stayed in the queue until the next tap. From there on every tap did what the one before it should have, as a keyboard always one key behind, until a restart | a read never waits while a press or release is in the queue, and the last one is followed by where the finger is, if that is another place |
+| a full queue (16) looked empty to the same read | all 16 were lost | only what does not fit is lost, and never the last state of the finger |
 
 ## 9P (#149)
 
@@ -188,6 +216,11 @@ Now (`iallocshare` and `iallocleast` in `port/allocb.c`):
   a program that reads goes on, more slowly, whatever the others hold.
 - TCP says so in the window it offers, and opens it as the program reads. No
   data is lost: what does not fit is sent again. UDP drops the datagram.
+- A connection that holds little still takes what its last window offered. The
+  frames on their way count in the limit, so the window could shrink between
+  the offer and the segment. Refusing it cost the sender a timeout, each longer
+  than the last, and a download beside 10 unread connections sometimes never
+  ended (in QEMU, about 1 in 25; half of its segments were sent twice or more).
 - Short TCP segments are copied together (`qpassstream` in `port/qio.c`).
 
 The out-of-order queue of TCP counts in the share too.
@@ -274,10 +307,11 @@ which QEMU does not have either.
 | `scripts/clocktest-qemu.py` | the same image, and two of the Sticky | processes asleep, `/dev/time`, `timesync`, the panel, the touch and a Wi-Fi timer while each clock passes its limit |
 | `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
 | `scripts/faultio-qemu.py` | the same image, and the Sticky's | I2C transactions and flash commands that fail while `/data` is written and compacted, in an update, and with the touch in use |
-| `scripts/sleeptest-qemu.py` | the Sticky's image with `FAULTTEST=1` | a light sleep that fails, or whose program is killed, at each step; two asked for at once; refused, never started and slept, many times; the sleep screen of `wm/power` |
+| `scripts/sleeptest-qemu.py` | the Sticky's image with `FAULTTEST=1` | a light sleep that fails, or whose program is killed, at each step; two asked for at once; refused, never started and slept, many times; the sleep screen of `wm/power`, also with the CPU and the panel busy and with no memory for it |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/netdrop/hold.py` | QEMU, the same Sticky image | 10 TCP and 24 UDP connections that no program reads: a download beside them, then every byte of the TCP ones |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
+| `scripts/test-pointer.sh` | host | the queue of taps (`devpointer.c`) with a reader that comes late |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
 
 All run in CI. Given the previous drivers (`SDC=`, `I2CC=`, `TOUCHC=`),

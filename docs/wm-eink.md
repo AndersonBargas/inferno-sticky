@@ -160,6 +160,7 @@ echo dither off > /dev/epdctl   # true greys, grey full on every grey change
 echo dither on > /dev/epdctl
 echo maxwait 800 > /dev/epdctl  # wait longer for a client that keeps drawing
 echo cleanidle 15000 > /dev/epdctl  # flash only after 15 s without drawing
+echo shown 5000 > /dev/epdctl  # wait, 5 s at most, until all that was drawn is on the glass
 ```
 
 Turning dither off asks for a clean at the next quiet moment, so the

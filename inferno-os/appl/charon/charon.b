@@ -153,24 +153,46 @@ initc(ctxt: ref Context)
 	opener = ctxt.c;
 	argl := ctxt.args;
 	context = ctxt.ctxt;
+	cksrv := ctxt.cksrv;
+	ckclient := ctxt.ckclient;
 
 	(retval, nil) := sys->stat("/net/tcp");
 	if(retval < 0)
 		sys->bind("#I", "/net", sys->MREPL);
 	(retval, nil) = sys->stat("/net/cs");
-	if(retval < 0)
+	if(retval < 0 && !oldcs())
 		startcs();
 
+	# The process that fetches a page has a group of its own (go), so the
+	# wm's "kill", which ends the group of the window's process, left it
+	# with the window and the cookie server.  This one stays outside, to
+	# end it then.
+	ctxt = nil;
+	wfd := sys->open("#p/" + string sys->pctl(0, nil) + "/wait", Sys->OREAD);
+	started := chan of int;
+	spawn browse(argl, cksrv, ckclient, started);
+	pid := <-started;
+	buf := array[256] of byte;
+	while(wfd != nil && (n := sys->read(wfd, buf, len buf)) > 0)
+		if(int string buf[0:n] == pid){
+			if(CU != nil && gopgrp != 0)
+				CU->kill(gopgrp, 1);
+			break;
+		}
+}
+
+browse(argl: list of string, cksrv: Cookiesrv, ckclient: ref Cookiesrv->Client, started: chan of int)
+{
 	pgrp = sys->pctl(sys->NEWPGRP, nil);
+	started <-= pgrp;
 	CU = load CharonUtils CharonUtils->PATH;
 	if(CU == nil)
 		fatalerror(sys->sprint("Couldn't load %s\n", CharonUtils->PATH));
 
 	ech := chan of ref Event;
-	errpath := CU->init(load Charon SELF, CU, argl, ech, ctxt.cksrv, ctxt.ckclient);
+	errpath := CU->init(load Charon SELF, CU, argl, ech, cksrv, ckclient);
 	if(errpath != "")
 		fatalerror(sys->sprint("Couldn't load %s\n", errpath));
-	ctxt = nil;
 
 	sys = load Sys Sys->PATH;
 	D = load Draw Draw->PATH;
@@ -274,8 +296,19 @@ Forloop:
 			}
 		Emouse =>
 			g = handlemouse(e);
+			if(g != nil)
+				G->claimurl();
 		Ereshape =>
 			mainwin = G->mainwin;
+			if(top.doc != nil && top.layout != nil && top.kids == nil && top.r.dx() == mainwin.r.dx()) {
+				# only the height: the on-screen keyboard came or went.
+				# Nothing to lay out again, and nothing to fetch.
+				top.newheight(mainwin, mainwin.r);
+				g = nil;
+				break;
+			}
+			if(!fetching && gopgrp != 0)
+				stop();		# it is laying out what redraw takes away
 			redraw(1);
 			curframe = top;
 			# A page on its way has not looked at the size yet, and is not
@@ -297,8 +330,10 @@ Forloop:
 				g = GoSpec.newspecial(GoHistnode, history.find(0));
 			wiped = 0;
 		Eback =>
+			G->claimurl();
 			g = GoSpec.newspecial(GoHistnode, history.find(-1));
 		Efwd =>
+			G->claimurl();
 			g = GoSpec.newspecial(GoHistnode, history.find(1));
 		Eform =>
 			formaction(e.frameid, e.formid, e.ftype, 0);
@@ -328,6 +363,7 @@ Forloop:
 				g = GoSpec.newspecial(GoHistnode, history.findurl(e.url));
 			}
 		Esubmit =>
+			G->claimurl();
 			if(e.subkind == CU->HGet)
 				g = GoSpec.newget(GoNormal, e.action, e.target);
 			else {
@@ -752,6 +788,7 @@ goproc(g: ref GoSpec)
 	err := "";
 	status := "Done";
 	fetching = f == top && origkind != GoSettext;
+	L->cut = 0;
 
 	if((origkind == GoNormal || origkind == GoReplace || origkind == GoLink) && g.url.frag != "" 
 			&& f.doc != nil && f.doc.src != nil && CU->urlequal(g.url, f.doc.src)) {
@@ -788,6 +825,8 @@ goproc(g: ref GoSpec)
 		if(doscripts && J->defaultStatus != "")
 			status = J->defaultStatus;
 	}
+	if(err == nil && L->cut)
+		err = X("page cut short: no memory for the rest", "gui");
 	if(err != nil) {
 		status = err;
 		G->progress <-= (-1, G->Perr, 100, err);
@@ -2148,6 +2187,15 @@ pctoloc(mod: string, pc: int) : string
 	if(src == nil)
 		return ans;
 	return sys->sprint("%s:%d", src.start.file, src.start.line);
+}
+
+# The cs of an earlier Charon goes on, but its /net/cs was in that one's
+# name space: without this look, each Charon left one more behind.
+oldcs(): int
+{
+	if(sys->open("#scs/cs", Sys->ORDWR) == nil)
+		return 0;
+	return sys->bind("#scs", "/net", Sys->MBEFORE) >= 0;
 }
 
 startcs()

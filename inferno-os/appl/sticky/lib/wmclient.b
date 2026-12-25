@@ -96,6 +96,7 @@ window(ctxt: ref Draw->Context, title: string, buts: int): ref Window
 	w.titlebar = tk->toplevel(ctxt.display, nil);
 	top := w.titlebar;
 	top.wreq = nil;
+	top.screenr = w.displayr;	# the title bar takes its scale from it
 
 	w.ctl = titlebar->new(top, buts);
 	titlebar->settitle(top, title);
@@ -199,12 +200,16 @@ drawborder(w: ref Window)
 {
 	if(w.screen == nil)
 		return;
+	# the line tkclient draws round a window in a 1-bit theme
 	col := w.display.color(Bdup);
+	if(titlebar->mono())
+		col = w.display.black;
 	i := w.screen.image;
 	r := w.screen.image.r;
 	i.draw((r.min, (r.min.x+w.bd, r.max.y)), col, nil, (0, 0));
 	i.draw(((r.min.x+w.bd, r.min.y), (r.max.x, r.min.y+w.bd)), col, nil, (0, 0));
-	col = w.display.color(Bddown);
+	if(!titlebar->mono())
+		col = w.display.color(Bddown);
 	i.draw(((r.max.x-w.bd, r.min.y+w.bd), r.max), col, nil, (0, 0));
 	i.draw(((r.min.x+w.bd, r.max.y-w.bd), (r.max.x-w.bd, r.max.y)), col, nil, (0, 0));
 }
@@ -226,7 +231,12 @@ Window.onscreen(w: self ref Window, how: string)
 {
 	if(how == nil)
 		how = "place";
-	w.wmctl(sys->sprint("!reshape . -1 %s %q", r2s(w.r), how));
+	err := w.wmctl(sys->sprint("!reshape . -1 %s %q", r2s(w.r), how));
+	# as in tkclient: no program without a window
+	if(err != nil && w.image == nil){
+		sys->fprint(sys->fildes(2), "wmclient: no window: %s\n", err);
+		raise "fail:no window";
+	}
 }
 
 Window.startinput(w: self ref Window, devs: list of string)

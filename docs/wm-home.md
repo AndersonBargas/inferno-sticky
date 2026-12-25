@@ -52,7 +52,8 @@ start                                        keyboard  tray
   rows end at the bar, so the menu never covers the start button).
   **apps ▸** opens a second list beside it with
   the apps installed from Virgil's catalog (`apps/README.md`) and *Get
-  apps...*; the toolbar remakes it when `/data/apps` or `/n/sd/apps`
+  apps...*, eight to a column (`-columnbreak` of the Tk menu, menu(9));
+  the toolbar remakes it when `/data/apps` or `/n/sd/apps`
   changed, checked at each press on the bar. **kill** works like rio's
   Delete: the bar says *Tap to kill* beside a **Cancel** button, and the next
   tap on a window ends the program that owns it, even one stuck in a loop (the wm
@@ -152,20 +153,30 @@ Virgil is Dante's guide through the Inferno; `wm/virgil` guides you through
 the device's settings. Start menu → *virgil*, or a tap on the tray. It is
 made for a finger, and nothing is squeezed onto one screen:
 
-* the **home page** is a grid of big tiles (two columns, four rows at both
-  scales: 200×43 logical px at 2x), each with the setting's name and what
+* the **home page** is a grid of big tiles (two columns, four rows at 2x,
+  about 192×45 logical px), each with the setting's name and what
   it is set to now;
 * a tile opens the setting's **own page**: one tall row per choice (400×43
   at 2x), with a radio mark on the one in use;
-* a page that holds more than fits turns with a **swipe** up or down
-  (24 px or more, mostly vertical), and with the **arrows** in its header,
-  which also say where you are (`2/5` after the name). A swipe turns a
-  whole page rather than scrolling: on e-ink every move is one clean update
-  instead of a smear. The touch panel reports each move of a held finger
-  as another press, so Virgil keeps the first press until the release;
-* **Back** at the top left, **×** (close) at the top right of the home
-  page. The marks and arrows are drawn, not font glyphs, so they stay big
-  and crisp at both scales;
+* a page that holds more than fits has the **scroll bar** of the Shell and
+  the Log, at its left: its arrows move one row, its trough a page, and the
+  slider can be dragged. The **wheel** of a mouse (over `cpu`; the Sticky has
+  no mouse of its own) moves a row. A **finger** drags the page itself, 12 px
+  or more, mostly vertical;
+* the rows move whole, and are drawn when the movement rests: once when the
+  finger lifts, and at most twice a second under the scroll bar, whose slider
+  follows at once (`settler()`). The touch panel reports each move of a held
+  finger as another press, so Virgil keeps the first press until the release;
+* **progress and errors** are a box in the middle of the window
+  (`pageui->box`, `appl/sticky/lib/pageui.b`). It does not move or blink.
+  The check for updates and the catalog have a **Stop** button; what cannot
+  be given up half way (joining a network, writing the flash) has none. An
+  error has **OK**. The title bar works while the box is up, and the box goes
+  to the task bar with its window;
+* **Back** is at the left of the page line, on every page but the first, which
+  has no line; **_** (to the task bar) and
+  **×** (close) are in the title bar, on every page. The marks and arrows are drawn, not
+  font glyphs, so they stay crisp at both scales;
 * at scale 1 (800×480) everything, fonts included, is twice the size, so a
   tile is about as big under the finger as at scale 2.
 
@@ -191,8 +202,7 @@ panel redraws after a tap, and once a minute only if something it shows
 changed; the Board page, once a second while it is open (never under a
 finger: a redraw in the middle of a swipe would lose the release). The
 sound level is "dB below full scale" of the microphone, not a calibrated
-dB SPL: the board has no reference for the microphone's sensitivity. A new setting is one more tile: the home page grows a second page
-when the grid is full.
+dB SPL: the board has no reference for the microphone's sensitivity. A new setting is one more tile.
 
 The one-setting shell commands `power`, `charge`, `scale` and `sound` stay
 (`docs/power-profiles.md`).
@@ -202,21 +212,21 @@ The one-setting shell commands `power`, `charge`, `scale` and `sound` stay
 Virgil is the model for every app of the window system. A new app, or an old one being redone, follows
 these rules:
 
-* **A header that tells what is going on.** One bold line at the top:
-  Back (or ×) on the left, the page's name after it, and that line is
-  also the status. While the app works it says so there, in words, at
-  once: *Scanning...*, *Joining casa...*, *Restarting...*. An error goes
-  there too, shown once. No dialogs or spinners: on e-ink a word in the
-  header is one quick update, and the person always knows why they are
-  waiting.
+* **A title bar with the app's name only**, as in every other window. Under
+  it, where there is a way back or something to do to the whole page, one
+  page line: Back, the page's name, the page's buttons.
+* **A box that tells what is going on.** While the app works it says so at
+  once, in words, in a box over the page (`pageui->box`): *Scanning...*,
+  *Joining casa...*, *Restarting...*. An error goes there too, with OK. One
+  box, still, no spinners: on e-ink it is one small update, and the person
+  always knows why they are waiting. Give it a Stop when the work can stop.
 * **Big targets, one per thing.** A row or tile is at least 40 logical px
   tall (43 at 2x) and as wide as it can be; the whole row is the target,
   not a little button inside it. The touch panel's release drifts, so act
   on the release of a press that started on the same target.
-* **Pages, not cramming.** When there is more than fits, add a page. A
-  vertical swipe turns a whole page (24 px or more, mostly vertical), the
-  header's arrows do the same and say where you are (`2/5`). Never smooth
-  scrolling: each turn is one clean e-ink update.
+* **Scroll, do not cram.** When there is more than fits, a scroll bar at the
+  left like the Shell's, by whole rows, and the finger drags the rows. Never
+  smooth scrolling: the rows are drawn once, when the movement rests.
 * **Each row says what it is and what it is now.** A bold name, a small
   line under it with the current value or what the choice is for; a radio
   mark on the choice in use, a chevron on a row that opens a page.
@@ -233,7 +243,7 @@ these rules:
 * **Fonts**: `lucidasans/boldlatin1.8` for names and the header,
   `lucidasans/latin1.7` for the small lines (13 and 10 at scale 1).
 
-`appl/sticky/settings/virgil.b` is the reference code: `header()`,
+`appl/sticky/settings/virgil.b` is the reference code: `render()`,
 `touch()`, the page list with `first`, and the glyph images.
 
 ## Wallpaper
@@ -329,7 +339,7 @@ A theme is the Tk palette, the title bar colours and the desktop colour
 
 | Theme | Look | Why |
 |---|---|---|
-| **Paradiso** (default) | 1 bit: black on white paper, white desktop, windows boxed by a black line, black focused title, dotted grey idle title | every Tk colour is black or white, so the panel only ever needs its fast mono update and nothing ghosts in grey |
+| **Paradiso** (default) | 1 bit: black on white paper, white desktop, windows boxed by a black line, the same dotted title bar on every window | every Tk colour is black or white, so the panel only ever needs its fast mono update and nothing ghosts in grey |
 | **Purgatorio** | paper widgets, grey desktop and grey idle titles | the 4-tone design of `docs/ux-design.md`: grey only where nothing changes often |
 | **Inferno** | the stock Inferno look: grey widgets, blue focus, grey desktop | the classic |
 
@@ -353,18 +363,25 @@ How it works:
   desktop with the theme's colour; the title bars (`appl/sticky/lib/
   titlebar.b`) take the focused and idle colours from it.
 
-The title bars: a bold title a little larger than the text font, and flat
-24×20 buttons that are only a glyph in the bar's own colours (close ×,
-maximise □, to the task bar _), drawn as 1-bit images by
-`scripts/mktitlebits.py`. A window has the focus only when it takes the
-keyboard, as in stock Inferno (a shell does; Memory never does), so in
-Paradiso the focused bar is black and an idle one dotted grey with its
-title on a strip of paper. A 1-pixel rule closes the bar under the title.
+The title bars: every window has the same one (`appl/sticky/lib/titlebar.b`,
+through `tkclient` or `wmclient`), a dotted grey bar with the name on a strip
+of paper. The window that has the keyboard shows only its name reversed,
+white on black. A window has the focus only when it takes the keyboard, as
+in stock Inferno (a shell does; Memory and the clock never do). The stock
+Inferno theme keeps its blue focused bar. The title is bold and a little
+larger than the text font; the buttons are flat, 24×20, only a glyph in the
+bar's own colours (close ×, maximise □ where the window can grow, to the task
+bar _), drawn as 1-bit images by `scripts/mktitlebits.py`. At scale 1 on the
+panel all of it is twice the size. A 1-pixel rule closes the bar.
+
+The bar says the app's name and nothing else. An app with pages (Virgil,
+the tasks) has a **page line** under it, 24 px: Back, the page's name and the
+page's own buttons. What is going on is said in a box over the page.
 
 Open windows keep the colours they were made with, so a new theme waits
 for a restart, like the scale. Images keep their greys (the About
-picture); `wmclient` programs such as acme draw
-their own colours.
+picture). `wmclient` programs draw their own content, but their border
+follows the theme; acme is black, paper and dots in a 1-bit theme.
 
 ## Tarefas, the to-do list
 
@@ -376,9 +393,9 @@ the acknowledgement):
 * the **list page** has one 34 px row per item with a box on the left; a
   tap ticks the item (done) or unticks it. What is still to do comes
   first, in the order it was added, and ticked items go to the end, so
-  the first page is always what is left. The header says *Faltam 3 de
-  12* (*Tudo feito!* at the end); a list longer than five rows turns
-  with a swipe or the header arrows;
+  the first page is always what is left. The page line says *5 of 6
+  left*; a list longer than four rows has the scroll bar, and the finger
+  drags it;
 * **+** opens *Novo item*: an entry with the on-screen keyboard docked
   under it. Enter (or *Adicionar*) adds the item and keeps the page open
   for the next one; *Voltar* hides the keyboard;

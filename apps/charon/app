@@ -2,7 +2,7 @@
 # (apps/README.md).  The plain files it reads stay in the system: its
 # fonts (/fonts/charon), its start page (/services/webget), the charset
 # tables (/lib/convcs) and the TLS roots (/lib/tls/ca.pem).
-version 1.5
+version 1.6
 run charon
 title Charon
 desc The web browser, with TLS 1.3

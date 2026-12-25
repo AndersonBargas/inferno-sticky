@@ -91,6 +91,8 @@ extern int	scrscale;
 int	epdinit(void);
 void	epdkproc(void*);
 int	epdbusy(void);		/* dirty/refresh in progress */
+char*	epdwaitshown(int);	/* what was drawn is on the glass (epd.c) */
+extern	int	epdblank;	/* the next sleep leaves the glass white (epd.c) */
 void	epdsetquiet(int);	/* base silence window (energy profile) */
 void	epdcleansoon(int);	/* next refresh is a full; 1: in true greys */
 void	epdsetdither(int);	/* grey dithered in the fast partial, or true grey */

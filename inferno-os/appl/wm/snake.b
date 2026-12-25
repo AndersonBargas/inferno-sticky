@@ -147,7 +147,9 @@ replayproc(replay: string, kch: chan of string, tick: chan of int, nil: ref Tick
 
 game(realkch: chan of string, replay: string)
 {
-	scores := scoretable->scores();
+	scores: list of Scoretable->Score;
+	if (scoretable != nil)
+		scores = scoretable->scores();
 	if (scores != nil)
 		cmd(win, ".high configure -text " + string (hd scores).score);
 	cmd(win, ".score configure -text {0}");

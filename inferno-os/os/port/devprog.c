@@ -498,10 +498,12 @@ progfds(Osenv *o, char *va, int count, long offset)
 	Chan *c;
 	int n, i, w, ww;
 
-	f = o->fgrp;	/* f is not locked because we've acquired */
+	f = o->fgrp;
 	n = readstr(0, va, count, o->pgrp->dot->name->s);
 	n += snprint(va+n, count-n, "\n");
 	offset = progoffset(offset, va, &n);
+	/* a system call of o's program closes and grows fd without the VM */
+	lock(f);
 	/* compute width of qid.path */
 	w = 0;
 	for(i = 0; i <= f->maxfd; i++) {
@@ -519,6 +521,7 @@ progfds(Osenv *o, char *va, int count, long offset)
 		n += progfdprint(c, i, w, va+n, count-n);
 		offset = progoffset(offset, va, &n);
 	}
+	unlock(f);
 	return n;
 }
 

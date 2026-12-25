@@ -135,11 +135,20 @@ pass(uvlong until, int (*cond)(void*), void *a)
 	}
 }
 
+static int	waiting;
+static void	run(uvlong);
+
 static void
 tsleep(Rendez *r, int (*cond)(void*), void *a, int ms)
 {
 	uvlong t;
 
+	if(waiting){		/* epdwaitshown, of another process: the kproc runs */
+		waiting = 0;
+		run(3*Sec);	/* a shorter one would begin the wait for epdidle() again */
+		waiting = 1;
+		return;
+	}
 	t = now + (uvlong)ms*Ms;
 	if(cond == epdcond){
 		if(t > stopat)
@@ -1247,9 +1256,71 @@ testrest(void)
 	}
 }
 
+/* "shown N" and "blank 1" of /dev/epdctl, which wm/power sleeps with */
+static char*
+shown(int ms)
+{
+	char *e;
+
+	waiting = 1;
+	e = epdwaitshown(ms);
+	waiting = 0;
+	return e;
+}
+
+static void
+testsleep(void)
+{
+	uvlong t;
+	int i, n;
+
+	test = "shown";
+	settle();
+	t = now;
+	if(shown(1000) != nil || now - t > Ms)
+		bad("waited with nothing drawn", (int)((now - t)/Ms), 0);
+	epdcleansoon(1);
+	noise(1);
+	if(shown(20000) != nil)
+		bad("not shown", 0, 0);
+	checkglass("shown");
+
+	test = "shown, after both tries failed";
+	plain();
+	n = epdfails;
+	setfault(0xf7, Stuck, 0, 2);
+	epdcleansoon(1);
+	noise(0);
+	if(shown(60000) != nil)
+		bad("not shown", 0, 0);
+	if(epdfails != n + 2)
+		bad("failures", epdfails - n, 2);
+	checkglass("shown");
+	settle();
+
+	test = "blank for the sleep";
+	epdblank = 1;
+	epdsleeplock();
+	run(0);
+	for(i = n = 0; i < PANELW*PANELH; i++)
+		n += pan.glass[i] != 3;
+	if(n)
+		bad("not blank", n, 0);
+	epdsleepunlock();
+	run(10*Sec);
+	checkglass("the wake");
+	n = pan.nact;
+	epdsleeplock();
+	epdsleepunlock();
+	run(1*Sec);
+	if(pan.nact != n)
+		bad("blank a second time", pan.nact - n, 0);
+}
+
 static void
 testdead(void)
 {
+	uvlong t;
 	int n;
 
 	test = "dead panel";
@@ -1262,6 +1333,10 @@ testdead(void)
 	run(60*Sec);
 	if(epdok)
 		bad("still trying", 0, 0);
+	noise(0);
+	t = now;
+	if(shown(20000) == nil || now - t > Ms)
+		bad("shown on a dead panel, or waited for it", (int)((now - t)/Ms), 0);
 	n = pan.nact;
 	noise(0);
 	run(600*(uvlong)Sec);
@@ -1309,6 +1384,7 @@ main(int argc, char **argv)
 		testfaults();
 		testfaultctl();
 		testrest();
+		testsleep();
 		testdead();
 	}
 	if(nbad){
