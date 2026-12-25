@@ -107,7 +107,7 @@ expect "broken 9P peers"                    1 '^styxfault: all ok$'
 expect "more blocked processes than slots"  1 '^procfull: all ok$'
 expect "each allocation refused: 9P, channels" 1 '^memfault: all ok$'
 expect "a freed slot goes to the VM"        1 'kerntest: the slot of a dead process goes to the VM: ok$'
-if grep -E 'FAIL|panic|lock loop|no procs|Broken:|link typecheck' "$LOG" |
+if grep -E 'FAIL|panic|deadlock:|lock loop|no procs|Broken:|link typecheck' "$LOG" |
    grep -Ev '^FAIL nil:|^jitcheck: 1 FAILED$' >&2; then
 	echo "faulttest: FAIL the log has failures" >&2
 	FAIL=1

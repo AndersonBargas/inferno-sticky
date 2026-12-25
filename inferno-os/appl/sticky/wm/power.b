@@ -188,7 +188,7 @@ batteryempty(ctxt: ref Draw->Context, done: chan of int)
 	tkcmd(w, "pack .f.a .f.b -side top -pady 8");
 	tkcmd(w, "pack .f -expand 1");
 	tkcmd(w, "update");
-	ctl("/dev/epdctl", "clean");
+	ctl("/dev/epdctl", "clean grey");
 	tkclient->onscreen(w, "exact");
 	stop := chan of int;
 	spawn tkclient->handler(w, stop);
@@ -237,10 +237,10 @@ sleepnow(ctxt: ref Draw->Context)
 	# a flashing full refresh for the picture, as e-readers do: the
 	# partials' residue does not stay on the glass while it sleeps,
 	# and it is the refresh that shows the 4 tones
-	ctl("/dev/epdctl", "clean");
+	ctl("/dev/epdctl", "clean grey");
 	tkclient->onscreen(t, "exact");
 	if(mask != nil && paint(t.image, mask, paper, ink))
-		ctl("/dev/epdctl", "clean");	# if the empty window was already shown
+		ctl("/dev/epdctl", "clean grey");	# if the empty window was already shown
 	tkclient->startinput(t, "ptr"::nil);
 	stop := chan of int;
 	spawn tkclient->handler(t, stop);

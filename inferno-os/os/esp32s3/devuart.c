@@ -8,7 +8,8 @@
  *                    Closing it gives the UART back to the console.
  *   /dev/eia0ctl     "b921600" sets the baud rate (the host must follow);
  *                    reading gives the same line as eia0status.
- *   /dev/eia0status  "b115200 raw=1 intr=1 rx=… drop=… ovf=… irq=…"
+ *   /dev/eia0status  "b115200 raw=1 intr=1 rx=… drop=… ovf=… irq=…
+ *                    keys=typed/dropped"
  *
  * On the reTerminal Sticky UART0 (GPIO43/44) is the USB-C port, through
  * a CH343P USB-UART bridge: the same cable that carries the console can
@@ -34,6 +35,7 @@
 extern int	uartraw, uartintrok;
 extern Queue	*uartiq;
 extern ulong	uartbaud, uartrxbytes, uartrxdrop, uartrxovf, uartintrs;
+extern ulong	consrxchars, consrxdrop;
 extern void	uartrawmode(int);
 extern long	uartrawwrite(uchar*, long);
 extern int	uartsetbaud(ulong);
@@ -114,9 +116,9 @@ uartread(Chan *c, void *a, long n, vlong off)
 		return qread(uartiq, a, n);
 	case Qctl:
 	case Qstat:
-		snprint(buf, sizeof buf, "b%lud raw=%d intr=%d rx=%lud drop=%lud ovf=%lud irq=%lud\n",
+		snprint(buf, sizeof buf, "b%lud raw=%d intr=%d rx=%lud drop=%lud ovf=%lud irq=%lud keys=%lud/%lud\n",
 			uartbaud, uartraw, uartintrok, uartrxbytes, uartrxdrop,
-			uartrxovf, uartintrs);
+			uartrxovf, uartintrs, consrxchars, consrxdrop);
 		return readstr(off, a, n, buf);
 	}
 	error(Egreg);

@@ -656,6 +656,11 @@ kdemoproc(void *arg)
 	/* health (#h): /dev/health, /dev/crashlog, /dev/stackstat */
 	if(kbind("#h", "/dev", MAFTER) < 0)
 		print("bind #h /dev: %s\n", up->env->errstr);
+#ifdef FAULTTEST
+	/* failures of I2C and of the flash (#F): /dev/faultctl */
+	if(kbind("#F", "/dev", MAFTER) < 0)
+		print("bind #F /dev: %s\n", up->env->errstr);
+#endif
 	otastart();
 #ifdef BLE
 	/* Bluetooth LE (#b): /dev/hci, /dev/hcictl; off until "on" */

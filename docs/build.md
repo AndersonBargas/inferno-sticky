@@ -14,6 +14,8 @@ para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
 ./scripts/smoke-qemu.sh reterminal-sticky
 ./scripts/faulttest-qemu.sh               # imagem com FAULTTEST=1: falta de memória provocada
 python3 scripts/healthtest-qemu.py        # a mesma imagem: travamentos e quedas do kernel
+python3 scripts/keytest-qemu.py           # a mesma imagem: teclas que nenhum programa lê
+python3 scripts/faultio-qemu.py           # I2C e flash que falham dentro do kernel (imagens: topo do script)
 python3 scripts/clocktest-qemu.py         # relógios no fim da faixa (o topo do script diz como fazer as imagens)
 ```
 
@@ -76,7 +78,10 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
 - **Queda de rede** (`scripts/netdrop/build.sh` e `scripts/netdrop/run.py`,
   uns 5 minutos): corta e devolve a conexão de montagens 9P, também com o
   kernel sem memória na hora da volta:
-  [`9p-resilient.md`](9p-resilient.md#tested-in-qemu).
+  [`9p-resilient.md`](9p-resilient.md#tested-in-qemu). Na mesma imagem,
+  `scripts/netdrop/hold.py` (uns 2 minutos) abre conexões que ninguém lê e
+  confere que a rede continua:
+  [`stability.md`](stability.md#connections-nobody-reads-149).
 - **ChaCha20-Poly1305** (`scripts/test-ccpoly.sh`): os vetores da RFC 8439,
   todos os tamanhos até 256 bytes em todos os alinhamentos e etiquetas
   forjadas, no host. O cliente TLS inteiro é testado no QEMU por
@@ -98,9 +103,18 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   inteira.
 - **Travamentos e quedas do kernel** ([`health.md`](health.md)):
   `scripts/healthtest-qemu.py` trava e derruba a imagem com `FAULTTEST=1` de
-  13 jeitos e confere o watchdog, o registro da falha e o boot seguro.
+  19 jeitos e confere o watchdog, o registro da falha, o boot seguro e o aviso
+  de processos presos um no outro.
 - **Relógios no fim da faixa** ([`stability.md`](stability.md#clocks-151)):
   `scripts/clocktest-qemu.py` começa os contadores a um minuto do estouro.
+- **Teclas que ninguém lê** ([`stability.md`](stability.md#keys-nobody-reads-142)):
+  `scripts/keytest-qemu.py` digita até 3000 teclas para um programa que não lê o
+  teclado e confere que o console continua e o aparelho não reinicia.
+- **I2C e flash que falham** ([`stability.md`](stability.md#failing-i2c-and-flash-151)):
+  `scripts/faultio-qemu.py` usa o `/dev/faultctl`, que só existe com
+  `FAULTTEST=1`, para fazer falhar transações do I2C e comandos da flash
+  enquanto o `/data` é escrito e compactado, numa atualização e com o touch
+  em uso. O `mkrelease.py` recusa um kernel que tenha esse dispositivo.
 
 ## Caminho do fonte dentro do `.dis`
 
@@ -126,6 +140,7 @@ esptool e do Python saem do mesmo `tools.json` da IDF que a imagem usa.
 | `qemu` | compila o QEMU da Espressif com `qemu/patches`; fica em cache pelo hash dos patches e do `qemu/build.sh` (a primeira vez leva uns 15 min) |
 | `smoke` | QEMU do cache + imagens do `build`: smoke das duas placas e os testes de falta de memória (`faulttest-qemu.sh run`), de travamento (`healthtest-qemu.py`) e de queda de energia (`powerloss-qemu.py`); publica os logs e o screendump |
 | `clocks` | `clocktest-qemu.py`: os contadores de tempo passam do limite com o sistema em uso |
+| `faultio` | `faultio-qemu.py`: transações do I2C e comandos da flash que falham dentro do kernel |
 
 O teste de resistência (`scripts/soak-qemu.py`, horas no QEMU abrindo e
 fechando programas e medindo a memória em repouso) fica fora do `ci`, para

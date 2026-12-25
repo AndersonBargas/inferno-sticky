@@ -202,6 +202,9 @@ snprint(char *s, int n, char *fmt, ...)
 {
 	va_list arg;
 
+	/* vseprint gives nil, and xprint (libinterp/runt.c) adds up what this returns */
+	if(n <= 0)
+		return 0;
 	va_start(arg, fmt);
 	n = vseprint(s, s+n, fmt, arg) - s;
 	va_end(arg);

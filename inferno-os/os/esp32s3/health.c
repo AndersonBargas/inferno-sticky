@@ -15,6 +15,10 @@
  *		(dis.c dissteps): it does not when the process that holds
  *		it never comes back.
  *
+ * Processes that wait for each other leave the CPU free, and all of the
+ * above goes on.  Once a second healthrun() has port/lockstat.c look for
+ * them.  That only prints: the rest of the system may well be in use.
+ *
  * Without progress for Stallms the tick writes the crash record, with the
  * registers of whoever held the CPU, and resets the chip.  Before the
  * console kproc exists the RTC watchdog (ota.c rwdtarm) bounds the boot.
@@ -459,7 +463,13 @@ healthtick(Ureg *ur)
 void
 healthrun(void)
 {
+	static ulong lastlook;
+
 	progress++;
+	if(started && clockirqs - lastlook >= HZ){
+		lastlook = clockirqs;
+		lockwatch();
+	}
 	if(started && !stable && clockirqs > Stables*HZ){
 		stable = 1;
 		BOOTS->crashes = 0;
@@ -625,13 +635,14 @@ healthstart(void)
 }
 
 /*
- * #h: /dev/health, /dev/crashlog, /dev/stackstat, read only.
+ * #h: /dev/health, /dev/crashlog, /dev/stackstat, /dev/lockstat, read only.
  */
 enum {
 	Qdir,
 	Qhealth,
 	Qcrashlog,
 	Qstackstat,
+	Qlockstat,
 	Qtest,
 };
 
@@ -641,6 +652,7 @@ static Dirtab healthtab[] = {
 	/* registers and stack addresses: the owner's */
 	"crashlog",	{Qcrashlog, 0},		0,	0400,
 	"stackstat",	{Qstackstat, 0},	0,	0444,
+	"lockstat",	{Qlockstat, 0},		0,	0400,	/* addresses too */
 #ifdef FAULTTEST
 	"healthtest",	{Qtest, 0},		0,	0600,
 #endif
@@ -692,7 +704,7 @@ static char*
 healthstr(char *p, char *e)
 {
 	ulong su, st, pu, pt, f, low, sage, vage;
-	int i, nq, s, cause;
+	int i, s, cause;
 	char *name;
 	Proc *q;
 
@@ -710,23 +722,20 @@ healthstr(char *p, char *e)
 		sage*(1000/HZ), schedmax*(1000/HZ));
 	p = seprint(p, e, "vm=%s vmage=%lud vmmax=%lud steps=%lud\n",
 		disready() ? "busy" : "idle", vage*(1000/HZ), vmmax*(1000/HZ), dissteps);
-	nq = 0;
 	low = ~0UL;
 	name = "";
 	for(i = 0; i < conf.nproc; i++){
 		q = proctab(i);
 		if(q->state == Dead)
 			continue;
-		if(q->state == Queueing && q->qlock != nil)
-			nq++;
 		f = stackfree(q);
 		if(f < low){
 			low = f;
 			name = q->text;
 		}
 	}
-	p = seprint(p, e, "procs=%d/%lud qlocked=%d stackfree=%lud stackproc='%s'\n",
-		nprocs(), conf.nproc, nq, low, name);
+	p = seprint(p, e, "procs=%d/%lud qlocked=%d stackfree=%lud stackproc='%s' deadlocks=%lud\n",
+		nprocs(), conf.nproc, nqlocked(), low, name, ndeadlock);
 	memstat(&su, &st, &pu, &pt);
 	return seprint(p, e, "sram=%lud/%lud psram=%lud/%lud\n", su, st, pu, pt);
 }
@@ -765,6 +774,14 @@ stackstr(char *p, char *e)
  *   stack	break the guard of its own stack, as an overflow does
  *   deep	recursion without end, until the guard is found broken
  *   bootstack	break the guard of the boot stack
+ *   cross	two processes, each with the lock the other wants, and a
+ *		third that waits for the first
+ *   self	a process that takes the same lock twice
+ *   left	a process that ends with a lock, and two that want it
+ *   reader	a reader that comes back while a writer waits for it
+ *   vmlock	who runs the Dis VM wants a lock, and who has it wants the VM
+ *   slow ms	no fault: a lock held that long by a process asleep, two
+ *		that wait for it, and readers and a writer that take turns
  *   clock s	every clock goes s seconds ahead (clock.c clockjump)
  */
 extern void	clockjump(ulong);
@@ -779,6 +796,152 @@ deeper(int n)
 	b[n&63] = n;
 	delay(1);
 	return deeper(n+1) + b[n&63];
+}
+
+static QLock	ta, tb;
+static RWlock	trw;
+static ulong	tslow;
+static Ref	tdone;
+
+static void
+nap(ulong ms)
+{
+	tsleep(&up->sleep, return0, nil, ms);
+}
+
+/* take one lock, and a moment later the other */
+static void
+tcross(void *a)
+{
+	QLock *q;
+
+	q = a;
+	qlock(q);
+	nap(200);
+	qlock(q == &ta ? &tb : &ta);
+	pexit("", 0);
+}
+
+static void
+twant(void *a)
+{
+	nap(100);
+	qlock(a);
+	qunlock(a);
+	incref(&tdone);
+	pexit("", 0);
+}
+
+static void
+tself(void*)
+{
+	qlock(&ta);
+	qlock(&ta);
+	pexit("", 0);
+}
+
+static void
+tleft(void*)
+{
+	qlock(&ta);
+	pexit("", 0);
+}
+
+static void
+treader(void*)
+{
+	rlock(&trw);
+	nap(200);
+	rlock(&trw);
+	pexit("", 0);
+}
+
+static void
+twriter(void*)
+{
+	nap(100);
+	wlock(&trw);
+	wunlock(&trw);
+	pexit("", 0);
+}
+
+static void
+tvm(void*)
+{
+	qlock(&ta);
+	nap(200);
+	acquire();
+	pexit("", 0);
+}
+
+static void
+tslowhold(void*)
+{
+	qlock(&ta);
+	nap(tslow);
+	qunlock(&ta);
+	incref(&tdone);
+	pexit("", 0);
+}
+
+/* readers and writers for as long as that, none of them stuck */
+static void
+tturns(void *a)
+{
+	ulong t;
+
+	for(t = 0; t < tslow; t += 50){
+		if(a != nil){
+			wlock(&trw);
+			nap(20);
+			wunlock(&trw);
+			nap(30);
+		}else{
+			rlock(&trw);
+			nap(50);
+			runlock(&trw);
+		}
+	}
+	incref(&tdone);
+	pexit("", 0);
+}
+
+static void
+locktest(char *s, ulong t)
+{
+	if(strcmp(s, "cross") == 0){
+		kproc("cross1", tcross, &ta, 0);
+		kproc("cross2", tcross, &tb, 0);
+		kproc("behind", twant, &ta, 0);
+	}else if(strcmp(s, "self") == 0)
+		kproc("self", tself, nil, 0);
+	else if(strcmp(s, "left") == 0){
+		kproc("left", tleft, nil, 0);
+		kproc("want1", twant, &ta, 0);
+		kproc("want2", twant, &ta, 0);
+	}else if(strcmp(s, "reader") == 0){
+		kproc("reader", treader, nil, 0);
+		kproc("writer", twriter, nil, 0);
+	}else if(strcmp(s, "vmlock") == 0){
+		kproc("wantsvm", tvm, nil, 0);
+		nap(50);
+		acquire();	/* as `vm' does */
+		nap(500);
+		qlock(&ta);
+	}else if(strcmp(s, "slow") == 0){
+		tslow = t;
+		tdone.ref = 0;
+		kproc("holds", tslowhold, nil, 0);
+		kproc("want1", twant, &ta, 0);
+		kproc("want2", twant, &ta, 0);
+		kproc("reads1", tturns, nil, 0);
+		kproc("reads2", tturns, nil, 0);
+		kproc("writes", tturns, &trw, 0);
+		while(tdone.ref < 6)
+			nap(100);
+		print("healthtest: slow done\n");
+	}else
+		error(Ebadctl);
 }
 
 static void
@@ -832,7 +995,7 @@ healthtest(char *s)
 	}else if(strcmp(f[0], "stable") == 0)
 		BOOTS->crashes = 0;
 	else
-		error(Ebadctl);
+		locktest(f[0], t);
 }
 #endif
 
@@ -870,6 +1033,7 @@ static long
 healthread(Chan *c, void *va, long n, vlong off)
 {
 	char *b, *e;
+	Lockstat *l;
 	int size;
 
 	if(c->qid.type & QTDIR)
@@ -877,6 +1041,8 @@ healthread(Chan *c, void *va, long n, vlong off)
 	size = 1600;
 	if((ulong)c->qid.path == Qstackstat)
 		size = 40*(conf.nproc+1) + 1;
+	if((ulong)c->qid.path == Qlockstat)
+		size = 128*conf.nproc + 1;
 	b = smalloc(size);
 	if(waserror()){
 		free(b);
@@ -893,6 +1059,12 @@ healthread(Chan *c, void *va, long n, vlong off)
 		break;
 	case Qstackstat:
 		stackstr(b, e);
+		break;
+	case Qlockstat:
+		if((l = lockstatalloc()) == nil)
+			error(Enomem);
+		lockstatstr(l, b, e);
+		free(l);
 		break;
 #ifdef FAULTTEST
 	case Qtest:

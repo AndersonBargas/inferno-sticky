@@ -33,6 +33,8 @@ buffer of 0xFF and writes it from 0x0:
 
 This script assembles both buffers from the parts and checks them against
 flash.bin before writing anything, so the flasher cannot drift from mkflash.
+It refuses a kernel built with FAULTTEST=1, whose devices crash the system and
+make the flash fail on purpose.
 """
 
 import argparse
@@ -57,6 +59,10 @@ def partitions(csv):
         if len(f) >= 5 and f[3] and f[4]:
             table[f[0]] = (int(f[3], 0), int(f[4], 0))
     return table
+
+
+# the devices of an image built with FAULTTEST=1 (devfault.c, health.c)
+FAILPOINTS = (b'faultctl', b'healthtest')
 
 
 def sha256(data):
@@ -100,6 +106,11 @@ def main():
     flash = open(os.path.join(bdir, 'flash.bin'), 'rb').read()
     kernel = open(os.path.join(bdir, 'kernel.bin'), 'rb').read()
     rootfs = open(os.path.join(bdir, 'rootfs.img'), 'rb').read()
+
+    for name in FAILPOINTS:
+        if name in kernel:
+            sys.exit('mkrelease: this kernel has /dev/%s: built with FAULTTEST=1, never a release'
+                     % name.decode())
 
     app_off, app_size = table['ota_0']
     fs_off, fs_size = table['rootfs0']
