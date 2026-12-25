@@ -87,10 +87,10 @@ reterminal-sticky)
 	# kill and shell are the first three, about is the last),
 	# the keyboard button (318,224) and the
 	# keyboard's hide key (370,226), then the tray (370,226) opens Virgil
-	# its Bluetooth tile (100,45), Back (40,15) and the Time zone tile
+	# its Bluetooth tile (100,45), Back (40,35) and the Time zone tile
 	# (100,180)
 	python3 "$ROOT/scripts/qemu-session.py" --img "$IMG" \
-		--clicks '28:15,224;31:30,70;48:318,224;56:370,226;60:15,224;63:30,195;67:370,226;72:100,45;75:40,15;78:100,180' \
+		--clicks '28:15,224;31:30,70;48:318,224;56:370,226;60:15,224;63:30,195;67:370,226;72:100,45;75:40,35;78:100,180' \
 		--sendat 40 'power -t balanced; charge -t off; charge -t on; sound -t on; sound -t off' \
 		--shotat 84 --shot "$SMOKE/$BOARD.png" \
 		--log "$LOG" --monlog "$SMOKE/$BOARD-monitor.log" >/dev/null 2>&1 || true

@@ -73,7 +73,7 @@ SYSTEM = {
     # it covers the bar while it is up, and the menu's "kill" with it
     "keyboard": App((370, 226), tap=soak.KBD, kill=False),
     # the tasks end with the keyboard they opened still up ("+", New item)
-    "todo-kbd": App(soak.KBDHIDE, menu=95, then=(342, 15), mod="Todo"),
+    "todo-kbd": App(soak.KBDHIDE, menu=95, then=(382, 35), mod="Todo"),
 }
 CATALOG = {
     "clock": App((125, 10)),
