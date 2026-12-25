@@ -77,6 +77,7 @@ void	boardsleepprep(void);
 void	boardsleepdone(ulong);
 void	boardsleepwoke(ulong);
 void	sleephook(char*, void(*)(void), void(*)(void));	/* sleep.c */
+void	sleephooklast(void(*)(void), void(*)(void));	/* after every sleephook */
 void	devsquiet(void);
 void	devsresume(void);
 int	boardsleepdelegate(char*);
