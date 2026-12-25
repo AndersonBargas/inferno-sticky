@@ -210,6 +210,8 @@ loadchar(Font *f, Rune r, Cacheinfo *c, int h, int noflush, char **subfontname)
 	return 0;
 
     Found:
+	if(cf->missing && pic != PJW)
+		goto TryPJW;
 	/*
 	 * Choose exact or oldest
 	 */

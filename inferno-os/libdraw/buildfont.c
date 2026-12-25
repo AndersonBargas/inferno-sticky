@@ -106,6 +106,8 @@ buildfont(Display *d, char *buf, char *name)
 		if(*s != 0)
 			*s++ = 0;
 		c->subfontname = 0;
+		c->missing = 0;
+		c->told = 0;
 		c->name = strdup(t);
 		if(c->name == 0){
 			free(c);
