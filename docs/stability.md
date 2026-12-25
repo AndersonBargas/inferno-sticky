@@ -143,6 +143,15 @@ Killing dozens of programs while the network is quiet
 | a Tflush of the last request in the server's queue left the end of the queue at freed memory (`port/exportfs.c`) | the next request was never answered | the end goes back with it |
 | with 3/4 of the process table in use a server got no more processes, and `styxlisten` needs two for each request, one in each of its two exports | 60 programs reading at once stopped the server for good | an export with nobody at work always gets one, and its requests go first |
 
+On an authenticated and encrypted mount (`mount -C`) any kill of a program
+that waited for the server ended the mount, with a good network too: devssl
+hung up the connection at every error, and the one who reads for all the users
+of a mount is one of them. An interrupted wait now takes nothing from the
+stream, and a record already queued counts as sent (`port/devssl.c`).
+
+Replies that come late, out of order or twice (`scripts/netdrop/late.py`)
+showed no defect.
+
 Left as it was: the garbage collector stands still while a program that is
 ending waits for a close (`gclock` in `progexit`). Memory without cycles is
 still freed at once by its reference count; cycles wait for the network.
@@ -271,7 +280,8 @@ which QEMU does not have either.
 | `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
 | `scripts/faultio-qemu.py` | the same image, and the Sticky's | I2C transactions and flash commands that fail while `/data` is written and compacted, in an update, and with the touch in use |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
-| `scripts/netdrop/kill.py` | QEMU, the same Sticky image | 45 programs that read, open, close or have open a remote file, killed with the network quiet, three times over `mount -R` and over plain TCP: the shell and a local 9P server answer meanwhile, and then the programs are gone, and processes and memory are back |
+| `scripts/netdrop/kill.py` | QEMU, the same Sticky image | 45 programs that read, open, close or have open a remote file, killed with the network quiet, three times over `mount -R`, plain TCP and an encrypted mount: the shell and a local 9P server answer meanwhile, and then the programs are gone, and processes and memory are back |
+| `scripts/netdrop/late.py` | QEMU, the same Sticky image | a proxy holds each 9P reply for up to 1 s, repeats one in five and some requests: 24 files read right while other programs are killed, and processes and memory back |
 | `scripts/netdrop/hold.py` | QEMU, the same Sticky image | 10 TCP and 24 UDP connections that no program reads: a download beside them, then every byte of the TCP ones |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |

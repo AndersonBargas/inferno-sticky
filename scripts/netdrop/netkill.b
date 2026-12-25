@@ -1,8 +1,8 @@
 implement Netkill;
 
 #
-# Programs with a remote file open, for scripts/netdrop/kill.py to kill while
-# the network is quiet.  It is not in any image: the test copies it over.
+# Programs with a remote file open, for scripts/netdrop/kill.py and late.py to
+# kill.  It is not in any image: the test copies it over.
 #
 #	netkill read n file	n processes read it, over and over
 #	netkill open n file	n processes open it and close it, over and over
