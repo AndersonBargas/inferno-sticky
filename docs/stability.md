@@ -154,6 +154,30 @@ mount, while processes and channels are made, and while a cut link comes back:
 `allocb` now waits up to 2 s for memory, as `smalloc` does for ever, before
 it is an error.
 
+## Connections nobody reads (#149)
+
+Data that arrived and no program has read counts against the limit of
+`iallocb`: 1/16 of memory, 489 KB on the Sticky. At the limit every frame is
+dropped, and so is what is typed on the console. Each connection was held to
+its own window only (128 KB for TCP, 32 KB for UDP), and nothing held them
+together: in QEMU, 8 TCP connections or 16 UDP ones that no program read
+stopped the network and the console until they were closed. Segments of 48
+bytes, each in a block of its own, took over three times what the window
+offers, so that 3 connections were enough.
+
+Now (`iallocshare` and `iallocleast` in `port/allocb.c`):
+
+- A connection holds no more than what is left of 3/4 of the limit. One alone
+  keeps its whole window; with others unread, each gets half of what the one
+  before left.
+- One with nothing queued may always take a little, from the last quarter, so
+  a program that reads goes on, more slowly, whatever the others hold.
+- TCP says so in the window it offers, and opens it as the program reads. No
+  data is lost: what does not fit is sent again. UDP drops the datagram.
+- Short TCP segments are copied together (`qpassstream` in `port/qio.c`).
+
+The out-of-order queue of TCP counts in the share too.
+
 ## Clocks (#151)
 
 A counter that goes round, or a difference that no longer fits an `int`,
@@ -232,6 +256,7 @@ which QEMU does not have either.
 | `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
 | `scripts/faultio-qemu.py` | the same image, and the Sticky's | I2C transactions and flash commands that fail while `/data` is written and compacted, in an update, and with the touch in use |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
+| `scripts/netdrop/hold.py` | QEMU, the same Sticky image | 10 TCP and 24 UDP connections that no program reads: a download beside them, then every byte of the TCP ones |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
 

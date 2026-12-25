@@ -57,7 +57,7 @@ confinit(void)
 	conf.npage = conf.npage0 + conf.npage1;
 	mem = conf.npage*BY2PG;
 	smallmem = mem < 4*1024*1024;
-	conf.ialloc = mem/100;
+	conf.ialloc = mem/16;	/* as esp32s3/main.c: received frames not yet read */
 	/* a Proc costs ~3 KB, and its KSTACK once created */
 	conf.nproc = smallmem ? 12 : 128;
 	conf.nmach = 1;
