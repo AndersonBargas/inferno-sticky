@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The watchdog, the crash record and the safe boot (docs/health.md) in QEMU.
+"""The watchdog, the deadlocks, the crash record and the safe boot (docs/health.md) in QEMU.
 
     python3 scripts/healthtest-qemu.py [out/faulttest/flash.bin [case...]]
 
@@ -161,6 +161,69 @@ def busy(c):
     c.expect("the slowness is counted", rb"schedmax=\d+", c.health())
 
 
+def deadlock(c, cmd, pats, waits, n=1):
+    """a wait that cannot end: said once, on the console, and nothing resets"""
+    start = len(c.m.out)
+    c.test(cmd)
+    c.m.wait(rb"deadlock: [a\d].*\n(?:.*deadlock: \d+ \w+ waits .*\n){%d}" % waits, 25, start)
+    c.quiet(4)
+    out = c.m.out[start:]
+    for pat in pats:
+        c.expect("%s: %s" % (cmd, pat.decode()), pat, out)
+    if len(re.findall(rb"deadlock: \d+ \w+ waits ", out)) != waits:
+        c.bad.append("%s: not %d waits said" % (cmd, waits))
+    c.expect("deadlocks=%d" % n, rb"deadlocks=%d\n" % n, c.health())
+
+
+PC = rb"0x4[0-9a-f]{7}"
+
+
+def cross(c):
+    deadlock(c, "cross", [rb"2 processes wait for each other\n",
+             rb"\d+ cross1 waits at " + PC + rb" for lock 0x3\w+, taken by \d+ at " + PC,
+             rb"\d+ cross2 waits at "], 2)
+    s = c.m.run("cat /dev/lockstat")
+    c.expect("lockstat: both", rb"(?s)cross1 .* deadlock\n.*cross2 .* deadlock\n", s)
+    c.expect("lockstat: the one behind", rb"behind .* waits\n", s)
+    c.expect("qlocked=3", rb"qlocked=3 ", c.health())
+
+
+def itself(c):
+    deadlock(c, "self", [rb"a process waits for itself\n", rb"\d+ self waits at "], 1)
+
+
+def left(c):
+    deadlock(c, "left", [rb"a lock was left by a process that ended\n", rb"\d+ want\d waits at "], 1)
+    c.expect("lockstat", rb"want1 .* ended\n", c.m.run("cat /dev/lockstat"))
+
+
+def reader(c):
+    deadlock(c, "reader", [rb"2 processes wait for each other\n", rb"\d+ reader waits at ",
+             rb"\d+ writer waits at "], 2)
+
+
+def vmlock(c):
+    """a circle through the VM: said first, and then the watchdog resets"""
+    c.m.run("echo stall 20000 > /dev/healthtest")
+    start = len(c.m.out)
+    c.crash("echo vmlock > /dev/healthtest")
+    c.expect("the circle", rb"2 processes wait for each other\n(?s:.*)wantsvm waits at "
+             + PC + rb" for the Dis VM, taken by \d+ at " + PC + rb"(?s:.*)Dis VM stalled",
+             c.m.out[start:])
+    c.expect("the record", rb"crash: Dis VM stalled\n", c.crashlog())
+
+
+def slow(c):
+    """locks held for longer than the detector waits, but not for ever"""
+    start = len(c.m.out)
+    c.test("slow 25000")
+    c.m.wait(rb"slow done", 60, start)
+    c.quiet(12)
+    if b"deadlock:" in c.m.out[start:]:
+        c.bad.append("a false alarm")
+    c.expect("deadlocks=0", rb"qlocked=0 .* deadlocks=0\n", c.health())
+
+
 def halt(c):
     start = len(c.m.out)
     c.m.type("echo halt > /dev/sysctl")
@@ -201,7 +264,10 @@ def ota(c):
     c.expect("the record", rb"message: sysctl\n", c.crashlog())
 
 
-CASES = [clean, panic, trap, stack, deep, spin, mask, vm, busy, halt, loop, recover, ota]
+CASES = [clean, panic, trap, stack, deep, spin, mask, vm, busy, cross, itself, left, reader, vmlock,
+         slow, halt, loop, recover, ota]
+
+LOCKED = [cross, itself, left, reader, vmlock]
 
 
 def slot1(img, src):
@@ -226,6 +292,8 @@ def run(case, src, tmp):
     try:
         c = Case(img, os.path.join(pl.SMOKE, "health-%s.log" % case.__name__))
         case(c)
+        if case not in LOCKED and b"deadlock:" in c.m.out:
+            c.bad.append("a false alarm of deadlock")
     except SystemExit as e:
         return case.__name__, (c.bad if c else []) + [str(e)]
     c.m.kill()

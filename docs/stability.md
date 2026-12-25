@@ -18,6 +18,16 @@ in QEMU or on the host; what needs the device is in
 `sleep`/`wakeup`/`tsleep`, `swiproc`, the alarm list and `qlock` were read
 for lost wakeups and lock order; nothing was found there.
 
+Processes that wait for each other's locks are now looked for while the system
+runs, and said in the log ([`health.md`](health.md#processes-that-wait-for-each-other)).
+A checker of the order in which locks are taken, as the WITNESS of FreeBSD, was
+tried and left out. It remembered each pair of locks taken one inside the other
+and complained when a pair showed up in both orders. In 7 minutes of use of the
+Sticky image in QEMU it found no pair in both orders. It costs a search at each lock
+taken inside another, and its table does not stop growing (1378 pairs by then), because
+most locks live in objects that come and go. To be worth it, it needs the locks
+named by kind, as WITNESS does, in a test image only.
+
 A Limbo process blocked in a system call holds a kernel process. With all of
 them held, the last one took the Dis VM with it and nothing ran again (#171).
 Now a system call that finds no process to leave the VM to goes on without
@@ -67,6 +77,20 @@ stacks: a burst of blocked processes gives its memory back.
   down each time.
 - Killing the process that asked for the sleep, while the panel powers off,
   gives the panel's bus and the touch back.
+- Killed while the devices came back, that process could leave the microphone
+  with no process of its own: a recording of another program stopped, its
+  close never ended, and neither did the next sleep. The process is now made
+  whatever happens to who asked (`kprocsure`), the Wi-Fi's join too.
+- After a sleep, a lock that had been waited for since before it could be said
+  to be a deadlock (`a process waits for itself`) in the instant it was handed
+  over, because the clock had gone ahead by the time slept. Only the message
+  was wrong.
+- `scripts/sleeptest-qemu.py` makes the sleep fail, or kills who asked for it,
+  at each step (`echo 'sleep error 1 1 5' > /dev/faultctl`, `sleep hold`), and
+  makes the chip refuse it or seem to have slept (`sleep reject`, `sleep woke`).
+  The steps are the `Step*` of `esp32s3/fns.h`. After each one a tap opens the
+  start menu on the glass, a recording goes on, `/dev/msec` agrees with the
+  clock of the host plus the time slept, and the next sleep works.
 
 ## Peripherals (#147)
 
@@ -143,6 +167,30 @@ mount, while processes and channels are made, and while a cut link comes back:
 
 `allocb` now waits up to 2 s for memory, as `smalloc` does for ever, before
 it is an error.
+
+## Connections nobody reads (#149)
+
+Data that arrived and no program has read counts against the limit of
+`iallocb`: 1/16 of memory, 489 KB on the Sticky. At the limit every frame is
+dropped, and so is what is typed on the console. Each connection was held to
+its own window only (128 KB for TCP, 32 KB for UDP), and nothing held them
+together: in QEMU, 8 TCP connections or 16 UDP ones that no program read
+stopped the network and the console until they were closed. Segments of 48
+bytes, each in a block of its own, took over three times what the window
+offers, so that 3 connections were enough.
+
+Now (`iallocshare` and `iallocleast` in `port/allocb.c`):
+
+- A connection holds no more than what is left of 3/4 of the limit. One alone
+  keeps its whole window; with others unread, each gets half of what the one
+  before left.
+- One with nothing queued may always take a little, from the last quarter, so
+  a program that reads goes on, more slowly, whatever the others hold.
+- TCP says so in the window it offers, and opens it as the program reads. No
+  data is lost: what does not fit is sent again. UDP drops the datagram.
+- Short TCP segments are copied together (`qpassstream` in `port/qio.c`).
+
+The out-of-order queue of TCP counts in the share too.
 
 ## Clocks (#151)
 
@@ -222,11 +270,13 @@ which QEMU does not have either.
 | Command | Where | Covers |
 |---|---|---|
 | `scripts/faulttest-qemu.sh` | QEMU, image with `FAULTTEST=1` | `kerntest` (`port/faulttest.c`): the lock window, kernel processes ending by mistake, stack mark and guard, a broken heap header, nested interrupts, a tick that wakes a process, the boot stack, the cost of the check. `procfull`: 200 blocked processes. `memfault`: each allocation refused in turn. `styxfault` (`appl/test/styxfault.b`): broken 9P peers on both sides |
-| `scripts/healthtest-qemu.py` | the same image | the watchdog and the crash record, a recursion that overflows its stack ([`health.md`](health.md)) |
+| `scripts/healthtest-qemu.py` | the same image | the watchdog and the crash record, a recursion that overflows its stack, five deadlocks and locks held for long ([`health.md`](health.md)) |
 | `scripts/clocktest-qemu.py` | the same image, and two of the Sticky | processes asleep, `/dev/time`, `timesync`, the panel, the touch and a Wi-Fi timer while each clock passes its limit |
 | `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
 | `scripts/faultio-qemu.py` | the same image, and the Sticky's | I2C transactions and flash commands that fail while `/data` is written and compacted, in an update, and with the touch in use |
+| `scripts/sleeptest-qemu.py` | the Sticky's image with `FAULTTEST=1` | a light sleep that fails, or whose program is killed, at each step; two asked for at once; refused, never started and slept, many times; the sleep screen of `wm/power` |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
+| `scripts/netdrop/hold.py` | QEMU, the same Sticky image | 10 TCP and 24 UDP connections that no program reads: a download beside them, then every byte of the TCP ones |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
 
@@ -234,9 +284,10 @@ All run in CI. Given the previous drivers (`SDC=`, `I2CC=`, `TOUCHC=`),
 `test-bus.sh` fails, and so do `styxfault` with the previous 9P code and the
 lock test with the previous order.
 
-The sleep changes have no automatic test: QEMU never enters light sleep. A
-requested `sleep 2` was run there by hand and gave everything back. The
-power off was run by hand too, with a simulated gauge (`BQTEST=1`,
+QEMU never enters light sleep, so `sleeptest-qemu.py` tests the way there and
+back and not the sleep itself: the wake by a button, the PLL, the current and
+the radios need the device. The power off was run by hand, with a simulated
+gauge (`BQTEST=1`,
 `echo 'battest 3100 0 -120' > /dev/i2cctl`): the warning, the devices stopped
 and the attempt to cut the rail, which stays on in QEMU.
 
@@ -249,5 +300,8 @@ and the attempt to cut the rail, which stays on in QEMU.
   kernel.
 - The recovery of the touch, the sensors and the card with real faults.
 - The stack marks in long use, with Wi-Fi on.
+- The search for deadlocks in long use with Wi-Fi and Bluetooth on:
+  `deadlocks=0` in `/dev/health`, and the `cpu=` of the `beat` line at rest
+  against the version before.
 - Wi-Fi connected for more than 72 minutes, across the wrap of the
   microseconds: QEMU has no radio, only the timer was tested.

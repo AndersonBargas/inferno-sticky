@@ -233,6 +233,7 @@ struct Tcpctl
 	int	backedoff;		/* ms we've backed off for rexmits */
 	uchar	flags;			/* State flags */
 	Reseq	*reseq;			/* Resequencing queue */
+	int	reseqalloc;		/* bytes allocated to its blocks */
 	Tcptimer	timer;			/* Activity timer */
 	Tcptimer	acktimer;		/* Acknowledge timer */
 	Tcptimer	rtt_timer;		/* Round trip timer */
@@ -361,7 +362,7 @@ struct Tcppriv
  */
 int tcpporthogdefense = 0;
 
-int	addreseq(Tcpctl*, Tcppriv*, Tcp*, Block*, ushort);
+int	addreseq(Conv*, Tcppriv*, Tcp*, Block*, ushort);
 void	getreseq(Tcpctl*, Tcp*, Block**, ushort*);
 void	localclose(Conv*, char*);
 void	procsyn(Conv*, Tcp*);
@@ -558,16 +559,47 @@ tcpkick(void *x)
 	poperror();
 }
 
+/*
+ *  How much data the memory for unread data (allocb.c) still takes on this
+ *  connection.  Each byte takes about 1.1 of memory, and that much both from
+ *  what is left for all and from what this one may hold: hence 9/20, and the
+ *  edge of the window stays where it is while the data comes in.  What waits
+ *  in reseq is inside the window already.
+ */
+static int
+tcproom(Tcpctl *tcb, int queued)
+{
+	int n;
+
+	n = iallocshare() + tcb->reseqalloc - queued;
+	return n > 0 ? n/20*9 : 0;
+}
+
 void
 tcprcvwin(Conv *s)				/* Call with tcb locked */
 {
-	int w;
+	int w, n, queued;
 	Tcpctl *tcb;
 
 	tcb = (Tcpctl*)s->ptcl;
 	w = tcb->window - qlen(s->rq);
 	if(w < 0)
 		w = 0;
+	if(tcproom(tcb, qalloced(s->rq)) < w){
+		/*
+		 * The queue may be far from full: ask for the kick that opens
+		 * the window again as it is read.  No window smaller than a
+		 * segment, which would only bring crumbs.
+		 */
+		queued = qaskkick(s->rq);
+		n = tcproom(tcb, queued);
+		if(queued == 0 && n < iallocleast(qwaited(s->rq)))
+			n = iallocleast(qwaited(s->rq));
+		if(n < DEF_MSS)
+			n = 0;
+		if(n < w)
+			w = n;
+	}
 	tcb->rcv.wnd = w;
 	if(w == 0)
 		tcb->rcv.blocked = 1;
@@ -710,11 +742,24 @@ backoff(int n)
 	return 1 << n;
 }
 
+static void
+dropreseq(Tcpctl *tcb)
+{
+	Reseq *rp, *rp1;
+
+	for(rp = tcb->reseq; rp != nil; rp = rp1){
+		rp1 = rp->next;
+		freeblist(rp->bp);
+		free(rp);
+	}
+	tcb->reseq = nil;
+	tcb->reseqalloc = 0;
+}
+
 void
 localclose(Conv *s, char *reason)	/* called with tcb locked */
 {
 	Tcpctl *tcb;
-	Reseq *rp,*rp1;
 	Tcppriv *tpriv;
 
 	tpriv = s->p->priv;
@@ -728,12 +773,7 @@ localclose(Conv *s, char *reason)	/* called with tcb locked */
 	tcphalt(tpriv, &tcb->katimer);
 
 	/* Flush reassembly queue; nothing more can arrive */
-	for(rp = tcb->reseq; rp != nil; rp = rp1) {
-		rp1 = rp->next;
-		freeblist(rp->bp);
-		free(rp);
-	}
-	tcb->reseq = nil;
+	dropreseq(tcb);
 
 	if(tcb->state == Syn_sent)
 		Fsconnected(s, reason);
@@ -2152,6 +2192,7 @@ reset:
 	}
 
 	/* Cut the data to fit the receive window */
+	tcprcvwin(s);	/* other connections may have taken the memory */
 	if(tcptrim(tcb, &seg, &bp, &length) == -1) {
 		netlog(f, Logtcp, "tcp len < 0, %lud %d\n", seg.seq, length);
 		update(s, &seg);
@@ -2184,7 +2225,7 @@ reset:
 	if(seg.seq != tcb->rcv.nxt)
 	if(length != 0 || (seg.flags & (SYN|FIN))) {
 		update(s, &seg);
-		if(addreseq(tcb, tpriv, &seg, bp, length) < 0)
+		if(addreseq(s, tpriv, &seg, bp, length) < 0)
 			print("reseq %I.%d -> %I.%d\n", s->raddr, s->rport, s->laddr, s->lport);
 		tcb->flags |= FORCE;
 		goto output;
@@ -2288,10 +2329,7 @@ reset:
 				 * receive queue
 				 */
 				if(bp) {
-					bp = packblock(bp);
-					if(bp == nil)
-						panic("tcp packblock");
-					qpassnolim(s->rq, bp);
+					qpassstream(s->rq, bp);
 					bp = nil;
 
 					/*
@@ -2855,35 +2893,25 @@ procsyn(Conv *s, Tcp *seg)
 	tcb->cwind = tcb->mss;
 }
 
-static void
-dropreseq(Tcpctl *tcb)
-{
-	Reseq *rp, *rp1;
-
-	for(rp = tcb->reseq; rp != nil; rp = rp1){
-		rp1 = rp->next;
-		freeblist(rp->bp);
-		free(rp);
-	}
-	tcb->reseq = nil;
-}
-
 int
-addreseq(Tcpctl *tcb, Tcppriv *tpriv, Tcp *seg, Block *bp, ushort length)
+addreseq(Conv *s, Tcppriv *tpriv, Tcp *seg, Block *bp, ushort length)
 {
+	Tcpctl *tcb;
 	Reseq *rp, *rp1;
-	int i, rqlen, qmax;
+	int i, rqlen, qmax, nalloc;
+
+	tcb = (Tcpctl*)s->ptcl;
 
 	/*
 	 * Out-of-order segments wait here for the one that fills the hole,
 	 * and they count against the limit of iallocb.  If they reach it, the
 	 * drivers drop every frame, the missing segment among them, and
-	 * nothing ever frees them.  Leave half of the limit for the rest: give
-	 * the queue up and wait for the retransmission.
+	 * nothing ever frees them.  Past the share of this connection, drop
+	 * the segment and wait for the retransmission.
 	 */
-	if(iallochigh()){
+	nalloc = blockalloclen(bp);
+	if(nalloc + qalloced(s->rq) > iallocshare()){
 		freeblist(bp);
-		dropreseq(tcb);
 		return 0;
 	}
 
@@ -2896,6 +2924,7 @@ addreseq(Tcpctl *tcb, Tcppriv *tpriv, Tcp *seg, Block *bp, ushort length)
 	rp->seg = *seg;
 	rp->bp = bp;
 	rp->length = length;
+	tcb->reseqalloc += nalloc;
 
 	/* Place on reassembly list sorting by starting seq number */
 	rp1 = tcb->reseq;
@@ -2955,6 +2984,7 @@ getreseq(Tcpctl *tcb, Tcp *seg, Block **bp, ushort *length)
 	*seg = rp->seg;
 	*bp = rp->bp;
 	*length = rp->length;
+	tcb->reseqalloc -= blockalloclen(rp->bp);
 
 	free(rp);
 }

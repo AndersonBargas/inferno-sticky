@@ -2338,6 +2338,12 @@ epdsleeplock(void)
 		return;
 	qlock(&spibus);
 	epdsleepheld = 1;
+	if(waserror()){		/* only the failpoint raises */
+		epdsleepunlock();
+		nexterror();
+	}
+	faultstep(StepPaneloff);
+	poperror();
 	lutok = 0;		/* start from a reset after the sleep */
 }
 

@@ -426,7 +426,7 @@ micstart(void)
 	}
 	mic.run = 1;
 	mic.alive = 1;
-	kproc("mic", mickproc, nil, 0);
+	kprocsure("mic", mickproc);
 }
 
 static void

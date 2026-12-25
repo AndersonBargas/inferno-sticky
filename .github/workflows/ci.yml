@@ -15,7 +15,8 @@
 #   clocks        the kernel's clocks at the end of their range, on images
 #                 with failpoints (scripts/clocktest-qemu.py).
 #   faultio       I2C, flash and e-ink panel that fail inside the kernel, on the
-#                 same images (scripts/faultio-qemu.py).
+#                 same images (scripts/faultio-qemu.py), and light sleep that
+#                 fails at each step (scripts/sleeptest-qemu.py).
 #   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
 #                 QEMU, and the ESP32-S31 image on Espressif's emulator.
 name: ci
@@ -314,6 +315,10 @@ jobs:
       - name: 9P over a link that is cut
         run: python3 scripts/netdrop/run.py
 
+      - name: Connections nobody reads
+        if: ${{ !cancelled() }}
+        run: python3 scripts/netdrop/hold.py
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -361,7 +366,7 @@ jobs:
   faultio:
     needs: [build, qemu]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -385,6 +390,10 @@ jobs:
 
       - name: I2C and flash that fail
         run: python3 scripts/faultio-qemu.py
+
+      - name: Light sleep that fails or is killed at each step
+        if: ${{ !cancelled() }}
+        run: python3 scripts/sleeptest-qemu.py
 
       - uses: actions/upload-artifact@v4
         if: always()

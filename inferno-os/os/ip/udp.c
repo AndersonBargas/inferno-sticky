@@ -345,7 +345,7 @@ udpkick(void *x, Block *bp)
 void
 udpiput(Proto *udp, Ipifc *ifc, Block *bp)
 {
-	int len;
+	int len, n;
 	Udp4hdr *uh4;
 	Udp6hdr *uh6;
 	Conv *c;
@@ -533,7 +533,10 @@ Badlen:
 	if(bp->next)
 		bp = concatblock(bp);
 
-	if(qfull(c->rq)){
+	/* no more than its share of the memory for unread data (allocb.c) */
+	n = qalloced(c->rq);
+	if(qfull(c->rq)
+	|| n + BALLOC(bp) > iallocshare() && (n > 0 || iallocleast(qwaited(c->rq)) == 0)){
 		qunlock(c);
 		netlog(f, Logudp, "udp: qfull %I.%d -> %I.%d\n", raddr, rport,
 		       laddr, lport);

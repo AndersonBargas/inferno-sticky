@@ -1,7 +1,8 @@
 #!/bin/sh
 # out/netdrop/flash.bin: the Sticky with a shell on the UART, the emulated
-# Ethernet card and the failpoints, for run.py (needs scripts/env.sh and the
-# boot loader and .dis of scripts/build-all.sh; never a release image)
+# Ethernet card and the failpoints, for run.py and hold.py (needs
+# scripts/env.sh and the boot loader and .dis of scripts/build-all.sh; never a
+# release image)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$ROOT/out/netdrop
