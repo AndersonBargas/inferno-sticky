@@ -26,13 +26,14 @@ the keyboard queue:
 |---|---|
 | Ctrl-P | sends the framebuffer, run-length coded, between `FBSTART` and `FBEND` (`scripts/fbdump2png.py`) |
 | Ctrl-_ (0x1f), then `x y b` and a newline | a touch at `x y`: `b` is 1 pressed, 0 released |
+| Ctrl-_, then `monitor` and a newline, after a second of silence | opens the emergency monitor ([monitor.md](monitor.md)); this one works with `/dev/eia0` open too |
 
 The kernel says `uart: touch down x y` and `uart: touch up x y`, and
 `uart: bad touch` for a line it refuses: another format, or a point outside the
 screen. Nothing of the line reaches a program. No shell has to be open, which is
 the point: keys go to the window with the focus, so before this somebody had to
 open a shell by hand. While a program has `/dev/eia0` open (9P over the cable)
-the line is not a console and neither works.
+the line is not a console and the first two do not work.
 
 It is in every image, releases included. Whoever has the cable can already
 write the flash.
@@ -49,5 +50,5 @@ write the flash.
 ## Test
 
 `python3 scripts/stickyctl-qemu.py` (CI, about 30 s) opens a shell from the
-start menu of the Sticky's image in QEMU, types into it, drags, and sends lines
-that must be refused.
+start menu of the Sticky's image in QEMU, types into it, drags, sends lines
+that must be refused, and opens the monitor.

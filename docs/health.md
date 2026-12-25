@@ -116,6 +116,9 @@ it, and `alive`, `waits` (it waits too), `deadlock`, `ended` or `unknown`. It is
 the place to look when a program does not answer and nothing was reported. Only
 the owner reads it.
 
+While a hang lasts, and with no shell to read these files, the monitor on the
+serial line shows the same and more ([monitor.md](monitor.md)).
+
 The record is of fixed size, in RTC memory. It outlives a reset, not a
 power loss.
 

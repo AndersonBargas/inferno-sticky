@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Drive the Sticky over its USB cable: touches, keys and screenshots.
+"""Drive the Sticky over its USB cable: touches, keys, screenshots, the monitor.
 
     ./scripts/stickyctl.py -p /dev/cu.usbmodemXXXX tap 15 224 wait 2 shot menu.png
     ./scripts/stickyctl.py -p PORT tap 15 224 wait 2 tap 30 70 until 'join client' type 'date'
     ./scripts/stickyctl.py -p PORT drag 200 180 200 60
+    ./scripts/stickyctl.py -p PORT monitor 'h; p; l; r'          # it does not answer: why?
     ./scripts/stickyctl.py -p 127.0.0.1:5555 ...       # QEMU, -serial tcp:...
 
 The steps run in order:
@@ -15,6 +16,9 @@ The steps run in order:
     wait SECONDS
     until REGEX           wait for a console line, from the start of the last
                           tap, drag or type on (--timeout, 30 s)
+    monitor COMMANDS      stop the system, give the kernel's monitor these
+                          commands, with ; between them, and let it go on
+                          (docs/monitor.md; ? lists them)
 
 X and Y are pixels of the logical screen: 400x240 at scale 2, 800x480 at
 scale 1.  No shell needs to be open: the kernel takes the touches itself
@@ -41,6 +45,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class Failed(Exception):
     pass
+
+
+SILENT = """no answer from the monitor.  Asleep, off, or no cable: a kernel that
+runs answers, and one stuck with interrupts off is reset within seconds.  If the
+last line on the console begins with "sleep:", it sleeps: press a button"""
 
 
 def openserial(name, baud):
@@ -192,8 +201,30 @@ class Sticky:
             raise Failed("shot: " + r.stderr.strip())
         return r.stdout.strip()
 
+    def monitor(self, cmds):
+        self.mark = start = len(self.out)
+        time.sleep(1.2)  # it opens only after a second of silence
+        self.port.write(b"\x1fmonitor\r")
+        try:
+            self.until(rb"^mon> ", start, 6)
+        except Failed:
+            raise Failed(SILENT)
+        for c in cmds.split(";"):
+            c = c.strip()
+            if c in ("", "c"):
+                continue
+            start = len(self.out)
+            self.port.write(c.encode() + b"\r")
+            if c == "reboot":
+                self.until(rb"^monitor: restarting\n", start, 5)
+                return
+            self.until(rb"^mon> ", start, 20)
+        start = len(self.out)
+        self.port.write(b"c\r")
+        self.until(rb"^monitor: the system goes on\n", start, 5)
 
-ARGS = {"tap": 2, "drag": 4, "type": 1, "shot": 1, "wait": 1, "until": 1}
+
+ARGS = {"tap": 2, "drag": 4, "type": 1, "shot": 1, "wait": 1, "until": 1, "monitor": 1}
 
 
 def parse(words):

@@ -245,10 +245,67 @@ uartstatstr(void)
 	return buf;
 }
 
+/*
+ * The emergency monitor (monitor.c, docs/monitor.md) opens with Ctrl-_,
+ * "monitor" and Enter, after a second in which nothing arrived and with
+ * nothing behind it.  A program, a paste or a 9P reply does not send that
+ * by chance, and nothing of a line typed wrong reaches a program (ptrline).
+ *
+ * Both who take bytes out of the FIFO call this, at splhi: the interrupt,
+ * which is there when the scheduler is not, and uartgetc(), which now and
+ * then gets a byte before it.  The bytes go their way all the same.
+ */
+enum {
+	Ptrkey	= 0x1f,			/* Ctrl-_: a touch, or the monitor */
+	Monquiet = 1000000,		/* us */
+};
+static char	monname[] = "monitor";
+static int	monopened;		/* ptrline has not seen its line yet */
+
+static int
+monkey(uchar *b, int n)
+{
+	static ulong last;
+	static int at;			/* characters of the sequence seen */
+	ulong now;
+	int i, quiet;
+
+	now = clockus();
+	quiet = now - last >= Monquiet;
+	last = now;
+	for(i = 0; i < n; i++){
+		if(b[i] == Ptrkey)
+			at = i == 0 && quiet;
+		else if(at == 0)
+			continue;
+		else if(at < sizeof monname)
+			at = b[i] == monname[at-1] ? at+1 : 0;
+		else if(b[i] != '\r' && b[i] != '\n')
+			at = 0;
+		else if(i == n-1 && (STATUS & 0x3ff) == 0){
+			at = 0;
+			monopened = 1;
+			return 1;
+		}else if(b[i] == '\n')		/* after \r the \n may still come */
+			at = 0;
+	}
+	return 0;
+}
+
+/* the monitor's keyboard: straight from the FIFO, interrupts off */
+int
+uartpollc(void)
+{
+	if((STATUS & 0x3ff) == 0)
+		return -1;
+	return FIFO & 0xff;
+}
+
 int
 uartgetc(void)
 {
 	int c, s;
+	uchar b;
 
 	/* bytes the RX interrupt already took out of the FIFO */
 	if(rxr != rxw){
@@ -262,8 +319,11 @@ uartgetc(void)
 	 * installed yet (boot) or never fires. */
 	s = splhi();
 	c = -1;
-	if((STATUS & 0x3ff) != 0)
-		c = FIFO & 0xff;
+	if((STATUS & 0x3ff) != 0){
+		b = c = FIFO & 0xff;
+		if(monkey(&b, 1))
+			monitor(nil);
+	}
 	splx(s);
 	if(c >= 0)
 		return c;
@@ -470,7 +530,7 @@ uartinstall(void)
  * lock: nothing here may print or lock() (see intr.c).
  */
 static void
-uartintr(Ureg*, void*)
+uartintr(Ureg *ur, void*)
 {
 	uchar buf[128];
 	int i, n;
@@ -485,6 +545,8 @@ uartintr(Ureg*, void*)
 	if(n == 0)
 		return;
 	uartrxbytes += n;
+	if(monkey(buf, n))
+		monitor(ur);
 	if(uartraw && uartiq != nil){
 		if(qproduce(uartiq, buf, n) < 0)
 			uartrxdrop += n;
@@ -603,7 +665,7 @@ uartsetbaud(ulong baud)
  *
  * Press Ctrl-P to dump the framebuffer (RLE) at any time; there is also an
  * automatic FBDUMPMS dump after boot, in main.c.  Ctrl-_ starts a touch
- * (ptrline).
+ * (ptrline), or opens the monitor (monkey).
  */
 void
 uartkproc(void *arg)
@@ -639,10 +701,6 @@ uartkproc(void *arg)
  * what the GT911 reports, so it needs no shell open; the chip, its bus and
  * the mapping of the glass are not in the way, nor tested.
  */
-enum {
-	Ptrkey	= 0x1f,
-};
-
 static void
 ptrline(char *s)
 {
@@ -650,6 +708,12 @@ ptrline(char *s)
 	char *e;
 	int i, v[3], w, h;
 
+	if(strcmp(s, monname) == 0){
+		if(!monopened)
+			print("uart: the monitor opens after a second of silence\n");
+		monopened = 0;
+		return;
+	}
 	for(i = 0; i < nelem(v); i++){
 		v[i] = strtoul(s, &e, 10);
 		if(e == s)

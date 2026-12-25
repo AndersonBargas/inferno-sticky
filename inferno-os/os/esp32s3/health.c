@@ -279,7 +279,8 @@ opname(ulong op)
 	return op >= 0x3FC88000 && op < (ulong)_stack_top ? (char*)op : nil;
 }
 
-static int
+/* could v be the address of an instruction? */
+int
 iscode(ulong v)
 {
 	return v >= (ulong)_iram_start && v < (ulong)_iramhot_end ||
@@ -699,12 +700,24 @@ crashstr(char *p, char *e)
 	return p;
 }
 
+/* ms since the last progress of the scheduler and of the Dis VM */
+void
+healthages(ulong *sched, ulong *vm)
+{
+	int s;
+
+	s = splhi();
+	*sched = (clockirqs - schedseen)*(1000/HZ);
+	*vm = (clockirqs - vmseen)*(1000/HZ);
+	splx(s);
+}
+
 /* one key=value line per subject, as /dev/power */
 static char*
 healthstr(char *p, char *e)
 {
 	ulong su, st, pu, pt, f, low, sage, vage;
-	int i, s, cause;
+	int i, cause;
 	char *name;
 	Proc *q;
 
@@ -713,15 +726,12 @@ healthstr(char *p, char *e)
 		safeboot ? "safe" : "normal", BOOTS->crashes,
 		!crashok() ? "none" : lastbad ? "last" : "old",
 		cause, resetname(cause), (ulong)(clockus64()/1000));
-	s = splhi();
-	sage = clockirqs - schedseen;
-	vage = clockirqs - vmseen;
-	splx(s);
+	healthages(&sage, &vage);
 	p = seprint(p, e, "watchdog=%s tick=%d stall=%lud slow=%lud schedage=%lud schedmax=%lud\n",
 		started ? "on" : "off", Hwms, stallticks*(1000/HZ), nslow,
-		sage*(1000/HZ), schedmax*(1000/HZ));
+		sage, schedmax*(1000/HZ));
 	p = seprint(p, e, "vm=%s vmage=%lud vmmax=%lud steps=%lud\n",
-		disready() ? "busy" : "idle", vage*(1000/HZ), vmmax*(1000/HZ), dissteps);
+		disready() ? "busy" : "idle", vage, vmmax*(1000/HZ), dissteps);
 	low = ~0UL;
 	name = "";
 	for(i = 0; i < conf.nproc; i++){

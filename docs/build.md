@@ -14,7 +14,8 @@ para x86-64 e arm64, então roda igual no Linux e no Mac (Docker Desktop).
 ./scripts/smoke-qemu.sh reterminal-sticky
 ./scripts/faulttest-qemu.sh               # imagem com FAULTTEST=1: falta de memória provocada
 python3 scripts/healthtest-qemu.py        # a mesma imagem: travamentos e quedas do kernel
-python3 scripts/stickyctl-qemu.py         # toques e capturas da tela pela serial
+python3 scripts/monitortest-qemu.py       # a mesma imagem: o monitor da serial, com o kernel são e travado
+python3 scripts/stickyctl-qemu.py         # toques, capturas da tela e o monitor pela serial
 python3 scripts/keytest-qemu.py           # a mesma imagem: teclas que nenhum programa lê
 python3 scripts/faultio-qemu.py           # I2C e flash que falham dentro do kernel (imagens: topo do script)
 python3 scripts/sleeptest-qemu.py         # dormir e acordar, com erro ou kill em cada etapa (imagem: topo do script)

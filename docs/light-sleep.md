@@ -18,7 +18,7 @@ The code is `inferno-os/os/esp32s3/sleep.c` (SoC) plus four hooks in
 | Power, Up, Down buttons (GPIO4/5/6) | yes, on a low level | the deliberate way back |
 | RTC timer | yes, when a time is given (`sleep 30`) | timed sleeps |
 | Touch screen (GT911) | **no** | in a pocket the glass is touched all the time |
-| UART / USB console | no | |
+| UART / USB console | no | the chip does not hear the cable: the monitor ([monitor.md](monitor.md)) does not answer either |
 
 The touch controller is not just left out of the wake sources: before the
 sleep the GT911 gets its own sleep command (`0x8040 = 5`, INT held low), so
