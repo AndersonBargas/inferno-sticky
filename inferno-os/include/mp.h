@@ -63,6 +63,7 @@ void	mpsub(mpint *b1, mpint *b2, mpint *diff);	/* diff = b1-b2 */
 void	mpleft(mpint *b, int shift, mpint *res);	/* res = b<<shift */
 void	mpright(mpint *b, int shift, mpint *res);	/* res = b>>shift */
 void	mpmul(mpint *b1, mpint *b2, mpint *prod);	/* prod = b1*b2 */
+extern void	(*mpyield)(void);	/* called at every bit of mpexp */
 void	mpexp(mpint *b, mpint *e, mpint *m, mpint *res);	/* res = b**e mod m */
 void	mpmod(mpint *b, mpint *m, mpint *remainder);	/* remainder = b mod m */
 

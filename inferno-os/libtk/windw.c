@@ -88,6 +88,9 @@ tkitmp(TkEnv *e, Point p, int fillcol)
 	r.min = ZP;
 	r.max = p;
 	*ip = allocimage(d, r, alpha?RGBA32:d->image->chan, 0, pix);
+	/* the dot grey (tkmonogrey) is a tile, not a colour to fill with */
+	if(*ip != nil && !alpha)
+		draw(*ip, r, tkgc(e, fillcol), nil, ZP);
 
 	return *ip;
 }
@@ -162,8 +165,12 @@ tkfindfocus(TkTop *t, int x, int y, int descend)
 	p.y = y;
 	for(f = t->windows; f != nil; f = TKobj(TkWin, f)->next) {
 		assert(f->flag&Tkwindow);
-		if(f->flag & Tkmapped) {
-			tkw = TKobj(TkWin, f);
+		tkw = TKobj(TkWin, f);
+		/*
+		 * a window just mapped has no image until the wm answers, and
+		 * its act is where it was last time (0,0 at first): not there yet
+		 */
+		if((f->flag & Tkmapped) && tkw->image != nil) {
 			q.x = p.x - (tkw->act.x+f->borderwidth);
 			q.y = p.y - (tkw->act.y+f->borderwidth);
 			tk = tkinwindow(f, q, descend);

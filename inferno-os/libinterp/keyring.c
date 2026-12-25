@@ -3279,11 +3279,24 @@ Keyring_ccpolydecrypt(void *fp)
 	*f->ret = a;
 }
 
+/*
+ * The curves below take from 35 ms (X25519) to 840 ms (a P-384 signature
+ * check) on the ESP32-S3, so they run with the VM released, for the other
+ * programs to go on (libsec's curveyield gives them the CPU).  Meanwhile the collector may run, and the threads of
+ * the caller may write to the arrays it passed (or drop the ECpoint's last
+ * reference but the frame's).  Hence, in all of them:
+ *	- between release and acquire only copies on the C stack are used,
+ *	  never a pointer into the Dis heap;
+ *	- the result's Heap is made after acquire: nothing the collector
+ *	  marks would point to it before;
+ *	- *f->ret is set after acquire, and what is there by then is
+ *	  destroyed, as another thread may have set it if it is a global.
+ */
 void
 Keyring_x25519(void *fp)
 {
 	F_Keyring_x25519 *f;
-	uchar out[32];
+	uchar out[32], scalar[32], point[32];
 	void *r;
 	int i, nz;
 
@@ -3297,7 +3310,12 @@ Keyring_x25519(void *fp)
 	if(f->point == H || f->point->len != 32)
 		error(exBadKey);
 
-	x25519(out, f->scalar->data, f->point->data);
+	memmove(scalar, f->scalar->data, 32);
+	memmove(point, f->point->data, 32);
+	release();
+	x25519(out, scalar, point);
+	secureZero(scalar, sizeof(scalar));
+	acquire();
 	nz = 0;
 	for(i = 0; i < nelem(out); i++)
 		nz |= out[i];
@@ -3306,7 +3324,9 @@ Keyring_x25519(void *fp)
 		return;
 	}
 
+	r = *f->ret;
 	*f->ret = mem2array(out, 32);
+	destroy(r);
 	secureZero(out, sizeof(out));	/* (a memset here is one compilers drop) */
 }
 
@@ -3314,7 +3334,7 @@ void
 Keyring_x25519_base(void *fp)
 {
 	F_Keyring_x25519_base *f;
-	uchar out[32];
+	uchar out[32], scalar[32];
 	void *r;
 
 	f = fp;
@@ -3325,9 +3345,15 @@ Keyring_x25519_base(void *fp)
 	if(f->scalar == H || f->scalar->len != 32)
 		error(exBadKey);
 
-	x25519_base(out, f->scalar->data);
+	memmove(scalar, f->scalar->data, 32);
+	release();
+	x25519_base(out, scalar);
+	secureZero(scalar, sizeof(scalar));
+	acquire();
 
+	r = *f->ret;
 	*f->ret = mem2array(out, 32);
+	destroy(r);
 }
 
 /*
@@ -3338,25 +3364,33 @@ Keyring_p256_keygen(void *fp)
 {
 	F_Keyring_p256_keygen *f;
 	Heap *h;
-	XECpoint *ep;
+	ECpoint pub;
 	uchar priv[32];
+	void *r;
+	int rv;
 
 	f = fp;
-	destroy(f->ret->t0);
-	destroy(f->ret->t1);
+	r = f->ret->t0;
 	f->ret->t0 = H;
+	destroy(r);
+	r = f->ret->t1;
 	f->ret->t1 = H;
+	destroy(r);
 
-	h = heap(TECpoint);
-	ep = H2D(XECpoint*, h);
-
-	if(p256_keygen(priv, &ep->point) != 0){
-		destroy(ep);
+	release();
+	rv = p256_keygen(priv, &pub);
+	acquire();
+	if(rv != 0)
 		return;
-	}
 
+	r = f->ret->t0;
 	f->ret->t0 = mem2array(priv, 32);
-	f->ret->t1 = (Keyring_ECpoint*)ep;
+	destroy(r);
+	h = heap(TECpoint);
+	H2D(XECpoint*, h)->point = pub;
+	r = f->ret->t1;
+	f->ret->t1 = H2D(Keyring_ECpoint*, h);
+	destroy(r);
 	secureZero(priv, 32);
 }
 
@@ -3364,9 +3398,10 @@ void
 Keyring_p256_ecdh(void *fp)
 {
 	F_Keyring_p256_ecdh *f;
-	XECpoint *ep;
-	uchar shared[32];
+	ECpoint pub;
+	uchar shared[32], priv[32];
 	void *r;
+	int rv;
 
 	f = fp;
 	r = *f->ret;
@@ -3378,21 +3413,42 @@ Keyring_p256_ecdh(void *fp)
 	if(f->pub == H)
 		error(exBadPK);
 
-	ep = checktype(f->pub, TECpoint, exBadPK, 0);
+	pub = ((XECpoint*)checktype(f->pub, TECpoint, exBadPK, 0))->point;
+	memmove(priv, f->priv->data, 32);
 
-	if(p256_ecdh(shared, f->priv->data, &ep->point) != 0)
+	release();
+	rv = p256_ecdh(shared, priv, &pub);
+	secureZero(priv, sizeof(priv));
+	acquire();
+	if(rv != 0)
 		return;
 
+	r = *f->ret;
 	*f->ret = mem2array(shared, 32);
+	destroy(r);
 	secureZero(shared, 32);
+}
+
+/*
+ * A copy of the digest for a curve whose order has n bytes: ECDSA uses the
+ * leftmost n bytes of a longer one (hashtoscalar in libsec/port/ecc.c).
+ */
+static int
+curvehash(uchar *h, int n, Array *a)
+{
+	if(n > a->len)
+		n = a->len;
+	memmove(h, a->data, n);
+	return n;
 }
 
 void
 Keyring_p256_ecdsa_sign(void *fp)
 {
 	F_Keyring_p256_ecdsa_sign *f;
-	uchar sig[64];
+	uchar sig[64], priv[32], hash[32];
 	void *r;
+	int n, rv;
 
 	f = fp;
 	r = *f->ret;
@@ -3404,17 +3460,28 @@ Keyring_p256_ecdsa_sign(void *fp)
 	if(f->hash == H || f->hash->len == 0)
 		error(exBadDigest);
 
-	if(p256_ecdsa_sign(sig, f->priv->data, f->hash->data, f->hash->len) != 0)
+	memmove(priv, f->priv->data, 32);
+	n = curvehash(hash, sizeof(hash), f->hash);
+
+	release();
+	rv = p256_ecdsa_sign(sig, priv, hash, n);
+	secureZero(priv, sizeof(priv));
+	acquire();
+	if(rv != 0)
 		return;
 
+	r = *f->ret;
 	*f->ret = mem2array(sig, 64);
+	destroy(r);
 }
 
 void
 Keyring_p256_ecdsa_verify(void *fp)
 {
 	F_Keyring_p256_ecdsa_verify *f;
-	XECpoint *ep;
+	ECpoint pub;
+	uchar sig[64], hash[32];
+	int n, ok;
 
 	f = fp;
 	*f->ret = 0;
@@ -3426,9 +3493,14 @@ Keyring_p256_ecdsa_verify(void *fp)
 	if(f->sig == H || f->sig->len != 64)
 		return;
 
-	ep = checktype(f->pub, TECpoint, exBadPK, 0);
+	pub = ((XECpoint*)checktype(f->pub, TECpoint, exBadPK, 0))->point;
+	memmove(sig, f->sig->data, sizeof(sig));
+	n = curvehash(hash, sizeof(hash), f->hash);
 
-	*f->ret = p256_ecdsa_verify(f->sig->data, &ep->point, f->hash->data, f->hash->len);
+	release();
+	ok = p256_ecdsa_verify(sig, &pub, hash, n);
+	acquire();
+	*f->ret = ok;
 }
 
 void
@@ -3486,6 +3558,8 @@ Keyring_p384_ecdsa_verify(void *fp)
 {
 	F_Keyring_p384_ecdsa_verify *f;
 	ECpoint384 pt;
+	uchar sig[96], hash[48];
+	int n, ok;
 
 	f = fp;
 	*f->ret = 0;
@@ -3501,15 +3575,22 @@ Keyring_p384_ecdsa_verify(void *fp)
 	memmove(pt.x, f->pubkey->data + 1, 48);
 	memmove(pt.y, f->pubkey->data + 49, 48);
 
-	*f->ret = p384_ecdsa_verify(f->sig->data, &pt, f->hash->data, f->hash->len);
+	memmove(sig, f->sig->data, sizeof(sig));
+	n = curvehash(hash, sizeof(hash), f->hash);
+
+	release();
+	ok = p384_ecdsa_verify(sig, &pt, hash, n);
+	acquire();
+	*f->ret = ok;
 }
 
 void
 Keyring_p384_ecdsa_sign(void *fp)
 {
 	F_Keyring_p384_ecdsa_sign *f;
-	uchar sig[96];
+	uchar sig[96], priv[48], hash[48];
 	void *r;
+	int n, rv;
 
 	f = fp;
 	r = *f->ret;
@@ -3521,10 +3602,19 @@ Keyring_p384_ecdsa_sign(void *fp)
 	if(f->hash == H || f->hash->len == 0)
 		error(exBadDigest);
 
-	if(p384_ecdsa_sign(sig, f->priv->data, f->hash->data, f->hash->len) != 0)
+	memmove(priv, f->priv->data, 48);
+	n = curvehash(hash, sizeof(hash), f->hash);
+
+	release();
+	rv = p384_ecdsa_sign(sig, priv, hash, n);
+	secureZero(priv, sizeof(priv));
+	acquire();
+	if(rv != 0)
 		return;
 
+	r = *f->ret;
 	*f->ret = mem2array(sig, 96);
+	destroy(r);
 }
 
 void
@@ -3533,21 +3623,32 @@ Keyring_p384_keygen(void *fp)
 	F_Keyring_p384_keygen *f;
 	uchar priv[48], pubbuf[97];
 	ECpoint384 pub;
+	void *r;
+	int rv;
 
 	f = fp;
-	destroy(f->ret->t0);
-	destroy(f->ret->t1);
+	r = f->ret->t0;
 	f->ret->t0 = H;
+	destroy(r);
+	r = f->ret->t1;
 	f->ret->t1 = H;
+	destroy(r);
 
-	if(p384_keygen(priv, &pub) != 0)
+	release();
+	rv = p384_keygen(priv, &pub);
+	acquire();
+	if(rv != 0)
 		error(exBadKey);
 
 	pubbuf[0] = 0x04;	/* SEC1 uncompressed point */
 	memmove(pubbuf + 1, pub.x, 48);
 	memmove(pubbuf + 49, pub.y, 48);
+	r = f->ret->t0;
 	f->ret->t0 = mem2array(priv, 48);
+	destroy(r);
+	r = f->ret->t1;
 	f->ret->t1 = mem2array(pubbuf, 97);
+	destroy(r);
 	secureZero(priv, 48);
 }
 
@@ -3556,8 +3657,9 @@ Keyring_p384_ecdh(void *fp)
 {
 	F_Keyring_p384_ecdh *f;
 	ECpoint384 peer;
-	uchar shared[48];
+	uchar shared[48], priv[48];
 	void *r;
+	int rv;
 
 	f = fp;
 	r = *f->ret;
@@ -3572,11 +3674,19 @@ Keyring_p384_ecdh(void *fp)
 	memmove(peer.x, f->pub->data + 1, 48);
 	memmove(peer.y, f->pub->data + 49, 48);
 
+	memmove(priv, f->priv->data, 48);
+
 	/* p384_ecdh validates the peer point (on-curve, non-identity) */
-	if(p384_ecdh(shared, f->priv->data, &peer) != 0)
+	release();
+	rv = p384_ecdh(shared, priv, &peer);
+	secureZero(priv, sizeof(priv));
+	acquire();
+	if(rv != 0)
 		error(exBadPK);
 
+	r = *f->ret;
 	*f->ret = mem2array(shared, 48);
+	destroy(r);
 	secureZero(shared, 48);
 }
 

@@ -113,7 +113,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	tkclient->init();
 	sys->pctl(Sys->NEWPGRP, nil);
 
-	(t, nil) = tkclient->toplevel(ctxt, "", "Chess", Tkclient->Plain);
+	wmctl: chan of string;
+	(t, wmctl) = tkclient->toplevel(ctxt, "", "Chess", Tkclient->Hide);
 	display = t.display;
 	cmd := chan of string;
 	tk->namechan(t, cmd, "cmd");
@@ -130,15 +131,15 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		TITLE = "/fonts/lucidasans/boldlatin1.13.font";
 		SMALL = "/fonts/lucidasans/latin1.10.font";
 	}
-	SQ = (H - hh() - 1) / 8;
-	tkcmd(". configure -width "+string W+" -height "+string H+
-		" -x "+string r.min.x+" -y "+string r.min.y);
+	SQ = (H - hh()) / 8;
+	# before the size: the bar is packed already and would set its own
 	tkcmd("pack propagate . 0");
+	tkcmd(". configure -width "+string (W-2)+" -height "+string (H-2)+
+		" -x "+string r.min.x+" -y "+string r.min.y);
 	tkcmd("label .probe");
 	paper = colour(tkcmd(".probe cget -bg"), "white");
 	ink = colour(tkcmd(".probe cget -fg"), "black");
 	tkcmd("destroy .probe");
-	glyphs();
 	stipple = display.newimage(Rect((0, 0), (2, 2)), display.image.chans, 1, Draw->White);
 	stipple.draw(Rect((0, 0), (1, 1)), display.black, nil, (0, 0));
 	boardimg = display.newimage(Rect((0, 0), (8*SQ, 8*SQ)), display.image.chans, 0, Draw->White);
@@ -170,7 +171,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	s := <-t.ctxt.ptr =>
 		tk->pointer(t, *s);
 	s := <-t.ctxt.ctl or
-	s = <-t.wreq =>
+	s = <-t.wreq or
+	s = <-wmctl =>
+		if(s == "exit")
+			docmd("close");
 		tkclient->wmctl(t, s);
 	(m, win, e) := <-result =>
 		thinking = 0;
@@ -532,9 +536,14 @@ lastmoves(): string
 # Drawing
 #
 
+# the window's border, title bar and the rule under it, by Tk's own
+# measure: the app may be newer than the system's title bar
 hh(): int
 {
-	return 30*u;
+	h := 2;
+	for(l := ".Wm_t" :: ".Wm_r" :: nil; l != nil; l = tl l)
+		h += tk->rect(t, hd l, Tk->Border|Tk->Required).dy();
+	return h;
 }
 
 render()
@@ -544,19 +553,6 @@ render()
 	drawn = 1;
 	tkcmd("frame .p -bg "+paper);
 
-	# header: the status, and the close cross
-	tkcmd("frame .p.h -height "+string hh()+" -bg "+paper);
-	tkcmd("pack propagate .p.h 0");
-	tkcmd("label .p.h.close -image gclose -width "+string (48*u)+" -bg "+paper);
-	tkcmd("bind .p.h.close <ButtonRelease-1> {send cmd close}");
-	vline(".p.h.s0");
-	tkcmd("pack .p.h.close .p.h.s0 -side right -fill y");
-	tkcmd("label .p.h.t -font "+TITLE+" -anchor w -bg "+paper+" -fg "+ink+
-		" -text "+tk->quote(status()));
-	tkcmd("pack .p.h.t -side left -fill both -expand 1 -padx "+string (8*u));
-	tkcmd("pack .p.h -side top -fill x");
-	hline(".p.hs");
-	tkcmd("pack .p.hs -side top -fill x");
 
 	# the board, and the column of rows beside it
 	tkcmd("frame .p.b -bg "+paper);
@@ -578,16 +574,16 @@ render()
 		side := "White";
 		if(human)
 			side = "Black";
-		info := "";
+		info := lastmoves();
 		if(lastwin >= 0)
-			info = sys->sprint("Sticky: %d%% to win", (lastwin+5)/10);
+			info += sys->sprint("  Sticky: %d%%", (lastwin+5)/10);
 		undo := "Take back your last move";
 		if(moves == nil)
 			undo = "Nothing to take back";
-		rows = ("New game", "You play "+side, "new", 0) ::
+		rows = (status(), info, nil, 0) ::
+			("New game", "You play "+side, "new", 0) ::
 			("Switch sides", "The Sticky takes your side", "switch", 0) ::
-			("Undo", undo, "undo", 0) ::
-			(lastmoves(), info, nil, 0) :: nil;
+			("Undo", undo, "undo", 0) :: nil;
 	}
 	n := len rows;
 	rh := (8*SQ - (n-1)) / n;
@@ -776,22 +772,6 @@ scale(r: Rect, a: array of int): array of Point
 	for(i := 0; i < len p; i++)
 		p[i] = Point(r.min.x + (a[2*i]*SQ+32)/64, r.min.y + (a[2*i+1]*SQ+32)/64);
 	return p;
-}
-
-# the close cross, drawn for the scale as Virgil does
-glyphs()
-{
-	s := 16*u;
-	r := Rect((0, 0), (s, s));
-	m := display.newimage(r, Draw->GREY1, 0, Draw->Black);
-	i := display.newimage(r, Draw->GREY1, 0, Draw->Black);
-	if(m == nil || i == nil)
-		return;
-	q := s/4;
-	m.line((q, q), (s-q, s-q), Draw->Endsquare, Draw->Endsquare, u, display.white, (0, 0));
-	m.line((s-q, q), (q, s-q), Draw->Endsquare, Draw->Endsquare, u, display.white, (0, 0));
-	tkcmd("image create bitmap gclose");
-	tk->putimage(t, "gclose", i, m);
 }
 
 hline(w: string)

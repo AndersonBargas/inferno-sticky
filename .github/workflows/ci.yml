@@ -52,6 +52,9 @@ jobs:
       - name: I2C, touch and microSD drivers on the host, with faults
         run: ./scripts/test-bus.sh
 
+      - name: Taps read late, on the host
+        run: ./scripts/test-pointer.sh
+
       - name: ChaCha20-Poly1305 against the RFC 8439 vectors
         run: ./scripts/test-ccpoly.sh
 
@@ -254,6 +257,10 @@ jobs:
         if: success() || failure()
         run: ./scripts/smoke-qemu.sh reterminal-sticky
 
+      - name: Touches and screenshots over the serial line
+        if: success() || failure()
+        run: python3 scripts/stickyctl-qemu.py
+
       - name: Out-of-memory tests (pools, JIT), failpoint image
         if: success() || failure()
         run: ./scripts/faulttest-qemu.sh run
@@ -261,6 +268,10 @@ jobs:
       - name: Hangs and crashes (watchdog, crash record, safe boot)
         if: success() || failure()
         run: python3 scripts/healthtest-qemu.py
+
+      - name: Letters whose font is not in the image
+        if: success() || failure()
+        run: python3 scripts/fonttest-qemu.py
 
       - name: Keys nobody reads
         if: success() || failure()

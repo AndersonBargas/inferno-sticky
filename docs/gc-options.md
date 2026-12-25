@@ -147,6 +147,15 @@ Três gatilhos, todos no `os/port/dis.c`:
    É o único gatilho que roda de verdade num aparelho ocioso — e é onde
    está o desperdício medido (§2.2).
 
+4. **Pelo relógio**, desde a correção da issue #156: uma fatia de coleta a
+   cada 40 ms (`Busygcgap`) enquanto a VM não dorme. Um programa sempre em
+   chamadas de sistema (o shell escrevendo no console sem parar) quase não
+   conta fatias e nunca deixa a VM ociosa. No QEMU uma época levava 5 a 10 s
+   nessa carga e agora leva perto de 1 s. Com `IDLEGC=1`, o do release, o
+   master já era lento assim; sem ele, o que fazia o coletor andar era uma
+   troca de processo a cada tick, defeito do escalonador que também foi
+   corrigido. Teste: caso `gc` do `scripts/healthtest-qemu.py`.
+
 ### 1.4 O que o GC nunca vê
 
 * **O código e os tipos dos módulos** (`Module.prog`, `Module.type[]`)

@@ -305,6 +305,8 @@ struct Cachefont
 	int		offset;	/* position in subfont of character at min */
 	char		*name;			/* stored in font */
 	char		*subfontname;		/* to access subfont */
+	uchar		missing;		/* its file does not exist: not looked for again */
+	uchar		told;			/* a failure to load it has been reported */
 };
 
 struct Cacheinfo
@@ -504,6 +506,7 @@ extern Point	strsubfontwidth(Subfont*, char*);
 extern int	loadchar(Font*, Rune, Cacheinfo*, int, int, char**);
 extern char*	subfontname(char*, char*, int);
 extern Subfont*	_getsubfont(Display*, char*);
+extern int	_fontsubfont(Font*, char*);
 extern Subfont*	getdefont(Display*);
 extern int		lockdisplay(Display*);
 extern void	unlockdisplay(Display*);

@@ -79,12 +79,52 @@ in 40 to 90 ms. `www.uol.com.br` (AES-GCM) opened it in 350 to 410 ms, and its
 variation is not the cipher's. The previous client was not timed on the device
 for comparison.
 
+## While a curve runs
+
+Checking a certificate's signature takes 0.28 s (P-256) or 0.84 s (P-384) on
+the Sticky, and the other programs used to stop for all of it. Two things
+keep them going:
+
+- `Keyring`'s X25519, P-256 and P-384 functions release the Dis VM. Between
+  `release` and `acquire` they touch only copies on the C stack, so neither
+  the collector nor a thread that writes to the arguments can change a
+  result.
+- This kernel does not preempt among processes of one priority
+  (`CLOCKPREEMPT` is off), so that alone changed little. The curves call
+  `curveyield` every few milliseconds, which gives the CPU to whoever waits
+  (`politeshare` in `health.c`), and so does `mpexp`, for RSA and the search
+  for primes. In the other direction the VM gives it up after a whole tick
+  (`yieldtick` in `proc.c`): without that a program that never sleeps kept
+  the curve from ever ending. WPA3's curves, inside the radio's code, do not
+  yield.
+
+The longest time a second program went without running, in QEMU with
+`ICOUNT=2`. That program sleeps 10 ms at a time, so 10 to 20 ms is its normal:
+
+| ms | time, before | others wait, before | time, now | others wait, now |
+|---|---|---|---|---|
+| X25519 shared secret | 30 | 40 | 40 | 10 |
+| P-256 shared secret | 120 | 120 | 150 | 10 |
+| P-256 signature check | 230 | 230 | 310 | 10 |
+| P-384 signature check | 700 | 700 | 920 | 20 |
+
+The curve itself takes longer because the others now run meanwhile. Beside a
+program that never sleeps, the P-384 check took about 2 s. `tlsbench` prints the
+same column. On the Sticky (25 December 2026) the P curves made the others
+wait 10 to 30 ms, with P-256 checked in 307 ms and P-384 in 895.
+
+One row or two may show 110 to 140 ms: the touch driver wakes its chip every
+5 s without a touch and holds the CPU meanwhile, whatever is running. In QEMU
+it fell on X25519 or P-256 alike, and the rows without it stayed at 10 to
+20 ms. The Sticky's one run had 50 and 110 ms on the X25519 rows, which that
+would explain; run it again and see whether they move.
+
 ## Tests
 
 | | |
 |---|---|
 | `scripts/test-ccpoly.sh` | on the host: RFC 8439's vectors, every length up to 256 bytes at every alignment, forged tags (CI) |
-| `scripts/tlstest/build.sh`, `run.py` | in QEMU against `openssl s_server`: servers with one suite or one group, cookies, key updates; hosts given as arguments are tried too |
+| `scripts/tlstest/build.sh`, `run.py` | in QEMU against `openssl s_server`: servers with one suite or one group, cookies, key updates; hosts given as arguments are tried too. First `vmfree.b`: how long the curves stop the others, known answers, arguments changed and programs killed in the middle, memory |
 | `scripts/cftunnel/test.sh tls quic` | the tunnel against a mock edge, which takes P-256 and not X25519 |
 
 With `run.py`, `raw.githubusercontent.com`, `pypi.org`, `nodejs.org` and

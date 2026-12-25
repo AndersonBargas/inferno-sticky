@@ -15,4 +15,7 @@ Titlebar: module{
 	title:		fn(top: ref Tk->Toplevel): string;
 	settitle:	fn(top: ref Tk->Toplevel, title: string): string;
 	sendctl:	fn(top: ref Tk->Toplevel, c: string);
+
+	height:		fn(top: ref Tk->Toplevel): int;	# the bar and its rule
+	mono:		fn(): int;				# a 1-bit theme
 };

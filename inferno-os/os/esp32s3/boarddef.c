@@ -40,6 +40,13 @@ fbdump(void)
 	print("fbdump: board has no display\n");
 }
 
+WEAK uchar*
+screenfb(int *w, int *h)
+{
+	*w = *h = 0;
+	return nil;
+}
+
 WEAK char*
 epdwatch(void)
 {
@@ -52,7 +59,13 @@ epdsetquiet(int ms)
 	USED(ms);
 }
 
-/* touch (touch.c) */
+/* touch (touch.c) and pointer (port/devpointer.c) */
+WEAK void
+mousetrack(int b, int x, int y, int isdelta)
+{
+	USED(b, x, y, isdelta);
+}
+
 WEAK void
 touchwakeset(int ms)
 {
