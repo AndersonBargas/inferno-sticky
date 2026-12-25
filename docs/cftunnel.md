@@ -45,6 +45,10 @@ The same from a shell: `service` lists the services, `service start
 cftunnel`, `service stop cftunnel`, `service status cftunnel`, `service auto
 cftunnel`, `service set cftunnel token eyJ...`.
 
+A connection that drops is made again by `cftunnel` itself. If the program
+fails, it is started again up to five times
+([`apps/README.md`](../apps/README.md#a-service-that-fails)).
+
 The service runs `cftunnel -t token inferno_wm`: the Sticky's own screen in
 the browser (below), on every hostname of the tunnel that the dashboard
 gives no route of its own.

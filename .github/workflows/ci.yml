@@ -13,7 +13,8 @@
 #                 (scripts/faulttest-qemu.sh) and hangs and crashes on the
 #                 same image (scripts/healthtest-qemu.py).
 #   clocks        the kernel's clocks at the end of their range, on images
-#                 with failpoints (scripts/clocktest-qemu.py).
+#                 with failpoints (scripts/clocktest-qemu.py); then services
+#                 that fail and are started again (scripts/svctest-qemu.py).
 #   faultio       I2C and flash that fail inside the kernel, on the same images
 #                 (scripts/faultio-qemu.py), and light sleep that fails at
 #                 each step (scripts/sleeptest-qemu.py).
@@ -354,6 +355,10 @@ jobs:
 
       - name: Clocks at the end of their range
         run: python3 scripts/clocktest-qemu.py
+
+      - name: Services that fail are started again
+        if: ${{ !cancelled() }}
+        run: python3 scripts/svctest-qemu.py
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -75,7 +75,10 @@ user has to set:
   `$key` becomes the value of that field; a `[group]` is left out when a
   field in it is not set.
 * `start` is `manual` or `auto`: what a fresh install does at boot, until
-  the user chooses. `after: "net"` waits for an IP address at boot.
+  the user chooses. `after: "net"` waits for an IP address at boot, and
+  before it is started again.
+* `restart: "failure"` has a service that fails
+  [started again](#a-service-that-fails). Without it, it stays stopped.
 * `status` names a file the service writes while it runs, one short fact
   per line; Virgil shows the lines on the service's page (a `pid N` line is
   left out).
@@ -110,6 +113,39 @@ On the Sticky ([`module/services.m`](../inferno-os/module/services.m),
 * A service runs like an app: a namespace of its own with its `dis/` after
   the system's `/dis`, its folder as the current directory, and a process
   group of its own, which *Stop* kills (its id is in `/tmp/svc/<name>`).
+
+### A service that fails
+
+With `"restart": "failure"` a second process, its keeper (`keep`, in
+[`lib/services.b`](../inferno-os/appl/sticky/lib/services.b)), waits for the
+service's end in `/prog/n/wait`. It uses no CPU while the service runs.
+
+| The service | Then |
+|---|---|
+| ends by an exception, `raise "fail:..."` included | what is left of its process group is killed, and it is started again after 5 s, then 10, 20, 40 and 80 s. The next failure is the last: it is given up |
+| fails after running for 10 minutes or more | the same, counted from the first |
+| returns from its `init`, or uses `exit` | it has finished, and stays so |
+| is stopped (*Stop*, `service stop`), also while it waits | it stays stopped |
+| is killed from a shell (`kill`) | the same: somebody meant it |
+
+Each failure, and giving up, is a line on the kernel's console
+(`service: cftunnel: error: again in 5 s (1 of 5)`). `service` lists a service
+as `running`, `waiting` (to be started again), `failed` (given up) or
+`stopped`, and `service status <name>` says why it failed. In Virgil one that
+waits counts as running, with the reason on its page, so *Stop* is there. One
+given up shows as stopped, and *Start* begins again with all its tries.
+It is started with the package and the settings of that moment, so a wrong
+setting can be put right while it waits.
+
+Only the service's first process counts. When another one of it dies of an
+exception, that one stays `broken` in `ps` and the service goes on. A service
+that cannot do without its other processes asks to be told, before it makes
+them: `exceptions notifyleader` written to `/prog/<pid>/ctl`
+([prog(3)](https://www.inferno-os.org/inferno/man/3/prog.html)). The exception
+then ends its first process too. So does a `kill` of any of them, so it is not
+for a service that kills its own helpers.
+
+`scripts/svctest-qemu.py` tests all this in QEMU.
 
 ## Packages and the catalog
 

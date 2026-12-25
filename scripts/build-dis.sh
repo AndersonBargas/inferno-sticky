@@ -56,6 +56,7 @@ test/jitvictim.b                          rootimg/dis/jitvictim.dis
 test/spawntest.b                          rootimg/dis/spawntest.dis
 test/ssltest.b                            rootimg/dis/ssltest.dis
 test/styxfault.b                          rootimg/dis/styxfault.dis
+test/svctest.b                            rootimg/dis/svctest.dis
 test/procfull.b                           rootimg/dis/procfull.dis
 test/memfault.b                           rootimg/dis/memfault.dis
 test/clocktest.b                          rootimg/dis/clocktest.dis

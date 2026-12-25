@@ -6,6 +6,7 @@
 #		"run": "cftunnel -t $token inferno_wm",
 #		"start": "manual",
 #		"after": "net",
+#		"restart": "failure",
 #		"status": "/tmp/cftunnel",
 #		"fields": [
 #			{"name": "Token", "type": "string", "secret": true,
@@ -18,6 +19,8 @@
 #	not set.
 # start	"manual" or "auto": what a fresh install does at boot
 # after	"net": at boot, wait for an IP address before starting
+# restart	"failure": started again when it ends by an exception
+#	(apps/README.md); without it, it stays stopped
 # status	a file the running service keeps; its lines show in Virgil
 #	(a line "pid N" is left out)
 # fields	what the user sets.  name is what Virgil shows (label, when
@@ -31,7 +34,8 @@
 #
 #	service=cftunnel start=auto token=eyJ...
 #
-# A running service has its process group's id in /tmp/svc/<name>.
+# A running service has its process group's id in /tmp/svc/<name>; the
+# lines after it are of lib/services.
 #
 Services: module
 {
@@ -75,10 +79,13 @@ Services: module
 	auto:	fn(s: ref Service): int;		# starts at boot
 	setauto:	fn(s: ref Service, on: int): string;
 
-	running:	fn(name: string): int;
+	# "running", "waiting" (failed, to be started again), "failed"
+	# (given up) or "stopped"
+	state:	fn(name: string): string;
+	running:	fn(name: string): int;		# or waiting
 	start:	fn(s: ref Service): string;
 	stop:	fn(name: string): string;
-	status:	fn(s: ref Service): list of string;
+	status:	fn(s: ref Service): list of string;	# or why it failed
 
 	# start every service set to auto; returns at once (those that
 	# wait for the network start when it has an address)

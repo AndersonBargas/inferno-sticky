@@ -95,6 +95,8 @@ def service(path):
         sys.exit('%s: "start" is "manual" or "auto"' % path)
     if j.get('after', 'net') != 'net':
         sys.exit('%s: "after" is "net"' % path)
+    if j.get('restart', 'failure') != 'failure':
+        sys.exit('%s: "restart" is "failure"' % path)
     keys = set()
     for f in j.get('fields', []):
         if not isinstance(f, dict) or not isinstance(f.get('name'), str):

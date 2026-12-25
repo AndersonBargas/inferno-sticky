@@ -2,6 +2,7 @@
 	"run": "cftunnel -t $token inferno_wm",
 	"start": "manual",
 	"after": "net",
+	"restart": "failure",
 	"status": "/tmp/cftunnel",
 	"fields": [
 		{
