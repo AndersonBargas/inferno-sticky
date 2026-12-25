@@ -426,7 +426,7 @@ endif
 # nunca voltava).  O talarm vem de la'; o stub saiu do stubs.c.
 # A board with a display adds devdraw and devpointer through BOARDPORT
 # (they need its screen.h).
-PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock taslock sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache netif netaux dial $(BOARDPORT)
+PORT = alloc xalloc allocb chan dev devXXX devcons devdup devenv devindir devpipe devroot latin1 print qio parse pgrp proc qlock lockstat taslock sysfile dis exception inferno dynld devprog devsrv discall alarm devmnt exportfs nocache netif netaux dial $(BOARDPORT)
 ifneq ($(KEYRING),0)
 PORT += devssl
 endif
