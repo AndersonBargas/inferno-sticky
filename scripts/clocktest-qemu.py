@@ -225,8 +225,8 @@ def run(name, tmp):
         what(c)
     except SystemExit as e:
         return name, c.bad + [str(e)]
-    if re.search(rb"panic|[Bb]roken:", c.m.out):
-        c.bad.append("panic or Broken in the log")
+    if re.search(rb"panic|deadlock:|[Bb]roken:", c.m.out):
+        c.bad.append("panic, deadlock or Broken in the log")
     c.m.kill()
     os.remove(img)
     return name, c.bad

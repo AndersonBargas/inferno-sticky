@@ -195,7 +195,7 @@ def main():
             g.kill()
     # a program may end for want of memory, but not the session under a mount
     bad = [l for l in g.buf.splitlines()
-           if re.search(r"panic|exception|lock loop|no procs|error outside waserror|[Bb]roken:", l)
+           if re.search(r"panic|deadlock:|exception|lock loop|no procs|error outside waserror|[Bb]roken:", l)
            and "deliberate" not in l	# kerntest's, at boot
            and not re.search(r'\[(Sh|Wc)\] Broken: "out of memory', l)]
     check("a clean log", not bad, bad[:5])
