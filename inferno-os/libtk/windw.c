@@ -88,6 +88,9 @@ tkitmp(TkEnv *e, Point p, int fillcol)
 	r.min = ZP;
 	r.max = p;
 	*ip = allocimage(d, r, alpha?RGBA32:d->image->chan, 0, pix);
+	/* the dot grey (tkmonogrey) is a tile, not a colour to fill with */
+	if(*ip != nil && !alpha)
+		draw(*ip, r, tkgc(e, fillcol), nil, ZP);
 
 	return *ip;
 }

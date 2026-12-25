@@ -18,13 +18,13 @@ include "theme.m";
 # The title is bold and a little larger than the text font; the buttons
 # are flat: a plain glyph in the title's own colours (icons/tk/*.bit,
 # 1-bit, drawn in the label's foreground), 24x20, no bevel.
-TitleFont: con "/fonts/lucidasans/boldlatin1.8.font";
-BUTTON: con " -width 24 -height 20 -relief flat -borderwidth 0 -takefocus 0"+
+# At scale 1 on the panel everything is twice that, as in Virgil.
+BUTTON: con " -relief flat -borderwidth 0 -takefocus 0"+
 	" -bg IDLEBG -fg IDLEFG -activebackground IDLEBG -activeforeground IDLEFG";
 
 title_cfg := array[] of {
 	"frame .Wm_t -bg IDLEBG -borderwidth 0",
-	"label .Wm_t.title -anchor w -bg IDLELBG -fg IDLEFG -font "+TitleFont,
+	"label .Wm_t.title -anchor w -bg IDLELBG -fg IDLEFG -font TITLEFONT",
 	"bind .Wm_t <Button-1> {send wm_title move %X %Y}",
 	"bind .Wm_t <Double-Button-1> {send wm_title lower .}",
 	"bind .Wm_t <Motion-Button-1> {}",
@@ -36,6 +36,7 @@ title_cfg := array[] of {
 };
 
 colours: ref Theme->Colors;
+u := 1;			# 2 on the panel at scale 1
 
 init()
 {
@@ -63,14 +64,55 @@ themed(s: string): string
 	s = subst(s, "IDLEBG", ib);
 	s = subst(s, "IDLEFG", ifg);
 	s = subst(s, "FOCUSBG", fb);
-	return subst(s, "FOCUSFG", ffg);
+	s = subst(s, "FOCUSFG", ffg);
+	font := "/fonts/lucidasans/boldlatin1.8.font";
+	if(u == 2)
+		font = "/fonts/lucidasans/boldlatin1.13.font";
+	return subst(s, "TITLEFONT", font);
 }
 
 addbut(top: ref Tk->Toplevel, name, bit, msg: string)
 {
-	cmd(top, themed("button .Wm_t."+name+" -bitmap "+bit+BUTTON+
+	cmd(top, themed("button .Wm_t."+name+" -bitmap "+glyph(bit)+size(24)+BUTTON+
 		" -command {send wm_title "+msg+"}"));
 	cmd(top, "pack .Wm_t."+name+" -side right");
+}
+
+# the panel at scale 1 is 800 wide; a remote screen (cpu) is wider
+setscale(top: ref Tk->Toplevel)
+{
+	u = 1;
+	if(top.screenr.dx() >= 600 && top.screenr.dx() < 1000)
+		u = 2;
+}
+
+# x.bit, or x2.bit, the same drawing twice the size
+glyph(bit: string): string
+{
+	if(u == 2)
+		return bit[0:len bit-4]+"2.bit";
+	return bit;
+}
+
+size(w: int): string
+{
+	return " -width "+string (w*u)+" -height "+string (20*u);
+}
+
+height(top: ref Tk->Toplevel): int
+{
+	h := int cmd(top, ".Wm_t cget -height");
+	r := tk->rect(top, ".Wm_t", Tk->Border|Tk->Required);
+	if(r.dy() > h)
+		h = r.dy();
+	if(mono())
+		h++;		# .Wm_r
+	return h;
+}
+
+mono(): int
+{
+	return colours != nil && colours.mono;
 }
 
 focusbind(top: ref Tk->Toplevel, ev: string, ws: list of string, bg, lbg, fg: string)
@@ -114,6 +156,8 @@ new(top: ref Tk->Toplevel, buts: int): chan of string
 	if(buts & Plain)
 		return ctl;
 
+	setscale(top);
+
 	for(i := 0; i < len title_cfg; i++)
 		cmd(top, themed(title_cfg[i]));
 
@@ -137,7 +181,11 @@ new(top: ref Tk->Toplevel, buts: int): chan of string
 		buttons = ".Wm_t.h" :: buttons;
 	}
 
-	# the focused title is drawn reversed; everything in the bar follows
+	# Every window has the same bar, with the focus or without: only the
+	# name is drawn reversed in the window that has the keyboard.  The
+	# stock Inferno theme keeps its blue bar.
+	if(colours != nil && colours.name != "inferno")
+		buttons = ".Wm_t.title" :: nil;
 	# one binding per widget: Tk copies a bound script into a 256-byte
 	# buffer (libtk/ebind.c tkcmdbind), too small for the whole bar
 	focusbind(top, "FocusIn", buttons, "FOCUSBG", "FOCUSBG", "FOCUSFG");
