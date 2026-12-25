@@ -3,7 +3,7 @@ implement Imgfill;
 #
 # imgfill N: takes all the memory for images but one block of N KB, says so,
 # and keeps it until it is killed.  scripts/sleeptest-qemu.py puts the device
-# to sleep with it: there is no memory for the window of the sleep screen.
+# to sleep with it: the sleep screen must need none.
 #
 
 include "sys.m";

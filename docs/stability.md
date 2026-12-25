@@ -88,9 +88,9 @@ stacks: a burst of blocked processes gives its memory back.
 - The device could sleep with the old screen on the glass, as if it had hung
   (Sticky, 2026-12-25, 1 h 22 min with Charon on it). With no memory for the
   window of the sleep screen the wm refuses it, and nobody looked at the
-  answer; and `wm/power` slept after 2.5 s without asking the panel. It now
-  waits for the panel, and has a smaller screen and a blank one for when
-  memory is short ([`light-sleep.md`](light-sleep.md#the-power-key)).
+  answer; and `wm/power` slept after 2.5 s without asking the panel. The
+  kernel now sends the sleep screen to the panel itself, with no window and no
+  memory ([`light-sleep.md`](light-sleep.md#the-power-key)).
 - `scripts/sleeptest-qemu.py` makes the sleep fail, or kills who asked for it,
   at each step (`echo 'sleep error 1 1 5' > /dev/faultctl`, `sleep hold`), and
   makes the chip refuse it or seem to have slept (`sleep reject`, `sleep woke`).
@@ -307,7 +307,7 @@ which QEMU does not have either.
 | `scripts/clocktest-qemu.py` | the same image, and two of the Sticky | processes asleep, `/dev/time`, `timesync`, the panel, the touch and a Wi-Fi timer while each clock passes its limit |
 | `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
 | `scripts/faultio-qemu.py` | the same image, and the Sticky's | I2C transactions and flash commands that fail while `/data` is written and compacted, in an update, and with the touch in use |
-| `scripts/sleeptest-qemu.py` | the Sticky's image with `FAULTTEST=1` | a light sleep that fails, or whose program is killed, at each step; two asked for at once; refused, never started and slept, many times; the sleep screen of `wm/power`, also with the CPU and the panel busy and with no memory for it |
+| `scripts/sleeptest-qemu.py` | the Sticky's image with `FAULTTEST=1` | a light sleep that fails, or whose program is killed, at each step; two asked for at once; refused, never started and slept, many times; the sleep screen of `wm/power`, also with the CPU and the panel busy and with no memory left for images |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/netdrop/hold.py` | QEMU, the same Sticky image | 10 TCP and 24 UDP connections that no program reads: a download beside them, then every byte of the TCP ones |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |

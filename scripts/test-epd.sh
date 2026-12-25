@@ -19,6 +19,7 @@ sed -e '/^#include/d' \
 	-e 's/\*(volatile ulong\*)(/*hostreg(/g' \
 	-e 's/\*op \([=&]\)/*hostreg(SYSTIMER+STUNIT0_OP) \1/' \
 	"$EPDC" > "$OUT/epd-host.c"
+sed -e '/^#include/d' "$ROOT/inferno-os/os/reterminal-sticky/sleeppic.c" > "$OUT/sleeppic-host.c"
 grep -q 'hostreg(SYSTIMER+STUNIT0_OP) =' "$OUT/epd-host.c" || {
 	echo "test-epd: the register accesses of $EPDC changed; fix the sed above" >&2
 	exit 1
