@@ -109,31 +109,24 @@ echo 'wakein 7200' > /dev/power    # wake up in 2 h, whatever sleeps come betwee
 
 With `wm/power -d` running, the kernel does not sleep by itself on a short
 press, an autosleep or a `sleepin`: it says `sleep` on `/dev/powerkey`,
-and wm/power covers the screen with the sleep screen (the InfernoOS emblem,
-a flame around a serif I in a ring with nodes, over INFERNO OS and SLEEPING)
-in the theme's colours: ink on paper, or paper on ink with
-`sleepscreen=dark` (Virgil, Sleep screen). The picture is one mask per
-scale in the panel's 4 tones (`/icons/sleep-<k>.bit`, drawn by
-`scripts/sleepscreen.py`), so the edges are smooth; the grey full refresh
-(`clean`) shows the 4 tones. The e-ink keeps the picture on the glass
-while the device sleeps.
+and wm/power asks for the sleep screen (`echo 'sleepscreen light' >
+/dev/epdctl`) and sleeps: the InfernoOS emblem, a flame around a serif I in a
+ring with nodes, over INFERNO OS and SLEEPING, black on white, or white on
+black with `sleepscreen=dark` (Virgil, Sleep screen). The e-ink keeps it on
+the glass while the device sleeps, and the wake brings the screen back.
 
-The device does not sleep with the old screen on the glass, which looks like
-a hang:
-
-| What goes wrong | What wm/power does |
-|---|---|
-| the panel is late (a refresh before this one, the CPU taken) | waits for it: `echo 'shown 20000' > /dev/epdctl` returns when all that was drawn is on the glass, or an error after 20 s |
-| a refresh fails | the driver tries again, inside the same wait |
-| 20 s went by, or the panel was given up | sleeps all the same, to save the battery |
-| no memory for the window (96 KB at 2x, 384 KB at 1x) | a small window, "Sleeping", in the middle of the old screen (8 KB, 31 KB at 1x) |
-| no memory for that either | `echo 'blank 1' > /dev/epdctl`: the kernel leaves the glass white in this sleep, with no memory, and the wake brings the screen back |
+The kernel sends the picture to the panel itself, after it has taken the panel
+for the sleep (`epdsleeplock()` in `epd.c`). It is 6 KB of run lengths in the
+flash (`sleeppic.c`, made by `scripts/sleepscreen.py`), decoded a row at a
+time: no window, no image, no memory to ask for. So it is there with the memory
+full or the CPU taken, and no drawing can come between it and the sleep. A
+refresh in progress ends first. If the panel fails, the kernel tries once more
+and then sleeps all the same, to save the battery; the kernel log says `epd: the
+sleep screen is on the glass` or `failed`.
 
 wm/power appends a `sleep` line before and a `woke` line after each sleep
 to `/data/sleeplog` (with the `/dev/power` line; it starts over past 8 KB):
-a `sleep` with no `woke` after it is a wake that never came. The `sleep` line
-ends with what the glass shows: `screen=full`, `notice` or `blank`, with
-`-not-shown` after it when the panel did not confirm it.
+a `sleep` with no `woke` after it is a wake that never came.
 
 ### Autosleep
 
