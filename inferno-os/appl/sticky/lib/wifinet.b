@@ -137,8 +137,11 @@ lastscan(): list of ref Ap
 		dup := 0;
 		for(l := aps; l != nil; l = tl l)
 			if((hd l).essid == a.essid){
-				if(a.rssi > (hd l).rssi)
+				if(a.rssi > (hd l).rssi){
 					(hd l).rssi = a.rssi;
+					(hd l).channel = a.channel;
+					(hd l).auth = a.auth;
+				}
 				dup = 1;
 			}
 		if(!dup)
@@ -308,6 +311,11 @@ autojoin(): string
 	if(k == nil)
 		return "no known network";
 	(aps, e) := scan();
+	# the kernel joins a network it lost by itself, and the scan waits
+	# for that: a join here would take the address away
+	(up, nil, nil) = status();
+	if(up)
+		return nil;
 	if(e != nil)
 		return e;
 	for(; aps != nil; aps = tl aps)

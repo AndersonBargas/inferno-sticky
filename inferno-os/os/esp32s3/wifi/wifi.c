@@ -37,6 +37,7 @@
 #include "fns.h"
 #include "ureg.h"
 #include "osi.h"
+#include "roam.h"
 
 /* API do blob (ABI windowed: chamar so' por wifi_callw) */
 extern int	esp_wifi_init_internal(void*);
@@ -412,20 +413,11 @@ checklayout(void)
  * proprio chamador (`current_task_is_wifi_task` -> caminho sincrono), sem
  * fila da ppTask.  Cada passo imprime o codigo de retorno para o log
  * dizer onde parou; o scan em si depende da PHY (WIFIPHY) e dos timers.
- *
- * `wifi_ap_record_t` (IDF 5.5): bssid[6] em +0, ssid[33] em +6, primary
- * em +39, second em +40, rssi (int8) em +44, authmode em +48.  The blob
- * writes the array with its own stride, sizeof(wifi_ap_record_t) = 92 in
- * IDF 5.5 (round 20 read record 1 at 128 and got an empty one).
  */
 enum {
 	WIFI_MODE_NULL	= 0,
 	WIFI_MODE_STA	= 1,
-	APRECSZ		= 92,
 	NAP		= 16,
-	AP_SSID		= 6,
-	AP_RSSI		= 44,
-	AP_AUTH		= 48,
 };
 
 static uchar	aprec[NAP*APRECSZ];
@@ -473,25 +465,33 @@ struct Stacfg {			/* wifi_sta_config_t, IDF 5.5 */
 };
 extern int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
 extern int	wifi_ev_beaconlost;
+extern uchar	wifi_ev_bssid[6];	/* the AP we are (or were) on */
+extern int	wifi_ev_chan;
 extern ulong	phywakes;		/* osi.c: PHY wakes from modem sleep */
 extern ulong	phytracks;		/* osi.c: PLL tracking runs */
 
 /*
  * Modem sleep lost every beacon in round 25 (STA_BEACON_TIMEOUT about
  * 8 s after the association, then reason 200).  If a beacon timeout
- * shows up while it is on, it stays off for the rest of the boot: the
- * link drops once, and the next `wifi join' runs without power save.
+ * shows up while it is on, with a good signal, for the second time, it
+ * stays off for the rest of the boot.  Walking out of the range of an
+ * access point loses its beacons too, and says nothing about power save.
  */
 static int	wifi_ps;		/* 1 = modem sleep set (energy profile) */
 static int	wifi_psbad;
 static int	wifi_psbl0;
+static int	wifi_pslost;	/* beacon timeouts held against power save */
+static Roam	roam;		/* the signal of this association (roam.c) */
 
 static int
 wifipswant(void)
 {
 	if(wifi_ps && wifi_ev_beaconlost != wifi_psbl0 && !wifi_psbad){
-		wifi_psbad = 1;
-		print("wifi: beacon lost with modem sleep on: power save off until reboot\n");
+		wifi_psbl0 = wifi_ev_beaconlost;
+		if(roam.avg > RoamLow && ++wifi_pslost >= 2){
+			wifi_psbad = 1;
+			print("wifi: beacons lost with modem sleep on: power save off until reboot\n");
+		}
 	}
 	return profwifips() && !wifi_psbad;
 }
@@ -506,15 +506,37 @@ extern int	etherwifi_islink(void);	/* etherwifi.c */
 
 static int	wifi_joining;	/* wificonnect is waiting */
 static int	wifi_sleeping;	/* no new join, and the one under way gives up */
-static int	wifi_rejoin;	/* the wake joins the network again */
+static int	wifi_want;	/* joined, and nobody asked to leave: wifikeep holds it */
+static int	wifi_tries;	/* wifikeep's attempts since the link was last steady */
+static int	wifi_roamoff;	/* `roam off' */
+static ulong	wifi_nroam, wifi_nrejoin;
 static int	wifi_stopped;	/* esp_wifi_stop done */
 static int	wifi_sleepstop;	/* `sleep stop': the radio off, not only idle */
 
 static int
 wifi_never(void *a);
 
+/*
+ * wifikeep sleeps on wifi_keepr.  The link that is lost (osi.c), the wake
+ * from light sleep and a join end its wait.
+ */
+Rendez	wifi_keepr;
+int	wifi_kicked;
+
+static void
+keepkick(void)
+{
+	wifi_kicked = 1;
+	wakeup(&wifi_keepr);
+}
+
+/*
+ * Join wessid: the strongest of its access points, or only the one with
+ * this bssid on this channel.  maxfail: how many STA_DISCONNECTED end the
+ * wait (the caller that has just left a network sees that one too).
+ */
 static int
-wificonnect(void)
+wificonnect(uchar *bssid, int chan, int maxfail)
 {
 	static union { Stacfg sta; uchar pad[256]; } cfg;
 	ulong a[6];
@@ -554,6 +576,13 @@ wificonnect(void)
 	 */
 	cfg.sta.scan_method = 1;		/* WIFI_ALL_CHANNEL_SCAN */
 	cfg.sta.sort_method = 0;		/* WIFI_CONNECT_AP_BY_SIGNAL */
+	if(bssid != nil){
+		/* a scan has just seen it: one channel, a fraction of a second */
+		cfg.sta.scan_method = 0;	/* WIFI_FAST_SCAN */
+		cfg.sta.bssid_set = 1;
+		memmove(cfg.sta.bssid, bssid, 6);
+		cfg.sta.channel = chan;
+	}
 	print("wifi: --- connect to \"%s\" ---\n", (char*)cfg.sta.ssid);
 	memset(a, 0, sizeof a);
 	a[0] = 0;			/* WIFI_IF_STA */
@@ -584,7 +613,7 @@ wificonnect(void)
 	strncpy(curssid, (char*)cfg.sta.ssid, 32);
 	memset(&rz, 0, sizeof rz);
 	for(t = 0; t < 200 && wifi_ev_connected == c0 && !wifi_sleeping; t++){
-		if(wifi_ev_disconnected - d0 >= 4)
+		if(wifi_ev_disconnected - d0 >= maxfail)
 			break;
 		if(waserror()){
 			wifi_joining = 0;
@@ -671,9 +700,9 @@ wifi_never(void *a)
 /*
  * Light sleep, or the power about to go (sleep.c, devsquiet).  The access
  * point is told (disconnect) instead of being left to find out, and the
- * blob is idle when the clocks stop.  The wake joins the same network
- * again, in a process of its own: it takes seconds, and the addresses of
- * the IP stack are kept.
+ * blob is idle when the clocks stop.  After the wake wifikeep joins the
+ * same network again: it takes seconds, and the addresses of the IP stack
+ * are kept.
  *
  * IDF asks for esp_wifi_stop() before a light sleep, which also turns the
  * radio off.  Stop and start again were never run on this port, so that
@@ -691,19 +720,20 @@ wifioff(void)
 {
 	static Rendez rz;
 	ulong a[6];
-	int r;
+	int r, on;
 
 	if(!wifi_inited)
 		return;
-	if(etherwifi_islink() || wifi_joining)
-		wifi_rejoin = 1;
+	on = etherwifi_islink() || wifi_joining;
+	if(on)
+		wifi_want = 1;
 	wifi_sleeping = 1;
 	qlock(&wifictl);		/* a join sees wifi_sleeping and ends */
 	if(waserror()){
 		qunlock(&wifictl);
 		nexterror();
 	}
-	if(wifi_rejoin){
+	if(on || etherwifi_islink()){
 		memset(a, 0, sizeof a);
 		wifi_callw((void*)esp_wifi_disconnect_internal, a);
 		tsleep(&rz, wifi_isdown, nil, 100);
@@ -721,31 +751,6 @@ wifioff(void)
 }
 
 static void
-wifirejoin(void *a)
-{
-	USED(a);
-	if(waserror()){
-		print("wifi: after the sleep: %s\n", up->env->errstr);
-		pexit("", 0);
-	}
-	qlock(&wifictl);
-	if(waserror()){
-		qunlock(&wifictl);
-		nexterror();
-	}
-	if(wifi_rejoin && !wifi_sleeping){
-		/* a sleep during this join sets it again */
-		wifi_rejoin = 0;
-		if(!wificonnect() && !wifi_sleeping)
-			print("wifi: did not join \"%s\" again after the sleep\n", wessid);
-	}
-	poperror();
-	qunlock(&wifictl);
-	poperror();
-	pexit("", 0);
-}
-
-static void
 wifion(void)
 {
 	ulong a[6];
@@ -758,8 +763,8 @@ wifion(void)
 		print("wifi: esp_wifi_start -> 0x%ux\n", (uint)r);
 		wifi_stopped = 0;
 	}
-	if(wifi_rejoin)
-		kprocsure("wifijoin", wifirejoin);
+	wifi_tries = 0;
+	keepkick();
 }
 
 /*
@@ -868,6 +873,7 @@ wifiscan_test(void)
  *   wpa3 on|off		ask for SAE
  *   join [essid [key [wpa3]]]	set the above and (re)connect
  *   leave			disconnect
+ *   roam on|off		move to a stronger AP of the network by itself (on)
  */
 static void
 wifisetnet(int nf, char **f)
@@ -922,25 +928,209 @@ wifi_ctl(char *cmd)
 		wwpa3 = strcmp(f[1], "on") == 0;
 	}else if(strcmp(f[0], "join") == 0 && nf <= 4){
 		wifisetnet(nf-1, f+1);
-		wifi_rejoin = 0;
+		wifi_want = 0;
 		memset(a, 0, sizeof a);
 		wifi_callw((void*)esp_wifi_disconnect_internal, a);
-		if(!wificonnect())
+		if(!wificonnect(nil, 0, 4)){
+			/* a sleep cut it short: the wake finishes it */
+			if(wifi_sleeping)
+				wifi_want = 1;
 			error("wifi: join failed (see the console)");
+		}
+		wifi_want = 1;
+		wifi_tries = 0;
+		keepkick();
 	}else if(strcmp(f[0], "leave") == 0 && nf == 1){
+		wifi_want = 0;
 		memset(a, 0, sizeof a);
 		r = (int)wifi_callw((void*)esp_wifi_disconnect_internal, a);
 		if(r != 0)
 			error("wifi: disconnect failed");
 		curssid[0] = 0;
-		wifi_rejoin = 0;
+	}else if(strcmp(f[0], "roam") == 0 && nf == 2){
+		wifi_roamoff = strcmp(f[1], "off") == 0;
 	}else if(strcmp(f[0], "sleep") == 0 && nf == 2){
 		wifi_sleepstop = strcmp(f[1], "stop") == 0;
 	}else
-		error("wifi: ctl is scan, essid, key, wpa3, join, leave or sleep leave|stop");
+		error("wifi: ctl is scan, essid, key, wpa3, join, leave, roam on|off or sleep leave|stop");
 	poperror();
 	qunlock(&wifictl);
 	return 0;
+}
+
+/*
+ * wifikeep: the process that holds the network once user space joined it.
+ *
+ * The link is lost: join again at once, from here, with the addresses of
+ * the IP stack and the connections as they are.  In a mesh this is an
+ * everyday event, the access points send a station away to have it join a
+ * better one.  User space only looks every two minutes, and asks for a
+ * new address.  After the last of the delays below the network is taken
+ * for gone, and user space looks for another one.
+ *
+ * The signal is weak: look for a stronger access point of the same
+ * network and move to it (roam.c decides when and where).
+ */
+static int keepdelay[] = { 1, 2, 5, 10, 30 };	/* s, after each attempt */
+
+static int	keepseen;	/* wifi_ev_connected of the association below */
+static int	keeppolls;	/* readings of this association */
+
+enum {
+	Keepidle	= 60*1000,	/* nothing to hold */
+	Steady		= 6,		/* readings: the link holds */
+};
+
+/* leave the AP we are on, and see its STA_DISCONNECTED */
+static void
+wifidrop(void)
+{
+	static Rendez rz;
+	ulong a[6];
+	int i;
+
+	memset(a, 0, sizeof a);
+	wifi_callw((void*)esp_wifi_disconnect_internal, a);
+	for(i = 0; i < 6 && etherwifi_islink(); i++)
+		tsleep(&rz, wifi_isdown, nil, 100);
+}
+
+/* the AP of our network in a new scan, not the last one, from min dBm up */
+static uchar*
+keepfind(int min)
+{
+	int i;
+
+	if(scanrun(0) <= 0 || wifi_sleeping)
+		return nil;
+	i = roampick(aprec, napr, wessid, wkey[0] == 0, wwpa3, wifi_ev_bssid, min);
+	return i < 0 ? nil : aprec + i*APRECSZ;
+}
+
+static int
+keepjoin(uchar *rec)
+{
+	uchar bssid[6];
+
+	if(rec == nil)
+		return wificonnect(nil, 0, 1);
+	memmove(bssid, rec+AP_BSSID, 6);
+	return wificonnect(bssid, rec[AP_CHAN], 1);
+}
+
+/* no link; returns the ms to wait */
+static int
+keepdown(void)
+{
+	uchar *rec;
+	int t;
+
+	if(wifi_tries >= nelem(keepdelay))
+		return Keepidle;
+	t = wifi_tries++;
+	print("wifi: link lost (reason %d): joining \"%s\" again, attempt %d\n",
+		wifi_ev_reason, wessid, t+1);
+	/*
+	 * The AP that took us and sent us away within seconds does not want
+	 * us: try another one first, however weak.
+	 */
+	rec = nil;
+	if(t > 0 && keepseen == wifi_ev_connected && keeppolls < Steady)
+		rec = keepfind(-127);
+	if(wifi_sleeping)
+		return Keepidle;
+	if(keepjoin(rec)){
+		wifi_nrejoin++;
+		return RoamPoll*1000;
+	}
+	if(!wifi_sleeping)
+		wifidrop();	/* a join still under way */
+	if(wifi_tries >= nelem(keepdelay))
+		print("wifi: \"%s\" is gone\n", wessid);
+	return keepdelay[t]*1000;
+}
+
+/* associated */
+static int
+keepup(void)
+{
+	extern int esp_wifi_sta_get_rssi(int*);
+	ulong a[6];
+	uchar *rec;
+	int rssi, r;
+
+	if(keepseen != wifi_ev_connected){
+		keepseen = wifi_ev_connected;
+		keeppolls = 0;
+		roamjoined(&roam);
+	}
+	if(++keeppolls >= Steady)
+		wifi_tries = 0;
+	rssi = 0;
+	memset(a, 0, sizeof a);
+	a[0] = (ulong)&rssi;
+	wifi_callw((void*)esp_wifi_sta_get_rssi, a);
+	if(!roampoll(&roam, rssi) || wifi_roamoff)
+		return RoamPoll*1000;
+	rec = keepfind(roam.avg + RoamGain);
+	if(wifi_sleeping || !etherwifi_islink())
+		return 0;
+	if(rec == nil){
+		roamresult(&roam, 0);
+		return RoamPoll*1000;
+	}
+	print("wifi: roam: %d dBm here, %d dBm on channel %d\n",
+		roam.avg, (int)(signed char)rec[AP_RSSI], (int)rec[AP_CHAN]);
+	wifidrop();
+	r = keepjoin(rec);
+	roamresult(&roam, r);
+	if(r)
+		wifi_nroam++;
+	return r ? RoamPoll*1000 : 0;	/* 0: keepdown, any AP */
+}
+
+static int
+keepturn(void)
+{
+	int ms;
+
+	qlock(&wifictl);
+	if(waserror()){
+		qunlock(&wifictl);
+		nexterror();
+	}
+	if(!wifi_want || wifi_sleeping)
+		ms = Keepidle;
+	else if(etherwifi_islink())
+		ms = keepup();
+	else
+		ms = keepdown();
+	poperror();
+	qunlock(&wifictl);
+	return ms;
+}
+
+static int
+keepready(void *a)
+{
+	USED(a);
+	return wifi_kicked;
+}
+
+static void
+wifikeep(void *a)
+{
+	int ms;
+
+	USED(a);
+	while(waserror())
+		print("wifi: wifikeep: %s\n", up->env->errstr);
+	for(;;){
+		wifi_kicked = 0;
+		ms = keepturn();
+		if(ms > 0)
+			tsleep(&wifi_keepr, keepready, nil, ms);
+	}
 }
 
 /* `ssid rssi channel auth bssid' per AP, after the link state */
@@ -961,6 +1151,12 @@ wifi_status(char *p, char *e, int up)
 	p = seprint(p, e, "ssid %s\n", up ? curssid : "");
 	p = seprint(p, e, "rssi %d\n", rssi);
 	p = seprint(p, e, "reason %d\n", wifi_ev_reason);
+	if(up)
+		p = seprint(p, e, "bssid %.2ux:%.2ux:%.2ux:%.2ux:%.2ux:%.2ux channel %d\n",
+			wifi_ev_bssid[0], wifi_ev_bssid[1], wifi_ev_bssid[2],
+			wifi_ev_bssid[3], wifi_ev_bssid[4], wifi_ev_bssid[5], wifi_ev_chan);
+	p = seprint(p, e, "roam %s moves %lud rejoins %lud\n",
+		wifi_roamoff ? "off" : "on", wifi_nroam, wifi_nrejoin);
 	p = seprint(p, e, "ps %s phywakes %lud phytracks %lud beaconlost %d\n",
 		wifi_ps ? "modem" : "none", phywakes, phytracks, wifi_ev_beaconlost);
 	for(i = 0; i < napr; i++){
@@ -1259,6 +1455,7 @@ wifi_afterboot(void)
 					 * is printed at the next boot */
 		wifiscan_test();
 		radioinit = 0;
+		kproc("wifikeep", wifikeep, nil, 0);
 	}
 	n = 0;
 	{

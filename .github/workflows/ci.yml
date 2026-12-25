@@ -55,6 +55,9 @@ jobs:
       - name: Taps read late, on the host
         run: ./scripts/test-pointer.sh
 
+      - name: Moving between access points (roam.c), on the host
+        run: ./scripts/test-roam.sh
+
       - name: ChaCha20-Poly1305 against the RFC 8439 vectors
         run: ./scripts/test-ccpoly.sh
 

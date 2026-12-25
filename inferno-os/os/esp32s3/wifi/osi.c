@@ -1493,8 +1493,13 @@ static ulong	osi_evseen;
  */
 int	wifi_ev_connected, wifi_ev_disconnected, wifi_ev_reason, wifi_ev_scandone;
 int	wifi_ev_beaconlost;	/* STA_BEACON_TIMEOUT count (wifi.c: power save guard) */
+uchar	wifi_ev_bssid[6];	/* the AP of the last STA_CONNECTED */
+int	wifi_ev_chan;
 
 extern void	etherwifi_link(int);	/* etherwifi.c */
+extern int	etherwifi_islink(void);
+extern int	wifi_kicked;		/* wifi.c: wifikeep */
+extern Rendez	wifi_keepr;
 
 int
 osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
@@ -1507,6 +1512,10 @@ osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
 		wifi_ev_scandone++;
 		break;
 	case 4:		/* STA_CONNECTED: ssid[32] len bssid[6] channel authmode aid */
+		if(d != nil){
+			memmove(wifi_ev_bssid, d+33, 6);
+			wifi_ev_chan = d[39];
+		}
 		wifi_ev_connected++;
 		etherwifi_link(1);
 		if(d != nil)
@@ -1515,7 +1524,11 @@ osi_event_post(char *base, int id, void *data, ulong size, uint ticks)
 		break;
 	case 5:		/* STA_DISCONNECTED: ssid[32] len bssid[6] reason rssi */
 		wifi_ev_disconnected++;
-		etherwifi_link(0);
+		if(etherwifi_islink()){		/* lost, not an attempt that failed */
+			etherwifi_link(0);
+			wifi_kicked = 1;
+			wwakeup(&wifi_keepr);
+		}
 		if(d != nil){
 			wifi_ev_reason = d[39];
 			if(wifi_ev_disconnected <= 8)

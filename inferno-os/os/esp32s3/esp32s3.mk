@@ -377,7 +377,7 @@ WIFIOBJS := $(addprefix $(SOC)/,$(WIFIOBJS))
 ROM_LD = $(SOC)/wifi/rom.ld
 WIFI_OBJ = wifi/osi.o wifi/osi_stubs.o wifi/osi_vtable.o wifi/syms.o \
 	   wifi/syms_stubs.o wifi/regdata.o wifi/phyinit.o wifi/fakephy.o \
-	   wifi/osi_block.o wifi/wblock.o wifi/wpacb.o wifi/wpa.o wifi/sae.o wifi/etherwifi.o wifi/wifiprof.o wifi/blocktest.o wifi/wifi.o
+	   wifi/osi_block.o wifi/wblock.o wifi/wpacb.o wifi/wpa.o wifi/sae.o wifi/etherwifi.o wifi/wifiprof.o wifi/blocktest.o wifi/roam.o wifi/wifi.o
 WIFI_EXTRACT = $(SOC)/wifi/.extracted
 endif
 

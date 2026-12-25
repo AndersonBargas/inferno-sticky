@@ -151,7 +151,7 @@ traffic was tested there. Still to do:
 * mDNS over WiFi (the multicast path is in place; it needs a network that
   carries it);
 * WPA3 (SAE), PMF and 64-hex PSKs;
-* modem power save: it follows the energy profile (off in `performance`, modem sleep in `balanced` and `saver`, after the association). It lost the AP's beacons in round 25, so a beacon timeout with it on turns it off until reboot (`ps none` in `/net/ether0/ifstats`, a `wifi: beacon lost` line on the console).
+* modem power save: it follows the energy profile (off in `performance`, modem sleep in `balanced` and `saver`, after the association). It lost the AP's beacons in round 25, so the second beacon timeout with it on and a good signal turns it off until reboot (`ps none` in `/net/ether0/ifstats`, a `wifi: beacon lost` line on the console).
 
 ## The `wifi` command
 
@@ -170,4 +170,15 @@ traffic was tested there. Still to do:
 
 The passphrase comes from standard input, never from an argument (arguments are readable in `/prog`). `join` goes through `lib/wifinet`, as Virgil does: a network that joins is remembered in `/data/wifinets`, which the next boot tries, and `ip/dhcp` starts on it.
 
-Under the command, the driver takes `scan`, `essid`, `key`, `wpa3`, `join` and `leave` written to `/net/ether0/clone` (quoted as in `tokenize(2)`). `/net/ether0/ifstats` lists the state (`link`, `ssid`, `rssi`, `reason` of the last disconnect) and one `ap rssi channel auth bssid essid` line per network of the last scan.
+Under the command, the driver takes `scan`, `essid`, `key`, `wpa3`, `join`, `leave` and `roam on|off` written to `/net/ether0/clone` (quoted as in `tokenize(2)`). `/net/ether0/ifstats` lists the state (`link`, `ssid`, `rssi`, `reason` of the last disconnect, `bssid` and channel of the access point, `roam` with the count of moves and rejoins) and one `ap rssi channel auth bssid essid` line per network of the last scan.
+
+## Networks of several access points (mesh)
+
+A mesh is one network name on several access points (BSSIDs), and the station chooses. `wifikeep`, a kernel process in `wifi/wifi.c`, does this once user space has joined a network:
+
+* **A lost link is joined again at once**, to the strongest access point of the network. The addresses and the open connections stay. This also covers an access point that sends the Sticky away so that it moves (steering); one that does it within 30 s of the join is left for another. After five attempts (about a minute, more if they time out) the network counts as gone, and `wm/wmstart` looks for a known one every two minutes, as before.
+* **A weak signal starts a search.** The RSSI is read every 5 s. With an average of -70 dBm or less, a scan (about 3 s) looks for an access point of the same network that is at least 8 dB stronger, and the Sticky moves there. A scan that finds nothing doubles the wait for the next one, from 30 s to 10 min; losing 6 dB more brings it back to 30 s.
+
+The rules are in `wifi/roam.c`, which `scripts/test-roam.sh` runs on the host. `echo roam off > /net/ether0/clone` turns the search off until reboot. The console says `wifi: roam:` for a move and `wifi: link lost` for a rejoin.
+
+The Sticky does not announce 802.11k, 802.11v or 802.11r, so an access point cannot suggest a move, only force one, and a move is a full association with its 4-way handshake. It is also only a station: it does not repeat the network for others (ESP-WIFI-MESH).

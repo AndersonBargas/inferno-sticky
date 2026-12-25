@@ -16,7 +16,7 @@ implement Wifi;
 # Copyright © 2026 NERV Systems), cut down to this
 # port's driver: the radio's state and the last scan are lines in
 # /net/ether0/ifstats, and its ctl takes scan, join 'essid' 'key'
-# [wpa3] and leave (os/esp32s3/wifi/wifi.c, wifi_ctl).  join goes
+# [wpa3], leave and roam (os/esp32s3/wifi/wifi.c, wifi_ctl).  join goes
 # through lib/wifinet, as Virgil does: a network that joins is
 # remembered in /data/wifinets (attrdb), which wmstart's autojoin tries
 # at boot, and ip/dhcp starts on it.  WPA3-SAE (-3) needs an image built
@@ -148,19 +148,21 @@ status()
 	link := "0";
 	essid := "";
 	rssi := "";
+	ap := "";
 	for(ll := ifstats(); ll != nil; ll = tl ll){
 		(k, v) := hd ll;
 		case k {
 		"link" =>	(link, nil) = str->splitl(v, " ");
 		"ssid" =>	essid = v;
 		"rssi" =>	rssi = v;
+		"bssid" =>	ap = v;
 		}
 	}
 	if(link != "1" || essid == ""){
 		sys->print("not joined\n");
 		return;
 	}
-	sys->print("%s\t%s dBm\n", essid, rssi);
+	sys->print("%s\t%s dBm\t%s\n", essid, rssi, ap);
 }
 
 # ap rssi chan auth bssid essid... (the essid is the rest of the line)
