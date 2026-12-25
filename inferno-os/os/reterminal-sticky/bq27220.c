@@ -368,8 +368,14 @@ bq27220init(void)
 	for(i = 0; i < NTRY; i++){
 		if((r = bq27220read(&b)) == 0)
 			break;
-		if(r == I2CERR || r == I2CTMO)
-			delay(RETRYMS);
+		if(r == I2CERR || r == I2CTMO){
+			/* sleep, not delay(): without a gauge this runs once a
+			 * minute, and a tap that came meanwhile was lost */
+			if(up != nil && islo())
+				tsleep(&up->sleep, return0, nil, RETRYMS);
+			else
+				delay(RETRYMS);
+		}
 	}
 	if(i == NTRY){
 		if(r == I2CTMO)
