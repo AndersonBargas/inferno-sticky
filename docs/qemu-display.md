@@ -150,7 +150,7 @@ CS/DC vêm do GPIO do guest, amostrados **no início de cada transferência** �
 | `0x24`/`0x26` | write RAM B/W e RED | stream de bytes, auto-incremento |
 | `0x46`/`0x47` | fill | preenche o plano, BUSY 16 ms |
 | `0x21` | UPDATE_1 | guarda |
-| `0x22` | UPDATE_2 | `0xfc` = parcial mono, `0xd7` = grey, `0x03` = power off |
+| `0x22` | UPDATE_2 | `0xfc` = parcial mono, `0xd7` = grey, `0xf7` = full preto e branco (só o plano `0x24`), `0xcc`/`0x0c` = um pulso da waveform carregada com `0x32`, `0x80` = liga o clock, `0x03` = power off |
 | `0x20` | ACTIVATE | sobe BUSY e agenda a waveform |
 | `0x01`/`0x0c`/`0x18`/`0x1a`/`0x3c` | power/booster/temp/border | aceitos, sem efeito visual |
 
@@ -192,7 +192,9 @@ clock virtual:
 | evento | tempo emulado |
 |---|---|
 | grey full (`0xd7`) | 1200 ms |
+| full preto e branco (`0xf7`) | 1700 ms (medido no Sticky) |
 | parcial mono (`0xfc`) | 300 ms |
+| pulso (`0xcc`, `0x0c`), 5 por parcial | 89 ms |
 | power off (`0x03`) | 50 ms |
 | fill (`0x46`/`0x47`) | 16 ms |
 

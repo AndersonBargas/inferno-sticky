@@ -231,7 +231,7 @@ make image EPDPARTIAL=1 WIFI=1 BEAT=1 LATEINIT=1 \
 | `BEAT=1` | kernel heartbeat and stall warnings on the console |
 | `KEYRING=0` | leave out `Keyring`/`IPints`/`Crypt`, `devssl`, libsec and libmp (about 71 KB of flash and 33 KB of DRAM); the default is `KEYRING=1` |
 | `LATEINIT=1` | initialise touch and sensors after the first frame, off the pixel-critical path |
-| `BATGUARD=1` / `BATLOW=n` | low-battery guard: below `n`% (default 15) keep the mono partial and defer the periodic grey full refresh; the state of charge comes from the BQ27220 cache, never from I2C in the refresh path |
+| `BATGUARD=1` / `BATLOW=n` | low-battery guard: below `n`% (default 15) keep the mono partial and defer the periodic full refresh; the state of charge comes from the BQ27220 cache, never from I2C in the refresh path |
 | `IDLEGC=1` | idle GC only when the heap changed and at most once a minute (G3 of [`docs/gc-options.md`](docs/gc-options.md)); on in the delivery image |
 | `JIT=0` | boot interpreted. The JIT (Dis modules compiled to Xtensa when they load, `libinterp/comp-xtensa.c`, code in executable PSRAM) is on by default; `echo 0 > /dev/jit` / `echo 1 > /dev/jit` switch it at run time, `2` also logs each module; see [`docs/dis-jit.md`](docs/dis-jit.md) |
 | `JITTEST=1` | boot self-test of executable PSRAM (build, run, rewrite and rerun a function) |
@@ -397,6 +397,7 @@ This is a **derived work**, not an official Inferno or Seeed product.
 | Web PKI roots | `rootimg/lib/tls/ca.pem` | Mozilla's CA list as shipped by [certifi](https://github.com/certifi/python-certifi) 2026.11.20 | MPL-2.0 |
 | Cloudflare roots, and the tunnel protocol (Cap'n Proto interface ids, frames) cftunnel speaks | `apps/cftunnel/ca.pem`, `inferno-os/appl/cmd/cftunnel/` | [cloudflared](https://github.com/cloudflare/cloudflared) (`tlsconfig/cloudflare_ca.go`, `tunnelrpc`), Copyright Cloudflare | Apache-2.0; cftunnel is a new implementation, no cloudflared code is copied |
 | Time zones | `rootimg/locale/` | generated from the [IANA tz database](https://www.iana.org/time-zones) (`scripts/mkzones.py`) | public domain |
+| Waveform of the e-ink partial refresh | `inferno-os/os/reterminal-sticky/epd.c`, `NOTICE.fastwave` | SolarOS and [Fastwave](https://github.com/bootdsc/Fastwave-Eink-Driver), written again for this driver | Apache-2.0 |
 | WPA2/WPA3 supplicant | `inferno-os/os/esp32s3/wifi/wpa.c`, `sae.c` | written for this port after ESP-IDF's `esp_supplicant` and [hostap](https://w1.fi/hostap/)'s wpa_supplicant (behaviour, test vectors) | references only (BSD, Apache-2.0) |
 | Panel bring-up | `inferno-os/os/reterminal-sticky/epd.c` | after the [MicroPython driver for the Sticky](https://github.com/carlosperate/micropython-reterminal-sticky) | reference (MIT) |
 | `dtoa` | `hostbuild/dtoa-local.c`, `inferno-os/libmath/dtoa.c` | David M. Gay's netlib `dtoa.c`, via Inferno | netlib's permissive terms, as in upstream Inferno |
