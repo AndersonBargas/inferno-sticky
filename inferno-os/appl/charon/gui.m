@@ -31,6 +31,7 @@ Gui: module {
 	snarfput: fn(s: string);
 	setstatus: fn(s: string);
 	seturl: fn(s: string);
+	claimurl: fn();
 	auth: fn(realm: string) : (int, string, string);
 	alert: fn(msg: string);
 	confirm: fn(msg: string) : int;

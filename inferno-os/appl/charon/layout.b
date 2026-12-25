@@ -274,6 +274,7 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 	l := Lay.new(f.cr.dx(), Aleft, f.marginw, di.background);
 	f.layout = l;
 	anyanim := 0;
+	noimages = 0;
 	if(hdr.mtype == CU->TextHtml || hdr.mtype == CU->TextPlain) {
 		itsrc := ItemSource.new(bsmain, f, hdr.mtype);
 		sources = Sources.new(ref Source.Shtml(bsmain, 0, itsrc));
@@ -293,6 +294,7 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 		appenditems(f, l, it);
 		simage.itl = it :: nil;
 	}
+Srcs:
 	while ((src := sources.waitsrc()) != nil) {
 		if(dbgev)
 			CU->event("LAYOUT GETSOMETHING", 0);
@@ -301,8 +303,10 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 		if(bs.err != "") {
 			if(dbg)
 				sys->print("error getting %s: %s\n", bs.req.url.tostring(), bs.err);
-			if(bs.err == CU->Enomem && tagof src == tagof Source.Shtml)
-				raise "out of memory: page";	# for go() in charon.b
+			if(bs.err == CU->Enomem && tagof src == tagof Source.Shtml) {
+				cutshort(f, l, sources);
+				break Srcs;
+			}
 			pick s := src {
 			Srequired =>
 				s.itsrc.reqddata = array [0] of byte;
@@ -344,6 +348,10 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 				}
 				if(!use)
 					freeit = 1;
+				# the body of what cannot be shown is not worth its memory
+				if(tagof src == tagof Source.Simage && bs.hdr.mtype != CU->UnknownType &&
+				   !I->supported(bs.hdr.mtype))
+					freeit = 1;
 			}
 			if(!freeit) {
 				pick s := src {
@@ -358,25 +366,35 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 #						src = sources.main;
 #						CU->assert(src != nil);
 					}
-					itl := s.itsrc.getitems();
-					if(di.kidinfo != nil) {
-						if(s.itsrc.kidstk == nil) {
-							layframeset(f, di.kidinfo);
-							G->flush(f.r);
-							freeit = 1;
+					full := 0;
+					{
+						itl := s.itsrc.getitems();
+						if(di.kidinfo != nil) {
+							if(s.itsrc.kidstk == nil) {
+								layframeset(f, di.kidinfo);
+								G->flush(f.r);
+								freeit = 1;
+							}
 						}
+						else {
+							l.background = di.background;
+							anyanim |= addsubords(sources, di, auth);
+							if(itl != nil) {
+								appenditems(f, l, itl);
+								fixframegeom(f);
+								if(dbgev)
+									CU->event("LAYOUT_DRAWALL", 0);
+								f.dirty(f.totalr);
+								drawall(f);
+							}
+						}
+					} exception {
+					"out of memory*" =>
+						full = 1;
 					}
-					else {
-						l.background = di.background;
-						anyanim |= addsubords(sources, di, auth);
-						if(itl != nil) {
-							appenditems(f, l, itl);
-							fixframegeom(f);
-							if(dbgev)
-								CU->event("LAYOUT_DRAWALL", 0);
-							f.dirty(f.totalr);
-							drawall(f);
-						}
+					if(full) {
+						cutshort(f, l, sources);
+						break Srcs;
 					}
 					if (s.itsrc.reqdurl != nil) {
 						news := ref Source.Srequired(nil, 0, s.itsrc);
@@ -386,9 +404,23 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 					} else {
 						if (bs.eof && bs.lim == bs.edata && s.itsrc.toks == nil)
 							freeit = 1;
+						# stop here, where everything is in order, and not
+						# wherever an allocation happens to fail
+						else if(!freeit && l.height > 0 && nomem() &&
+						   !dropimages(sources)) {
+							cutshort(f, l, sources);
+							break Srcs;
+						}
 					}
 				Simage =>
-					(ret, mim) := s.imsrc.getmim();
+					ret := I->Mimerror;
+					mim: ref MaskedImage;
+					{
+						(ret, mim) = s.imsrc.getmim();
+					} exception {
+					"out of memory*" =>	# the page goes without this one
+						s.imsrc.err = CU->Enomem;
+					}
 					# mark it done even if error
 					s.ci.complete = ret;
 					if(ret == I->Mimerror) {
@@ -438,6 +470,66 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 	return ans;
 }
 
+# Pictures go before text: with little memory left, let go of those still
+# on their way and ask for no more.  Returns 0 if there were none.
+dropimages(sources: ref Sources): int
+{
+	noimages = 1;
+	srcs := sources.srcs;
+	sources.srcs = nil;
+	for(l := srcs; l != nil; l = tl l) {
+		s := hd l;
+		if(s.bs != nil)
+			CU->freebs(s.bs);
+		s.bs = nil;
+	}
+	return srcs != nil;
+}
+
+noimages: int;	# dropimages was here, for this page
+
+# There is no memory for the rest of the page: let go of everything still
+# on its way, keep what is there and say at its end that it is not all.
+cutshort(f: ref Frame, l: ref Lay, sources: ref Sources)
+{
+	srcs := sources.srcs;
+	if(sources.reqd != nil)
+		srcs = sources.reqd :: srcs;
+	if(sources.main != nil)
+		srcs = sources.main :: srcs;
+	sources.main = nil;
+	sources.reqd = nil;
+	sources.srcs = nil;
+	for(; srcs != nil; srcs = tl srcs) {
+		s := hd srcs;
+		if(s.bs != nil)
+			CU->freebs(s.bs);
+		s.bs = nil;
+	}
+	if(f.doc.kidinfo != nil || l.height == 0)
+		raise "out of memory: page";	# nothing to show: for goproc() in charon.b
+	cut = 1;
+	it := Item.newtext(CU->X("[The rest of this page did not fit in the memory]", "gui"),
+		DefFnt, f.doc.text, Voffbias, ULnone);
+	it.state = IFbrk|IFbrksp|IFwrap;
+	appenditems(f, l, it);
+	fixframegeom(f);
+	f.dirty(f.totalr);
+	drawall(f);
+}
+
+# Too little memory to go on?  Much of what is in use may be garbage: the
+# collector runs best when nothing else does, so give it a moment first.
+nomem(): int
+{
+	for(i := 0; CU->memleft() < CU->Pagemem; i++) {
+		if(i >= 10)
+			return 1;
+		sys->sleep(100);
+	}
+	return 0;
+}
+
 # return value is 1 if found any existing images needed animation
 addsubords(sources: ref Sources, di: ref Docinfo, auth: string) : int
 {
@@ -449,7 +541,7 @@ addsubords(sources: ref Sources, di: ref Docinfo, auth: string) : int
 		it := hd il;
 		pick i := it {
 		Iimage =>
-			if(i.ci.mims == nil) {
+			if(i.ci.mims == nil && !noimages && CU->canshow(i.ci.src)) {
 				cachedci := (CU->imcache).look(i.ci);
 				if(cachedci != nil) {
 					i.ci = cachedci;
@@ -479,7 +571,7 @@ addsubords(sources: ref Sources, di: ref Docinfo, auth: string) : int
 							}
 						}
 					}
-					if(sl == nil) {
+					if(sl == nil && CU->memleft() >= 2*CU->Pagemem) {
 						# didn't find existing Source for this image
 						s := ref Source.Simage(nil, 0, i.ci, it:: nil, nil);
 						newsims = s :: newsims;
@@ -2023,10 +2115,11 @@ checkffsize(f: ref Frame, i: ref Item, ff: ref Formfield)
 
 drawall(f: ref Frame)
 {
-	oclipr := f.cim.clipr;
+	cim := f.cim;		# newheight() may put another there meanwhile
+	oclipr := cim.clipr;
 	origin := f.lptosp(zp);
 	clipr := f.dirtyr.addpt(origin);
-	f.cim.clipr = clipr;
+	cim.clipr = clipr;
 	fillbg(f, clipr);
 	if(dbg > 1)
 		sys->print("drawall, cr=(%d,%d,%d,%d), viewr=(%d,%d,%d,%d), origin=(%d,%d)\n",
@@ -2035,7 +2128,7 @@ drawall(f: ref Frame)
 			origin.x, origin.y);
 	if(f.layout != nil)
 		drawlay(f, f.layout, origin);
-	f.cim.clipr = oclipr;
+	cim.clipr = oclipr;
 	G->flush(f.cr);
 	f.isdirty = 0;
 }
@@ -2569,6 +2662,26 @@ Frame.reset(f: self ref Frame)
 	if(J != nil && hadkids)
 		J->frametreechanged(f);
 	f.animpid = 0;
+}
+
+# The window has another height and the same width: every line stays where
+# it is, only the view and the scrollbars change.  For a frame without kids.
+Frame.newheight(f: self ref Frame, cim: ref Draw->Image, r: Draw->Rect)
+{
+	hadv := f.vscr != nil;
+	hadh := f.hscr != nil;
+	f.cim = cim;
+	f.r = r;
+	f.cr = r;
+	f.vscr = nil;
+	f.hscr = nil;
+	if(hadv)
+		createvscroll(f);
+	if(hadh)
+		createhscroll(f);
+	fixframegeom(f);
+	f.dirty(f.totalr);
+	drawall(f);
 }
 
 Frame.dirty(f: self ref Frame, r: Draw->Rect)

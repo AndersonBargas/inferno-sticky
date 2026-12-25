@@ -118,7 +118,10 @@ def main():
         assert len(rows) == N
         with open(os.path.join(d, name + ".bit"), "wb") as f:
             f.write(image(rows))
-    print("mktitlebits: %d glyphs in rootimg/icons/tk" % len(GLYPHS))
+        # the same twice the size, for scale 1
+        with open(os.path.join(d, name + "2.bit"), "wb") as f:
+            f.write(image(["".join(c * 2 for c in r) for r in rows for _ in "12"]))
+    print("mktitlebits: %d glyphs, two sizes, in rootimg/icons/tk" % len(GLYPHS))
 
 
 if __name__ == "__main__":

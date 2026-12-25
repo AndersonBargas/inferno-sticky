@@ -288,8 +288,10 @@ evhandle(t: ref Tk->Toplevel, wmctl: chan of string, evchan: chan of ref Event)
 				ev = ref Event.Efwd;
 			"go" =>
 				url := tk->cmd(tktop, ".ctlf.url get");
-				if (url != nil)
+				if (url != nil) {
+					urlwas = url;
 					ev = ref Event.Ego(url, nil, 0, E->EGnormal);
+				}
 			"copyurl" =>
 				url := tk->cmd(tktop, ".ctlf.url get");
 				snarfput(url);
@@ -316,6 +318,7 @@ evhandle(t: ref Tk->Toplevel, wmctl: chan of string, evchan: chan of ref Event)
 				if(tktop.image == nil)
 					realwin = nil;
 			"help" =>
+				claimurl();
 				ev = ref Event.Ego((CU->config).helpurl, nil, 0, E->EGnormal);
 			* =>
 				if (s[0] == '!' && cancelpopup())
@@ -409,10 +412,24 @@ setstatus(s: string)
 	tk->cmd(tktop, "update");
 }
 
+# What the address field held when Charon last had a say in it.
+# Anything else there now is the user's, half typed.
+urlwas: string;
+
+# The user went somewhere without the field (a link, back): what was
+# half typed there may go.
+claimurl()
+{
+	urlwas = tk->cmd(tktop, ".ctlf.url get");
+}
+
 seturl(s: string)
 {
+	if(tk->cmd(tktop, ".ctlf.url get") != urlwas)
+		return;		# the page came while the next address was being typed
 	tk->cmd(tktop, ".ctlf.url delete 0 end");
 	tk->cmd(tktop, ".ctlf.url insert 0 " + tk->quote(s));
+	claimurl();
 	tk->cmd(tktop, "update");
 }
 

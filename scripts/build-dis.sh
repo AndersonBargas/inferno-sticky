@@ -75,6 +75,7 @@ sticky/lib/wmclient.b                     rootimg/dis/lib/wmclient.dis
 lib/wmlib.b                               rootimg/dis/lib/wmlib.dis
 lib/wmsrv.b                               rootimg/dis/lib/wmsrv.dis
 sticky/lib/titlebar.b                     rootimg/dis/lib/titlebar.dis
+sticky/lib/pageui.b                       rootimg/dis/lib/pageui.dis
 sticky/lib/tkclient.b                     rootimg/dis/lib/tkclient.dis
 sticky/wm/about-orig.b                    rootimg/dis/wm/about-orig.dis
 sticky/wm/about.b                         rootimg/dis/wm/about.dis

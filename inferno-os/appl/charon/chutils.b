@@ -554,8 +554,12 @@ mainloop:
 			bs.refgo = 0;
 			if(bs.refnc == 0) {
 				bs.free();
+				# not always the one at gocur: a page cut short lets
+				# go of all it asked for, in any order
 				if(nc != nil)
-					nc.queue[nc.gocur] = nil;
+					for(i = 0; i < nc.qlen; i++)
+						if(nc.queue[i] == bs)
+							nc.queue[i] = nil;
 			}
 			if(nc != nil) {
 				# can be nil if no transport was found
@@ -584,7 +588,7 @@ mainloop:
 			pendingchan : chan of ref ByteSource;
 			if(waitpending != nil && nc.gocur < nc.qlen) {
 				bs = nc.queue[nc.gocur];
-				if(dbgproto) {
+				if(dbgproto && bs != nil) {
 					totlen := 0;
 					if(bs.hdr != nil)
 						totlen = bs.hdr.length;
@@ -593,7 +597,7 @@ mainloop:
 					if(bs.err != "")
 						sys->print ("   err=%s\n", bs.err);
 				}
-				if(bs.refgo &&
+				if(bs != nil && bs.refgo &&
 				   (bs.err != "" ||
 				   (bs.hdr != nil && !bs.seenhdr) ||
 				   (nc.gocur == nc.ngcur && nc.state == NCdone) ||
@@ -680,15 +684,33 @@ runnetconn(nc: ref Netconn, t: Transport)
 	ach := chan of ref ByteSource;
 	assert(nc.ngcur < nc.qlen);
 	bs := nc.queue[nc.ngcur];
-	{
-		runnetconn1(nc, t, bs);
-	} exception {
-	"out of memory*" =>
-		# no room for the response.  Unhandled, this process would
-		# die with the response in hand and its reader would wait
-		# for ever: report it instead, and the reader lets go.
-		hangup(nc);
-		bs.err = Enomem;
+	# Whatever breaks here is reported: a process that died with a
+	# request in hand would leave its reader waiting for ever.
+	for(tries := 3; tries > 0; tries--) {
+		again := 0;
+		{
+			runnetconn1(nc, t, bs);
+		} exception e {
+		"out of memory*" =>
+			# no room for the response: the reader lets go
+			hangup(nc);
+			bs.err = Enomem;
+		"write on closed pipe*" =>
+			# the connection (the pipe to TLS) went away under the
+			# request: ask again on a new one, except for a form
+			hangup(nc);
+			bs.err = "connection closed";
+			again = bs.refgo && bs.hdr == nil && bs.req.method != HPost;
+		"*" =>
+			hangup(nc);
+			bs.err = e;
+		}
+		if(!again || tries == 1)
+			break;
+		bs.err = "";
+		nc.tstate = 0;
+		nc.tbuf = nil;
+		nc.state = NCconnect;
 	}
 	if(bs.err != "") {
 		nc.state = NCerr;
@@ -705,6 +727,11 @@ runnetconn1(nc: ref Netconn, t: Transport, bs: ref ByteSource)
 	ach := chan of ref ByteSource;
 	retry := 4;
 #	retry := 0;
+
+	if(!bs.refgo) {
+		nc.state = NCdone;	# let go of before its turn came: do not ask for it
+		return;
+	}
 
 	# dummy loop, just for breaking out of in error cases
 eloop:
@@ -786,7 +813,6 @@ eloop:
 # A response longer than this is read through a buffer that starts at
 # this size, even when its length is known: see mkroom.
 WINsize : con 64*1024;
-WINmax : con 256*1024;
 
 # Make room in bs.data for more of the response.  What the consumer
 # has finished with (before bs.keep) is dropped; the buffer only grows
@@ -799,12 +825,11 @@ mkroom(bs: ref ByteSource)
 	if(bs.edata - bs.off < n)
 		return;
 	if(bs.keep >= 0) {
-		# a second while the buffer is small; once it is big, as long
-		# as it takes Lex to fetch a style sheet it stopped for
-		wait := 20;
-		if(n >= WINmax)
-			wait = 600;
-		for(i := 0; i < wait && bs.keep - bs.off < n/2 && bs.refgo; i++)
+		# As long as it takes the reader to lay out what it has, or
+		# to fetch a style sheet it stopped for, unless it has seen
+		# it all (lim) and wants more: half a large token, say.
+		# Growing early took a page's memory in one piece.
+		for(i := 0; i < 600 && bs.keep - bs.off < n/2 && bs.lim < bs.edata && bs.refgo; i++)
 			sys->sleep(50);
 	}
 	drop := 0;
@@ -815,14 +840,33 @@ mkroom(bs: ref ByteSource)
 	nlen := n;
 	if(drop < n/2)
 		nlen = 2*n;
+	else if(drop > n - n/4 && n/2 >= WINsize)
+		nlen = n/2;	# a large token went by: give its room back
 	length := bs.hdr.length;
 	if(length > 0 && nlen > length - (bs.off+drop))
 		nlen = length - (bs.off+drop);
-	nd := array [nlen] of byte;
+	nd := bigarray(nlen, bs);
 	nd[:] = bs.data[drop:];
 	bs.data = nd;
 	bs.off += drop;
 	bs.win = ref Win(nd, bs.off);
+}
+
+# An array for the response.  With the memory nearly full, wait for the
+# collector, or for the reader to let go of its pictures (dropimages in
+# layout.b), before giving up on the page.
+bigarray(n: int, bs: ref ByteSource): array of byte
+{
+	for(i := 0; i < 30 && bs.refgo; i++) {
+		{
+			return array[n] of byte;
+		} exception {
+		"out of memory*" =>
+			;
+		}
+		sys->sleep(200);
+	}
+	return array[n] of byte;
 }
 
 ncgetdata(t: Transport, nc: ref Netconn, bs: ref ByteSource): int
@@ -1344,6 +1388,53 @@ ResourceState.cur() : ResourceState
 	}
 
 	return ResourceState(ms, main, mainlim, heap, heaplim, image, imagelim);
+}
+
+# Pictures no decoder here knows, told by their names: most of those on
+# the pages of today.  Asking for them costs a connection and a buffer each.
+canshow(u: ref Parsedurl): int
+{
+	p := u.path;
+	for(i := len p; i > 0 && p[i-1] != '.' && p[i-1] != '/'; i--)
+		;
+	case S->tolower(p[i:]) {
+	"webp" or "avif" or "svg" or "svgz" =>
+		return 0;
+	}
+	return 1;
+}
+
+# KB that a page can still take: what the pools have not been given yet,
+# and what the Dis heap once used and has free again.  The limits in /dev/memory
+# do not tell, since the pools share one memory.  Where there is no
+# /dev/memstat (hosted Inferno), as if there were plenty.
+memleft(): int
+{
+	left := 0;
+	fd := sys->open("/dev/memstat", Sys->OREAD);
+	if(fd == nil)
+		return 1<<20;
+	buf := array[700] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return 1<<20;
+	for((nil, l) := sys->tokenize(string buf[0:n], "\n"); l != nil; l = tl l) {
+		(nil, w) := sys->tokenize(hd l, " /K");	# "psram 453/7792K fb 400K"
+		if(len w >= 3 && (hd w == "sram" || hd w == "psram"))
+			left += int hd tl tl w - int hd tl w;
+	}
+	fd = sys->open("/dev/memory", Sys->OREAD);
+	if(fd == nil)
+		return left;
+	n = sys->read(fd, buf, len buf);
+	if(n <= 0)
+		return left;
+	for((nil, l) = sys->tokenize(string buf[0:n], "\n"); l != nil; l = tl l) {
+		s := hd l;
+		if(len s > 7*12 && s[7*12:] == "heap")
+			left += (int s[2*12:3*12] - int s[0:12]) / 1024;	# hw, cursize
+	}
+	return left;
 }
 
 ResourceState.since(rnew: self ResourceState, rold: ResourceState) : ResourceState

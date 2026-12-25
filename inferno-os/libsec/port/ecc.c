@@ -378,6 +378,8 @@ minv(const Mont *M, limb *r, const limb *a)
 	mone(M, x);
 	/* the exponent is public: square and multiply, MSB first */
 	for(i = 64*M->n - 1; i >= 0; i--){
+		if((i & 31) == 0 && curveyield != nil)
+			curveyield();
 		msqr(M, x, x);
 		if((e[i/64] >> (i%64)) & 1)
 			mmul(M, x, x, a);
@@ -548,6 +550,8 @@ ptmul(const Curve *C, Pt *r, const uchar *k, const Pt *a)
 	ptidentity(C, &tab[0]);
 	tab[1] = *a;
 	for(i = 2; i < (1<<WBITS); i++){
+		if((i & 3) == 0 && curveyield != nil)
+			curveyield();
 		if(i & 1)
 			ptadd(C, &tab[i], &tab[i-1], a, bm);
 		else
@@ -555,6 +559,8 @@ ptmul(const Curve *C, Pt *r, const uchar *k, const Pt *a)
 	}
 	ptidentity(C, &acc);
 	for(i = 0; i < 2*C->nbytes; i++){
+		if(curveyield != nil)
+			curveyield();
 		if(i != 0)
 			for(j = 0; j < WBITS; j++)
 				ptdouble(C, &acc, &acc, bm);

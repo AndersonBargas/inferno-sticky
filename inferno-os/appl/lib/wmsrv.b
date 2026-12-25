@@ -66,9 +66,16 @@ wm(ctlio: ref Sys->FileIO,
 			req: chan of (ref Client, array of byte, Sys->Rwrite))
 {
 	clients: array of ref Client;
+	asking: chan of (string, ref Wmcontext);	# who waits for an answer to its wmreq
 
-	for(;;)alt{
+	# Out of memory here refuses one client, or loses one message: this
+	# process gone, no window ever opened again until a restart.
+	for(;;){
+	asking = nil;
+	{
+	alt{
 	(cmd, rc) := <-wmreq =>
+		asking = rc;
 		token := int cmd;
 		for(i := 0; i < len clients; i++)
 			if(clients[i] != nil && clients[i].token == token)
@@ -84,13 +91,22 @@ wm(ctlio: ref Sys->FileIO,
 			break;
 		}
 		ok := chan of string;
+		# The childminder first: the window manager sends to the client
+		# from the join on, and would wait for ever without one.
+		stop := chan of int;
+		ready := chan of int;
+		spawn childminder(c, rc, stop, ready);
+		if(!<-ready)
+			raise "out of memory: childminder";
+		asking = nil;		# it answers from here on
 		join <-= (c, ok);
 		if((e := <-ok) != nil){
+			stop <-= 1;
 			spawn senderror(rc, e);
 			break;
 		}
-		c.stop = chan of int;
-		spawn childminder(c, rc);
+		c.stop = stop;
+		ready <-= 1;
 
 	(nil, nbytes, fid, rc) := <-ctlio.read =>
 		if(rc == nil)
@@ -135,35 +151,76 @@ wm(ctlio: ref Sys->FileIO,
 			delclient(clients, c);
 		}
 	}
+	} exception e {
+	"out of memory*" =>
+		sys->print("wmsrv: %s\n", e);
+		# it may not be waiting yet
+		for(i := 0; asking != nil && i < 20; i++){
+			alt{
+			asking <-= (e, nil) =>
+				asking = nil;
+			* =>
+				sys->sleep(10);
+			}
+		}
+	}
+	}
 }
 
 # buffer all events between a window manager and
 # a client, so that one recalcitrant child can't
 # clog the whole system.
-childminder(c: ref Client, rc: chan of (string, ref Wmcontext))
+childminder(c: ref Client, rc: chan of (string, ref Wmcontext), stop, ready: chan of int)
 {
-	wmctxt := c.wmctxt;
+	wmctxt, answer: ref Wmcontext;
+	dummykbd: chan of int;
+	dummyptr: chan of ref Pointer;
+	dummyimg: chan of ref Image;
+	dummyctl: chan of string;
+	dummyrc: chan of (string, ref Wmcontext);
+	kbdq: ref Iqueue;
+	ptrq: ref Ptrqueue;
+	ctlq: ref Squeue;
 
-	dummykbd := chan of int;
-	dummyptr := chan of ref Pointer;
-	dummyimg := chan of ref Image;
-	dummyctl := chan of string;
-
-	kbdq := ref Iqueue;
-	ptrq := ref Ptrqueue;
-	ctlq := ref Squeue;
+	up := 0;
+	{
+		wmctxt = c.wmctxt;
+		answer = ref *wmctxt;
+		dummykbd = chan of int;
+		dummyptr = chan of ref Pointer;
+		dummyimg = chan of ref Image;
+		dummyctl = chan of string;
+		dummyrc = chan of (string, ref Wmcontext);
+		kbdq = ref Iqueue;
+		ptrq = ref Ptrqueue;
+		ctlq = ref Squeue;
+		up = 1;
+	} exception {
+	"out of memory*" =>
+		;
+	}
+	ready <-= up;
+	if(!up)
+		exit;
 
 	Imgnone, Imgsend, Imgsendnil1, Imgsendnil2, Imgorigin: con iota;
 	img, sendimg: ref Image;
 	imgorigin: Point;
 	imgstate := Imgnone;
 
-	# send reply to client, but make sure we don't block.
-Reply:
-	for(;;) alt{
-	rc <-= (nil, ref *wmctxt) =>
-		break Reply;
-	<-c.stop =>
+	# send reply to client once it has joined, but make sure we don't block.
+	outrc := dummyrc;
+	for(replied := 0; !replied; ){
+	{
+	alt{
+	outrc <-= (nil, answer) =>
+		# the client keeps its connection's fd in there: while we
+		# held it too, the connection never closed
+		answer = nil;
+		replied = 1;
+	<-ready =>
+		outrc = rc;
+	<-stop =>
 		exit;
 	key := <-c.kbd =>
 		kbdq.put(key);
@@ -172,8 +229,14 @@ Reply:
 	ctl := <-c.ctl =>
 		ctlq.put(ctl);
 	}
+	} exception e {
+	"out of memory*" =>
+		sys->print("wmsrv: client %d: %s\n", c.id, e);	# one event lost
+	}
+	}
 
 	for(;;){
+	{
 		outkbd := dummykbd;
 		key := -1;
 		if(kbdq.nonempty()){
@@ -270,12 +333,16 @@ Reply:
 					imgstate = Imgsendnil1;
 				reply <-= 0;
 			}
-		<-c.stop =>
+		<-stop =>
 			# XXX do we need to unblock channels, kill, etc.?
 			# we should perhaps drain the ctl output channel here
 			# if possible, exiting if it times out.
 			exit;
 		}
+	} exception e {
+	"out of memory*" =>
+		sys->print("wmsrv: client %d: %s\n", c.id, e);	# one event lost
+	}
 	}
 }
 

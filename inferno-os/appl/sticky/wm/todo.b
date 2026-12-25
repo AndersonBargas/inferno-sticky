@@ -43,6 +43,10 @@ include "tk.m";
 
 include "tkclient.m";
 	tkclient: Tkclient;
+include "titlebar.m";
+	titlebar: Titlebar;
+include "pageui.m";
+	pageui: Pageui;
 
 include "sysset.m";
 	ss: Sysset;
@@ -85,6 +89,14 @@ msg := "";		# an error, shown once in the header
 drawn := 0;
 pressx, pressy: int;
 pressing := 0;
+total := 0;		# the items of the page drawn, how many show,
+shown := 0;		# and how many a row holds
+step := 1;
+settlec: chan of int;	# the scroll bar came to rest: draw the rows
+moves := 0;		# how many times it has moved
+settling := 0;
+boxed := 0;		# the message box is up
+lasthead := "";		# what the page line and the scroll bar show
 
 u := 1;
 W, H: int;
@@ -115,15 +127,28 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	if(ss != nil)
 		ss->init();
 	tkclient->init();
+	titlebar = load Titlebar Titlebar->PATH;
+	if(titlebar == nil){
+		sys->fprint(sys->fildes(2), "todo: cannot load %s: %r\n", Titlebar->PATH);
+		raise "fail:bad module";
+	}
+	titlebar->init();
+	pageui = load Pageui Pageui->PATH;
+	if(pageui == nil){
+		sys->fprint(sys->fildes(2), "todo: cannot load %s: %r\n", Pageui->PATH);
+		raise "fail:bad module";
+	}
 	drawctxt = ctxt;
 	sys->pctl(Sys->NEWPGRP, nil);
 	cctl := sys->file2chan("/chan", "todo");
 
 	load_();
 
-	(t, nil) = tkclient->toplevel(ctxt, "", "Tasks", Tkclient->Plain);
+	wmctl: chan of string;
+	(t, wmctl) = tkclient->toplevel(ctxt, "", "Tasks", Tkclient->Hide);
 	cmd := chan of string;
 	tk->namechan(t, cmd, "cmd");
+	settlec = chan of int;
 
 	r := t.screenr;
 	if(r.dx() >= 600)
@@ -137,9 +162,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		TITLE = "/fonts/lucidasans/boldlatin1.13.font";
 		SMALL = "/fonts/lucidasans/latin1.10.font";
 	}
-	tkcmd(". configure -width "+string W+" -height "+string H+
-		" -x "+string r.min.x+" -y "+string r.min.y);
+	pageui->init(TITLE);
+	# before the size: the bar is packed already and would set its own
 	tkcmd("pack propagate . 0");
+	tkcmd(". configure -width "+string (W-2)+" -height "+string (H-2)+
+		" -x "+string r.min.x+" -y "+string r.min.y);
 	tkcmd("label .probe");
 	paper = colour(tkcmd(".probe cget -bg"), "white");
 	ink = colour(tkcmd(".probe cget -fg"), "black");
@@ -161,8 +188,15 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	s := <-t.ctxt.ptr =>
 		tk->pointer(t, *s);
 	s := <-t.ctxt.ctl or
-	s = <-t.wreq =>
+	s = <-t.wreq or
+	s = <-wmctl =>
+		if(s == "exit")
+			docmd("close");
+		if(s == "task" || (len s > 5 && s[0:5] == "task "))
+			pageui->hide(t, 1);
 		tkclient->wmctl(t, s);
+		if(s == "untask")
+			pageui->hide(t, 0);
 	(nil, data, nil, wc) := <-cw =>
 		if(wc == nil)
 			break;
@@ -173,10 +207,14 @@ init(ctxt: ref Draw->Context, nil: list of string)
 			render();
 		}
 		tkclient->wmctl(t, "untask");
+		pageui->hide(t, 0);
 		tkclient->wmctl(t, "raise");
 		tkclient->wmctl(t, "kbdfocus 1");
 	c := <-cmd =>
 		docmd(c);
+	<-settlec =>
+		settling = 0;
+		render();
 	}
 }
 
@@ -334,7 +372,7 @@ pagerows(): (string, string, array of ref Row)
 	if(len a == 0)
 		a = array[] of {
 			ref Row("Nothing on the list yet", "Tap + to add an item", "go add", nil, nil, 0)};
-	title := "Tasks";
+	title := "Nothing to do";
 	if(len items != 0){
 		n := left();
 		if(n == 0)
@@ -367,16 +405,52 @@ docmd(c: string)
 			return;
 		dx := int hd f - pressx;
 		dy := int hd tl f - pressy;
-		if(dy*dy > (24*u)*(24*u) && dy*dy > 2*dx*dx){
-			if(dy < 0)
-				c = "down";
-			else
-				c = "up";
+		if(dy*dy > (12*u)*(12*u) && dy*dy > 2*dx*dx){
+			# the rows follow the finger, drawn once, when it lifts
+			n := (rowpx()/2 - dy) / rowpx();
+			if(dy > 0)
+				n = -((rowpx()/2 + dy) / rowpx());
+			if(n == 0)
+				n = 1 - 2*(dy > 0);
+			c = "sbar scroll "+string n+" unit";
 		}else
 			c = joinw(tl tl f);
 		if(c == "none")
 			return;
 		(what, arg) = split(c);
+	}
+	case what {
+	"pgbox" =>
+		# a tap on the message box: y, where its button begins, command
+		(n, f) := sys->tokenize(arg, " ");
+		if(n < 3 || int hd f < int hd tl f)
+			return;
+		c = joinw(tl tl f);
+		(what, arg) = split(c);
+	"sbar" =>
+		n := pageui->scroll(arg, first, shown, total, step);
+		if(n == first)
+			return;
+		first = n;
+		pageui->setbar(t, ".sb", first, shown, total);
+		tkcmd("update");
+		moves++;
+		if(!settling){
+			settling = 1;
+			spawn settler();
+		}
+		return;
+	* =>
+		if(msg != "" && what != "close"){
+			# the box is up: a tap beside it only closes it
+			what = "ok";
+		}
+	}
+	if(what == "ok"){
+		# without a redraw: what is typed under it stays
+		msg = "";
+		endbox();
+		return;
 	}
 	msg = "";
 	e: string;
@@ -416,7 +490,7 @@ docmd(c: string)
 		}
 		e = add(s);
 		if(e == nil)
-			msg = "Added: "+items[len items-1].name;
+			first = 0;
 	"del" =>
 		remove(int arg);
 		e = save();
@@ -465,13 +539,10 @@ keyboard(on: int)
 	k := load Kbd "/dis/wm/keyboard.dis";
 	if(k == nil)
 		return;
-	spawn kbdproc(k);
-}
-
-kbdproc(k: Kbd)
-{
-	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
-	k->init(drawctxt, "keyboard" :: nil);
+	# straight into its module, not through a function of ours: a process
+	# with our data holds our connection to the wm (t.ctxt.connfd), and
+	# our window with it, until the keyboard goes
+	spawn k->init(drawctxt, "keyboard" :: nil);
 }
 
 #
@@ -479,9 +550,16 @@ kbdproc(k: Kbd)
 # share the height left.
 #
 
+# what is above and under the rows: the window's border, its title bar
+# (the app's name, nothing else), the page line and its rule
 hh(): int
 {
-	return 30*u;
+	return 2 + titlebar->height(t) + lineh() + 1;
+}
+
+lineh(): int
+{
+	return 24*u;
 }
 
 rowh(): int
@@ -491,10 +569,30 @@ rowh(): int
 
 nrows(): int
 {
-	n := (H - hh() - 1) / rowh();
+	n := (H - hh()) / rowh();
 	if(n < 1)
 		n = 1;
 	return n;
+}
+
+# The scroll bar sends a move for every step of the pointer, the arrows
+# and the wheel one for every click.  The slider follows them; the rows
+# are drawn when they pause, or twice a second while they do not.
+settler()
+{
+	for(i := 0; i < 4; i++){
+		n := moves;
+		sys->sleep(120);
+		if(n == moves)
+			break;
+	}
+	settlec <-= 1;
+}
+
+# the panel's pixels a row takes, its rule included
+rowpx(): int
+{
+	return rowh()+1;
 }
 
 perpage(): int
@@ -504,67 +602,68 @@ perpage(): int
 
 render()
 {
+	draw1();
+	endbox();
+}
+
+draw1()
+{
 	(title, parent, rows) := pagerows();
 	per := nrows();
-	if(first >= len rows)
-		first = (len rows - 1) / per * per;
-	if(first < 0)
-		first = 0;
-	npages := (len rows + per - 1) / per;
+	total = len rows;
+	shown = per;
+	first = pageui->clamp(first, shown, total, step);
 
 	if(drawn)
 		tkcmd("destroy .p");
 	drawn = 1;
-	tkcmd("frame .p -bg "+paper);
-
-	tkcmd("frame .p.h -height "+string hh()+" -bg "+paper);
-	tkcmd("pack propagate .p.h 0");
-	if(parent != nil){
-		tkcmd("frame .p.h.back -bg "+paper);
-		tkcmd("label .p.h.back.i -image gback -bg "+paper);
-		tkcmd("label .p.h.back.t -text Back -font "+TITLE+" -bg "+paper+" -fg "+ink);
-		tkcmd("pack .p.h.back.i -side left -fill y -padx "+string (4*u));
-		tkcmd("pack .p.h.back.t -side left -fill y -padx "+string (6*u));
-		for(bl := ".p.h.back" :: ".p.h.back.i" :: ".p.h.back.t" :: nil; bl != nil; bl = tl bl)
-			tkcmd("bind "+hd bl+" <ButtonRelease-1> {send cmd back}");
-		vline(".p.h.s0");
-		tkcmd("pack .p.h.back .p.h.s0 -side left -fill y");
-	}else{
-		button(".p.h.close", "gclose", 44*u, "close");
-		vline(".p.h.s0");
-		tkcmd("pack .p.h.close .p.h.s0 -side right -fill y");
-		button(".p.h.add", "gplus", 44*u, "go add");
-		vline(".p.h.s3");
-		tkcmd("pack .p.h.add .p.h.s3 -side right -fill y");
-		if(len items != 0){
-			tkcmd("label .p.h.ed -text Edit -font "+TITLE+" -bg "+paper+" -fg "+ink+" -padx "+string (8*u));
-			tkcmd("bind .p.h.ed <ButtonRelease-1> {send cmd go edit}");
-			vline(".p.h.s4");
-			tkcmd("pack .p.h.ed .p.h.s4 -side right -fill y");
+	bar := total > per && page != "add";
+	# the page line and the scroll bar stay while the rows move
+	head := sys->sprint("%q %q %d %d", page, title, bar, len items);
+	if(head != lasthead){
+		lasthead = head;
+		for(l := ".h" :: ".hs" :: ".sb" :: ".sbs" :: nil; l != nil; l = tl l)
+			tk->cmd(t, "destroy "+hd l);	# or there was none
+		tkcmd("frame .h -height "+string lineh()+" -bg "+paper);
+		tkcmd("pack propagate .h 0");
+		if(parent != nil){
+			tkcmd("frame .h.back -bg "+paper);
+			tkcmd("label .h.back.i -image gback -bg "+paper);
+			tkcmd("label .h.back.t -text Back -font "+TITLE+" -bg "+paper+" -fg "+ink);
+			tkcmd("pack .h.back.i -side left -fill y -padx "+string (4*u));
+			tkcmd("pack .h.back.t -side left -fill y -padx "+string (6*u));
+			for(bl := ".h.back" :: ".h.back.i" :: ".h.back.t" :: nil; bl != nil; bl = tl bl)
+				tkcmd("bind "+hd bl+" <ButtonRelease-1> {send cmd back}");
+			vline(".h.s0");
+			tkcmd("pack .h.back .h.s0 -side left -fill y");
+		}else{
+			button(".h.add", "gplus", 44*u, "go add");
+			vline(".h.s3");
+			tkcmd("pack .h.add .h.s3 -side right -fill y");
+			if(len items != 0){
+				tkcmd("label .h.ed -text Edit -font "+TITLE+" -bg "+paper+" -fg "+ink+" -padx "+string (8*u));
+				tkcmd("bind .h.ed <ButtonRelease-1> {send cmd go edit}");
+				vline(".h.s4");
+				tkcmd("pack .h.ed .h.s4 -side right -fill y");
+			}
+		}
+		tkcmd("label .h.t -font "+TITLE+" -anchor w -bg "+paper+" -fg "+ink+" -text "+tk->quote(title));
+		tkcmd("pack .h.t -side left -fill both -expand 1 -padx "+string (8*u));
+		tkcmd("pack .h -side top -fill x");
+		hline(".hs");
+		tkcmd("pack .hs -side top -fill x");
+		if(bar){
+			tkcmd("scrollbar .sb -command {send cmd sbar}");
+			if(u == 2)
+				tkcmd(".sb configure -width 20");	# for a finger, at scale 1
+			wheel(".sb");
+			vline(".sbs");
+			tkcmd("pack .sb .sbs -side left -fill y");
 		}
 	}
-	if(npages > 1){
-		pg := first/per;
-		button(".p.h.dn", "gdown", 40*u, "down");
-		vline(".p.h.s1");
-		button(".p.h.up", "gup", 40*u, "up");
-		vline(".p.h.s2");
-		if(pg == 0)
-			tkcmd(".p.h.up configure -image gnone");
-		if(pg == npages-1)
-			tkcmd(".p.h.dn configure -image gnone");
-		tkcmd("pack .p.h.dn .p.h.s1 .p.h.up .p.h.s2 -side right -fill y");
-		if(page != "list")
-			title += sys->sprint("  %d/%d", pg+1, npages);
-	}
-	if(msg != "")
-		title = msg;
-	tkcmd("label .p.h.t -font "+TITLE+" -anchor w"+
-		" -bg "+paper+" -fg "+ink+" -text "+tk->quote(title));
-	tkcmd("pack .p.h.t -side left -fill both -expand 1 -padx "+string (8*u));
-	tkcmd("pack .p.h -side top -fill x");
-	hline(".p.hs");
-	tkcmd("pack .p.hs -side top -fill x");
+	if(bar)
+		pageui->setbar(t, ".sb", first, per, total);
+	tkcmd("frame .p -bg "+paper);
 
 	if(page == "add"){
 		addbody();
@@ -656,10 +755,17 @@ row(w: string, it: ref Row, h: int)
 		touch(hd ws, c);
 }
 
+wheel(w: string)
+{
+	tkcmd("bind "+w+" <ButtonPress-4> {send cmd sbar scroll -1 unit}");
+	tkcmd("bind "+w+" <ButtonPress-5> {send cmd sbar scroll 1 unit}");
+}
+
 touch(w, c: string)
 {
 	tkcmd("bind "+w+" <ButtonPress-1> {send cmd press %X %Y}");
 	tkcmd("bind "+w+" <ButtonRelease-1> {send cmd release %X %Y "+c+"}");
+	wheel(w);
 }
 
 button(w, img: string, width: int, c: string)
@@ -679,11 +785,7 @@ glyphs(d: ref Display)
 	glyph(d, "gtick", 18*u, 'v');
 	glyph(d, "gdel", s, 'x');
 	glyph(d, "gplus", s, '+');
-	glyph(d, "gup", s, 'u');
-	glyph(d, "gdown", s, 'd');
 	glyph(d, "gback", s, 'b');
-	glyph(d, "gclose", s, 'x');
-	glyph(d, "gnone", s, 0);
 }
 
 glyph(d: ref Display, name: string, s: int, kind: int)
@@ -731,6 +833,7 @@ hline(w: string)
 {
 	tkcmd("frame "+w+" -height 1 -bg "+ink);
 }
+
 
 vline(w: string)
 {
@@ -782,4 +885,19 @@ tkcmd(s: string): string
 	if(r != nil && r[0] == '!')
 		sys->print("todo: tk error %s on %s\n", r, s);
 	return r;
+}
+
+# an error to read, in a box over the page
+endbox()
+{
+	if(msg != ""){
+		r := tk->rect(t, ".", Tk->Border);
+		if(page == "add")
+			r.max.y -= r.dy()/2;	# the keyboard is there
+		pageui->box(t, r, msg, "OK", "cmd", "ok");
+		boxed = 1;
+	}else if(boxed){
+		pageui->unbox(t);
+		boxed = 0;
+	}
 }

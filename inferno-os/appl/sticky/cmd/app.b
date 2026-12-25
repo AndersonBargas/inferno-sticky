@@ -61,7 +61,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	for(a := tl argv; a != nil; a = tl a)
 		rv = append(rv, hd a);
 
-	sys->pctl(Sys->FORKNS, nil);
+	# a group of its own: the wm ends a program by its group, and an app
+	# that makes none would take the shell or the toolbar with it
+	sys->pctl(Sys->FORKNS|Sys->NEWPGRP, nil);
 	bindtree(dir+"/dis", "/dis");
 	sys->chdir(dir);
 	c := load Command path;

@@ -6,13 +6,15 @@
     python3 scripts/tlstest/run.py www.uol.com.br pypi.org    # and these
 
 Each server takes one cipher suite or one group only, and the guest fetches
-100 KB from it with tlsbench.  A forwarder in between reads the ServerHello,
+100 KB from it with tlsbench.  Before them vmfree.b checks that the
+elliptic curves let the other programs run.  A forwarder in between reads the ServerHello,
 which is in the clear, and tells what the server chose.  Real servers are
 reached through $HTTPS_PROXY if it is set.  The log goes to
 out/smoke/tlstest.log; the exit status is 1 if a case failed.
 """
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -162,12 +164,42 @@ CASES = [
     ("P-256 and AES-GCM only, RSA", "rsa", ["-groups", "P-256", "-ciphersuites", "TLS_AES_128_GCM_SHA256"],
         ["retry AES-GCM P-256", "AES-GCM P-256"]),
     ("P-384 only", "ec", ["-groups", "P-384"], "alert 40"),
+    ("its own certificate twice, then the chain", "deep", ["-cert_chain", "twice.chain"], ["ChaCha20 X25519"]),
+    ("the chain out of order", "deep", ["-cert_chain", "mixed.chain"], ["ChaCha20 X25519"]),
+    ("an intermediate missing", "deep", ["-cert_chain", "short.chain"], "does not end at a trusted root"),
+    ("an intermediate with another key", "deep", ["-cert_chain", "forged.chain"], "broken certificate chain"),
+    ("signed by a certificate that is no CA", "under", ["-cert_chain", "notca.chain"], "is not a CA"),
+    ("two CAs that sign each other", "loop", ["-cert_chain", "loop.chain"], "does not end at a trusted root"),
     ("AES-256 only", "ec", ["-ciphersuites", "TLS_AES_256_GCM_SHA384"], "alert 40"),
 ]
 
 
+def vmfree(g, arg, what):
+    out = g.cmd("/lib/cftunnel/vmfree " + arg, tmo=240)
+    print("\n".join(l for l in out.splitlines() if l.startswith("vmfree: ")), flush=True)
+    check(what, "vmfree: passed" in out, out[-500:])
+
+
+def pauses():
+    """how long the curves stop the other programs, in instructions"""
+    img = os.path.join(OUT, "pauses.bin")
+    shutil.copyfile(os.path.join(OUT, "flash.bin"), img)
+    os.environ["ICOUNT"] = "2"
+    try:
+        g = Guest(img, [], LOG + ".pauses")
+    finally:
+        del os.environ["ICOUNT"]
+    try:
+        g.wait(r"\n; ", 180)	# slow to boot, counting instructions
+        vmfree(g, "-p", "other programs run during the curves")
+    finally:
+        g.kill()
+        os.unlink(img)
+
+
 def main():
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    pauses()
     img = os.path.join(OUT, "run.bin")
     with open(os.path.join(OUT, "flash.bin"), "rb") as f, open(img, "wb") as t:
         t.write(f.read())
@@ -180,6 +212,7 @@ def main():
         check("the RFCs' test vectors", "test vectors ok" in out, out)
         if failed:
             sys.exit(1)
+        vmfree(g, "", "the curves with the VM released")
         for name, key, args, want in CASES:
             p, port = server(key, "-WWW", *args)
             fw = Forwarder(lambda: socket.create_connection(("127.0.0.1", port)))
