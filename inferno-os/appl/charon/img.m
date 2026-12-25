@@ -15,6 +15,8 @@ Img: module {
 		height:	int;
 		origw:	int;
 		origh:	int;
+		maxw:	int;	# shrink a picture larger than this (0: as it is)
+		maxh:	int;
 		mtype:	int;
 		i:		int;
 		curframe:	int;
@@ -111,5 +113,6 @@ Img: module {
 
 	init: fn(cu: CharonUtils);
 	supported: fn(mtype: int) : int;
+	shrink: fn(w, h, maxw, maxh: int): (int, int);
 	closest_rgbpix: fn(r, g, b: int) : int;
 };

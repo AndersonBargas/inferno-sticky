@@ -53,10 +53,13 @@ Power: module
 };
 
 Bar: con 32;			# wm's toolbar
-EpdWait: con 2500;		# ms for the panel to show the screen before the sleep
+ShownMax: con 20000;		# ms the sleep waits for the panel; the screen takes 3 to 6 s
+EpdWait: con 2500;		# ms, on a board whose panel cannot tell
 
 menuopen := 0;
 asleep := 0;
+scr: ref Tk->Toplevel;		# the sleep screen; not `t', which the menu destroys as it closes
+scrstop: chan of int;		# ends the process that serves it
 empty: chan of int;		# the battery screen is up: a send takes it away
 
 init(ctxt: ref Draw->Context, argv: list of string)
@@ -81,7 +84,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		return;
 	}
 	if(argv != nil && hd argv == "-s"){
-		sleepnow(ctxt);
+		guardsleep(ctxt);
 		return;
 	}
 	menu(ctxt);
@@ -134,7 +137,9 @@ daemon(ctxt: ref Draw->Context)
 # A window the wm cannot make (out of memory: the Sticky's PSRAM all
 # reserved) raises in the menu or the sleep screen.  Without these the
 # flag stayed set and every later hold was ignored until a restart; and
-# a short press still sleeps, without its screen.
+# a short press still sleeps, with a small notice for a screen, which
+# needs 8 KB instead of 96 (at 2x), or with a blank one, which the kernel
+# makes with no memory at all.
 guardmenu(ctxt: ref Draw->Context)
 {
 	{
@@ -149,17 +154,36 @@ guardmenu(ctxt: ref Draw->Context)
 
 guardsleep(ctxt: ref Draw->Context)
 {
+	if(asleep)
+		return;
+	asleep = 1;
+	what := "full";
 	{
-		sleepnow(ctxt);
+		sleepscreen(ctxt);
 	}exception e{
 	"*" =>
-		sys->print("power: sleep screen failed: %s; sleeping without it\n", e);
-		sleeplog("sleep");
-		if((err := ctl("/dev/power", "sleep")) != nil)
-			sys->fprint(sys->fildes(2), "power: sleep: %s\n", err);
-		sleeplog("woke");
-		asleep = 0;
+		sys->print("power: sleep screen failed: %s\n", e);
+		what = "notice";
+		{
+			takeaway();	# its memory is for the notice
+			notice(ctxt);
+		}exception e2{
+		"*" =>
+			sys->print("power: sleep notice failed: %s; sleeping with a blank screen\n", e2);
+			what = "blank";
+		}
 	}
+	{
+		if(what == "blank")
+			takeaway();
+		gosleep(what);
+		takeaway();
+	}exception e{
+	"*" =>
+		sys->print("power: %s\n", e);
+	}
+	scr = nil;
+	asleep = 0;
 }
 
 guardempty(ctxt: ref Draw->Context, done: chan of int)
@@ -212,48 +236,113 @@ fullscreen(ctxt: ref Draw->Context, name: string): ref Tk->Toplevel
 # The sleep screen
 #
 
-sleepnow(ctxt: ref Draw->Context)
+sleepscreen(ctxt: ref Draw->Context)
 {
-	if(asleep)
-		return;
-	asleep = 1;
 	hidekbd();
-	t = fullscreen(ctxt, "Sleep");
-	r := t.screenr;
+	scr = fullscreen(ctxt, "Sleep");
+	r := scr.screenr;
 	k := 1;
 	if(r.dx() >= 600)
 		k = 2;
-	(paper, ink) := colours(t);
+	(paper, ink) := colours(scr);
 	if(savedsleep() == "dark")
 		(paper, ink) = (ink, paper);
-	mask := t.display.open(sys->sprint("/icons/sleep-%d.bit", k));
+	mask := scr.display.open(sys->sprint("/icons/sleep-%d.bit", k));
 	sys->print("power: sleep screen %dx%d k=%d paper=%.8ux ink=%.8ux mask=%d\n",
 		r.dx(), r.dy(), k, paper, ink, mask != nil);
 	if(mask == nil){
-		tkcmd(t, "label .l -borderwidth 0 -text zZz");
-		tkcmd(t, "pack .l -expand 1 -fill both");
+		tkcmd(scr, "label .l -borderwidth 0 -text zZz");
+		tkcmd(scr, "pack .l -expand 1 -fill both");
 	}
-	tkcmd(t, "update");
+	tkcmd(scr, "update");
 	# a flashing full refresh for the picture, as e-readers do: the
 	# partials' residue does not stay on the glass while it sleeps,
 	# and it is the refresh that shows the 4 tones
 	ctl("/dev/epdctl", "clean grey");
-	tkclient->onscreen(t, "exact");
-	if(mask != nil && paint(t.image, mask, paper, ink))
-		ctl("/dev/epdctl", "clean grey");	# if the empty window was already shown
-	tkclient->startinput(t, "ptr"::nil);
-	stop := chan of int;
-	spawn tkclient->handler(t, stop);
+	onscreen();
+	if(mask != nil)
+		paint(scr.image, mask, paper, ink);
+}
 
-	sys->sleep(EpdWait);		# the panel shows it before the sleep
-	sleeplog("sleep");
+# The wm says no when there is no memory for the window's image, and
+# tkclient drops that answer: the device slept with the old screen on the
+# glass, as if it had hung.
+onscreen()
+{
+	tkclient->onscreen(scr, "exact");
+	if(scr.image == nil)
+		raise "fail:no image for the window";
+	tkclient->startinput(scr, "ptr"::nil);
+	c := chan of int;
+	spawn tkclient->handler(scr, c);
+	scrstop = c;
+}
+
+takeaway()
+{
+	if(scrstop != nil)
+		scrstop <-= 1;
+	scrstop = nil;
+	if(scr != nil)
+		tkcmd(scr, "destroy .");
+	scr = nil;
+}
+
+# the sleep screen of a device with no memory for the other one
+notice(ctxt: ref Draw->Context)
+{
+	(scr, nil) = tkclient->toplevel(ctxt, "", "Sleep", Tkclient->Plain);
+	r := scr.screenr;
+	font := "/fonts/lucidasans/boldlatin1.8.font";
+	k := 1;
+	if(r.dx() >= 600){
+		font = "/fonts/lucidasans/boldlatin1.13.font";
+		k = 2;
+	}
+	(dx, dy) := (160*k, 48*k);
+	tkcmd(scr, sys->sprint(". configure -bd 0 -width %d -height %d -x %d -y %d",
+		dx, dy, r.min.x + (r.dx() - dx)/2, r.min.y + (r.dy() - dy)/2));
+	tkcmd(scr, "pack propagate . 0");
+	tkcmd(scr, "label .l -borderwidth 2 -relief raised -font "+font+" -text {Sleeping}");
+	tkcmd(scr, "pack .l -expand 1 -fill both");
+	tkcmd(scr, "update");
+	ctl("/dev/epdctl", "clean");
+	onscreen();
+	sys->print("power: sleep notice %dx%d\n", dx, dy);
+}
+
+# The screen of the sleep, if there was memory for one, is drawn: once it
+# is on the glass, sleep.  A panel that does not show it does not stop the sleep:
+# the battery is worth more than the picture.  /data/sleeplog says how it
+# went.
+gosleep(what: string)
+{
+	if(scr != nil){
+		t0 := sys->millisec();
+		if((err := shown()) != nil){
+			sys->print("power: sleep screen not on the glass: %s; sleeping\n", err);
+			what += "-not-shown";
+		}else
+			sys->print("power: sleep screen on the glass after %d ms\n", sys->millisec() - t0);
+	}else
+		ctl("/dev/epdctl", "blank 1");
+	sleeplog("sleep", " screen="+what);
 	if((err := ctl("/dev/power", "sleep")) != nil)
 		sys->fprint(sys->fildes(2), "power: sleep: %s\n", err);
-	sleeplog("woke");
-	stop <-= 1;
-	tkcmd(t, "destroy .");
-	t = nil;
-	asleep = 0;
+	ctl("/dev/epdctl", "blank 0");	# a sleep that was refused did not use it
+	sleeplog("woke", "");
+}
+
+# Wait for the panel to show what was drawn.  It used to be 2.5 s and no
+# question: with the CPU busy the device slept before the refresh.
+shown(): string
+{
+	(ok, nil) := sys->stat("/dev/epdctl");
+	if(ok < 0){
+		sys->sleep(EpdWait);
+		return nil;
+	}
+	return ctl("/dev/epdctl", "shown "+string ShownMax);
 }
 
 # The wm keeps the docked on-screen keyboard above every window, the
@@ -281,17 +370,15 @@ hidekbd()
 # the screen slept on blank paper (seen in QEMU).  The mask has the
 # paper at its highest value and the ink at 0, so the window is filled
 # with ink and the paper goes through the mask.
-paint(win: ref Image, mask: ref Image, paper, ink: int): int
+paint(win: ref Image, mask: ref Image, paper, ink: int)
 {
-	if(win == nil)
-		return 0;
 	d := win.display;
 	win.draw(win.r, d.color(ink), nil, Point(0, 0));
 	# centred: the mask is the size of the screen at its scale
 	o := Point((win.r.dx() - mask.r.dx())/2, (win.r.dy() - mask.r.dy())/2);
 	win.draw(mask.r.addpt(win.r.min.add(o)), d.color(paper), mask, mask.r.min);
+	ctl("/dev/epdctl", "clean grey");	# if the empty window was already shown
 	win.flush(Draw->Flushnow);
-	return 1;
 }
 
 # sleepscreen= in /data/config: "light" (nil, the default) or "dark"
@@ -547,11 +634,13 @@ tkcmd(top: ref Tk->Toplevel, s: string): string
 }
 
 # /data/sleeplog: one line before each sleep and one after the wake,
-# with the /dev/power line (uptime, sleeps, lastwake).  It survives a
+# with the /dev/power line (uptime, sleeps, lastwake) and what the glass
+# shows (screen=full, notice or blank; -not-shown: the panel did not
+# confirm it).  It survives a
 # reset, so a sleep with no "woke" after it is a wake that never came.
 SleepLogMax: con 8192;
 
-sleeplog(tag: string)
+sleeplog(tag, more: string)
 {
 	name := "/data/sleeplog";
 	(ok, d) := sys->stat(name);
@@ -568,7 +657,7 @@ sleeplog(tag: string)
 	p := readfile("/dev/power");
 	if(p != nil && p[len p - 1] == '\n')
 		p = p[0:len p - 1];
-	sys->fprint(fd, "%s %s\n", tag, p);
+	sys->fprint(fd, "%s %s%s\n", tag, p, more);
 }
 
 ctl(file, s: string): string

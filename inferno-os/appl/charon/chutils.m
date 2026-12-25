@@ -281,6 +281,7 @@ CharonUtils: module
 	# The bytes a ByteSource holds now: data[0] is byte `off' of the
 	# response.  One ref, replaced whole, so a reader in another
 	# process always sees an array and its offset together.
+	Pagemem: con 400;	# KB a page leaves to the rest of the system: see memleft
 	Enomem: con "out of memory";	# ByteSource.err: no room for the response
 
 	Win: adt
@@ -354,6 +355,8 @@ CharonUtils: module
 	gen: int;	# go generation number
 	ckclient: ref Cookiesrv->Client;
 
+	memleft: fn(): int;
+	canshow: fn(u: ref Url->Parsedurl): int;
 	init: fn(ch: Charon, me: CharonUtils, argl: list of string, evch: chan of ref E->Event, cksrv: Cookiesrv, ckclient: ref Cookiesrv->Client) : string;
 
 	# Dispatcher functions

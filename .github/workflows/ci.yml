@@ -14,8 +14,9 @@
 #                 same image (scripts/healthtest-qemu.py).
 #   clocks        the kernel's clocks at the end of their range, on images
 #                 with failpoints (scripts/clocktest-qemu.py).
-#   faultio       I2C and flash that fail inside the kernel, on the same images
-#                 (scripts/faultio-qemu.py).
+#   faultio       I2C, flash and e-ink panel that fail inside the kernel, on the
+#                 same images (scripts/faultio-qemu.py), and light sleep that
+#                 fails at each step (scripts/sleeptest-qemu.py).
 #   riscv         the RV32 kernel (docs/riscv.md): shell and tests on stock
 #                 QEMU, and the ESP32-S31 image on Espressif's emulator.
 name: ci
@@ -50,6 +51,9 @@ jobs:
 
       - name: I2C, touch and microSD drivers on the host, with faults
         run: ./scripts/test-bus.sh
+
+      - name: Taps read late, on the host
+        run: ./scripts/test-pointer.sh
 
       - name: ChaCha20-Poly1305 against the RFC 8439 vectors
         run: ./scripts/test-ccpoly.sh
@@ -138,7 +142,7 @@ jobs:
         run: |
           . ./scripts/env.sh
           export BOARD=reterminal-sticky
-          OUT=$PWD/out/clocktest ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log; exit 1; }
+          EPDPARTIAL=1 OUT=$PWD/out/clocktest ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log; exit 1; }
           WIFI=3 WIFIPHY=0 OUT=$PWD/out/clockwifi ./scripts/faulttest-qemu.sh build > /tmp/clocktest.log 2>&1 || { tail -50 /tmp/clocktest.log | cut -c1-2000; exit 1; }
           git status --short
 
@@ -253,6 +257,10 @@ jobs:
         if: success() || failure()
         run: ./scripts/smoke-qemu.sh reterminal-sticky
 
+      - name: Touches and screenshots over the serial line
+        if: success() || failure()
+        run: python3 scripts/stickyctl-qemu.py
+
       - name: Out-of-memory tests (pools, JIT), failpoint image
         if: success() || failure()
         run: ./scripts/faulttest-qemu.sh run
@@ -260,6 +268,10 @@ jobs:
       - name: Hangs and crashes (watchdog, crash record, safe boot)
         if: success() || failure()
         run: python3 scripts/healthtest-qemu.py
+
+      - name: Letters whose font is not in the image
+        if: success() || failure()
+        run: python3 scripts/fonttest-qemu.py
 
       - name: Keys nobody reads
         if: success() || failure()
@@ -365,7 +377,7 @@ jobs:
   faultio:
     needs: [build, qemu]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -389,6 +401,10 @@ jobs:
 
       - name: I2C and flash that fail
         run: python3 scripts/faultio-qemu.py
+
+      - name: Light sleep that fails or is killed at each step
+        if: ${{ !cancelled() }}
+        run: python3 scripts/sleeptest-qemu.py
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -14,6 +14,13 @@ enum {
 
 //int expdebug;
 
+/*
+ * An RSA key's exponentiation takes a good part of a second on a small
+ * machine: a kernel that does not preempt sets this to let the other
+ * processes run (os/esp32s3/health.c).
+ */
+void	(*mpyield)(void);
+
 void
 mpexp(mpint *b, mpint *e, mpint *m, mpint *res)
 {
@@ -57,6 +64,8 @@ mpexp(mpint *b, mpint *e, mpint *m, mpint *res)
 	j = 0;
 	for(;;){
 		for(; bit != 0; bit >>= 1){
+			if(mpyield != nil)
+				mpyield();
 			mpmul(t[j], t[j], t[j^1]);
 			if(bit & d)
 				mpmul(t[j^1], b, t[j]);

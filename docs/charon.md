@@ -62,20 +62,76 @@ In QEMU (`make image QEMUETH=1`, slirp network):
 Still to do on the device: the time of a handshake (RSA verification at
 160 MHz) and of the first load of the roots.
 
-## A new size while a page is on its way
+## A new size
 
-A window that changes size lays its page out again, from the server: `Ereshape`
-in `charon.b` goes to the current entry of the history. A maximised window
-changes size whenever the on-screen keyboard opens or closes, and a page
-enters the history only once its header is here. So closing the keyboard
-after typing an address used to stop that fetch and load the page before it
-again (the start page, on a fresh Charon), with "Done" on the status line.
-While a page is on its way (`fetching`) the new size now leaves the fetch
+A maximised window changes its height, and only that, whenever the on-screen
+keyboard opens or closes. The lines stay where they are, so `Ereshape` in
+`charon.b` only gives the page a new view and new scrollbars
+(`Frame.newheight`): nothing is fetched or laid out again, and a form keeps
+what was typed in it. This holds while a page is on its way too.
+
+Another width lays the page out again, from the server: `Ereshape` goes to the
+current entry of the history. A page enters the history only once its header
+is here, so while one is on its way (`fetching`) the new size leaves the fetch
 alone, and the layout uses it when the document comes.
+
+The address field belongs to whoever types in it. A page that comes, or fails,
+writes its address there only if the field still holds what Charon last put or
+took there (`urlwas` in `gui.b`). Following a link, back and next give the
+field back to Charon.
 
 A page that cannot be had (no such name, connection refused, a TLS error, not
 enough memory) shows its address and the reason in the window, not only on
 the status line, which the keyboard covers when the window is not maximised.
+
+## Pages too large for the memory
+
+The front page of a portal (www.uol.com.br: 706 KB of HTML for 14 KB of text,
+171 pictures, 426 links) takes more than the Sticky has left. What Charon does,
+in this order:
+
+- Pictures it has no decoder for are not asked for when the name tells (WebP,
+  AVIF, SVG), and let go of at the header when only the type does. On that
+  page they are 163 of the 171. New pictures wait for no one: with less than
+  800 KB left (`2*Pagemem`) they are left out.
+- The page is read through a window (`mkroom` in `chutils.b`) that waits for
+  the layout before it grows, and shrinks again after a large token.
+- With less than 400 KB left (`Pagemem`, `memleft` in `chutils.b`), after a
+  second for the garbage collector, the pictures still on their way are
+  dropped and no more are asked for (`dropimages` in `layout.b`): text first.
+- A menu (`<nav>`) that comes after the first 100 KB of a page is left out
+  while the page is read, before it costs any memory, and the page says so:
+  "[Large page: its menus are left out]". That is `Bigpage` in `build.b`. The
+  links in the menus are lost, the rest of the page is not. A list (`<ul>`)
+  counts as a menu when the first heading of the page follows within 400
+  tokens; without one it is shown, since it may be all the page has. On such
+  a page a picture that will not come takes no room, and one that was a link
+  is lost. All this puts the first headline of www.uol.com.br on the first
+  screen. The menus need the element stack, so it is off with `-css 0`.
+- If that is not enough, the page ends there: what came stays, the
+  last line is "[The rest of this page did not fit in the memory]" and the
+  status line says so too. An allocation that fails in the middle does the
+  same (`cutshort` in `layout.b`). Only a page of which nothing could be
+  shown yet gives the "too large" error.
+
+A server may close a connection it promised to keep. Over TLS the next request
+then fails on the write; it is sent again on a new connection, except for a
+form (`runnetconn`). Before, the page stayed at "Fetching" for ever.
+
+Stopping a page could also hang every later name lookup until a restart:
+`ndb/cs` and `ndb/dns` killed the lookups of a client that went away, and one
+killed while it read the database kept its lock. They now run to their end.
+
+## Small screen, few glyphs
+
+- A picture is shrunk to the width of the window and to two thirds of its
+  height (`maximage` in `layout.b`), unless it is an image map. One that does
+  not come, or was not asked for, takes no room.
+- Text for screen readers only ("Skip to content"), which style sheets clip
+  to nothing (`clip`, `clip-path`), is not shown.
+- `/fonts/charon` has the Latin letters and no more. Typographic quotes,
+  dashes, dots and a few signs are replaced by what it has (`plain` in
+  `build.b`).
 
 ## HTML5
 

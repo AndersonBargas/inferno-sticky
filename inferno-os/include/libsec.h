@@ -418,6 +418,7 @@ PEMChain *readcertchain(char *filename);
  * X25519, P-256 and P-384 (x25519.c, ecc.c) and the RFC 6979 nonce of
  * ECDSA (nonce.c), from InferNode, for cftunnel's TLS 1.3 and QUIC
  */
+extern void	(*curveyield)(void);	/* called every few ms by all of them */
 void	x25519(uchar out[32], uchar scalar[32], uchar point[32]);
 void	x25519_base(uchar out[32], uchar scalar[32]);
 

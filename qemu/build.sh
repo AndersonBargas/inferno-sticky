@@ -25,6 +25,8 @@
 #                            mapped (a slot rewritten by OTA ran stale code)
 #   0005-esp32s3-timg-watchdog-reset.patch
 #   - the watchdogs of the timer groups reset the chip, with their cause
+#   0006-esp32s3-ssd1677-bit-bang.patch
+#   - the panel takes its bytes from the GPIOs too, as when SPI2 failed
 #
 # Requirements (macOS/Homebrew): glib, pixman, sdl2, libgcrypt, ninja, meson.
 #   brew install glib pixman sdl2 libgcrypt ninja meson pkg-config

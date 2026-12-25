@@ -211,6 +211,7 @@ void		poolsetchunk(Pool *, int);
 int		postnote(Proc *, int, char *, int);
 int		pprint(char*, ...);
 int		preemption(int);
+void		yieldtick(void);
 void		printinit(void);
 void		procctl(Proc*);
 void		procdump(void);
