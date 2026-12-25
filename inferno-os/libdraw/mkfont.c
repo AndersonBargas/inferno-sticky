@@ -47,6 +47,8 @@ mkfont(Subfont *subfont, Rune min)
 	c->offset = 0;
 	c->name = 0;	/* noticed by freeup() and agefont() */
 	c->subfontname = 0;
+	c->missing = 0;
+	c->told = 0;
 	font->subf[0].age = 0;
 	font->subf[0].cf = c;
 	font->subf[0].f = subfont;

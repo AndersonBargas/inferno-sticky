@@ -238,6 +238,7 @@ void
 boardsleepprep(void)
 {
 	touchsuspend();
+	faultstep(StepTouchoff);
 	epdsleeplock();
 }
 

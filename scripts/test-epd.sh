@@ -26,7 +26,7 @@ grep -q 'hostreg(SYSTIMER+STUNIT0_OP) =' "$OUT/epd-host.c" || {
 
 # the release flags (.github/workflows/release.yml), and what is optional
 # each run has its own clock: all of them at once
-for conf in "" "-DEPDSPI=0" "-DEPDWIN=1"; do
+for conf in "" "-DEPDSPI=0"; do
 	bin=$OUT/test$(echo "$conf" | tr -dc 'A-Z0-9')
 	# shellcheck disable=SC2086
 	${CC:-cc} -std=c11 -O2 -g -w -fno-strict-aliasing \

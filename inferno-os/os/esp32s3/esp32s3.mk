@@ -85,7 +85,6 @@ endif
 #                autoteste do SPI2 roda de qualquer jeito)
 #   EPDUS=1      esperas pelo SYSTIMER em vez do laco de delay()
 #   EPDQUIET=ms  janela de silencio antes de mandar a imagem (100)
-#   EPDWIN=1     partial mono manda so' as linhas que mudaram (padrao 0: o quadro inteiro; o 1 deixou texto quebrado no vidro)
 #   EPDSKIPFILL=0 mantem FILL_OLD/FILL_NEW em todo refresh (1 = so' no 1o)
 # Botoes fisicos (GPIO4/5/6, ver docs/port-plan.md §73 e buttons.c):
 #   BUTTONSTEST=1  roteiro sintetico do driver no QEMU (sem botoeira)
@@ -109,9 +108,6 @@ endif
 # long after its first drawing not yet shown (500; 0 = when it stops).
 ifdef EPDMAXWAIT
 CFLAGS += -DEPDMAXWAIT=$(EPDMAXWAIT)
-endif
-ifdef EPDWIN
-CFLAGS += -DEPDWIN=$(EPDWIN)
 endif
 ifdef EPDPARTIAL
 CFLAGS += -DEPDPARTIAL=$(EPDPARTIAL)
@@ -645,7 +641,7 @@ rootsel.o: rootsel.c rootfs-console.h rootfs-full.h
 
 # INITMOD/FBDUMPMS/TRACE/TOUCHTEST/TOUCHDIAG entram no CFLAGS: guarda o valor usado no
 # main.o para trocar de imagem sem precisar de `touch main.c`.
-IMGCONF = $(BOARD)|$(INITMOD)|$(INITBINDI)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDMAXWAIT)|$(EPDWIN)|$(EPDPARTIAL)|$(EPDDITHER)|$(EPDAREAPCT)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(BLE)|$(POWERMODE)|$(FLASHWRTEST)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(FAULTTEST)|$(MEMTEST)|$(JIT)|$(JITPROF)|$(MATH)
+IMGCONF = $(BOARD)|$(INITMOD)|$(INITBINDI)|$(FBDUMPMS)|$(TOUCHTEST)|$(TOUCHDIAG)|$(EPDSPI)|$(EPDUS)|$(EPDQUIET)|$(EPDQUIETMAX)|$(EPDMAXWAIT)|$(EPDPARTIAL)|$(EPDDITHER)|$(EPDAREAPCT)|$(EPDSKIPFILL)|$(EPDNOSKIP)|$(EPDFAST)|$(CPU240FORCE)|$(BEAT)|$(LATEINIT)|$(IRQTEST)|$(CLOCKPREEMPT)|$(WINTEST)|$(BUTTONSTEST)|$(WIFI)|$(WIFIPHY)|$(WIFITRACE)|$(WIFIPROF)|$(WIFIKICK)|$(WIFIRST1)|$(WIFIINT)|$(WIFISAE)|$(BLE)|$(POWERMODE)|$(FLASHWRTEST)|$(DATARO)|$(BQTEST)|$(PROFILE)|$(TODTEST)|$(DISPROF)|$(DISPROFMS)|$(DISPAIR)|$(DISPROFNOEXIT)|$(IDLEGC)|$(HOTDEC)|$(BATGUARD)|$(BATLOW)|$(TOUCHWAKERETRY)|$(DRAMSTACK)|$(CACHEBIG)|$(IRAMHOT)|$(CCOUNTDELAY)|$(IDLEWAIT)|$(PERFDRAW)|$(QEMUETH)|$(KEYRING)|$(JITTEST)|$(FAULTTEST)|$(MEMTEST)|$(JIT)|$(JITPROF)|$(MATH)
 IMGSTAMP = .imgconf
 # O `sleep 1; touch` e' de proposito: o make compara mtime com resolucao
 # de 1 segundo e um `make image` rapido logo depois de outro cai no mesmo
@@ -713,18 +709,18 @@ rootfs:
 	# FS with no /dev, /prog, /chan, /env, /mnt, /tmp or /data, the
 	# boot binds would fail and the terminal would come up with no
 	# /dev/draw.  Recreate them here, before mkroot.py walks the tree.
-	mkdir -p $(WS)/rootimg/dev $(WS)/rootimg/prog $(WS)/rootimg/chan \
-		$(WS)/rootimg/env $(WS)/rootimg/mnt $(WS)/rootimg/tmp \
-		$(WS)/rootimg/data $(WS)/rootimg/net $(WS)/rootimg/n
+	mkdir -p $(ROOTDIR)/dev $(ROOTDIR)/prog $(ROOTDIR)/chan \
+		$(ROOTDIR)/env $(ROOTDIR)/mnt $(ROOTDIR)/tmp \
+		$(ROOTDIR)/data $(ROOTDIR)/net $(ROOTDIR)/n
 	# mount points for authentication (docs/auth.md): factotum and keyfs
 	# serve on /mnt/factotum and /mnt/keys, keys live under /usr and
 	# /keydb (bound to /data or /tmp at run time), /n for mounts
 	# (and /mnt/registry for ndb/registry, which ndb/mdns -r feeds: docs/mdns.md)
 	# (/n/temp: pipefile binds its pipe there; /n/sd: the microSD card, module/sdcard.m)
 	# (/n/ble: blefs, docs/ble.md)
-	mkdir -p $(WS)/rootimg/mnt/factotum $(WS)/rootimg/mnt/keys $(WS)/rootimg/mnt/registry \
-		$(WS)/rootimg/n/remote $(WS)/rootimg/n/client $(WS)/rootimg/n/temp $(WS)/rootimg/n/sd $(WS)/rootimg/n/ble $(WS)/rootimg/usr \
-		$(WS)/rootimg/keydb $(WS)/rootimg/fd
+	mkdir -p $(ROOTDIR)/mnt/factotum $(ROOTDIR)/mnt/keys $(ROOTDIR)/mnt/registry \
+		$(ROOTDIR)/n/remote $(ROOTDIR)/n/client $(ROOTDIR)/n/temp $(ROOTDIR)/n/sd $(ROOTDIR)/n/ble $(ROOTDIR)/usr \
+		$(ROOTDIR)/keydb $(ROOTDIR)/fd
 	python3 $(WS)/hostbuild/mkroot.py $(WS)/rootimg-console \
 		rootfs-console.c --prefix console --section .iromdata
 	python3 $(WS)/hostbuild/mkroot.py $(ROOTDIR) \

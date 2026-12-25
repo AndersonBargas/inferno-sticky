@@ -77,6 +77,7 @@ void	boardsleepprep(void);
 void	boardsleepdone(ulong);
 void	boardsleepwoke(ulong);
 void	sleephook(char*, void(*)(void), void(*)(void));	/* sleep.c */
+void	kprocsure(char*, void(*)(void*));
 void	devsquiet(void);
 void	devsresume(void);
 int	boardsleepdelegate(char*);
@@ -94,7 +95,6 @@ void	epdsetquiet(int);	/* base silence window (energy profile) */
 void	epdcleansoon(int);	/* next refresh is a full; 1: in true greys */
 void	epdsetdither(int);	/* grey dithered in the fast partial, or true grey */
 extern	int	epddither;
-char*	fullname(void);
 void	epdwipe(int);		/* the glass black and white n times (epd.c) */
 extern	int	epdmaxwait;	/* ms a pending drawing may wait for quiet (epd.c) */
 void	epdsetmaxwait(int);
@@ -102,8 +102,6 @@ extern	int	epdcleanms;	/* quiet ms before a clean that is due (epd.c) */
 void	epdsetcleanidle(int);
 extern	int	epdpartall;	/* partials of any size before a clean (epd.c) */
 void	epdsetcleanevery(int);
-extern	int	epdfullmono;	/* fulls with the 0xF7 waveform (epd.c) */
-extern	int	epdpulse;	/* partials with our waveform (epd.c) */
 void	epdfadetest(int);
 void	epdmarkdirty(int, int, int, int);
 char*	epdwatch(void);
@@ -342,6 +340,8 @@ enum {
 	FaultProg,
 	FaultErase,
 	FaultRead,
+	FaultStep,
+	FaultChip,
 	NFaultclass,
 };
 enum {
@@ -355,11 +355,27 @@ enum {
 	FaultEraselost,
 	FaultReadfail,
 	FaultReadbit,
+	FaultError,
+	FaultHold,
+	FaultReject,
+	FaultWoke,
+};
+enum {
+	/* the steps of a light sleep that can fail (faultstep) */
+	StepAsked	= 1,	/* its turn, nothing stopped yet */
+	StepDevoff,		/* before each device of sleephook stops */
+	StepBoard,		/* those stopped; the touch and the panel not */
+	StepTouchoff,		/* the touch too */
+	StepPaneloff,		/* the panel's bus is held (its power is already off) */
+	StepQuiet,		/* everything stopped */
+	StepProc,		/* the process of a device starts (kprocsure) */
 };
 #ifdef FAULTTEST
 int	faultop(int, ulong);
+void	faultstep(int);
 #else
 #define	faultop(class, addr)	0
+#define	faultstep(step)
 #endif
 
 /*
