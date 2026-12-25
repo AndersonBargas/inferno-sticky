@@ -2420,7 +2420,8 @@ epdwatch(void)
 		 * o beat mostra `epdflush' crescendo e `ref' parado.
 		 */
 		since = tfirstdirty;	/* not the last: flushes may never stop */
-		if(lastrefend && (int)(lastrefend - since) > 0)
+		/* by age: a refresh more than 2^31 us ago must not look newer */
+		if(lastrefend && usince(lastrefend) < usince(since))
 			since = lastrefend;
 		if(!epdinrefresh && ndirty > 0 && usince(since) > 3000000){
 			if(!laststale || usince(laststale) > 5000000){

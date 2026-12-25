@@ -92,6 +92,7 @@ static uchar	fb[PANELW*PANELH];
 static int	W, H;
 static int	nbad, verbose;
 static char	*test = "?";
+static int	nstuck;		/* the watch said that the kproc is stuck */
 
 /* one client: `left' drawings, `every' us apart, from `next' on */
 static struct { uvlong next; int every, left; void (*draw)(void); } client;
@@ -208,6 +209,8 @@ print(char *f, ...)
 	unsigned v, base;
 	int n, i;
 
+	if(strstr(f, "waking the kproc") != nil)
+		nstuck++;
 	if(!verbose)
 		return;
 	va_start(a, f);
@@ -1223,6 +1226,26 @@ testfaultctl(void)
 	settle();
 }
 
+/* a screen left alone past the ends of the 32-bit clock (2^31, 2^32 us) */
+static void
+testrest(void)
+{
+	static int min[] = {10, 36, 50, 71, 72, 100};
+	int i, n;
+
+	for(i = 0; i < nelem(min); i++){
+		test = "drawing after a rest";
+		settle();
+		n = nstuck;
+		now += min[i]*60*(uvlong)Sec;
+		block(0, 0, 8, 8, fb[0] ? 0 : 0xff);
+		run(10*Sec);
+		if(nstuck != n)
+			bad("false alarm of a stuck kproc", min[i], nstuck - n);
+		checkglass("the drawing");
+	}
+}
+
 static void
 testdead(void)
 {
@@ -1284,6 +1307,7 @@ main(int argc, char **argv)
 		testmonofull();
 		testfaults();
 		testfaultctl();
+		testrest();
 		testdead();
 	}
 	if(nbad){

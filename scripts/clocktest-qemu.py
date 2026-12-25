@@ -208,6 +208,7 @@ def idle(secs):
         c.draws("typing", lambda: c.m.type("echo clock"))
         c.menu()
         c.expect("the jump hit a refresh", b"WATCHDOG" not in c.m.out)
+        c.expect("a false alarm of the panel", b"without a refresh" not in c.m.out)
     f.__doc__ = "a screen left alone for %d s" % secs
     return f
 
