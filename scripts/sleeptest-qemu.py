@@ -87,7 +87,8 @@ class Sticky(ct.Sticky):
         return self.m.out[start:]
 
     def msec(self):
-        return int(re.search(rb"(?m)^ *(\d+) *$", self.run("cat /dev/msec; echo")).group(1))
+        # a line of the kernel may come between the number and its newline
+        return int(re.search(rb"(?m)^ *(\d+) *(?:\r?$|\[)", self.run("cat /dev/msec; echo")).group(1))
 
     def fault(self, cmd):
         self.expect("`%s' refused" % cmd, b"write error" not in self.run("echo '%s' > /dev/faultctl" % cmd))
