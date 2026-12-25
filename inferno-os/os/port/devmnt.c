@@ -17,6 +17,7 @@
  */
 
 #define MAXRPC (IOHDRSZ+8192)
+#define Nclunk	8	/* times a Tclunk is sent again after an interruption */
 
 struct Mntrpc
 {
@@ -573,19 +574,31 @@ mntclunk(Chan *c, int t)
 {
 	Mnt *m;
 	Mntrpc *r;
+	int i;
 
 	m = mntchk(c);
-	r = mntralloc(c, m->msize);
-	if(waserror()){
+	/*
+	 * A process killed here flushes its request like any other, and the
+	 * server may then drop it without looking at it.  But the caller frees
+	 * c, whatever happens, and its fid goes to the next file: with the old
+	 * one still in use at the server, that file could not be opened.  So
+	 * ask again; not for ever, as Rflush could be all a server says.
+	 */
+	for(i = 0; ; i++){
+		r = mntralloc(c, m->msize);
+		if(waserror()){
+			mntfree(r);
+			if(i < Nclunk && strcmp(up->env->errstr, Eintr) == 0)
+				continue;
+			nexterror();
+		}
+		r->request.type = t;
+		r->request.fid = c->fid;
+		mountrpc(m, r);
+		poperror();
 		mntfree(r);
-		nexterror();
+		break;
 	}
-
-	r->request.type = t;
-	r->request.fid = c->fid;
-	mountrpc(m, r);
-	mntfree(r);
-	poperror();
 }
 
 void

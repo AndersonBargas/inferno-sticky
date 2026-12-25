@@ -84,7 +84,11 @@ compilador. Assim o kernel e os `.dis` nunca vêm de compiladores diferentes
   [`9p-resilient.md`](9p-resilient.md#tested-in-qemu). Na mesma imagem,
   `scripts/netdrop/hold.py` (uns 2 minutos) abre conexões que ninguém lê e
   confere que a rede continua:
-  [`stability.md`](stability.md#connections-nobody-reads-149).
+  [`stability.md`](stability.md#connections-nobody-reads-149). E
+  `scripts/netdrop/kill.py` (uns 3 minutos) mata dezenas de programas com a
+  rede muda e confere que o shell responde e que tudo volta ao que era,
+  e `scripts/netdrop/late.py` (uns 2 minutos) atrasa, troca de ordem e repete
+  as respostas 9P: [`stability.md`](stability.md#9p-149).
 - **ChaCha20-Poly1305** (`scripts/test-ccpoly.sh`): os vetores da RFC 8439,
   todos os tamanhos até 256 bytes em todos os alinhamentos e etiquetas
   forjadas, no host. O cliente TLS inteiro é testado no QEMU por

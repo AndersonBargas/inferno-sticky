@@ -98,8 +98,7 @@ struct
 	Rendez	rwait;
 	Exq	*head;		/* work waiting for a slave */
 	Exq	*tail;
-	int	nslave;
-	int	nidle;
+	int	nidle;		/* slaves with no request, also those just made */
 }exq;
 
 static void	exshutdown(Export*);
@@ -272,7 +271,7 @@ exportproc(void *a)
 {
 	Exq *q;
 	int async, msize;
-	int n, type;
+	int n, type, more;
 	Export *fs = a;
 
 	exportinit();
@@ -379,15 +378,20 @@ exportproc(void *a)
 		 * Every request that blocks (a read of the keyboard, of a
 		 * pipe) keeps a slave.  Do not let them take the last
 		 * processes: the request waits for a slave to come free, where
-		 * a Tflush still finds it.
+		 * a Tflush still finds it.  But an export with none at work gets
+		 * one: under styxlisten each request becomes one of a second
+		 * export, and with every slave waiting for that one nothing
+		 * would come free.
 		 */
-		if(exq.qwait.head == nil
-		&& (exq.nslave == 0 || nprocs() < conf.nproc-conf.nproc/Procreserve)){
-			lock(&exq.l);
-			exq.nslave++;
-			unlock(&exq.l);
+		lock(&exq.l);
+		more = exq.qwait.head == nil
+			&& (nprocs() < conf.nproc-conf.nproc/Procreserve
+			|| exq.nidle == 0 && fs->work == nil);
+		if(more)
+			exq.nidle++;
+		unlock(&exq.l);
+		if(more)
 			kproc("exslave", exslave, nil, 0);
-		}
 		wakeup(&exq.rwait);
 	}
 
@@ -407,6 +411,26 @@ exportproc(void *a)
 		pexit("mount shut down", 0);
 }
 
+/*
+ * Take the request at *last off the queue of those not yet started, with
+ * exq.l held.  When it is the last one the tail goes back too: it was left
+ * at the request, soon freed, and the next one to arrive was linked there
+ * and never answered.
+ */
+static void
+exunqueue(Exq **last)
+{
+	Exq *q;
+
+	q = *last;
+	*last = q->next;
+	if(exq.tail == q){
+		exq.tail = exq.head;
+		while(exq.tail != nil && exq.tail->next != nil)
+			exq.tail = exq.tail->next;
+	}
+}
+
 static int
 exflushed(Export *fs, Exq *fq)
 {
@@ -417,7 +441,7 @@ exflushed(Export *fs, Exq *fq)
 	lock(&exq.l);
 	for(last = &exq.head; (q = *last) != nil; last = &q->next)
 		if(q->export == fs && q->in.tag == fq->in.oldtag){
-			*last = q->next;
+			exunqueue(last);
 			unlock(&exq.l);
 			/* not yet started: discard, and Rflush */
 			exfreeq(q);
@@ -483,7 +507,7 @@ exshutdown(Export *fs)
 	lock(&exq.l);
 	for(last = &exq.head; (q = *last) != nil;)
 		if(q->export == fs){
-			*last = q->next;
+			exunqueue(last);
 			exfreeq(q);
 		}else
 			last = &q->next;
@@ -559,16 +583,18 @@ exslave(void*)
 	Export *fs;
 	Exq *q, *t, *fq, **last;
 	char *err;
-	int nstat;
+	int nstat, new;
 
-	for(;;){
+	for(new = 1; ; new = 0){
 		/*
 		 * A burst of blocked requests leaves its slaves behind: past
 		 * a few, they give their processes back.
 		 */
 		lock(&exq.l);
-		if(exq.nidle >= Maxidle && exq.head == nil){
-			exq.nslave--;
+		if(!new)
+			exq.nidle++;	/* exportproc counted the new ones */
+		if(exq.nidle > Maxidle && exq.head == nil){
+			exq.nidle--;
 			unlock(&exq.l);
 			/* the export's, held for it and not by us */
 			up->env->pgrp = nil;
@@ -576,7 +602,6 @@ exslave(void*)
 			up->env->fgrp = nil;
 			pexit("", 0);
 		}
-		exq.nidle++;
 		unlock(&exq.l);
 
 		qlock(&exq.qwait);
@@ -589,15 +614,21 @@ exslave(void*)
 		poperror();
 
 		lock(&exq.l);
-		q = exq.head;
-		if(q == nil) {
+		if(exq.head == nil) {
 			exq.nidle--;
 			unlock(&exq.l);
 			qunlock(&exq.qwait);
 			continue;
 		}
 		exq.nidle--;
-		exq.head = q->next;
+		/* first an export with no slave at work: see exportproc */
+		for(last = &exq.head; (q = *last) != nil; last = &q->next)
+			if(q->export->work == nil)
+				break;
+		if(q == nil)
+			last = &exq.head;
+		q = *last;
+		exunqueue(last);
 
 		qunlock(&exq.qwait);
 
