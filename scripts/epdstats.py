@@ -23,7 +23,7 @@ The phases, and the fields they come from:
     spi       the two planes sent (and their hash)        B p0.s + p1.s
     wave      BUSY high: the waveform on the glass        B wave
     off       high voltage off, when it is in the refresh A off
-    sync      0x26 brought in line with 0x24 (EPDWIN=1)   B sync
+    sync      second plane rewritten (logs before 63.9)  B sync
     total     the refresh, prep to sync                   B total
     latency   first flush to the image on the glass       draw+coalesce+total-sync
 
