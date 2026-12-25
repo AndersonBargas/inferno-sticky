@@ -93,6 +93,7 @@ qunlock(QLock *q)
 			q->tail = 0;
 		q->qowner = p->pid;
 		q->qownerpc = p->qpc;
+		p->qlock = nil;		/* it waits no more: not for itself (lockstat.c) */
 		unlock(&q->use);
 		ready(p);
 		return;

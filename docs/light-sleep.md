@@ -227,7 +227,9 @@ during the sleep, current on battery, autosleep, and the step down from
 
 
 Built and run in QEMU (which does not model the sleep: the request comes
-back as `nosleep` and the rest of the path runs). On silicon, to check:
+back as `nosleep` and the rest of the path runs; `scripts/sleeptest-qemu.py`
+makes each step of it fail, see [`stability.md`](stability.md#light-sleep-and-battery-146)).
+On silicon, to check:
 
 - first, `echo 'sleepio none' > /dev/power; echo 'sleep 10' > /dev/power`:
   a timer-only sleep must not be rejected (if it is, the problem is not the
