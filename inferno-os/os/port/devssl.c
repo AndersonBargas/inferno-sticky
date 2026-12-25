@@ -449,6 +449,17 @@ consume(Block **l, uchar *p, int n)
 }
 
 /*
+ *  byte 'n' of list 'l', which has it (ensure)
+ */
+static int
+peek(Block *l, int n)
+{
+	for(; n >= BLEN(l); l = l->next)
+		n -= BLEN(l);
+	return l->rp[n];
+}
+
+/*
  *  remove at most n bytes from the queue, if discard is set
  *  dump the remainder
  */
@@ -499,6 +510,7 @@ static Block*
 sslbread(Chan *c, long n, ulong offset)
 {
 	volatile struct { Dstate *s; } s;
+	volatile int partial;
 	Block *b;
 	uchar count[2];
 	int len, pad;
@@ -511,26 +523,40 @@ sslbread(Chan *c, long n, ulong offset)
 	if(s.s->state == Sincomplete)
 		error(Ebadusefd);
 
+	/*
+	 *  A process killed while it waits takes nothing from the stream, and
+	 *  the others go on with it: a 9P mount is read by whichever of its
+	 *  users is waiting.  With a record half taken the place is lost.
+	 */
+	partial = 0;
 	if(waserror()){
 		qunlock(&s.s->in.q);
-		sslhangup(s.s);
+		if(partial || strcmp(up->env->errstr, Eintr) != 0)
+			sslhangup(s.s);
 		nexterror();
 	}
 	qlock(&s.s->in.q);
 
 	if(s.s->processed == 0){
-		/* read in the whole message */
+		/* read in the whole message, before any of it is taken */
 		ensure(s.s, &s.s->unprocessed, 2);
+		count[0] = peek(s.s->unprocessed, 0);
+		count[1] = peek(s.s->unprocessed, 1);
+		if(count[0] & 0x80)
+			len = 2 + (((count[0] & 0x7f)<<8) | count[1]);
+		else
+			len = 3 + (((count[0] & 0x3f)<<8) | count[1]);
+		if(s.s->state != Saead || (count[0] & 0x80) != 0)
+			ensure(s.s, &s.s->unprocessed, len);
+		partial = 1;
 		consume(&s.s->unprocessed, count, 2);
 		if(s.s->state == Saead && (count[0] & 0x80) == 0)
 			error("ssl record with a padded header");
 		if(count[0] & 0x80){
 			len = ((count[0] & 0x7f)<<8) | count[1];
-			ensure(s.s, &s.s->unprocessed, len);
 			pad = 0;
 		} else {
 			len = ((count[0] & 0x3f)<<8) | count[1];
-			ensure(s.s, &s.s->unprocessed, len+1);
 			consume(&s.s->unprocessed, count, 1);
 			pad = count[0];
 			if(pad > len){
@@ -580,6 +606,7 @@ sslbread(Chan *c, long n, ulong offset)
 		/* remove pad */
 		if(pad)
 			s.s->processed = qtake(&s.s->processed, len - pad, 1);
+		partial = 0;
 	}
 
 	/* return at most what was asked for */
@@ -650,6 +677,7 @@ sslbwrite(Chan *c, Block *b, ulong offset)
 {
 	volatile struct { Dstate *s; } s;
 	volatile struct { Block *b; } bb;
+	volatile int sent;
 	Block *nb;
 	int h, n, m, pad, rv;
 	uchar *p;
@@ -664,11 +692,17 @@ sslbwrite(Chan *c, Block *b, ulong offset)
 		error(Ebadusefd);
 	}
 
+	/*
+	 *  An interruption in the write of the last record comes with the
+	 *  record in the queue already (qbwrite), and the stream is whole.
+	 */
+	sent = 0;
 	if(waserror()){
 		qunlock(&s.s->out.q);
 		if(bb.b)
 			freeb(bb.b);
-		sslhangup(s.s);
+		if(!sent || bb.b || strcmp(up->env->errstr, Eintr) != 0)
+			sslhangup(s.s);
 		nexterror();
 	}
 	qlock(&s.s->out.q);
@@ -759,7 +793,9 @@ sslbwrite(Chan *c, Block *b, ulong offset)
 		s.s->out.mid++;
 
 		m = BLEN(nb);
+		sent = devtab[s.s->c->type]->bwrite != devbwrite;	/* that one may not queue it */
 		devtab[s.s->c->type]->bwrite(s.s->c, nb, s.s->c->offset);
+		sent = 0;
 		s.s->c->offset += m;
 	}
 	qunlock(&s.s->out.q);

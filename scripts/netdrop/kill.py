@@ -9,9 +9,10 @@ sockets open.  Dozens of programs (netkill.b) that read, open, close or just
 have open a file of the mount are killed then.  The shell and the local
 programs must go on answering while the network is quiet; when it is back,
 every program killed must be gone, the mount must work, and processes and
-memory must be where they were.  Two machines run side by side, one with the
-resilient link (mount -R) and one over plain TCP.  The logs go to
-out/smoke/kill.log and kill-plain.log; the exit status is 1 if a case failed.
+memory must be where they were.  Three machines run side by side: with
+the resilient link (mount -R), over plain TCP, and over TCP authenticated and
+encrypted.  The logs go to out/smoke/kill.log, kill-plain.log and
+kill-auth.log; the exit status is 1 if a case failed.
 """
 import os
 import re
@@ -117,7 +118,7 @@ def quiet(g, link, name):
     check("%s: every program killed is gone (%.0f s)" % (name, time.time() - t), n == 0, n)
 
 
-def run(g, link, name, opt):
+def run(g, link, name, opt, auth):
     port = serve(open(DIS, "rb").read())
     g.wait(r"\n; ", 60)
     time.sleep(3)
@@ -142,9 +143,16 @@ def run(g, link, name, opt):
         out = "no answer"
     check("%s: a server cancels the last request in its queue" % name, "netkill: 100 flush" in out, out[-200:])
 
-    g.send("styxlisten %s -A tcp!*!564 export / &" % opt)
+    lauth = mauth = "-A"
+    if auth:
+        g.cmd("mkdir /tmp/keydb /tmp/usr /tmp/usr/inferno /tmp/usr/inferno/keyring")
+        g.cmd("bind -c /tmp/keydb /keydb; bind -c /tmp/usr /usr")
+        g.cmd("auth/createsignerkey -b 512 sticky", tmo=200)
+        g.cmd("auth/mkauthinfo -k 'key=/keydb/signerkey' inferno > /usr/inferno/keyring/default", tmo=200)
+        lauth, mauth = "-k default", "-C aes_256_gcm -k default"
+    g.send("styxlisten %s %s tcp!*!564 export / &" % (opt, lauth))
     time.sleep(3)
-    g.cmd("mount %s -A tcp!10.0.2.2!%d /tmp/r" % (opt, link.port), tmo=90)
+    g.cmd("mount %s %s tcp!10.0.2.2!%d /tmp/r" % (opt, mauth, link.port), tmo=200)
 
     # more programs at once than the server may have processes for
     try:
@@ -174,7 +182,7 @@ def freeport():
         return s.getsockname()[1]
 
 
-def machine(name, opt, src, log):
+def machine(name, opt, auth, src, log):
     """one Sticky, from boot to the end of its rounds"""
     lport, fwd = freeport(), freeport()
     link = Proxy(lport, fwd)
@@ -184,7 +192,7 @@ def machine(name, opt, src, log):
         shutil.copyfile(src, img)
         g = Guest(img, [(fwd, 564)], log)
         try:
-            run(g, link, name, opt)
+            run(g, link, name, opt, auth)
         except Exception as e:
             check("%s: %s /%s/" % (name, type(e).__name__, e), False, g.buf[-600:])
         finally:
@@ -198,14 +206,16 @@ def machine(name, opt, src, log):
 
 def main():
     plain = LOG.replace(".log", "-plain.log")
+    sec = LOG.replace(".log", "-auth.log")
     ts = [threading.Thread(target=machine, args=a) for a in (
-        ("mount -R", "-R", SRC, LOG),
-        ("plain mount", "", SRC, plain))]
+        ("mount -R", "-R", False, SRC, LOG),
+        ("plain mount", "", False, SRC, plain),
+        ("authenticated", "", True, SRC, sec))]
     for t in ts:
         t.start()
     for t in ts:
         t.join()
-    print("kill: %s (%s, %s)" % ("%d FAILED" % failed if failed else "ok", LOG, plain))
+    print("kill: %s (%s, %s, %s)" % ("%d FAILED" % failed if failed else "ok", LOG, plain, sec))
     os._exit(1 if failed else 0)	# the threads of the proxies
 
 
