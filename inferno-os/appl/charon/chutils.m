@@ -356,6 +356,7 @@ CharonUtils: module
 	ckclient: ref Cookiesrv->Client;
 
 	memleft: fn(): int;
+	canshow: fn(u: ref Url->Parsedurl): int;
 	init: fn(ch: Charon, me: CharonUtils, argl: list of string, evch: chan of ref E->Event, cksrv: Cookiesrv, ckclient: ref Cookiesrv->Client) : string;
 
 	# Dispatcher functions

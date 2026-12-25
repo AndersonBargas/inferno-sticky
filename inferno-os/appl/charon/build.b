@@ -191,7 +191,7 @@ ItemSource.new(bs: ref ByteSource, f: ref Layout->Frame, mtype: int) : ref ItemS
 		sheet = Sheet.new(vw);
 	}
 	return ref ItemSource(ts, mtype, di, f, psstk, 0, 0, 0, 0, nil, nil, nil, nil, nil, nil, nil,
-		sheet, nil, nil, nil, nil, 0, 0);
+		sheet, nil, nil, nil, nil, 0, 0, 0);
 }
 
 ItemSource.getitems(is: self ref ItemSource) : ref Item
@@ -795,6 +795,12 @@ TokLoop:
 			if(src == nil) {
 				if(warn)
 					sys->print("warning: <img> has no src attribute\n");
+				ps.curanchor = oldcuranchor;
+				continue;
+			}
+			if(is.ts.b.lim > Bigpage && !CU->canshow(src)) {
+				# on a large page a picture that will not come
+				# leaves no hole between the texts
 				ps.curanchor = oldcuranchor;
 				continue;
 			}
@@ -3108,6 +3114,7 @@ undocss(ps: ref Pstate, es: ref Estate)
 # A page that has taken this many bytes before a menu (<nav>) is one that
 # may not fit in the memory: do without the menu, so that what it is there
 # for does.  The front page of a portal has hundreds of links in them.
+# A list (<ul>) before the first heading is taken for a menu too.
 Bigpage: con 100*1024;
 
 applycss(is: ref ItemSource, ps: ref Pstate, es: ref Estate)
@@ -3122,7 +3129,12 @@ applycss(is: ref ItemSource, ps: ref Pstate, es: ref Estate)
 	path = r;
 	(nil, inline) := es.tok.aval(LX->Astyle);
 	(hidattr, nil) := es.tok.aval(LX->Ahidden);
-	if(es.e.tag == "nav" && is.ts.b.lim > Bigpage) {
+	case es.e.tag {
+	"h1" or "h2" or "h3" or "h4" or "main" or "article" =>
+		is.begun = 1;
+	}
+	if(is.ts.b.lim > Bigpage &&
+	   (es.e.tag == "nav" || es.e.tag == "ul" && !is.begun)) {
 		if(!is.nonav) {
 			is.nonav = 1;
 			addtext(ps, CU->X("[Large page: its menus are left out]", "gui"));

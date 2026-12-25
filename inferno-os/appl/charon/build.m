@@ -494,6 +494,7 @@ ItemSource: adt
 	cssurl: ref Url->Parsedurl;	# the sheet being fetched (into reqddata)
 	nsheets: int;
 	nonav: int;			# said that menus are left out
+	begun: int;			# a heading, or the main part, was seen
 
 	new: fn(bs: ref CharonUtils->ByteSource, f: ref Layout->Frame, mtype: int) : ref ItemSource;
 	getitems: fn(is: self ref ItemSource) : ref Item;

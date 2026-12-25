@@ -1390,6 +1390,20 @@ ResourceState.cur() : ResourceState
 	return ResourceState(ms, main, mainlim, heap, heaplim, image, imagelim);
 }
 
+# Pictures no decoder here knows, told by their names: most of those on
+# the pages of today.  Asking for them costs a connection and a buffer each.
+canshow(u: ref Parsedurl): int
+{
+	p := u.path;
+	for(i := len p; i > 0 && p[i-1] != '.' && p[i-1] != '/'; i--)
+		;
+	case S->tolower(p[i:]) {
+	"webp" or "avif" or "svg" or "svgz" =>
+		return 0;
+	}
+	return 1;
+}
+
 # KB that a page can still take: what the pools have not been given yet,
 # and what the Dis heap once used and has free again.  The limits in /dev/memory
 # do not tell, since the pools share one memory.  Where there is no

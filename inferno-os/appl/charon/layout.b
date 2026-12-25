@@ -530,20 +530,6 @@ nomem(): int
 	return 0;
 }
 
-# Pictures no decoder here knows, told by their names: most of those on
-# the pages of today.  Asking for them costs a connection and a buffer each.
-canshow(ci: ref CImage): int
-{
-	p := ci.src.path;
-	for(i := len p; i > 0 && p[i-1] != '.' && p[i-1] != '/'; i--)
-		;
-	case S->tolower(p[i:]) {
-	"webp" or "avif" or "svg" or "svgz" =>
-		return 0;
-	}
-	return 1;
-}
-
 # return value is 1 if found any existing images needed animation
 addsubords(sources: ref Sources, di: ref Docinfo, auth: string) : int
 {
@@ -555,7 +541,7 @@ addsubords(sources: ref Sources, di: ref Docinfo, auth: string) : int
 		it := hd il;
 		pick i := it {
 		Iimage =>
-			if(i.ci.mims == nil && !noimages && canshow(i.ci)) {
+			if(i.ci.mims == nil && !noimages && CU->canshow(i.ci.src)) {
 				cachedci := (CU->imcache).look(i.ci);
 				if(cachedci != nil) {
 					i.ci = cachedci;
