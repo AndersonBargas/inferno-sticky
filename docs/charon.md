@@ -62,6 +62,21 @@ In QEMU (`make image QEMUETH=1`, slirp network):
 Still to do on the device: the time of a handshake (RSA verification at
 160 MHz) and of the first load of the roots.
 
+## A new size while a page is on its way
+
+A window that changes size lays its page out again, from the server: `Ereshape`
+in `charon.b` goes to the current entry of the history. A maximised window
+changes size whenever the on-screen keyboard opens or closes, and a page
+enters the history only once its header is here. So closing the keyboard
+after typing an address used to stop that fetch and load the page before it
+again (the start page, on a fresh Charon), with "Done" on the status line.
+While a page is on its way (`fetching`) the new size now leaves the fetch
+alone, and the layout uses it when the document comes.
+
+A page that cannot be had (no such name, connection refused, a TLS error, not
+enough memory) shows its address and the reason in the window, not only on
+the status line, which the keyboard covers when the window is not maximised.
+
 ## HTML5
 
 The lexer knows the HTML5 elements (`lex.m`): `article`, `aside`,
