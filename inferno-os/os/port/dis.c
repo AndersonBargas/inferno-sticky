@@ -1036,6 +1036,7 @@ release(void)
 	p = *pq;
 	*pq = p->qnext;
 	vmowner(p, p->pc);
+	p->qlock = nil;		/* as qunlock does */
 	unlock(&isched.l);
 
 	ready(p);
@@ -1073,6 +1074,7 @@ iyield(void)
 	isched.nyield++;
 	isched.vmq = p->qnext;
 	vmowner(p, p->pc);
+	p->qlock = nil;		/* as qunlock does */
 
 	if(up->iprog != nil)
 		panic("iyield but iprog, type %d", up->type);
