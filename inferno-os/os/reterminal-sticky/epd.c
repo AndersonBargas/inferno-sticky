@@ -1925,7 +1925,9 @@ dorefresh(void)
 #if !EPDNOSKIP
 	if(hadfb && same && !epdforceclean && !panelunk){
 		epdskiphash++;
+#ifndef FAULTTEST	/* the tests in QEMU wait for the line (scripts/clocktest-qemu.py) */
 		if(epdskiphash <= 3 || epdskiphash % 100 == 0)
+#endif
 			print("epd: framebuffer same as the last refresh; nothing to send (skip=%lud gen=%d dirty=%d)\n",
 				epdskiphash, gen, dcount);
 		epdinrefresh = 0;
