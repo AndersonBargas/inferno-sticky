@@ -721,6 +721,14 @@ TkOption mopt[] =
 	nil,
 };
 
+/* any entry but a separator, which is not a TkLabel */
+static
+TkOption entryopt[] =
+{
+	"columnbreak",	OPTstab,	O(TkLabel, colbreak),	tkbool,
+	nil,
+};
+
 static void
 tkbuildmopt(TkOptab *tko, int n, Tk *tk)
 {
@@ -746,7 +754,9 @@ tkbuildmopt(TkOptab *tko, int n, Tk *tk)
 	case TKlabel:
 	norm:
 		tko[n].ptr = TKobj(TkLabel, tk);
-		tko[n].optab = tkbutopts;
+		tko[n++].optab = tkbutopts;
+		tko[n].ptr = TKobj(TkLabel, tk);
+		tko[n].optab = entryopt;
 		break;	
 	}
 }
@@ -755,7 +765,7 @@ static char*
 tkmenuentryconf(Tk *menu, Tk *tk, char *arg)
 {
 	char *e;
-	TkOptab tko[4];
+	TkOptab tko[5];
 
 	USED(menu);
 
@@ -774,16 +784,48 @@ tkmenuentryconf(Tk *menu, Tk *tk, char *arg)
 	return e;
 }
 
+/*
+ * the part of the menu that belongs to an entry, relative to the inside of
+ * the menu's border: as wide as its column.  layout leaves the column's
+ * left edge in req.x.
+ */
+static Rectangle
+entryrect(Tk *menu, Tk *tk)
+{
+	Rectangle r;
+	Tk *f;
+
+	r.min.x = tk->req.x;
+	r.max.x = menu->act.width;
+	for (f = tk->next; f != nil; f = f->next) {
+		if (f->req.x != tk->req.x) {
+			r.max.x = f->req.x;
+			break;
+		}
+	}
+	r.min.y = tk->act.y - tk->borderwidth;
+	r.max.y = tk->act.y + tk->act.height + tk->borderwidth;
+	return r;
+}
+
+static int
+startscolumn(Tk *tk)
+{
+	return tk->type != TKseparator && TKobj(TkLabel, tk)->colbreak == BoolT;
+}
+
 static void
 layout(Tk *menu)
 {
 	TkWin *tkw;
 	Tk *tk;
-	int m, w, y, maxmargin, maxw;
+	int m, w, x, y, maxmargin, maxw, maxh;
 
+	x = 0;
 	y = 0;
 	maxmargin = 0;
 	maxw = 0;
+	maxh = 0;
 
 	tkw = TKobj(TkWin, menu);
 
@@ -794,9 +836,14 @@ layout(Tk *menu)
 		if (m > maxmargin)
 			maxmargin = m;
 	}
-	/* set x pos and determine max width */
+	/* set x pos and determine max width, column by column */
 	for (tk = tkw->slave; tk != nil; tk = tk->next) {
-		tk->act.x = tk->borderwidth + maxmargin - tk->act.x;
+		if (tk != tkw->slave && startscolumn(tk)) {
+			x = maxw;
+			y = 0;
+		}
+		tk->req.x = x;
+		tk->act.x = x + tk->borderwidth + maxmargin - tk->act.x;
 		tk->act.y = y + tk->borderwidth;
 		tk->act.height = tk->req.height;
 		tk->act.width = tk->req.width;
@@ -804,20 +851,22 @@ layout(Tk *menu)
 		w = tk->act.x + tk->req.width + 2* tk->borderwidth;
 		if (w > maxw)
 			maxw = w;
+		if (y > maxh)
+			maxh = y;
 	}
+	tkmoveresize(menu, 0, 0, maxw, maxh);
 	/* expand separators and cascades and mark all as dirty */
 	for (tk = tkw->slave; tk != nil; tk = tk->next) {
 		switch (tk->type) {
 		case TKseparator:
-			tk->act.x = tk->borderwidth;
+			tk->act.x = tk->req.x + tk->borderwidth;
 			/*FALLTHRU*/
 		case TKcascade:
-			tk->act.width = (maxw - tk->act.x) - tk->borderwidth;
+			tk->act.width = (entryrect(menu, tk).max.x - tk->act.x) - tk->borderwidth;
 		}
 		tk->dirty = tkrect(tk, 1);
 	}
 	menu->dirty = tkrect(menu, 1);
-	tkmoveresize(menu, 0, 0, maxw, y);
 }
 
 static void
@@ -1066,7 +1115,7 @@ static char*
 tkmenuentrycget(Tk *tk, char *arg, char **val)
 {
 	Tk *etk;
-	TkOptab tko[4];
+	TkOptab tko[5];
 
 	etk = tkmenuindex2ptr(tk, &arg);
 	if(etk == nil)
@@ -1457,16 +1506,15 @@ static Tk*
 xymenuitem(Tk *tk, int x, int y)
 {
 	TkWin *tkw = TKobj(TkWin, tk);
-	x -= tkw->act.x;
-	y -= tkw->act.y;
+	Tk *f;
 
-	x -= tk->borderwidth;
-	y -= tk->act.y + tk->borderwidth;
-	if (x < tk->act.x || x > tk->act.x+tk->act.width)
+	if (tkw->image == nil)		/* posted, not placed yet (see tkfindfocus) */
 		return nil;
-	for(tk = tkw->slave; tk; tk = tk->next) {
-		if(y >= tk->act.y && y < tk->act.y+tk->act.height+2*tk->borderwidth)
-			return tk;
+	x -= tkw->act.x + tk->borderwidth;
+	y -= tkw->act.y + tk->borderwidth;
+	for(f = tkw->slave; f != nil; f = f->next) {
+		if(ptinrect(Pt(x, y), entryrect(tk, f)))
+			return f;
 	}
 	return nil;
 }
@@ -1535,7 +1583,7 @@ drawmenu(Tk *tk, Point orig)
 	Tk *sub;
 	Point p, bd;
 	int bg;
-	Rectangle mainr, clientr, subr;
+	Rectangle mainr, clientr, subr, r;
 
 	tkw = TKobj(TkWin, tk);
 	dst = tkimageof(tk);
@@ -1547,17 +1595,22 @@ drawmenu(Tk *tk, Point orig)
 	mainr.max = addpt(clientr.max, bd);
 
 	/*
-	 * note that we draw item background to get full menu width
+	 * note that we draw item background to get full column width
 	 * active indicator, this means we must dirty the entire
 	 * item rectangle to ensure it is fully redrawn
 	 */
 	p = clientr.min;
-	subr = clientr;
 	for (sub = tkw->slave; sub != nil; sub = sub->next) {
 		if (Dx(sub->dirty) == 0)
 			continue;
-		subr.min.y = p.y + sub->act.y - sub->borderwidth;
-		subr.max.y = p.y + sub->act.y + sub->act.height + sub->borderwidth;
+		subr = rectaddpt(entryrect(tk, sub), p);
+		/* the last of a column shorter than the menu clears what is below */
+		if (subr.max.y < clientr.max.y && (sub->next == nil || sub->next->req.x != sub->req.x)) {
+			r = subr;
+			r.min.y = subr.max.y;
+			r.max.y = clientr.max.y;
+			draw(dst, r, tkgc(tk->env, TkCbackgnd), nil, ZP);
+		}
 		bg = TkCbackgnd;
 		if (sub->flag & Tkactive)
 			bg = TkCactivebgnd;

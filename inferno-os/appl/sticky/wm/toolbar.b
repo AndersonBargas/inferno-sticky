@@ -72,6 +72,7 @@ defaultscript :=
 Kbdcmd: con "wm-kbd";		# show or hide the on-screen keyboard
 Killcmd: con "wm-kill";		# the next tap on a window kills its program
 MenuItemH: con 23;	# start menu rows: as tall as fits, a finger rather than the font. Tk draws a row 2 px taller than -height, so eight rows and the border take 8*25+1 = 201 of the 208 px above the bar; a taller menu is clamped to the top and covers the start button, and the finger lifting off the button lands on the last item
+BarH: con 32;	# the bar (see layout)
 Virgilcmd: con "{wm/virgil &}";	# the control panel, from the tray (a block, as the menu sends)
 drawctxt: ref Draw->Context;
 
@@ -392,7 +393,7 @@ layout(top: ref Tk->Toplevel)
 	# do botao "start").  O tree usava a altura do botao .b em telas com
 	# menos de 480 px, mas aqui o painel e' 400x240 e o icone de 32 px
 	# ficava cortado em 18 px -- a barra some e so' sobra o texto.
-	h := 32;
+	h := BarH;
 	cmd(top, ". configure -x " + string r.min.x +
 			" -y " + string (r.max.y - h) +
 			" -width " + string r.dx() +
@@ -641,13 +642,25 @@ appsmenu()
 		cmd(tbtop, ".m insert 0 cascade -label apps -height "+string MenuItemH+" -menu "+Appsmenu);
 	}else
 		cmd(tbtop, Appsmenu+" delete 0 end");
+	n := 0;
 	for(; apps != nil; apps = tl apps){
 		(title, name) := hd apps;
-		cmd(tbtop, Appsmenu+" add command -label "+tk->quote(title)+
-			" -height "+string MenuItemH+" -command {send exec {app "+name+" &}}");
+		cmd(tbtop, Appsmenu+" add command -label "+tk->quote(title)+appsitem(n++)+
+			" -command {send exec {app "+name+" &}}");
 	}
-	cmd(tbtop, Appsmenu+" add command -label {Get apps...} -height "+string MenuItemH+
+	cmd(tbtop, Appsmenu+" add command -label {Get apps...}"+appsitem(n)+
 		" -command {send exec {wm/virgil apps &}}");
+}
+
+# The options of the nth row of the apps menu: a list taller than the space
+# above the bar goes on in another column, where a finger can reach it.
+appsitem(n: int): string
+{
+	s := " -height "+string MenuItemH;
+	rows := (screenr.dy() - BarH - 2) / (MenuItemH + 2);	# 2: the menu's border, and a row's
+	if(n > 0 && n % rows == 0)
+		s += " -columnbreak 1";
+	return s;
 }
 
 # the title in an installed app's meta file (lib/sysupdate's readmeta):
