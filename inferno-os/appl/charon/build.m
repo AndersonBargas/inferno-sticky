@@ -499,6 +499,7 @@ ItemSource: adt
 
 	new: fn(bs: ref CharonUtils->ByteSource, f: ref Layout->Frame, mtype: int) : ref ItemSource;
 	getitems: fn(is: self ref ItemSource) : ref Item;
+	dropsheet: fn(is: self ref ItemSource): int;
 };
 
 init: fn(cu: CharonUtils);
