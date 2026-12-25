@@ -58,6 +58,7 @@ static uchar	*screenfb(int*, int*);
 #define perfdump()
 #define klogconsole(n)
 #define beatrefresh()
+#define faultstep(step)
 int	epdbusy(void);
 void	epdmarkdirty(int, int, int, int);
 char	*epdwatch(void);

@@ -1,9 +1,9 @@
 /*
- * #F: /dev/faultctl, failures of I2C and of the flash made on purpose, to
- * test what the kernel and the programs do then.  Only in an image built
- * with FAULTTEST=1 (esp32s3.mk), never in a release: this file is not
- * linked otherwise, and scripts/mkrelease.py refuses a kernel that has it.
- * scripts/faultio-qemu.py is the test that uses it.
+ * #F: /dev/faultctl, failures of I2C, of the flash and of the light sleep
+ * made on purpose, to test what the kernel and the programs do then.  Only
+ * in an image built with FAULTTEST=1 (esp32s3.mk), never in a release: this
+ * file is not linked otherwise, and scripts/mkrelease.py refuses a kernel
+ * that has it.  scripts/faultio-qemu.py and scripts/sleeptest-qemu.py use it.
  *
  * A write is one command:
  *
@@ -16,6 +16,12 @@
  *	flash eraselost N [count]	the chip ignores the erase; no error
  *	flash readfail N [count]	the read returns an error
  *	flash readbit N [count]		one bit comes back wrong; no error
+ *	sleep error N [count [step]]	the step raises an error
+ *	sleep hold N [count [step]]	it waits HOLDMS, for a test to kill the
+ *					process that asked for the sleep
+ *	sleep reject N [count]		the chip refuses to sleep
+ *	sleep woke N [count]		it slept the whole time that was asked
+ *					for, in no time (QEMU never sleeps)
  *	seed S				of the failures by chance
  *	reset				no failures, counters at 0, seed 1
  *
@@ -34,6 +40,8 @@
  *	flash	one command to the chip, of /data or of an update: a program
  *		of up to 64 bytes, the erase of a 4 KB sector, a read of up to
  *		60 bytes.  A record of /data takes several.
+ *	sleep	error, hold: one step, of any kind or only of kind `step' (Step*
+ *		of fns.h); reject, woke: one request to the chip.
  *
  * What the silicon does on a bad write or erase is `lost' or `bit': the
  * driver does not see it (flashwr.c).  `fail' tests the callers.
@@ -54,6 +62,7 @@ enum {
 	Qctl,
 
 	NFIRST	= 8,
+	HOLDMS	= 5000,
 };
 
 static Dirtab faulttab[] = {
@@ -89,6 +98,10 @@ static Point points[] = {
 [FaultEraselost]	{ "flash",	"eraselost",	FaultErase },
 [FaultReadfail]		{ "flash",	"readfail",	FaultRead },
 [FaultReadbit]		{ "flash",	"readbit",	FaultRead },
+[FaultError]		{ "sleep",	"error",	FaultStep },
+[FaultHold]		{ "sleep",	"hold",		FaultStep },
+[FaultReject]		{ "sleep",	"reject",	FaultChip },
+[FaultWoke]		{ "sleep",	"woke",		FaultChip },
 };
 
 static ulong	seed = 1;
@@ -139,6 +152,23 @@ faultop(int class, ulong addr)
 	}
 	splx(s);
 	return r;
+}
+
+/* sleep.c and the devices it stops, at each step; may raise */
+void
+faultstep(int step)
+{
+	char e[40];
+
+	switch(faultop(FaultStep, step)){
+	case FaultError:
+		snprint(e, sizeof e, "failed on purpose at step %d", step);
+		error(e);
+	case FaultHold:
+		print("faultctl: held at step %d by %lud\n", step, up->pid);
+		tsleep(&up->sleep, return0, nil, HOLDMS);
+		print("faultctl: step %d goes on\n", step);
+	}
 }
 
 static void
@@ -204,7 +234,7 @@ faultctl(char *cmd)
 	if(i == nelem(points))
 		error(Ebadctl);
 	p = &points[i];
-	if(nf == 5 && p->class != FaultI2c)
+	if(nf == 5 && p->class != FaultI2c && p->class != FaultStep)
 		error(Ebadctl);
 	n = number(f[2], &e);
 	chance = 0;
@@ -235,8 +265,9 @@ faultstr(char *b, char *e)
 	Point *p;
 	int i, j;
 
-	b = seprint(b, e, "seed %lud\nops i2c=%lud write=%lud erase=%lud read=%lud\n",
-		seed, ops[FaultI2c], ops[FaultProg], ops[FaultErase], ops[FaultRead]);
+	b = seprint(b, e, "seed %lud\nops i2c=%lud write=%lud erase=%lud read=%lud step=%lud chip=%lud\n",
+		seed, ops[FaultI2c], ops[FaultProg], ops[FaultErase], ops[FaultRead],
+		ops[FaultStep], ops[FaultChip]);
 	for(i = 1; i < nelem(points); i++){
 		p = &points[i];
 		if(!p->on)
@@ -248,7 +279,7 @@ faultstr(char *b, char *e)
 			b = seprint(b, e, "chance=%lud%%", p->chance);
 		b = seprint(b, e, " count=%lud", p->count);
 		if(p->addr != 0)
-			b = seprint(b, e, " addr=0x%.2lux", p->addr);
+			b = seprint(b, e, p->class == FaultStep ? " step=%lud" : " addr=0x%.2lux", p->addr);
 		b = seprint(b, e, " seen=%lud failed=%lud", p->seen, p->failed);
 		for(j = 0; j < p->failed && j < NFIRST; j++)
 			b = seprint(b, e, "%s%lud", j == 0 ? " first=" : ",", p->first[j]);
