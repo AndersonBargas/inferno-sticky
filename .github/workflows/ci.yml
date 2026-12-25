@@ -11,7 +11,8 @@
 #                 menu, keyboard, Virgil; screendump as an artifact); then
 #                 the out-of-memory and fault tests on an image with failpoints
 #                 (scripts/faulttest-qemu.sh) and hangs and crashes on the
-#                 same image (scripts/healthtest-qemu.py).
+#                 same image (scripts/healthtest-qemu.py), and the
+#                 emergency monitor (scripts/monitortest-qemu.py).
 #   clocks        the kernel's clocks at the end of their range, on images
 #                 with failpoints (scripts/clocktest-qemu.py).
 #   faultio       I2C and flash that fail inside the kernel, on the same images
@@ -265,6 +266,10 @@ jobs:
       - name: Hangs and crashes (watchdog, crash record, safe boot)
         if: success() || failure()
         run: python3 scripts/healthtest-qemu.py
+
+      - name: The monitor on the serial line, in a kernel that hangs
+        if: success() || failure()
+        run: python3 scripts/monitortest-qemu.py
 
       - name: Keys nobody reads
         if: success() || failure()

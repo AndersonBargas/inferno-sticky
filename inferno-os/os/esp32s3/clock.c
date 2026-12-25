@@ -246,23 +246,29 @@ clockst(void)
 }
 
 /*
- * After a light sleep (sleep.c): the tick did not run while the CPU was
- * stopped, so add the time slept to m->ticks -- the base of
- * Sys->millisec, /dev/time and every tsleep -- and take the SYSTIMER as
- * the new reference of the loss counter, which would otherwise count the
- * sleep as lost ticks.  Called at splhi.  The remainder below one tick
- * is kept for the next sleep.
+ * The tick did not run for us (a light sleep, the monitor): add them to
+ * m->ticks -- the base of Sys->millisec, /dev/time and every tsleep -- and
+ * take the SYSTIMER as the new reference of the loss counter, which would
+ * otherwise count them as lost ticks.  Called at splhi.  The remainder
+ * below one tick is kept for the next time.
  */
 void
-clockadvance(uvlong us)
+clockskip(uvlong us)
 {
 	static uvlong rem;
 
-	cpusleepus += us;
 	us += rem;
 	m->ticks += (ulong)(us / (1000000/HZ));
 	rem = us % (1000000/HZ);
 	clocklastcount = stread() / (STTICKHZ/HZ);
+}
+
+/* after a light sleep (sleep.c) */
+void
+clockadvance(uvlong us)
+{
+	cpusleepus += us;
+	clockskip(us);
 }
 
 #ifdef FAULTTEST

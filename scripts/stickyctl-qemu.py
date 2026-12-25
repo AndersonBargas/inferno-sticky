@@ -4,13 +4,15 @@
     python3 scripts/stickyctl-qemu.py [out/reterminal-sticky/flash.bin]
 
 Opens a shell from the start menu and types into it with nothing but the
-serial line, compares screenshots, and sends touches that must be refused.
+serial line, compares screenshots, sends touches that must be refused, and opens
+the monitor, which cannot answer once the machine is stopped.
 Needs the patched QEMU (qemu/build.sh).  Log and shots: out/smoke/stickyctl*.
 """
 
 import importlib.util
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -42,7 +44,7 @@ def dump(s, name):
         return h.read()
 
 
-def drive(s):
+def drive(s, q):
     s.until("toolbar: menu last index=7", 0, 60)
     # until the first image is on the panel and the touch is up
     s.until(r"epd: r#1 ", 0, 60)
@@ -74,8 +76,24 @@ def drive(s):
     expect("keys after them reach the shell", True)
 
     n = len(s.out)
+    s.monitor("p; l; r")
+    expect("the monitor", sc.re.search(rb" uart (?s:.*)\npc 0x|the console process itself", s.out[n:]) is not None)
+    s.type("echo go''on > '#c/cons'")
+    s.until(r"^goon")
+    expect("the system goes on after it", True)
+    # last of the touches: it moves the text cursor of the shell
+    n = len(s.out)
     s.drag(200, 60, 200, 150)
     expect("a drag", s.out[n:].count(b"uart: touch") == 2)
+
+    # as a chip that sleeps: nothing comes back
+    q.send_signal(signal.SIGSTOP)
+    try:
+        s.monitor("p")
+        expect("no answer from a stopped machine", False)
+    except sc.Failed as e:
+        expect("no answer from a stopped machine", "Asleep" in str(e))
+    q.send_signal(signal.SIGCONT)
 
 
 def main():
@@ -105,7 +123,7 @@ def main():
             sys.exit("stickyctl: no QEMU")
         s = sc.Sticky(p)
         try:
-            drive(s)
+            drive(s, q)
         except sc.Failed as e:
             expect(str(e), False)
         expect("no error in the log", sc.re.search(BAD, s.out) is None)

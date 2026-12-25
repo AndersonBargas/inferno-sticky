@@ -1246,6 +1246,15 @@ sleepctl(int nf, char **f)
  *
  *   autosleep=300 sleepmode=xtal sleepio=gpio sleeps=4 rejects=0 slept=812s lastwake=power
  */
+/* for the monitor, which cannot print */
+void
+sleepcounts(ulong *n, ulong *secs, char **why)
+{
+	*n = nsleeps;
+	*secs = (ulong)(sleptus/1000000);
+	*why = lastwhy;
+}
+
 /* seconds until an uptime deadline, 0 if none or past */
 static ulong
 left(ulong at)

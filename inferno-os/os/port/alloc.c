@@ -691,6 +691,21 @@ poolmemtags(char *va, int count)
 	return n;
 }
 
+/* the name of pool i and its sizes, with no lock (esp32s3/monitor.c) */
+char*
+poolsizes(int i, ulong *cur, ulong *arena, ulong *max)
+{
+	Pool *p;
+
+	if(i >= table.n)
+		return nil;
+	p = &table.pool[i];
+	*cur = p->cursize;
+	*arena = p->arenasize;
+	*max = p->maxsize;
+	return p->name;
+}
+
 int
 poolread(char *va, int count, ulong offset)
 {

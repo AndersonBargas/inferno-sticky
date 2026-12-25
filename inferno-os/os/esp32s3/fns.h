@@ -60,6 +60,7 @@ extern int clockmhz;
 ulong	clockuptimems(void);		/* ms since clockinit (uptime of /dev/power) */
 uvlong	clockst(void);			/* raw SYSTIMER count, 16 MHz */
 void	clockadvance(uvlong);		/* add the us of a light sleep to m->ticks */
+void	clockskip(uvlong);		/* add us in which no tick ran */
 void	wdtarm(int);
 void	wdtfeed(void);
 int	wdtpause(void);
@@ -71,6 +72,7 @@ void	sleepkproc(void*);
 int	issleepcmd(char*);
 char*	sleepctl(int, char**);
 char*	sleepstr(char*, int);
+void	sleepcounts(ulong*, ulong*, char**);
 /* board hooks of the light sleep (weak defaults in boarddef.c) */
 ulong	boardsleepmask(void);
 void	boardsleepprep(void);
@@ -510,6 +512,8 @@ char*	lockstatstr(Lockstat*, char*, char*);
 void	lockwatch(void);
 int	nqlocked(void);
 void	healthop(char*);
+void	healthages(ulong*, ulong*);
+int	iscode(ulong);
 ulong	excmoff(void);			/* intr.c */
 void	crashrecord(int, ulong, ulong, ulong, ulong, ulong*, char*);
 void	crashreset(void);
@@ -523,6 +527,9 @@ void	rwdtoff(void);
 int	otaontrial(void);
 extern	int	faultrecseen, *faultslot, *faultprofn, faultprofsz;
 extern	ulong	*faultprofbuf;
+/* monitor.c, opened by uart.c */
+void	monitor(Ureg*);
+int	uartpollc(void);
 /* jitmem.c */
 int	isjitmem(void*);
 void*	jitexec(void*, ulong);
