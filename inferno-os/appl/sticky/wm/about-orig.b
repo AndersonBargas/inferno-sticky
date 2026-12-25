@@ -44,6 +44,9 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	tkclient= load Tkclient Tkclient->PATH;
 
 	tkclient->init();
+	# "exit" from the wm ends the process group: without one of its own,
+	# that was the toolbar's, and the bar went with the window
+	sys->pctl(Sys->NEWPGRP, nil);
 	# Resize da' o □ de maximizar/restaurar na titlebar.  Antes era 0
 	# (so' o X), entao tocar onde o usuario esperava o □ nao fazia nada.
 	(t, menubut) := tkclient->toplevel(ctxt, "", "About Inferno", Tkclient->Resize);

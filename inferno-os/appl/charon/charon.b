@@ -153,24 +153,46 @@ initc(ctxt: ref Context)
 	opener = ctxt.c;
 	argl := ctxt.args;
 	context = ctxt.ctxt;
+	cksrv := ctxt.cksrv;
+	ckclient := ctxt.ckclient;
 
 	(retval, nil) := sys->stat("/net/tcp");
 	if(retval < 0)
 		sys->bind("#I", "/net", sys->MREPL);
 	(retval, nil) = sys->stat("/net/cs");
-	if(retval < 0)
+	if(retval < 0 && !oldcs())
 		startcs();
 
+	# The process that fetches a page has a group of its own (go), so the
+	# wm's "kill", which ends the group of the window's process, left it
+	# with the window and the cookie server.  This one stays outside, to
+	# end it then.
+	ctxt = nil;
+	wfd := sys->open("#p/" + string sys->pctl(0, nil) + "/wait", Sys->OREAD);
+	started := chan of int;
+	spawn browse(argl, cksrv, ckclient, started);
+	pid := <-started;
+	buf := array[256] of byte;
+	while(wfd != nil && (n := sys->read(wfd, buf, len buf)) > 0)
+		if(int string buf[0:n] == pid){
+			if(CU != nil && gopgrp != 0)
+				CU->kill(gopgrp, 1);
+			break;
+		}
+}
+
+browse(argl: list of string, cksrv: Cookiesrv, ckclient: ref Cookiesrv->Client, started: chan of int)
+{
 	pgrp = sys->pctl(sys->NEWPGRP, nil);
+	started <-= pgrp;
 	CU = load CharonUtils CharonUtils->PATH;
 	if(CU == nil)
 		fatalerror(sys->sprint("Couldn't load %s\n", CharonUtils->PATH));
 
 	ech := chan of ref Event;
-	errpath := CU->init(load Charon SELF, CU, argl, ech, ctxt.cksrv, ctxt.ckclient);
+	errpath := CU->init(load Charon SELF, CU, argl, ech, cksrv, ckclient);
 	if(errpath != "")
 		fatalerror(sys->sprint("Couldn't load %s\n", errpath));
-	ctxt = nil;
 
 	sys = load Sys Sys->PATH;
 	D = load Draw Draw->PATH;
@@ -2148,6 +2170,15 @@ pctoloc(mod: string, pc: int) : string
 	if(src == nil)
 		return ans;
 	return sys->sprint("%s:%d", src.start.file, src.start.line);
+}
+
+# The cs of an earlier Charon goes on, but its /net/cs was in that one's
+# name space: without this look, each Charon left one more behind.
+oldcs(): int
+{
+	if(sys->open("#scs/cs", Sys->ORDWR) == nil)
+		return 0;
+	return sys->bind("#scs", "/net", Sys->MBEFORE) >= 0;
 }
 
 startcs()

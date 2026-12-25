@@ -340,6 +340,17 @@ delprog(Prog *p, char *msg)
 
 	tellsomeone(p, msg);	/* call before being removed from prog list */
 
+	/*
+	 * out of the pid table before the groups go: closing can let other
+	 * programs run, and a reader of /prog/n/fd found p and walked the
+	 * freed table of descriptors
+	 */
+	ph = pidlook(p->pid);
+	if(*ph == nil)
+		panic("lost pid");
+	*ph = p->pidlink;
+	p->pidlink = nil;
+
 	o = p->osenv;
 	release();
 	closepgrp(o->pgrp);
@@ -359,11 +370,6 @@ delprog(Prog *p, char *msg)
 		p->next->prev = p->prev;
 	else
 		isched.tail = p->prev;
-
-	ph = pidlook(p->pid);
-	if(*ph == nil)
-		panic("lost pid");
-	*ph = p->pidlink;
 
 	if(p == isched.runhd) {
 		isched.runhd = p->link;

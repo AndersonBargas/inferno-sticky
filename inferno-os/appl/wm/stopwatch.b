@@ -80,6 +80,9 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	}
 
 	tkclient->init();
+	# "exit" from the wm ends the process group: without one of its own,
+	# that was the group of whatever started it (the toolbar, a shell)
+	sys->pctl(Sys->NEWPGRP, nil);
 
 	menubut := chan of string;
 	(t, menubut) = tkclient->toplevel(ctxt, "-borderwidth 2 -relief raised", "StopWatch", Tkclient->Appl);

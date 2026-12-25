@@ -465,13 +465,10 @@ keyboard(on: int)
 	k := load Kbd "/dis/wm/keyboard.dis";
 	if(k == nil)
 		return;
-	spawn kbdproc(k);
-}
-
-kbdproc(k: Kbd)
-{
-	sys->pctl(Sys->NEWPGRP|Sys->FORKFD, nil);
-	k->init(drawctxt, "keyboard" :: nil);
+	# straight into its module, not through a function of ours: a process
+	# with our data holds our connection to the wm (t.ctxt.connfd), and
+	# our window with it, until the keyboard goes
+	spawn k->init(drawctxt, "keyboard" :: nil);
 }
 
 #
