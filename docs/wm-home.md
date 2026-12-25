@@ -103,6 +103,11 @@ status inside the bar (`docs/ux-design.md` §3.2).
   every maximised window to the space above it and keeps the keyboard on
   top of whatever comes to the front; when the keyboard leaves (`dock 0`,
   or the program ends) the windows grow back;
+* a window that is not maximised makes room too, when it has the focus and
+  the keyboard would cover its end: it moves up, and what still does not
+  fit is cut from its height. It goes back to its place and size when the
+  keyboard leaves, unless it was moved meanwhile. The shell scrolls to
+  keep the prompt in sight;
 * when any program ends, the wm moves its windows off the screen at once.
   Its images are only freed when the collector sweeps them (a toplevel is
   a cycle), which with the idle GC can take a minute; until then the
