@@ -761,6 +761,23 @@ static struct {
 static int	nhook;
 static int	hookoff;		/* how many are stopped */
 
+/*
+ * One pair more, for what the others share: its off() runs after every
+ * hook's and its on() before theirs.  The radio's PHY is the case: the
+ * Bluetooth controller still needs it for its reset, after the Wi-Fi
+ * left the network.
+ */
+static void	(*lastoff)(void);
+static void	(*laston)(void);
+static int	lastdone;
+
+void
+sleephooklast(void (*off)(void), void (*on)(void))
+{
+	lastoff = off;
+	laston = on;
+}
+
 void
 sleephook(char *name, void (*off)(void), void (*on)(void))
 {
@@ -801,6 +818,14 @@ devson(ulong pins)
 	int i;
 
 	boardsleepdone(pins);
+	if(lastdone){
+		lastdone = 0;
+		if(!waserror()){
+			laston();
+			poperror();
+		}else
+			print("sleep: the shared device did not come back: %s\n", up->env->errstr);
+	}
 	while(hookoff > 0){
 		i = --hookoff;
 		if(waserror()){
@@ -828,6 +853,10 @@ devsoff(void)
 	while(hookoff < nhook){
 		faultstep(StepDevoff);
 		hooks[hookoff++].off();
+	}
+	if(lastoff != nil){
+		lastdone = 1;
+		lastoff();
 	}
 	faultstep(StepBoard);
 	boardsleepprep();

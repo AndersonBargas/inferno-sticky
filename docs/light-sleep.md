@@ -196,7 +196,9 @@ is the default until silicon shows which mode holds. The wake line in
    network. After the wake the microphone goes on, and the Wi-Fi joins the
    same network again, without keeping the wake waiting. `sleep stop` in the
    Wi-Fi's ctl file also stops the driver (`esp_wifi_stop`); the default is
-   `sleep leave`;
+   `sleep leave`. Last of all the radio's PHY is turned off (registers
+   saved, RF closed, as modem sleep does between beacons) and it is the
+   first thing back at the wake; `sleep idle` leaves the PHY as it was;
 3. calibrates the RTC slow clock (RC, ~136 kHz, ±5 %) against the 16 MHz
    SYSTIMER over 20 ms;
 4. goes down to 80 MHz if a profile had it at 160 or 240 (`cpuset`);
