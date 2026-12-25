@@ -38,7 +38,8 @@ and `Todo` in the next.
 
 `todo-kbd` is not an app but a case: Todo ends (`killgrp`, from a shell)
 with the keyboard it opened still on the screen. The window must go and the
-keyboard must stay.
+keyboard must stay, for the test's own shell still takes text (with no such
+window left the wm closes it, [`wm-home.md`](wm-home.md)).
 
 `charon` starts the name server (`ndb/cs`) if nobody did, and leaves it
 running on purpose. The test allows that one process, once.
