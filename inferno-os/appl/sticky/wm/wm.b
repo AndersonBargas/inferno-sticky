@@ -528,6 +528,10 @@ handlerequest(win: ref Wmclient->Window, wmctxt: ref Wmcontext, c: ref Client, r
 		# sai de vez e' o cliente, tratado em forgetclient().
 		if(tl args == nil)
 			return "tag required";
+		# off the glass now: its image may wait for the collector, which
+		# a busy machine puts off, and a minimized window stayed there
+		if((w := c.window(hd tl args)) != nil)
+			offscreenwin(w);
 		c.setimage(hd tl args, nil);
 		if(c.wins == nil && c == kbdfocus)
 			setfocus(win, nil);
@@ -857,10 +861,14 @@ paintwall(img: ref Image)
 # the panel dirty in the same step.
 offscreen(c: ref Client)
 {
-	x := screen.image.r.max.x + 16;
 	for(l := c.wins; l != nil; l = tl l)
-		if((i := (hd l).img) != nil)
-			i.origin(i.r.min, (x, i.r.min.y));
+		offscreenwin(hd l);
+}
+
+offscreenwin(w: ref Wmsrv->Window)
+{
+	if((i := w.img) != nil)
+		i.origin(i.r.min, (screen.image.r.max.x + 16, i.r.min.y));
 }
 
 # Whatever comes to the front, the docked keyboard stays above it.
