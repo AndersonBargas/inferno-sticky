@@ -664,6 +664,13 @@ kdemoproc(void *arg)
 		kproc("memtest", memtest, nil, 0);
 	}
 #endif
+#ifdef DRAWTEST
+	{
+		extern void drawtest(void*);
+
+		kproc("drawtest", drawtest, nil, 0);
+	}
+#endif
 #ifdef FAULTTEST
 	{
 		extern void kernfaulttest(void*);

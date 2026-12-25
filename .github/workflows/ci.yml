@@ -58,6 +58,9 @@ jobs:
       - name: memmove, memset and memcmp against byte loops
         run: ./scripts/test-mem.sh
 
+      - name: memimagedraw against the pixels it drew before
+        run: ./scripts/test-draw.sh
+
       - name: Power loss on /data (ramfs.c on a simulated flash)
         run: ./scripts/test-datafs.sh
 

@@ -60,6 +60,30 @@ To measure again, build with `MEMTEST=1`: at boot the kernel checks the
 three against the byte loops and prints the cycles of both (`memtest:`
 lines, `os/esp32s3/memtest.c`). In QEMU those times mean nothing.
 
+What `memimagedraw` spends (issue #153), counted in QEMU on 2026-12-24 with
+the deterministic clock (`ICOUNT=2`, so these compare instructions, not
+time; the caches and the PSRAM are not in them). Opening the shell, the
+keyboard, About and Virgil once, with an `ls` or two, made 5,600 drawings:
+
+| drawing | how many | relative cost of one |
+|---|---|---|
+| letter on the screen, 7x11 | 2,526 | 310 |
+| fill, 57x14 | 2,250 | 358 |
+| letter to the font's cache, 7x11 | 441 | 3,052, now 275 |
+| the same, 14x20 | | 6,430, now 422 |
+
+Fills and copies between equal formats were already `memset` and `memmove`.
+The letter on its way to the cache (1 bit to 1 bit, at different bit
+offsets) went through `alphadraw`, pixel by pixel, and by these figures cost
+more than all the letters drawn on the screen; now `memoptdraw` copies it a byte at a
+time. Left as they were: the letters on the screen (a loop that skips the
+zero bits gained 3% at 14x20 and lost 2% at 7x11), and icons, pictures and
+masks of 8 bits, which cost more per pixel but are few.
+
+To measure on the chip, build with `DRAWTEST=1`: at boot the kernel prints
+the cycles of each (`drawtest:` lines, `os/esp32s3/drawtest.c`), the letter
+to the cache also the way it was done before ("pixel by pixel").
+
 DRAM budget with everything on (delivery image, QEMU): DRAM bank 104 KB
 (the 40 KB difference is the IRAM code), 81 KB used by ten kernel stacks,
 23 KB free.

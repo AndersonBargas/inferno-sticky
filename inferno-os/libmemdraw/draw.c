@@ -2226,6 +2226,52 @@ DBG print("dp=%p; dx=%d; for(y=0; y<%d; y++, dp+=%d)\nmemsets(dp, v, dx);\n",
 	}
 
 	/*
+	 * The same for pixels of less than a byte, at any bit offset: a
+	 * letter on its way to the font's cache.
+	 */
+	if((par->state&(m|Replsrc))==m && src->depth < 8
+	&& src->chan == dst->chan && src->nchan == 1 && (src->flags&Fgrey)
+	&& (op == S || op == SoverD) && src->data != dst->data){
+		uchar *sp, *dp, *p, *q;
+		uchar lm, rm;
+		ulong bits;
+		int i, n, ns, nd, ds, ss, sh, two;
+
+		ds = (par->r.min.x&(8/dst->depth-1))*dst->depth;
+		ss = (par->sr.min.x&(8/src->depth-1))*src->depth;
+		dx *= src->depth;
+		nd = (ds+dx+7)>>3;	/* no. bytes touched in a line */
+		ns = (ss+dx+7)>>3;
+		lm = 0xFF>>ds;
+		rm = 0xFF<<(nd*8-(ds+dx));
+		/* a byte of dst is in the last two read from src, up by sh */
+		two = ss >= ds;		/* the first one too */
+		sh = two ? 8-(ss-ds) : ds-ss;
+		sp = byteaddr(src, par->sr.min);
+		dp = byteaddr(dst, par->r.min);
+		for(y=0; y<dy; y++, sp+=src->width*sizeof(ulong), dp+=dst->width*sizeof(ulong)){
+			q = sp;
+			n = ns;
+			bits = 0;
+			if(two){
+				bits = *q++;
+				n--;
+			}
+			m = lm;
+			for(p=dp, i=nd; i>0; i--, p++){
+				bits <<= 8;
+				if(n-- > 0)
+					bits |= *q++;
+				if(i == 1)
+					m &= rm;
+				*p ^= (*p ^ (bits>>sh)) & m;
+				m = 0xFF;
+			}
+		}
+		return 1;
+	}
+
+	/*
 	 * If we have a 1-bit mask, 1-bit source, and 1-bit destination, and
 	 * they're all bit aligned, we can just use bit operators.  This happens
 	 * when we're manipulating boolean masks, e.g. in the arc code.
