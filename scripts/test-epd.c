@@ -78,6 +78,7 @@ faultop(int class, ulong addr)
 
 static void *hmalloc(int);
 #define malloc	hmalloc
+#include "sleeppic-host.c"
 #include "epd-host.c"
 #undef malloc
 
@@ -135,20 +136,11 @@ pass(uvlong until, int (*cond)(void*), void *a)
 	}
 }
 
-static int	waiting;
-static void	run(uvlong);
-
 static void
 tsleep(Rendez *r, int (*cond)(void*), void *a, int ms)
 {
 	uvlong t;
 
-	if(waiting){		/* epdwaitshown, of another process: the kproc runs */
-		waiting = 0;
-		run(3*Sec);	/* a shorter one would begin the wait for epdidle() again */
-		waiting = 1;
-		return;
-	}
 	t = now + (uvlong)ms*Ms;
 	if(cond == epdcond){
 		if(t > stopat)
@@ -1256,71 +1248,78 @@ testrest(void)
 	}
 }
 
-/* "shown N" and "blank 1" of /dev/epdctl, which wm/power sleeps with */
-static char*
-shown(int ms)
+/* the picture on the glass, from its runs */
+static int
+notpicture(int dark)
 {
-	char *e;
+	uchar *p;
+	int i, n, left, white;
 
-	waiting = 1;
-	e = epdwaitshown(ms);
-	waiting = 0;
-	return e;
+	p = sleeppic;
+	white = 1;
+	left = *p;
+	for(i = n = 0; i < PANELW*PANELH; i++){
+		while(left == 0){
+			if(*p++ != 255)
+				white ^= 1;
+			left = *p;
+		}
+		left--;
+		n += pan.glass[i] != (white != dark ? 3 : 0);
+	}
+	if(left || p != sleeppic + sizeof sleeppic - 1)
+		bad("the runs are not one screen", left, p - sleeppic);
+	return n;
 }
 
+/* "sleepscreen" of /dev/epdctl */
 static void
 testsleep(void)
 {
-	uvlong t;
-	int i, n;
+	static struct { char *name; int kind, what, at; } f[] = {
+		{"sleep screen", None, 0, 0},
+		{"sleep screen: BUSY does not rise", Stuck, 0xf7, 0},
+		{"sleep screen: SPI2 hangs", Lose, 0, 400},
+	};
+	int i, n, hw;
 
-	test = "shown";
+	hw = spihw;
+	for(i = 0; i < 2*nelem(f); i++){
+		test = f[i/2].name;
+		if(f[i/2].kind == Lose && !hw)
+			continue;
+		spihw = hw;
+		spipins(hw);
+		settle();
+		if(i&2)
+			noise(1);	/* not on the glass yet */
+		setfault(f[i/2].what, f[i/2].kind, f[i/2].at, f[i/2].kind != None);
+		epdsleepscreen = 1 + (i&1);
+		epdsleeplock();
+		hostreg(0);
+		panbusy();
+		if(pan.times)
+			bad("the fault did not happen", i, 0);
+		if((n = notpicture(i&1)) != 0)
+			bad("not the picture", i, n);
+		epdsleepunlock();
+		run(20*Sec);
+		checkglass("the wake");
+	}
+	spihw = hw;
+	spipins(hw);
 	settle();
-	t = now;
-	if(shown(1000) != nil || now - t > Ms)
-		bad("waited with nothing drawn", (int)((now - t)/Ms), 0);
-	epdcleansoon(1);
-	noise(1);
-	if(shown(20000) != nil)
-		bad("not shown", 0, 0);
-	checkglass("shown");
-
-	test = "shown, after both tries failed";
-	plain();
-	n = epdfails;
-	setfault(0xf7, Stuck, 0, 2);
-	epdcleansoon(1);
-	noise(0);
-	if(shown(60000) != nil)
-		bad("not shown", 0, 0);
-	if(epdfails != n + 2)
-		bad("failures", epdfails - n, 2);
-	checkglass("shown");
-	settle();
-
-	test = "blank for the sleep";
-	epdblank = 1;
-	epdsleeplock();
-	run(0);
-	for(i = n = 0; i < PANELW*PANELH; i++)
-		n += pan.glass[i] != 3;
-	if(n)
-		bad("not blank", n, 0);
-	epdsleepunlock();
-	run(10*Sec);
-	checkglass("the wake");
 	n = pan.nact;
 	epdsleeplock();
 	epdsleepunlock();
 	run(1*Sec);
 	if(pan.nact != n)
-		bad("blank a second time", pan.nact - n, 0);
+		bad("shown a second time", pan.nact - n, 0);
 }
 
 static void
 testdead(void)
 {
-	uvlong t;
 	int n;
 
 	test = "dead panel";
@@ -1333,10 +1332,6 @@ testdead(void)
 	run(60*Sec);
 	if(epdok)
 		bad("still trying", 0, 0);
-	noise(0);
-	t = now;
-	if(shown(20000) == nil || now - t > Ms)
-		bad("shown on a dead panel, or waited for it", (int)((now - t)/Ms), 0);
 	n = pan.nact;
 	noise(0);
 	run(600*(uvlong)Sec);

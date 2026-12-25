@@ -103,7 +103,7 @@ from what this driver did in two ways, both changed on 2026-12-24:
 - **They clean with the panel's black and white full** (`0x22=0xF7`,
   `0x21=0`, the image in both planes).  We used the 4-grey waveform (`0xD7`), which expects a
   white glass and does not clear what is on it.  Every full is now `0xF7`,
-  greys as the dither.  True greys are left for the sleep screen, after a
+  greys as the dither.  True greys are left for `clean grey`, after a
   `0xF7` that clears the glass, and for `dither off`.  No partial runs over
   a grey image: the next refresh is a full (`why=greys`).
 - **None has a reinforcing partial.**  Ours drove every pixel towards the
@@ -160,7 +160,7 @@ echo dither off > /dev/epdctl   # true greys, grey full on every grey change
 echo dither on > /dev/epdctl
 echo maxwait 800 > /dev/epdctl  # wait longer for a client that keeps drawing
 echo cleanidle 15000 > /dev/epdctl  # flash only after 15 s without drawing
-echo shown 5000 > /dev/epdctl  # wait, 5 s at most, until all that was drawn is on the glass
+echo sleepscreen light > /dev/epdctl  # the next sleep shows the sleep screen (dark, off)
 ```
 
 Turning dither off asks for a clean at the next quiet moment, so the

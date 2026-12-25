@@ -92,7 +92,8 @@ class Case:
         return False
 
     def msec(self):
-        return int(re.search(rb"(?m)^ *(\d+) *$", self.m.run("cat /dev/msec; echo")).group(1))
+        # a line of the kernel may come between the number and its newline
+        return int(re.search(rb"(?m)^ *(\d+) *(?:\r?$|\[)", self.m.run("cat /dev/msec; echo")).group(1))
 
     def crossed(self, before, after):
         """the limit is between these two readings of /dev/msec"""
