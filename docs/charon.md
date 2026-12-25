@@ -122,6 +122,17 @@ Stopping a page could also hang every later name lookup until a restart:
 `ndb/cs` and `ndb/dns` killed the lookups of a client that went away, and one
 killed while it read the database kept its lock. They now run to their end.
 
+## Small screen, few glyphs
+
+- A picture is shrunk to the width of the window and to two thirds of its
+  height (`maximage` in `layout.b`), unless it is an image map. One that does
+  not come, or was not asked for, takes no room.
+- Text for screen readers only ("Skip to content"), which style sheets clip
+  to nothing (`clip`, `clip-path`), is not shown.
+- `/fonts/charon` has the Latin letters and no more. Typographic quotes,
+  dashes, dots and a few signs are replaced by what it has (`plain` in
+  `build.b`).
+
 ## HTML5
 
 The lexer knows the HTML5 elements (`lex.m`): `article`, `aside`,

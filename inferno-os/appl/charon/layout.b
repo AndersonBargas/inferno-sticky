@@ -343,7 +343,7 @@ Srcs:
 						}
 						news := ref Source.Simage(nil, 0, newci, ps.itl, nil);
 						sources.add(news, 0);
-						startimreq(news, auth);
+						startimreq(f, news, auth);
 					}
 				}
 				if(!use)
@@ -378,7 +378,7 @@ Srcs:
 						}
 						else {
 							l.background = di.background;
-							anyanim |= addsubords(sources, di, auth);
+							anyanim |= addsubords(f, sources, di, auth);
 							if(itl != nil) {
 								appenditems(f, l, itl);
 								fixframegeom(f);
@@ -407,7 +407,7 @@ Srcs:
 						# stop here, where everything is in order, and not
 						# wherever an allocation happens to fail
 						else if(!freeit && l.height > 0 && nomem() &&
-						   !dropimages(sources)) {
+						   !dropimages(f, sources)) {
 							cutshort(f, l, sources);
 							break Srcs;
 						}
@@ -461,6 +461,10 @@ Srcs:
 			CU->freebs(bs);
 			src.bs = nil;
 			sources.done(src);
+			pick im := src {
+			Simage =>
+				imagesgone(f, im.itl);	# if it did not come
+			}
 		}
 	}
 	if(anyanim && (CU->config).imagelvl > CU->ImgNoAnim)
@@ -472,17 +476,24 @@ Srcs:
 
 # Pictures go before text: with little memory left, let go of those still
 # on their way and ask for no more.  Returns 0 if there were none.
-dropimages(sources: ref Sources): int
+dropimages(f: ref Frame, sources: ref Sources): int
 {
 	noimages = 1;
 	srcs := sources.srcs;
 	sources.srcs = nil;
+	gone: list of ref Item;
 	for(l := srcs; l != nil; l = tl l) {
 		s := hd l;
 		if(s.bs != nil)
 			CU->freebs(s.bs);
 		s.bs = nil;
+		pick im := s {
+		Simage =>
+			for(il := im.itl; il != nil; il = tl il)
+				gone = hd il :: gone;
+		}
 	}
+	imagesgone(f, gone);
 	return srcs != nil;
 }
 
@@ -531,7 +542,7 @@ nomem(): int
 }
 
 # return value is 1 if found any existing images needed animation
-addsubords(sources: ref Sources, di: ref Docinfo, auth: string) : int
+addsubords(f: ref Frame, sources: ref Sources, di: ref Docinfo, auth: string) : int
 {
 	anyanim := 0;
 	if((CU->config).imagelvl == CU->ImgNone)
@@ -541,7 +552,10 @@ addsubords(sources: ref Sources, di: ref Docinfo, auth: string) : int
 		it := hd il;
 		pick i := it {
 		Iimage =>
-			if(i.ci.mims == nil && !noimages && CU->canshow(i.ci.src)) {
+			if(i.ci.mims == nil && (noimages || !CU->canshow(i.ci.src)))
+				noroom(i);
+			else if(i.ci.mims == nil) {
+				fitimage(f, i);
 				cachedci := (CU->imcache).look(i.ci);
 				if(cachedci != nil) {
 					i.ci = cachedci;
@@ -571,7 +585,9 @@ addsubords(sources: ref Sources, di: ref Docinfo, auth: string) : int
 							}
 						}
 					}
-					if(sl == nil && CU->memleft() >= 2*CU->Pagemem) {
+					if(sl == nil && CU->memleft() < 2*CU->Pagemem)
+						noroom(i);
+					else if(sl == nil) {
 						# didn't find existing Source for this image
 						s := ref Source.Simage(nil, 0, i.ci, it:: nil, nil);
 						newsims = s :: newsims;
@@ -585,17 +601,80 @@ addsubords(sources: ref Sources, di: ref Docinfo, auth: string) : int
 	# di.images are in last-in-document-first order,
 	# so newsources is in first-in-document-first order (good order to load in).
 	for(sl := newsims; sl != nil; sl = tl sl)
-		startimreq(hd sl, auth);
+		startimreq(f, hd sl, auth);
 	return anyanim;
 }
 
-startimreq(s: ref Source.Simage, auth: string)
+# The most room a picture gets: the width of the window, and in height a
+# part of what is seen at once, so that text shows next to it.
+maximage(f: ref Frame): (int, int)
+{
+	h := f.cr.dy()*2/3;
+	if(h < f.cr.dx()/4)
+		h = f.cr.dx()/4;	# the keyboard is open
+	return (f.cr.dx() - 2*f.marginw, h);
+}
+
+# Shrink a picture whose size the page gives.  Not a map: its areas are
+# places in the picture.
+fitimage(f: ref Frame, i: ref Item.Iimage)
+{
+	if((i.state & B->IFbkg) || i.map != nil || i.ctlid >= 0)
+		return;
+	if(i.imwidth <= 0 || i.imheight <= 0)
+		return;
+	(mw, mh) := maximage(f);
+	(i.imwidth, i.imheight) = I->shrink(i.imwidth, i.imheight, mw, mh);
+	i.ci.width = i.imwidth;
+	i.ci.height = i.imheight;
+}
+
+# A picture that will not come leaves no hole.
+noroom(i: ref Item.Iimage)
+{
+	if(i.state & B->IFbkg)
+		return;
+	i.imwidth = i.imheight = 0;
+	i.vspace = i.border = byte 0;
+	setimagedims(i);
+}
+
+# The same once the page is laid out.
+imagesgone(f: ref Frame, itl: list of ref Item)
+{
+	any := 0;
+	for(; itl != nil; itl = tl itl) {
+		it := hd itl;
+		pick i := it {
+		Iimage =>
+			if(i.ci.mims != nil || (i.state & B->IFbkg))
+				continue;
+			noroom(i);
+			loc := f.find(zp, it);
+			if(loc != nil) {
+				markchanges(loc);
+				any = 1;
+			}
+		}
+	}
+	if(any) {
+		f.layout.flags |= Lchanged;
+		relayout(f, f.layout, f.layout.targetwidth, f.layout.just);
+		fixframegeom(f);
+		f.dirty(f.totalr);
+		drawall(f);
+	}
+}
+
+startimreq(f: ref Frame, s: ref Source.Simage, auth: string)
 {
 	if(dbgev)
 		CU->event(sys->sprint("LAYOUT STARTREQ %s", s.ci.src.tostring()), 0);
 	bs := CU->startreq(ref CU->ReqInfo(s.ci.src, CU->HGet, nil, auth, ""));
 	s.bs = bs;
 	s.imsrc = I->ImageSource.new(bs, s.ci.width, s.ci.height);
+	if(s.itl != nil && !((hd s.itl).state & B->IFbkg))
+		(s.imsrc.maxw, s.imsrc.maxh) = maximage(f);
 }
 
 createvscroll(f: ref Frame)

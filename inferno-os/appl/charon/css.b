@@ -36,6 +36,8 @@ propnames := array[] of {
 	("text-decoration", Ptextdecoration),
 	("text-decoration-line", Ptextdecoration),
 	("white-space", Pwhitespace),
+	("clip", Pclip),
+	("clip-path", Pclip),
 };
 
 colornames := array[] of {

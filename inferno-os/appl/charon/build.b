@@ -1935,6 +1935,60 @@ textit(ps: ref Pstate, s: string) : ref Item
 	return Item.newtext(s, ps.curfont, ps.curfg, ps.curvoff+Voffbias, ps.curul);
 }
 
+# The fonts for pages (/fonts/charon) have no more than the Latin letters:
+# put what they have in the place of typographic quotes, dashes and the like,
+# which would come out as boxes.
+plain(s: string): string
+{
+	n := len s;
+	for(i := 0; i < n && s[i] < 16r2000; i++)
+		;
+	if(i == n)
+		return s;
+	r := s[0:i];
+	for(; i < n; i++) {
+		c := s[i];
+		if(c >= 16r2000)
+			case c {
+			16r2000 to 16r200A or 16r205F or 16r3000 =>
+				c = ' ';
+			16r202F =>
+				c = NBSP;
+			16r200B to 16r200F or 16r2060 or 16rFEFF or 16rFE0E or 16rFE0F =>
+				continue;	# no width
+			16r2010 to 16r2015 or 16r2212 =>
+				c = '-';
+			16r2018 to 16r201B or 16r2032 =>
+				c = '\'';
+			16r201C to 16r201F or 16r2033 =>
+				c = '"';
+			16r2022 or 16r2219 or 16r22C5 =>
+				c = 16rB7;
+			16r2026 =>
+				r += "...";
+				continue;
+			16r2039 =>
+				c = '<';
+			16r203A =>
+				c = '>';
+			16r2190 =>
+				r += "<-";
+				continue;
+			16r2192 =>
+				r += "->";
+				continue;
+			16r20AC =>
+				r += "EUR";
+				continue;
+			16r2122 =>
+				r += "(TM)";
+				continue;
+			}
+		r[len r] = c;
+	}
+	return r;
+}
+
 # Add text item or items for s, paying attention to
 # current font, foreground, baseline offset, underline state,
 # and literal mode.  Unless we're in literal mode, compress
@@ -1951,6 +2005,7 @@ textit(ps: ref Pstate, s: string) : ref Item
 # split and drop functions, but we want this part to go fast.
 addtext(ps: ref Pstate, s: string)
 {
+	s = plain(s);
 	n := len s;
 	i := 0;
 	j := 0;
@@ -3150,6 +3205,29 @@ heading(toks: array of ref Token): int
 	return 0;
 }
 
+# Text for screen readers only ("Skip to content") is cut down to nothing:
+# clip: rect(1px, 1px, 1px, 1px), or clip-path: inset(50%).
+clippedaway(v: string): int
+{
+	(n, l) := sys->tokenize(v, " ,()");
+	if(n < 2)
+		return 0;
+	case hd l {
+	"rect" =>
+		for(l = tl l; l != nil; l = tl l)
+			case hd l {
+			"0" or "0px" or "1px" =>
+				;
+			* =>
+				return 0;
+			}
+		return 1;
+	"inset" =>
+		return hd tl l == "50%" || hd tl l == "100%";
+	}
+	return 0;
+}
+
 applycss(is: ref ItemSource, ps: ref Pstate, es: ref Estate)
 {
 	path: list of ref CSS->Elem;
@@ -3204,6 +3282,8 @@ applycss(is: ref ItemSource, ps: ref Pstate, es: ref Estate)
 	if((s := v[CSS->Pdisplay]) != nil && s == "none")
 		ps.hidden = 1;
 	if((s = v[CSS->Pvisibility]) != nil && (s == "hidden" || s == "collapse"))
+		ps.hidden = 1;
+	if((s = v[CSS->Pclip]) != nil && clippedaway(s))
 		ps.hidden = 1;
 	# Element backgrounds are not drawn (only the body's), so a color
 	# meant for a dark box would vanish on the page: keep only colors
