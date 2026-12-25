@@ -423,9 +423,8 @@ sensorsread(Chan *c, void *a, long n, vlong off)
 	case Qi2cctl:
 		return readstr(off, a, n, i2cstatstr(st, sizeof st));
 	case Qepdctl:
-		snprint(buf, sizeof buf, "scale %d\ndither %s\nmaxwait %d\ncleanidle %d\ncleanevery %d\nfull %s\npartial %s\n", scrscale,
-			epddither ? "on" : "off", epdmaxwait, epdcleanms, epdpartall,
-			fullname(), epdpulse ? "pulse" : "otp");
+		snprint(buf, sizeof buf, "scale %d\ndither %s\nmaxwait %d\ncleanidle %d\ncleanevery %d\n", scrscale,
+			epddither ? "on" : "off", epdmaxwait, epdcleanms, epdpartall);
 		break;
 	case Qmemstat:
 		memstatstr(buf, sizeof buf);
@@ -720,6 +719,9 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		 *   clean       the next refresh is a flashing full, whatever
 		 *               it changes; "clean grey" shows true greys (the
 		 *               sleep screen)
+		 *   shown N     returns when all that was drawn before it is
+		 *               on the glass; an error after N ms without it
+		 *   blank 1|0   the next sleep leaves the glass white, or not
 		 *   wipe N      the whole glass black and white N times, then
 		 *               the screen again (a glass that holds a charge)
 		 *   maxwait N   a client that never stops drawing gets a
@@ -729,14 +731,8 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 		 *               due; 0: the small ones do not count
 		 *   cleanidle N the clean the partials earned (a flash)
 		 *               waits for N ms without drawing
-		 *   full grey|mono|bypass  the waveform of the cleans: the 4-grey
-		 *               one, or the panel's black and white full
-		 *               (greys as the dither pattern); bypass:
-		 *               the same with 0x21=0x40
-		 *   partial pulse|otp  the waveform of the partials: ours, or
-		 *               the panel's own
 		 *   fadetest N  a clean and N partials of a small block, to
-		 *               compare settings on the glass
+		 *               see on the glass what they do to the rest
 		 */
 		if(n >= (long)sizeof buf)
 			n = sizeof buf - 1;
@@ -761,32 +757,6 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			}
 			break;
 		}
-		if(strncmp(p, "full", 4) == 0){
-			p += 4;
-			while(*p == ' ' || *p == '\t')
-				p++;
-			if(strncmp(p, "grey", 4) == 0)
-				epdfullmono = 0;
-			else if(strncmp(p, "mono", 4) == 0)
-				epdfullmono = 1;
-			else if(strncmp(p, "bypass", 6) == 0)
-				epdfullmono = 2;
-			else
-				error("full: use grey, mono or bypass");
-			break;
-		}
-		if(strncmp(p, "partial", 7) == 0){
-			p += 7;
-			while(*p == ' ' || *p == '\t')
-				p++;
-			if(strncmp(p, "pulse", 5) == 0)
-				epdpulse = 1;
-			else if(strncmp(p, "otp", 3) == 0)
-				epdpulse = 0;
-			else
-				error("partial: use pulse or otp");
-			break;
-		}
 		if(strncmp(p, "fadetest", 8) == 0){
 			epdfadetest(strtoul(p+8, nil, 10));
 			break;
@@ -803,6 +773,15 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			for(p += 5; *p == ' ' || *p == '\t'; p++)
 				;
 			epdcleansoon(strncmp(p, "grey", 4) == 0);
+			break;
+		}
+		if(strncmp(p, "shown", 5) == 0){
+			if((p = epdwaitshown(strtoul(p+5, nil, 10))) != nil)
+				error(p);
+			break;
+		}
+		if(strncmp(p, "blank", 5) == 0){
+			epdblank = strtoul(p+5, nil, 10) != 0;
 			break;
 		}
 		if(strncmp(p, "dither", 6) == 0){
@@ -825,7 +804,7 @@ sensorswrite(Chan *c, void *va, long n, vlong off)
 			epdsetmaxwait(strtoul(p+7, nil, 10));
 			break;
 		}
-		error("epdctl: use scale 1|2, dither on|off, wipe N, maxwait N, cleanidle N, cleanevery N, full grey|mono|bypass, partial pulse|otp, fadetest N, clean [grey] or reboot");
+		error("epdctl: use scale 1|2, dither on|off, wipe N, maxwait N, cleanidle N, cleanevery N, fadetest N, clean [grey], shown N, blank 1|0 or reboot");
 		break;
 	case Qi2cctl:
 		if(n >= (long)sizeof buf)

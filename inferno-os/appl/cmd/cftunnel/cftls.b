@@ -78,11 +78,12 @@ Cert: adt {
 	isca:	int;
 };
 
-roots: list of ref Cert;
+cafile: string;	# the trusted roots, PEM
+roots: list of ref Cert;	# those of them met so far: see findroots
 
 inited := 0;
 
-init(cafile: string): string
+init(file: string): string
 {
 	if(inited)
 		return nil;
@@ -92,12 +93,11 @@ init(cafile: string): string
 	base64 = load Encoding Encoding->BASE64PATH;
 	if(keyring == nil || daytime == nil || base64 == nil)
 		return sys->sprint("cftls: cannot load a module: %r");
+	cafile = file;
 	if(cafile == nil)
 		cafile = CAFILE;
-	(r, err) := loadroots(cafile);
-	if(err != nil)
+	if((err := findroots(nil)) != nil)
 		return err;
-	roots = r;
 	inited = 1;
 	return nil;
 }
@@ -1230,10 +1230,26 @@ verifychain(ders: list of array of byte, name: string): string
 			ok = 1;
 	if(!ok)
 		return "tls: the certificate is not for " + name;
+	# the roots in hand, then the ones of the file that this chain names
+	err: string;
+	if(!hasroot(chain) && (err = findroots(chain)) != nil)
+		return err;
+	err = walkchain(chain);
+	if(err != nil && findroots(chain) == nil)
+		err = walkchain(chain);
+	return err;
+}
+
+# From the leaf to a trusted root.  Each certificate must be signed by the
+# next one used, which must be a CA.  The issuer is looked for in the whole
+# list: servers send their own certificate twice, or the intermediates out
+# of order, and RFC 8446 (4.4.2) asks clients to put up with it.
+walkchain(chain: list of ref Cert): string
+{
 	t := now();
 	clockok := t > 1735689600;	# 2025-01-01: before that the clock is not set
-	for(c := chain; c != nil; c = tl c){
-		cert := hd c;
+	cert := hd chain;
+	for(n := len chain; n > 0; n--){	# no more steps than certificates: no loops
 		if(clockok && cert.notafter != 0 && cert.notafter < t)
 			return "tls: certificate expired";
 		# signed by a root?
@@ -1244,61 +1260,114 @@ verifychain(ders: list of array of byte, name: string): string
 			if(eq(cert.der, root.der))
 				return nil;
 		}
-		if(tl c == nil)
+		parent: ref Cert;
+		named := 0;
+		notca := 0;
+		for(l := chain; l != nil && parent == nil; l = tl l){
+			p := hd l;
+			if(eq(p.der, cert.der) || !eq(cert.issuer, p.subject))
+				continue;
+			named = 1;
+			if(!verifycert(cert, p))
+				continue;
+			if(p.isca)
+				parent = p;
+			else
+				notca = 1;
+		}
+		if(parent == nil){
+			if(notca)
+				return "tls: an intermediate certificate is not a CA";
+			if(named)
+				return "tls: broken certificate chain";
 			break;
-		parent := hd tl c;
-		if(!eq(cert.issuer, parent.subject) || !verifycert(cert, parent))
-			return "tls: broken certificate chain";
-		if(!parent.isca)
-			return "tls: an intermediate certificate is not a CA";
+		}
+		cert = parent;
 	}
 	return "tls: the certificate chain does not end at a trusted root";
 }
 
-loadroots(f: string): (list of ref Cert, string)
+hasroot(chain: list of ref Cert): int
 {
-	fd := sys->open(f, Sys->OREAD);
+	for(rl := roots; rl != nil; rl = tl rl)
+		if(wanted(hd rl, chain))
+			return 1;
+	return 0;
+}
+
+wanted(root: ref Cert, chain: list of ref Cert): int
+{
+	for(; chain != nil; chain = tl chain)
+		if(eq((hd chain).issuer, root.subject) || eq((hd chain).der, root.der))
+			return 1;
+	return 0;
+}
+
+# Put in `roots' the certificates of the file that the chain names (with no
+# chain: only see that there is one).  A browser's set is over a hundred
+# roots, some 400 KB once parsed, and a program meets a few of them: the
+# file is read a piece at a time and the rest forgotten.
+findroots(chain: list of ref Cert): string
+{
+	fd := sys->open(cafile, Sys->OREAD);
 	if(fd == nil)
-		return (nil, sys->sprint("cftls: %s: %r", f));
-	# the whole file: a browser's set of roots is a few hundred KB
-	b := array[65536] of byte;
-	n := 0;
-	while((k := sys->read(fd, b[n:], len b - n)) > 0){
-		n += k;
-		if(n == len b){
-			nb := array[2*len b] of byte;
-			nb[0:] = b;
-			b = nb;
-		}
-	}
-	# PEM blocks, found in the bytes (no string of the whole file)
-	r: list of ref Cert;
+		return sys->sprint("cftls: %s: %r", cafile);
 	BEGIN: con "-----BEGIN CERTIFICATE-----";
 	END: con "-----END CERTIFICATE-----";
-	o := 0;
+	b := array[16*1024] of byte;	# more than one certificate
+	n := 0;
+	some := 0;
 	for(;;){
-		s := find(b, n, o, BEGIN);
-		if(s < 0)
+		k := sys->read(fd, b[n:], len b - n);
+		if(k > 0)
+			n += k;
+		o := 0;
+		for(;;){
+			s := find(b, n, o, BEGIN);
+			if(s < 0){
+				# perhaps the start of one at the end
+				if(n - o > len BEGIN)
+					o = n - len BEGIN;
+				break;
+			}
+			o = s;
+			s += len BEGIN;
+			e := find(b, n, s, END);
+			if(e < 0)
+				break;
+			o = e + len END;
+			b64 := array[e-s] of byte;
+			m := 0;
+			for(i := s; i < e; i++)
+				if(b[i] != byte '\n' && b[i] != byte '\r' && b[i] != byte ' ')
+					b64[m++] = b[i];
+			(c, err) := parsecert(base64->dec(string b64[0:m]));
+			if(c == nil)
+				return cafile + ": " + err;
+			some = 1;
+			if(chain == nil)
+				return nil;
+			if(wanted(c, chain) && !isroot(c))
+				roots = c :: roots;
+		}
+		if(k <= 0)
 			break;
-		s += len BEGIN;
-		e := find(b, n, s, END);
-		if(e < 0)
-			break;
-		o = e + len END;
-		b64 := array[e-s] of byte;
-		m := 0;
-		for(i := s; i < e; i++)
-			if(b[i] != byte '\n' && b[i] != byte '\r' && b[i] != byte ' ')
-				b64[m++] = b[i];
-		d := base64->dec(string b64[0:m]);
-		(c, err) := parsecert(d);
-		if(c == nil)
-			return (nil, f + ": " + err);
-		r = c :: r;
+		if(o == 0 && n == len b)
+			return "cftls: a certificate too long in " + cafile;
+		b[0:] = b[o:n];
+		n -= o;
 	}
-	if(r == nil)
-		return (nil, "cftls: no certificate in " + f);
-	return (r, nil);
+	if(!some)
+		return "cftls: no certificate in " + cafile;
+	return nil;
+}
+
+isroot(c: ref Cert): int
+{
+	for(rl := roots; rl != nil; rl = tl rl)
+		if(eq((hd rl).der, c.der))
+			return 1;
+	return 0;
 }
 
 # offset of the first sep in b[o:n], -1 if none

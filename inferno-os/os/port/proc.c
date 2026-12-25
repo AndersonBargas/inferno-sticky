@@ -262,7 +262,7 @@ sched(void)
 void
 ready(Proc *p)
 {
-	int s;
+	int s, pri;
 	Schedq *rq;
 
 	s = splhi();
@@ -272,7 +272,14 @@ ready(Proc *p)
 		return;
 	}
 */
-	rq = &runq[p->pri];
+	/*
+	 * Read before the lock, which raises up->pri: p is up when it gives
+	 * the CPU away still running (schedinit).  The bit of PriLock was set
+	 * then, for a queue with nobody in it, and stayed: anyhigher() was
+	 * true for ever, and every tick took the CPU from whoever ran.
+	 */
+	pri = p->pri;
+	rq = &runq[pri];
 	lock(runq);
 	p->rnext = 0;
 	if(rq->tail)
@@ -282,7 +289,7 @@ ready(Proc *p)
 	rq->tail = p;
 
 	nrdy++;
-	occupied |= 1<<p->pri;
+	occupied |= 1<<pri;
 	p->state = Ready;
 	unlock(runq);
 	splx(s);
@@ -299,6 +306,24 @@ int
 anyhigher(void)
 {
 	return occupied & ((1<<up->pri)-1);
+}
+
+/*
+ * Turns for the processes of one priority, in a kernel that does not
+ * preempt among them (the ESP32-S3's without CLOCKPREEMPT): the VM calls
+ * this between two slices, and gives the CPU to whoever waits for it once
+ * it has had it for a whole tick.
+ */
+void
+yieldtick(void)
+{
+	static ulong seen;	/* the clock is read once a tick */
+
+	if(up == nil || up->state != Running || !islo() || MACHP(0)->ticks == seen)
+		return;
+	seen = MACHP(0)->ticks;
+	if(anyready() && up->cpuin != 0 && perfnowus() - up->cpuin >= 1000000/HZ)
+		sched();
 }
 
 int

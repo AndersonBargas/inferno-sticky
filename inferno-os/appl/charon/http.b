@@ -1194,7 +1194,28 @@ rdbody(r: ref Rd, a: array of byte): int
 	return n;
 }
 
+# When nobody reads the body any more (a page stopped or cut short, a
+# picture not wanted) the write to the pipe fails, and "write on closed
+# pipe" comes on top of it some instructions later.  Not caught, it would
+# break the process and leave inflate, and its window, waiting for a reply.
 decoder(r: ref Rd, param: string, out: ref Sys->FD, id: int)
+{
+	pend := array[1] of chan of int;	# where inflate waits for a reply
+	{
+		decode(r, param, out, id, pend);
+	} exception {
+	"write on closed pipe*" =>
+		if(pend[0] != nil)
+			alt {
+			pend[0] <-= -1 =>
+				;
+			* =>
+				;	# it had its reply
+			}
+	}
+}
+
+decode(r: ref Rd, param: string, out: ref Sys->FD, id: int, pend: array of chan of int)
 {
 	if(param == "") {
 		b := array[BLOCKSIZE*4] of byte;
@@ -1214,6 +1235,7 @@ decoder(r: ref Rd, param: string, out: ref Sys->FD, id: int)
 				n = 0;
 			m.reply <-= n;
 		Result =>
+			pend[0] = m.reply;
 			if(sys->write(out, m.buf, len m.buf) != len m.buf) {
 				m.reply <-= -1;
 				return;

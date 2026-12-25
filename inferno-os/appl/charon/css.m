@@ -7,7 +7,7 @@ CSS: module
 	# the winner of the cascade for each one, or nil.
 	Pcolor, Pbgcolor, Pdisplay, Pvisibility,
 	Pfontweight, Pfontstyle, Pfontfamily, Pfontsize,
-	Ptextalign, Ptextdecoration, Pwhitespace,
+	Ptextalign, Ptextdecoration, Pwhitespace, Pclip,
 	Nprops: con iota;
 
 	# an element as the selectors see it

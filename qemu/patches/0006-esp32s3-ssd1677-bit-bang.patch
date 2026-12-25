@@ -1,0 +1,193 @@
+diff --git a/hw/display/ssd1677.c b/hw/display/ssd1677.c
+--- a/hw/display/ssd1677.c
++++ b/hw/display/ssd1677.c
+@@ -49,6 +49,8 @@
+ #define PLANE_SIZE     (ROW_BYTES * PANEL_H)	/* 48000 bytes per plane */
+ 
+ /* GPIO wiring, from inferno-os/os/esp32s3/epd.c. */
++#define PIN_SCK        13
++#define PIN_MOSI       14
+ #define PIN_CS         15
+ #define PIN_DC         16
+ #define PIN_BUSY       18
+@@ -116,6 +118,10 @@
+ 	uint32_t msdlen;
+ 	uint32_t cmd;
+ 
++	/* The byte being shifted in by bit-bang. */
++	uint8_t shift;
++	int nbits;
++
+ 	/* SSD1677 RAM and address state. */
+ 	uint8_t ram[2][PLANE_SIZE];
+ 	int plane;
+@@ -442,6 +448,23 @@
+ 	}
+ }
+ 
++/* Bit-bang side, which the driver uses at the boot and once SPI2 failed:
++ * mode 0, the bit is there at the rising edge, MSB first. */
++static void ssd1677_sck(void *opaque)
++{
++	Ssd1677State *s = opaque;
++
++	if (esp32_gpio_get_output_level(s->gpio, PIN_CS)) {
++		s->nbits = 0;		/* the SD card's clock */
++		return;
++	}
++	s->shift = s->shift << 1 | esp32_gpio_get_output_level(s->gpio, PIN_MOSI);
++	if (++s->nbits == 8) {
++		s->nbits = 0;
++		ssd1677_spi_byte(s, s->shift, esp32_gpio_get_output_level(s->gpio, PIN_DC));
++	}
++}
++
+ static uint64_t ssd1677_read(void *opaque, hwaddr addr, unsigned size)
+ {
+ 	Ssd1677State *s = opaque;
+@@ -516,6 +539,7 @@
+ 	memset(s->wreg, 0, sizeof(s->wreg));
+ 	s->msdlen = 0;
+ 	s->cmd = 0;
++	s->nbits = 0;
+ 	s->busy = false;
+ 	s->pending_render = false;
+ 	s->partial = false;
+@@ -538,6 +562,9 @@
+ 	s->busy_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL,
+ 				     ssd1677_busy_timeout, s);
+ 	ssd1677_soft_reset(s);
++	if (s->gpio) {
++		esp32_gpio_set_clock_handler(s->gpio, PIN_SCK, ssd1677_sck, s);
++	}
+ 
+ 	qemu_log_mask(LOG_UNIMP,
+ 		      "ssd1677: %dx%d 4-level panel on GPSPI2 0x60024000 "
+diff --git a/hw/gpio/esp32_gpio.c b/hw/gpio/esp32_gpio.c
+--- a/hw/gpio/esp32_gpio.c
++++ b/hw/gpio/esp32_gpio.c
+@@ -10,6 +10,7 @@
+ 
+ #include "qemu/osdep.h"
+ #include "qemu/log.h"
++#include "qemu/host-utils.h"
+ #include "qemu/error-report.h"
+ #include "qapi/error.h"
+ #include "hw/hw.h"
+@@ -96,22 +97,6 @@
+     bank_set(bank, bit, pin_line_level(s, pin));
+ }
+ 
+-static void pin_refresh_mlast(Esp32GpioState *s, unsigned pin)
+-{
+-    unsigned bit;
+-    uint32_t *bank = pin_bank(&s->mlast, &s->mlast1, pin, &bit);
+-
+-    bank_set(bank, bit, pin_master_level(s, pin));
+-}
+-
+-static bool pin_mlast(Esp32GpioState *s, unsigned pin)
+-{
+-    unsigned bit;
+-    uint32_t *bank = pin_bank(&s->mlast, &s->mlast1, pin, &bit);
+-
+-    return bank_bit(*bank, bit);
+-}
+-
+ /*
+  * Recompute every pin after a write that can move a line (GPIO_OUT,
+  * its set/clear aliases, or GPIO_ENABLE).  GPIO_IN always follows the
+@@ -119,24 +104,39 @@
+  * guest-driven level, so a device decoding the bus never sees the edges it
+  * creates itself.
+  */
+-static void esp32_gpio_sync_lines(Esp32GpioState *s)
++static void esp32_gpio_sync_bank(Esp32GpioState *s, unsigned base,
++                                 uint32_t master, uint32_t *mlast)
+ {
+-    unsigned pin;
++    uint32_t diff = master ^ *mlast;
+ 
+-    for (pin = 0; pin < ESP32_GPIO_NPINS; pin++) {
+-        bool master = pin_master_level(s, pin);
++    /* Only the pins that moved: a bit-banged image is millions of writes. */
++    while (diff) {
++        unsigned bit = ctz32(diff);
++        unsigned pin = base + bit;
++        bool level = bank_bit(master, bit);
+ 
+-        pin_refresh_input(s, pin);
+-        if (master == pin_mlast(s, pin)) {
+-            continue;
+-        }
+-        pin_refresh_mlast(s, pin);
++        diff &= diff - 1;
++        bank_set(mlast, bit, level);
+         if (s->line_handler) {
+-            s->line_handler(s->line_opaque, pin, master);
++            s->line_handler(s->line_opaque, pin, level);
++        }
++        if (s->clock_handler && pin == s->clock_pin && level) {
++            s->clock_handler(s->clock_opaque);
+         }
+     }
+ }
+ 
++static void esp32_gpio_sync_lines(Esp32GpioState *s)
++{
++    uint32_t m = ~s->out_en | s->out;
++    uint32_t m1 = (~s->out_en1 | s->out1) & 0x0001ffffu;
++
++    s->in = m & s->in_ext;
++    s->in1 = m1 & s->in_ext1;
++    esp32_gpio_sync_bank(s, 0, m, &s->mlast);
++    esp32_gpio_sync_bank(s, 32, m1, &s->mlast1);
++}
++
+ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+     Esp32GpioState *s = ESP32_GPIO(opaque);
+@@ -264,6 +264,15 @@
+     s->line_opaque = opaque;
+ }
+ 
++void esp32_gpio_set_clock_handler(Esp32GpioState *s, unsigned pin,
++                                  void (*handler)(void *opaque),
++                                  void *opaque)
++{
++    s->clock_handler = handler;
++    s->clock_opaque = opaque;
++    s->clock_pin = pin;
++}
++
+ static const MemoryRegionOps uart_ops = {
+     .read =  esp32_gpio_read,
+     .write = esp32_gpio_write,
+diff --git a/include/hw/gpio/esp32_gpio.h b/include/hw/gpio/esp32_gpio.h
+--- a/include/hw/gpio/esp32_gpio.h
++++ b/include/hw/gpio/esp32_gpio.h
+@@ -59,6 +59,12 @@
+      * Used by the I2C slave to reconstruct the bit-bang transactions. */
+     void (*line_handler)(void *opaque, unsigned pin, int level);
+     void *line_opaque;
++
++    /* Another one, for the rising edges of a single pin: the clock of the
++     * panel's bit-banged SPI. */
++    void (*clock_handler)(void *opaque);
++    void *clock_opaque;
++    unsigned clock_pin;
+ } Esp32GpioState;
+ 
+ /* Level of a pin as driven by the guest through GPIO_OUT / W1TS / W1TC
+@@ -76,6 +82,11 @@
+                                                  int level),
+                                  void *opaque);
+ 
++/* Call `handler' at each rising edge the guest makes on `pin'. */
++void esp32_gpio_set_clock_handler(Esp32GpioState *s, unsigned pin,
++                                  void (*handler)(void *opaque),
++                                  void *opaque);
++
+ typedef struct Esp32GpioClass {
+     SysBusDeviceClass parent_class;
+ } Esp32GpioClass;
