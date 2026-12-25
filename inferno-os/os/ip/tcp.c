@@ -214,6 +214,7 @@ struct Tcpctl
 	struct {
 		ulong	nxt;		/* Receive pointer to next uchar slot */
 		ulong	wnd;		/* Receive window incoming */
+		ulong	edge;		/* end of the last window sent */
 		ulong	urg;		/* Urgent pointer */
 		int	blocked;
 		int	una;		/* unacked data segs */
@@ -579,6 +580,7 @@ void
 tcprcvwin(Conv *s)				/* Call with tcb locked */
 {
 	int w, n, queued;
+	long offered;
 	Tcpctl *tcb;
 
 	tcb = (Tcpctl*)s->ptcl;
@@ -597,6 +599,16 @@ tcprcvwin(Conv *s)				/* Call with tcb locked */
 			n = iallocleast(qwaited(s->rq));
 		if(n < DEF_MSS)
 			n = 0;
+		/*
+		 * The segments that arrive are in that count themselves, read
+		 * or not.  Refusing one that the last window had room for
+		 * costs the sender a timeout, each longer than the last: a
+		 * connection that holds little gets what it was offered.
+		 */
+		offered = tcb->rcv.edge - tcb->rcv.nxt;
+		if(n < offered && queued + tcb->reseqalloc < conf.ialloc/32
+		&& iallocleast(0) != 0)
+			n = offered;
 		if(n < w)
 			w = n;
 	}
@@ -1697,6 +1709,7 @@ tcpincoming(Conv *s, Tcp *segp, uchar *src, uchar *dst, uchar version)
 
 	tcb->irs = lp->irs;
 	tcb->rcv.nxt = tcb->irs+1;
+	tcb->rcv.edge = tcb->rcv.nxt;
 	tcb->rcv.urg = tcb->rcv.nxt;
 
 	tcb->iss = lp->iss;
@@ -2559,6 +2572,7 @@ tcpoutput(Conv *s)
 		seg.seq = tcb->snd.ptr;
 		seg.ack = tcb->rcv.nxt;
 		seg.wnd = tcb->rcv.wnd;
+		tcb->rcv.edge = tcb->rcv.nxt + tcb->rcv.wnd;
 
 		/* Pull out data to send */
 		bp = nil;
@@ -2688,6 +2702,7 @@ tcpsendka(Conv *s)
 	seg.ack = tcb->rcv.nxt;
 	tcb->rcv.una = 0;
 	seg.wnd = tcb->rcv.wnd;
+	tcb->rcv.edge = tcb->rcv.nxt + tcb->rcv.wnd;
 	if(tcb->state == Finwait2){
 		seg.flags |= FIN;
 	} else {
@@ -2881,6 +2896,7 @@ procsyn(Conv *s, Tcp *seg)
 	tcb->flags |= FORCE;
 
 	tcb->rcv.nxt = seg->seq + 1;
+	tcb->rcv.edge = tcb->rcv.nxt;
 	tcb->rcv.urg = tcb->rcv.nxt;
 	tcb->irs = seg->seq;
 
