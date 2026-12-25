@@ -1363,6 +1363,38 @@ poolfault1(Pool *p)
 	return ok;
 }
 
+/*
+ * With xalloc dry, a free arena of main must serve another pool.  The sizes
+ * are above what the tests before leave free in the pools.
+ */
+static int
+poolreclaimtest(void)
+{
+	static void *hog[Nhog];
+	void *v, *h;
+	int nhog, ok;
+
+	if((v = poolalloc(mainmem, 3*Tsize)) == nil){
+		print("pooltest: reclaim: no memory for it: FAILED\n");
+		return 0;
+	}
+	for(nhog = 0; nhog < Nhog; nhog++)
+		if((hog[nhog] = xallocz(Thog, 0)) == nil)
+			break;
+	h = poolalloc(imagmem, 2*Tsize);
+	ok = h == nil;		/* else it had room, and nothing is tested */
+	tfree(imagmem, h);
+	poolfree(mainmem, v);
+	h = poolalloc(imagmem, 2*Tsize);
+	if(h == nil)
+		ok = 0;
+	tfree(imagmem, h);
+	while(nhog > 0)
+		xfree(hog[--nhog]);
+	print("pooltest: reclaim: %s\n", ok ? "ok" : "FAILED");
+	return ok;
+}
+
 void
 poolfaulttest(void)
 {
@@ -1371,6 +1403,7 @@ poolfaulttest(void)
 	ok = 1;
 	for(i = 0; i < table.n; i++)
 		ok &= poolfault1(&table.pool[i]);
+	ok &= poolreclaimtest();
 	print("pooltest: %s\n", ok ? "all ok" : "FAILED");
 }
 #endif
