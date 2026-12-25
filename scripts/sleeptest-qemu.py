@@ -48,7 +48,7 @@ pl = ct.pl
 ASKED, DEVOFF, BOARD, TOUCHOFF, PANELOFF, QUIET, PROC = range(1, 8)
 STEPS = {ASKED: "asked", DEVOFF: "microphone on", BOARD: "microphone off",
          TOUCHOFF: "touch off", PANELOFF: "panel held", QUIET: "all quiet"}
-SLACK = 3000            # ms between the two clocks
+SLACK = 1000            # ms between the two clocks; 200 seen
 
 
 class Sticky(ct.Sticky):

@@ -366,7 +366,7 @@ jobs:
   faultio:
     needs: [build, qemu]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
