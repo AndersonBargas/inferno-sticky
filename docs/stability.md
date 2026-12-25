@@ -77,6 +77,26 @@ stacks: a burst of blocked processes gives its memory back.
   down each time.
 - Killing the process that asked for the sleep, while the panel powers off,
   gives the panel's bus and the touch back.
+- Killed while the devices came back, that process could leave the microphone
+  with no process of its own: a recording of another program stopped, its
+  close never ended, and neither did the next sleep. The process is now made
+  whatever happens to who asked (`kprocsure`), the Wi-Fi's join too.
+- After a sleep, a lock that had been waited for since before it could be said
+  to be a deadlock (`a process waits for itself`) in the instant it was handed
+  over, because the clock had gone ahead by the time slept. Only the message
+  was wrong.
+- The device could sleep with the old screen on the glass, as if it had hung
+  (Sticky, 2026-12-25, 1 h 22 min with Charon on it). With no memory for the
+  window of the sleep screen the wm refuses it, and nobody looked at the
+  answer; and `wm/power` slept after 2.5 s without asking the panel. It now
+  waits for the panel, and has a smaller screen and a blank one for when
+  memory is short ([`light-sleep.md`](light-sleep.md#the-power-key)).
+- `scripts/sleeptest-qemu.py` makes the sleep fail, or kills who asked for it,
+  at each step (`echo 'sleep error 1 1 5' > /dev/faultctl`, `sleep hold`), and
+  makes the chip refuse it or seem to have slept (`sleep reject`, `sleep woke`).
+  The steps are the `Step*` of `esp32s3/fns.h`. After each one a tap opens the
+  start menu on the glass, a recording goes on, `/dev/msec` agrees with the
+  clock of the host plus the time slept, and the next sleep works.
 
 ## Peripherals (#147)
 
@@ -102,6 +122,28 @@ recovery already ([`wm-eink.md`](wm-eink.md)).
 | the process that takes the keys from the UART waited for room in the keyboard queue, and it is the one that feeds the watchdog and watches the panel (`esp32s3/uart.c`, `riscv/console.c`) | 25 keys typed at a program that does not read them, such as `sleep`, stopped the console, and the watchdog reset the chip after 60 s | it never waits. A key that does not fit is dropped, not echoed, counted in `keys=` of `/dev/eia0status`, and said once in the log |
 | each key took a block of its own, and the 2 KB of the queue were full with 25 | the same | keys share blocks (`qputbyte`, `port/qio.c`): about 1000 fit |
 | `snprint` with no room left returned a pointer difference from nil (`port/devcons.c`) | a string of over 500 letters in `sys->sprint`, such as the error for a command of 900 letters, crashed the kernel | returns 0 |
+
+## Letters with no font
+
+A font names one file for each range of letters, and the image does not carry
+them all (Cyrillic, arrows and Japanese, for instance).
+
+| Found | Effect | Now |
+|---|---|---|
+| the error for a missing file went to the program's own output with the display locked (`libdraw/init.c`, `_drawprint`). All windows share one `Display`: a program started from a shell window waited for that window to show the message, and the window waited for the display | one such letter in Acme and every window stopped for good | errors of the draw library go to the kernel's log |
+| the file was looked for again at each letter measured or drawn, five opens each time | slow, and one message per letter | a file that does not exist is looked for and reported once for each font (`libdraw/getsubfont.c`, `_fontsubfont`) |
+| the rest of the text after such a letter was drawn in the default font | letters of another shape and width | only the missing letter changes: the font's own box |
+| `stringwidth` with the default font failing too (read in the code, not reproduced) | an endless loop | returns the width so far |
+
+`scripts/fonttest-qemu.py` opens such a text in Acme and checks that the start
+menu still opens a program after it.
+
+## Taps read late
+
+| Found | Effect | Now |
+|---|---|---|
+| a read of `/dev/pointer` gave one press or release and counted all that waited as read (`port/devpointer.c`) | with the window system busy for longer than a tap takes, the release stayed in the queue until the next tap. From there on every tap did what the one before it should have, as a keyboard always one key behind, until a restart | a read never waits while a press or release is in the queue, and the last one is followed by where the finger is, if that is another place |
+| a full queue (16) looked empty to the same read | all 16 were lost | only what does not fit is lost, and never the last state of the finger |
 
 ## 9P (#149)
 
@@ -174,6 +216,11 @@ Now (`iallocshare` and `iallocleast` in `port/allocb.c`):
   a program that reads goes on, more slowly, whatever the others hold.
 - TCP says so in the window it offers, and opens it as the program reads. No
   data is lost: what does not fit is sent again. UDP drops the datagram.
+- A connection that holds little still takes what its last window offered. The
+  frames on their way count in the limit, so the window could shrink between
+  the offer and the segment. Refusing it cost the sender a timeout, each longer
+  than the last, and a download beside 10 unread connections sometimes never
+  ended (in QEMU, about 1 in 25; half of its segments were sent twice or more).
 - Short TCP segments are copied together (`qpassstream` in `port/qio.c`).
 
 The out-of-order queue of TCP counts in the share too.
@@ -200,7 +247,7 @@ screen left alone for 37 minutes does. `scripts/clocktest-qemu.py` does both.
 `Sys->millisec` and `/dev/msec` still go round, by definition: a program must
 use only their differences, and no value of theirs can mean "none".
 
-## Failing I2C and flash (#151)
+## Failing I2C, flash and e-ink panel (#151)
 
 A kernel built with `FAULTTEST=1` has `/dev/faultctl` (`esp32s3/devfault.c`),
 which makes chosen operations fail inside the drivers:
@@ -210,6 +257,7 @@ echo 'i2c nack 5' > /dev/faultctl            # the 5th transaction from now
 echo 'i2c timeout 1 3 0x5d' > /dev/faultctl  # the next 3 of the touch screen
 echo 'flash writelost 1 0' > /dev/faultctl   # every program, until `reset'
 echo 'flash readbit 2%' > /dev/faultctl      # each read with a chance of 2 %
+echo 'epd timeout 4' > /dev/faultctl         # the 4th wait for the panel's BUSY
 echo 'seed 7' > /dev/faultctl                # another draw for the chances
 cat /dev/faultctl                            # what was seen and what failed
 echo reset > /dev/faultctl                   # none, counters at 0, seed 1
@@ -218,6 +266,10 @@ echo reset > /dev/faultctl                   # none, counters at 0, seed 1
 - An I2C operation is one transaction on the bus; a flash operation is one
   command to the chip (a program of up to 64 bytes, the erase of a sector, a
   read of up to 60 bytes), of `/data` or of an update.
+- On the Sticky's panel, `epd norise` loses the start of a waveform (a partial
+  has five, a full one), `epd timeout` never sees BUSY fall in one wait, and
+  `epd spifail` does not finish one transfer of SPI2 (the driver is in
+  bit-bang from the first failure of any kind to the reboot).
 - `writefail`, `erasefail` and `readfail` return an error to the caller.
   `writelost`, `eraselost`, `writebit` and `readbit` return success with the
   flash or the data wrong, as a bad chip does.
@@ -237,13 +289,13 @@ What `scripts/faultio-qemu.py` checks:
 | a failure in the image of an update, or in the record of the next slot | `commit` is refused, the old system boots, a clean try works |
 | the touch screen answers nothing, or holds the clock | it is turned off after 50 NACKs or 3 timeouts, tried again after 10 s and comes back by itself |
 | 1 in 10 transactions of the touch screen fails | taps still work |
+| the panel does not start the 1st or the 3rd pulse of a partial, BUSY does not fall in one wait or in two in a row, SPI2 stops in the middle of an image | the image is shown again with a full (`why=recover`), and the panel is not given up |
 
 No failure of these lost a file. One message was wrong and changed: a write
 to a `/data` that a flash failure made read-only said the image had been
 built without writes.
 
-Not covered: the BUSY line and the SPI of the panel (`test-epd.c` does them on
-the host), the microSD card (`test-sd.c`; QEMU has none), and the sensors,
+Not covered: the microSD card (`test-sd.c`; QEMU has none), and the sensors,
 which QEMU does not have either.
 
 ## Tests
@@ -255,18 +307,21 @@ which QEMU does not have either.
 | `scripts/clocktest-qemu.py` | the same image, and two of the Sticky | processes asleep, `/dev/time`, `timesync`, the panel, the touch and a Wi-Fi timer while each clock passes its limit |
 | `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
 | `scripts/faultio-qemu.py` | the same image, and the Sticky's | I2C transactions and flash commands that fail while `/data` is written and compacted, in an update, and with the touch in use |
+| `scripts/sleeptest-qemu.py` | the Sticky's image with `FAULTTEST=1` | a light sleep that fails, or whose program is killed, at each step; two asked for at once; refused, never started and slept, many times; the sleep screen of `wm/power`, also with the CPU and the panel busy and with no memory for it |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
 | `scripts/netdrop/hold.py` | QEMU, the same Sticky image | 10 TCP and 24 UDP connections that no program reads: a download beside them, then every byte of the TCP ones |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
+| `scripts/test-pointer.sh` | host | the queue of taps (`devpointer.c`) with a reader that comes late |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
 
 All run in CI. Given the previous drivers (`SDC=`, `I2CC=`, `TOUCHC=`),
 `test-bus.sh` fails, and so do `styxfault` with the previous 9P code and the
 lock test with the previous order.
 
-The sleep changes have no automatic test: QEMU never enters light sleep. A
-requested `sleep 2` was run there by hand and gave everything back. The
-power off was run by hand too, with a simulated gauge (`BQTEST=1`,
+QEMU never enters light sleep, so `sleeptest-qemu.py` tests the way there and
+back and not the sleep itself: the wake by a button, the PLL, the current and
+the radios need the device. The power off was run by hand, with a simulated
+gauge (`BQTEST=1`,
 `echo 'battest 3100 0 -120' > /dev/i2cctl`): the warning, the devices stopped
 and the attempt to cut the rail, which stays on in QEMU.
 

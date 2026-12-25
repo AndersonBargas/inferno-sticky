@@ -84,8 +84,14 @@ onscreen(top: ref Tk->Toplevel, how: string)
 {
 	if(how == nil)
 		how = "place";
-	wmctl(top, sys->sprint("!reshape . -1 %s %q",
+	err := wmctl(top, sys->sprint("!reshape . -1 %s %q",
 			r2s(tk->rect(top, ".", Tk->Border|Tk->Required)), how));
+	# No window (out of memory): the program would go on out of sight,
+	# with nothing to tap to end it.
+	if(err != nil && top.image == nil){
+		sys->fprint(sys->fildes(2), "tkclient: no window: %s\n", err);
+		raise "fail:no window";
+	}
 }
 
 startinput(top: ref Tk->Toplevel, devs: list of string)

@@ -80,6 +80,7 @@ ImageSource.new(bs: ref ByteSource, w, h: int) : ref ImageSource
 	is := ref ImageSource(
 		w,h,		# width, height
 		0,0,		# origw, origh
+		0,0,		# maxw, maxh
 		mtype,	# mtype
 		0,		# i
 		0,		# curframe
@@ -288,10 +289,8 @@ setdims(is: ref ImageSource)
 	sh := is.origh;
 	dw := is.width;
 	dh := is.height;
-	if(dw == 0 && dh == 0) {
-		dw = sw;
-		dh = sh;
-	}
+	if(dw == 0 && dh == 0)
+		(dw, dh) = shrink(sw, sh, is.maxw, is.maxh);
 	else if(dw == 0 || dh == 0) {
 		if(dw == 0) {
 			dw = int ((real sw) * (real dh/real sh));
@@ -306,6 +305,24 @@ setdims(is: ref ImageSource)
 	}
 	is.width = dw;
 	is.height = dh;
+}
+
+# (w, h) made to fit in (maxw, maxh), in proportion.
+shrink(w, h, maxw, maxh: int): (int, int)
+{
+	if(maxw > 0 && w > maxw) {
+		h = h * maxw / w;
+		w = maxw;
+	}
+	if(maxh > 0 && h > maxh) {
+		w = w * maxh / h;
+		h = maxh;
+	}
+	if(w <= 0)
+		w = 1;
+	if(h <= 0)
+		h = 1;
+	return (w, h);
 }
 
 # for debugging

@@ -801,7 +801,7 @@ wifion(void)
 		wifi_stopped = 0;
 	}
 	if(wifi_rejoin)
-		kproc("wifijoin", wifirejoin, nil, 0);
+		kprocsure("wifijoin", wifirejoin);
 }
 
 /*

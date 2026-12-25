@@ -272,7 +272,12 @@ unlockdisplay(Display *disp)
 	libqunlock(disp->qlock);
 }
 
-/* use static buffer to avoid stack bloat */
+/*
+ * To the kernel's log (fprint), never to the program's own fd.  It is called
+ * with the display locked, and all the windows share one Display: written to
+ * the cons of a shell window, the message waited for that window to show it,
+ * the window waited for the display, and every window stopped for good.
+ */
 int
 _drawprint(int fd, char *fmt, ...)
 {
@@ -285,7 +290,7 @@ _drawprint(int fd, char *fmt, ...)
 	va_start(arg, fmt);
 	vseprint(buf, buf+sizeof buf, fmt, arg);
 	va_end(arg);
-	n = libwrite(fd, buf, strlen(buf));
+	n = fprint(fd, "%s", buf);
 //	qunlock(&l);
 	return n;
 }

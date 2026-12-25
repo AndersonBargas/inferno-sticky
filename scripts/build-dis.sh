@@ -59,6 +59,7 @@ test/styxfault.b                          rootimg/dis/styxfault.dis
 test/procfull.b                           rootimg/dis/procfull.dis
 test/memfault.b                           rootimg/dis/memfault.dis
 test/clocktest.b                          rootimg/dis/clocktest.dis
+test/imgfill.b                            rootimg/dis/imgfill.dis
 lib/aan.b                                 rootimg/dis/lib/aan.dis
 lib/arg.b                                 rootimg/dis/lib/arg.dis
 lib/bufio.b                               rootimg/dis/lib/bufio.dis
@@ -74,6 +75,7 @@ sticky/lib/wmclient.b                     rootimg/dis/lib/wmclient.dis
 lib/wmlib.b                               rootimg/dis/lib/wmlib.dis
 lib/wmsrv.b                               rootimg/dis/lib/wmsrv.dis
 sticky/lib/titlebar.b                     rootimg/dis/lib/titlebar.dis
+sticky/lib/pageui.b                       rootimg/dis/lib/pageui.dis
 sticky/lib/tkclient.b                     rootimg/dis/lib/tkclient.dis
 sticky/wm/about-orig.b                    rootimg/dis/wm/about-orig.dis
 sticky/wm/about.b                         rootimg/dis/wm/about.dis

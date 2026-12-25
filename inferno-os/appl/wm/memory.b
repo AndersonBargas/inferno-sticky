@@ -62,7 +62,7 @@ realinit(ctxt: ref Draw->Context)
 	tkclient->init();
 
 	menubut := chan of string;
-	(t, menubut) = tkclient->toplevel(ctxt, "", "Memory", 0);
+	(t, menubut) = tkclient->toplevel(ctxt, "", "Memory", Tkclient->Hide);
 	for(j := 0; j < len mem_cfg; j++)
 		cmd(t, mem_cfg[j]);
 	tkclient->startinput(t, "ptr"::nil);

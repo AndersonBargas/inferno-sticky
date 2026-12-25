@@ -225,7 +225,11 @@ enum {
 	Nwakepin	= 8,
 	CALMS		= 20,		/* slow clock calibration window */
 	CALDEFHZ	= 136000,	/* RC_SLOW nominal, if calibration fails */
+#ifdef FAULTTEST
+	SPINMAX		= 400000,	/* QEMU takes 10 s for the ones below */
+#else
 	SPINMAX		= 20000000,	/* the wait for wake/reject, see sleepcore */
+#endif
 	PLLSPINMAX	= 400000,	/* the wait for the BBPLL calibration */
 	MINSECS		= 1,
 	REWAKEGRACEMS	= 3000,		/* autosleep: awake this long after a timer wake */
@@ -792,6 +796,22 @@ sleephook(char *name, void (*off)(void), void (*on)(void))
 	nhook++;
 }
 
+/*
+ * The process a device needs to work again.  kproc waits for a slot or for
+ * memory, and whoever asked for the sleep can be killed there: the
+ * microphone was left with no process, and neither its close nor the next
+ * sleep ended.
+ */
+void
+kprocsure(char *name, void (*f)(void*))
+{
+	while(waserror())
+		;
+	faultstep(StepProc);
+	kproc(name, f, nil, 0);
+	poperror();
+}
+
 static void
 devson(ulong pins)
 {
@@ -830,13 +850,17 @@ devsoff(void)
 		devson(0);
 		nexterror();
 	}
-	while(hookoff < nhook)
+	while(hookoff < nhook){
+		faultstep(StepDevoff);
 		hooks[hookoff++].off();
+	}
 	if(lastoff != nil){
 		lastdone = 1;
 		lastoff();
 	}
+	faultstep(StepBoard);
 	boardsleepprep();
+	faultstep(StepQuiet);
 	poperror();
 }
 
@@ -918,6 +942,7 @@ lightsleep(int secs, char *who)
 		secs ? "timer" : "");
 	/* let the console say it (klog prints from a kproc) */
 	tsleep(&up->sleep, return0, nil, 50);
+	faultstep(StepAsked);
 	devsoff();	/* after this nothing may raise */
 
 	i = slowcal();
@@ -959,6 +984,24 @@ lightsleep(int secs, char *who)
 
 	r1 = rtcnow();
 	s1 = clockst();
+#ifdef FAULTTEST
+	switch(faultop(FaultChip, 0)){
+	case FaultReject:
+		slp.raw = SLP_REJECT_INT;
+		slp.rcause = GPIO_TRIG_EN;
+		break;
+	case FaultWoke:
+		/*
+		 * As in `full': the RTC timer counted, the SYSTIMER stopped.
+		 * On top of what the wait took here, which is time too.
+		 */
+		slp.raw = SLP_WAKEUP_INT;
+		slp.cause = TIMER_TRIG_EN;
+		r1 += (uvlong)secs*slowhz;
+		s1 = s0;
+		break;
+	}
+#endif
 	if(slp.raw & SLP_REJECT_INT)
 		iodiag(mask);	/* before wakepins() puts the pins back */
 	pins = R(GPIO_STATUS) & mask;

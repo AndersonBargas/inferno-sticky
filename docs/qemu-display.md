@@ -114,6 +114,8 @@ proíbe ("o mesmo binário no Sticky e no QEMU").
 ## 3. Decisão: SSD1677 emulado (caminho a)
 
 O device recebe **os comandos SPI que o `epd.c` já manda** e pinta os 4 tons.
+Desde o patch 0006 ele também aceita os bytes pelo **bit-bang** (SCK, MOSI, DC
+e CS nos GPIOs), que é por onde o driver segue depois de uma falha do SPI2.
 Nenhuma linha do kernel mudou; o build de hardware continua idêntico.
 
 Como o QEMU não tem nem SPI2 nem GPIO utilizável, o device entrega as duas

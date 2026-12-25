@@ -157,6 +157,9 @@ static int touchwakems = WAKEIDLEMS;
  */
 static int touchinwake;
 static ulong touchechoes;
+#ifdef FAULTTEST
+static int touchechoed;		/* dropped, and no press or release since */
+#endif
 
 /* light sleep (touchsuspend/touchresume) */
 static int touchparked;		/* the kproc leaves the chip alone */
@@ -1018,6 +1021,9 @@ touchpoll(void)
 		if(++touchechoes <= 3 || touchechoes % 100 == 0)
 			print("touch: wake echo dropped #%lud raw=(%d,%d)\n",
 				touchechoes, rawx, rawy);
+#ifdef FAULTTEST
+		touchechoed = 1;
+#endif
 		return 0;
 	}
 	/* buffer liberado: 0 no status (senao nao ha' novo report) */
@@ -1025,6 +1031,16 @@ touchpoll(void)
 	if((r = regwrite(gt.addr, REGSTAT, &z, 1)) < 0)
 		return r;
 
+#ifdef FAULTTEST
+	/*
+	 * A tap shorter than the wake is dropped whole.  The tests in QEMU
+	 * (scripts/clocktest-qemu.py) tap again only after this line, so it
+	 * comes every time, unlike the one above.
+	 */
+	if(b == 0 && touchb == 0 && touchechoed)
+		print("touch: released in the wake, no press\n");
+	touchechoed = 0;
+#endif
 	if(b == 0){
 		if(touchb == 0)
 			return 0;

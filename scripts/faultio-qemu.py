@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""I2C and flash that fail inside the kernel, in QEMU (/dev/faultctl).
+"""I2C, flash and e-ink panel that fail inside the kernel, in QEMU (/dev/faultctl).
 
     python3 scripts/faultio-qemu.py [case...]
 
@@ -7,7 +7,7 @@ Needs two kernels built with FAULTTEST=1 (never a release) and the QEMU of
 qemu/build.sh:
 
     ./scripts/faulttest-qemu.sh build                       # out/faulttest
-    BOARD=reterminal-sticky OUT=$PWD/out/clocktest \\
+    BOARD=reterminal-sticky EPDPARTIAL=1 OUT=$PWD/out/clocktest \\
         ./scripts/faulttest-qemu.sh build                   # out/clocktest
 
 The commands of /dev/faultctl are in os/esp32s3/devfault.c.
@@ -25,12 +25,16 @@ ota-*     an update with failures in the image or in the commit: it is never
           accepted, the old system boots, and a clean try works.
 touch-*   the Sticky in wm: the touch screen does not answer for a while.  It
           comes back by itself, and a tap opens the menu.
+epd-*     the Sticky in wm: a waveform that does not start, BUSY that never
+          falls and an SPI2 that hangs, in a partial.  A full shows the image
+          again, and the panel is not given up.
 
 Each case is a QEMU of its own.  The logs go to out/smoke/faultio-*.log.
 """
 
 import concurrent.futures
 import importlib.util
+import itertools
 import os
 import re
 import shutil
@@ -298,11 +302,21 @@ class Sticky(ct.Sticky):
         self.m.type("echo '%s' > %s" % (cmd, CTL))
         time.sleep(1)
 
+    def glass(self):
+        """the pixels on the panel"""
+        ppm = self.sock + ".ppm"
+        if os.path.exists(ppm):
+            os.remove(ppm)
+        self.mon("screendump " + ppm)
+        time.sleep(2)
+        with open(ppm, "rb") as f:
+            return f.read()
+
     def stat(self, kind):
         start = len(self.m.out)
         self.m.type("cat %s > '#c/cons'" % CTL)
-        self.expect("no answer of " + CTL, self.seen(rb"ops i2c=.*\n(?:i2c .*\n)+", 10, start))
-        m = re.search(rb"i2c %s .* failed=(\d+)" % kind.encode(), self.m.out[start:])
+        self.expect("no answer of " + CTL, self.seen(rb"ops i2c=.*\n(?:(?:i2c|epd) .*\n)+", 10, start))
+        m = re.search(rb"(?:i2c|epd) %s .* failed=(\d+)" % kind.encode(), self.m.out[start:])
         return int(m.group(1)) if m else 0
 
 
@@ -340,6 +354,39 @@ def off(cmd, why, secs):
     return f
 
 
+# a while later, a clean of a screen nobody drew on: the same frame, whole
+CLEAN = "{sleep 45; echo fadetest 0 > /dev/epdctl}&"
+
+
+def panel(*cmds):
+    """each failure once, in what the shell draws after the command; from the
+    second on the driver is in bit-bang, which takes seconds an image.  The
+    glass after the recovery is the one after a clean, pixel by pixel"""
+    def f(c):
+        c.boot()
+        c.expect("no partials in this image (EPDPARTIAL=1)", b"part=1" in c.m.out)
+        for cmd in cmds:
+            c.m.type(CLEAN)
+            time.sleep(6)
+            start = len(c.m.out)
+            c.fault(cmd)
+            c.expect("`%s': no failure" % cmd, c.seen(rb"epd: refresh#\d+ failed", 40, start))
+            c.expect("`%s': no full after it" % cmd,
+                     c.seen(rb"epd: r#\d+ gen=.* part=0 .* why=recover", 60, start))
+            time.sleep(4)
+            mid, glass = len(c.m.out), c.glass()
+            c.expect("`%s': no clean to compare with" % cmd,
+                     c.seen(rb"epd: r#\d+ gen=.* part=0 nchg=0 .* why=clean", 90, mid))
+            c.expect("`%s': drawn on before the clean" % cmd, b" part=1 " not in c.m.out[mid:])
+            c.expect("`%s': the recovery left the screen wrong" % cmd, glass == c.glass())
+            c.expect("`%s': not counted" % cmd, c.stat(cmd.split()[1]) > 0)
+            c.fault("reset")
+            time.sleep(8)
+        c.draws("typing", lambda: c.m.type("echo clock"), 30)
+        c.expect("the panel was given up", b"epd: panel off" not in c.m.out)
+    return f
+
+
 STAYS = b"compact: flash write failed; the log stays as it was"
 GOESON = b"compact: flash failed; the next boot goes on"
 
@@ -364,6 +411,9 @@ CASES = {
     "ota-silent": (Devkitc, ct.DEVKITC, lambda c: otaimage(c, (
         ("writelost", 1000, False), ("writebit", 1000, False)))),
     "ota-commit": (Devkitc, ct.DEVKITC, otacommit),
+    "epd-norise": (Sticky, ct.STICKY, panel("epd norise 1", "epd norise 3")),
+    "epd-timeout": (Sticky, ct.STICKY, panel("epd timeout 4", "epd timeout 1 2")),
+    "epd-spi": (Sticky, ct.STICKY, panel("epd spifail 900")),
     "touch-noise": (Sticky, ct.STICKY, noise),
     "touch-nack": (Sticky, ct.STICKY, off("i2c nack 1 0 0x%x" % GT911, rb"stopped answering; touchok=0", 40)),
     "touch-timeout": (Sticky, ct.STICKY, off("i2c timeout 1 3", rb"3 timeouts in a row; touchok=0", 0)),
@@ -402,7 +452,13 @@ def main():
     fail = 0
     with tempfile.TemporaryDirectory() as tmp, \
          concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as ex:
-        for name, bad, secs in ex.map(lambda n: run(n, tmp), names):
+        # The panel's cases go one at a time, after the others: a bit-banged
+        # image is 2 s of emulation alone, and with other machines beside it
+        # it can pass the 6 s after which the driver's watchdog gives it up.
+        alone = [n for n in names if n.startswith("epd-")]
+        beside = [n for n in names if n not in alone]
+        for name, bad, secs in itertools.chain(ex.map(lambda n: run(n, tmp), beside),
+                                               map(lambda n: run(n, tmp), alone)):
             print("faultio: %s %s (%.0f s)%s" % ("FAIL" if bad else "ok  ", name, secs,
                   ": " + "; ".join(bad) if bad else ""), flush=True)
             fail += len(bad)

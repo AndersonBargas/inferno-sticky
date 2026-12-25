@@ -260,16 +260,24 @@ client()
 	s := get(MNT+"/good");
 	check("plain read", s == Data, s);
 
+	# A reply kept shows as growth in every quarter of the rounds.  One
+	# step is not that: devmnt keeps up to ten requests with their 8 KB
+	# buffers (rpcfree), and adds one the first time the clunk of a file
+	# overlaps the next open, whenever that happens.
+	grown := 16r7fffffff;
 	m0 := 0;
 	for(i := 0; i < Nround; i++){
 		if((s = get(MNT+"/dup")) != Data || (s = get(MNT+"/stray")) != Data)
 			break;
-		if(i == Nround/2)
-			m0 = mainmem();
+		if((i+1) % (Nround/4) == 0){
+			m1 := mainmem();
+			if(m0 != 0 && m1-m0 < grown)
+				grown = m1-m0;
+			m0 = m1;
+		}
 	}
 	check("repeated and unknown replies", s == Data, s);
-	m1 := mainmem();
-	check("they keep no memory", m1-m0 < 4096, sys->sprint("%d bytes in %d rounds", m1-m0, Nround/2));
+	check("they keep no memory", grown < 2048, sys->sprint("%d bytes or more in every %d rounds", grown, Nround/4));
 
 	s = get(MNT+"/short");
 	check("Rread without its count", iserr(s), s);

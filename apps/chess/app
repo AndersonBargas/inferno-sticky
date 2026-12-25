@@ -2,7 +2,7 @@
 # Xavier Tardy (MIT), ported to Limbo.  The weights are 955 KB, more
 # than /data takes in one file: it installs on a microSD card formatted
 # for apps (Virgil, Apps, microSD card).  See docs/chess.md.
-version 1.0
+version 1.1
 run wm/chess
 title Chess
 desc Play the Sticky: a small neural net, about 1700 blitz

@@ -31,7 +31,7 @@ The \f5menu\fR command returns its
 there must not exist a window named \fIpathName\fR.
 .PP
 A menu is a widget that displays a collection of one-line entries arranged
-in a column.  There exist several different types of entries,
+in a column, or in several (see \f5-columnbreak\fR below).  There exist several different types of entries,
 each with different properties.  Entries of different types may be
 combined in a single menu.  Menu entries are not the same as
 entry widgets.  In fact, menu entries are not even distinct widgets;
@@ -238,6 +238,11 @@ This option overrides the \f5-label\fR option but may be reset
 to an empty string to enable a textual label to be displayed.
 If a \f5-image\fR option has been specified, it overrides
 \f5-bitmap\fR.
+This option is not available for separator entries.
+.TP
+\f5-columnbreak \fIvalue\fR
+If \fIvalue\fR is true, the entry starts a new column, to the right of
+the entries before it, instead of going below them.
 This option is not available for separator entries.
 .TP
 \f5-command \fIvalue\fR
