@@ -94,17 +94,28 @@ in this order:
   AVIF, SVG), and let go of at the header when only the type does. On that
   page they are 163 of the 171. New pictures wait for no one: with less than
   800 KB left (`2*Pagemem`) they are left out.
+- The page is read through a window (`mkroom` in `chutils.b`) that waits for
+  the layout before it grows, and shrinks again after a large token.
+- With less than 400 KB left (`Pagemem`, `memleft` in `chutils.b`), after a
+  second for the garbage collector, the pictures still on their way are
+  dropped and no more are asked for (`dropimages` in `layout.b`): text first.
 - A menu (`<nav>`) that comes after the first 100 KB of a page is left out
   while the page is read, before it costs any memory, and the page says so:
   "[Large page: its menus are left out]". That is `Bigpage` in `build.b`. The
   links in the menus are lost, the rest of the page is not. It needs the
   element stack, so it is off with `-css 0`.
-- With less than 400 KB left (`Pagemem`, `memleft` in `chutils.b`), after a
-  second for the garbage collector, the page ends there: what came stays, the
+- If that is not enough, the page ends there: what came stays, the
   last line is "[The rest of this page did not fit in the memory]" and the
   status line says so too. An allocation that fails in the middle does the
   same (`cutshort` in `layout.b`). Only a page of which nothing could be
   shown yet gives the "too large" error.
+
+The headlines of that page are below the first screen, after seven links and
+a gap: scroll down.
+
+A server may close a connection it promised to keep. Over TLS the next request
+then fails on the write; it is sent again on a new connection, except for a
+form (`runnetconn`). Before, the page stayed at "Fetching" for ever.
 
 Stopping a page could also hang every later name lookup until a restart:
 `ndb/cs` and `ndb/dns` killed the lookups of a client that went away, and one

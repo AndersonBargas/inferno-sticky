@@ -32,6 +32,15 @@ The `Keys` and `Hs` adts of `module/cftls.m` did not change, so a `cftunnel`
 package installed before keeps working with this client. The length of the
 key tells the cipher (32 bytes: ChaCha20).
 
+## The server's certificates
+
+Servers send their own certificate first, and the others in any order, some
+twice (www.dragonflydigest.com). The issuer of each is looked for in the
+whole list, then among the roots of `/lib/tls/ca.pem`. Every step still needs
+a valid signature, a CA certificate and one that has not expired. The roots
+file is read in pieces when no root already in memory is named by the list, and
+only the roots it names are kept.
+
 ## Measuring
 
 `tlsbench` runs the test vectors of the RFCs, then measures:

@@ -27,6 +27,32 @@ mkdir -p "$OUT/pki"
 	leaf ec ec -pkeyopt ec_paramgen_curve:P-256
 	leaf rsa rsa:2048
 	head -c 100000 /dev/urandom > body
+
+	# longer chains: sign NAME ISSUER EXTENSIONS SUBJECT
+	sign() {
+		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
+			-keyout "$1.key" -out "$1.csr" -subj "/CN=$4"
+		openssl x509 -req -in "$1.csr" -CA "$2.pem" -CAkey "$2.key" -CAcreateserial \
+			-days 3650 -extfile "$3" -out "$1.pem"
+	}
+	echo 'basicConstraints=critical,CA:TRUE' > ca.ext
+	sign int1 ca ca.ext "tlstest int1"
+	sign int2 int1 ca.ext "tlstest int2"
+	sign deep int2 san.ext t.test
+	sign forged int1 ca.ext "tlstest int2"		# int2's name, another key
+	sign under ec san.ext t.test			# signed by a server's key
+	cat deep.pem int2.pem int1.pem > twice.chain
+	cat int1.pem int2.pem > mixed.chain
+	cat int2.pem > short.chain
+	cat forged.pem int1.pem > forged.chain
+	cat ec.pem > notca.chain
+	# two that sign each other
+	sign x ca ca.ext "tlstest x"
+	sign y x ca.ext "tlstest y"
+	openssl x509 -req -in x.csr -CA y.pem -CAkey y.key -CAcreateserial \
+		-days 3650 -extfile ca.ext -out x2.pem
+	sign loop y san.ext t.test
+	cat y.pem x2.pem > loop.chain
 ) 2>/dev/null
 
 # rootimg/lib/cftunnel is ignored by git: test roots only

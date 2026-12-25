@@ -274,6 +274,7 @@ layout(f: ref Frame, bsmain: ref ByteSource, linkclick: int) : array of byte
 	l := Lay.new(f.cr.dx(), Aleft, f.marginw, di.background);
 	f.layout = l;
 	anyanim := 0;
+	noimages = 0;
 	if(hdr.mtype == CU->TextHtml || hdr.mtype == CU->TextPlain) {
 		itsrc := ItemSource.new(bsmain, f, hdr.mtype);
 		sources = Sources.new(ref Source.Shtml(bsmain, 0, itsrc));
@@ -405,7 +406,8 @@ Srcs:
 							freeit = 1;
 						# stop here, where everything is in order, and not
 						# wherever an allocation happens to fail
-						else if(!freeit && l.height > 0 && nomem()) {
+						else if(!freeit && l.height > 0 && nomem() &&
+						   !dropimages(sources)) {
 							cutshort(f, l, sources);
 							break Srcs;
 						}
@@ -467,6 +469,24 @@ Srcs:
 		CU->event("LAYOUT_END", 0);
 	return ans;
 }
+
+# Pictures go before text: with little memory left, let go of those still
+# on their way and ask for no more.  Returns 0 if there were none.
+dropimages(sources: ref Sources): int
+{
+	noimages = 1;
+	srcs := sources.srcs;
+	sources.srcs = nil;
+	for(l := srcs; l != nil; l = tl l) {
+		s := hd l;
+		if(s.bs != nil)
+			CU->freebs(s.bs);
+		s.bs = nil;
+	}
+	return srcs != nil;
+}
+
+noimages: int;	# dropimages was here, for this page
 
 # There is no memory for the rest of the page: let go of everything still
 # on its way, keep what is there and say at its end that it is not all.
@@ -535,7 +555,7 @@ addsubords(sources: ref Sources, di: ref Docinfo, auth: string) : int
 		it := hd il;
 		pick i := it {
 		Iimage =>
-			if(i.ci.mims == nil && canshow(i.ci)) {
+			if(i.ci.mims == nil && !noimages && canshow(i.ci)) {
 				cachedci := (CU->imcache).look(i.ci);
 				if(cachedci != nil) {
 					i.ci = cachedci;

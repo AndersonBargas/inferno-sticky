@@ -285,6 +285,8 @@ Forloop:
 				g = nil;
 				break;
 			}
+			if(!fetching && gopgrp != 0)
+				stop();		# it is laying out what redraw takes away
 			redraw(1);
 			curframe = top;
 			# A page on its way has not looked at the size yet, and is not

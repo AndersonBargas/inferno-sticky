@@ -162,6 +162,12 @@ CASES = [
     ("P-256 and AES-GCM only, RSA", "rsa", ["-groups", "P-256", "-ciphersuites", "TLS_AES_128_GCM_SHA256"],
         ["retry AES-GCM P-256", "AES-GCM P-256"]),
     ("P-384 only", "ec", ["-groups", "P-384"], "alert 40"),
+    ("its own certificate twice, then the chain", "deep", ["-cert_chain", "twice.chain"], ["ChaCha20 X25519"]),
+    ("the chain out of order", "deep", ["-cert_chain", "mixed.chain"], ["ChaCha20 X25519"]),
+    ("an intermediate missing", "deep", ["-cert_chain", "short.chain"], "does not end at a trusted root"),
+    ("an intermediate with another key", "deep", ["-cert_chain", "forged.chain"], "broken certificate chain"),
+    ("signed by a certificate that is no CA", "under", ["-cert_chain", "notca.chain"], "is not a CA"),
+    ("two CAs that sign each other", "loop", ["-cert_chain", "loop.chain"], "does not end at a trusted root"),
     ("AES-256 only", "ec", ["-ciphersuites", "TLS_AES_256_GCM_SHA384"], "alert 40"),
 ]
 

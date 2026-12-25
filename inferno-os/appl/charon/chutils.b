@@ -684,15 +684,33 @@ runnetconn(nc: ref Netconn, t: Transport)
 	ach := chan of ref ByteSource;
 	assert(nc.ngcur < nc.qlen);
 	bs := nc.queue[nc.ngcur];
-	{
-		runnetconn1(nc, t, bs);
-	} exception {
-	"out of memory*" =>
-		# no room for the response.  Unhandled, this process would
-		# die with the response in hand and its reader would wait
-		# for ever: report it instead, and the reader lets go.
-		hangup(nc);
-		bs.err = Enomem;
+	# Whatever breaks here is reported: a process that died with a
+	# request in hand would leave its reader waiting for ever.
+	for(tries := 3; tries > 0; tries--) {
+		again := 0;
+		{
+			runnetconn1(nc, t, bs);
+		} exception e {
+		"out of memory*" =>
+			# no room for the response: the reader lets go
+			hangup(nc);
+			bs.err = Enomem;
+		"write on closed pipe*" =>
+			# the connection (the pipe to TLS) went away under the
+			# request: ask again on a new one, except for a form
+			hangup(nc);
+			bs.err = "connection closed";
+			again = bs.refgo && bs.hdr == nil && bs.req.method != HPost;
+		"*" =>
+			hangup(nc);
+			bs.err = e;
+		}
+		if(!again || tries == 1)
+			break;
+		bs.err = "";
+		nc.tstate = 0;
+		nc.tbuf = nil;
+		nc.state = NCconnect;
 	}
 	if(bs.err != "") {
 		nc.state = NCerr;
@@ -795,7 +813,6 @@ eloop:
 # A response longer than this is read through a buffer that starts at
 # this size, even when its length is known: see mkroom.
 WINsize : con 64*1024;
-WINmax : con 256*1024;
 
 # Make room in bs.data for more of the response.  What the consumer
 # has finished with (before bs.keep) is dropped; the buffer only grows
@@ -808,12 +825,11 @@ mkroom(bs: ref ByteSource)
 	if(bs.edata - bs.off < n)
 		return;
 	if(bs.keep >= 0) {
-		# a second while the buffer is small; once it is big, as long
-		# as it takes Lex to fetch a style sheet it stopped for
-		wait := 20;
-		if(n >= WINmax)
-			wait = 600;
-		for(i := 0; i < wait && bs.keep - bs.off < n/2 && bs.refgo; i++)
+		# As long as it takes the reader to lay out what it has, or
+		# to fetch a style sheet it stopped for, unless it has seen
+		# it all (lim) and wants more: half a large token, say.
+		# Growing early took a page's memory in one piece.
+		for(i := 0; i < 600 && bs.keep - bs.off < n/2 && bs.lim < bs.edata && bs.refgo; i++)
 			sys->sleep(50);
 	}
 	drop := 0;
@@ -824,14 +840,33 @@ mkroom(bs: ref ByteSource)
 	nlen := n;
 	if(drop < n/2)
 		nlen = 2*n;
+	else if(drop > n - n/4 && n/2 >= WINsize)
+		nlen = n/2;	# a large token went by: give its room back
 	length := bs.hdr.length;
 	if(length > 0 && nlen > length - (bs.off+drop))
 		nlen = length - (bs.off+drop);
-	nd := array [nlen] of byte;
+	nd := bigarray(nlen, bs);
 	nd[:] = bs.data[drop:];
 	bs.data = nd;
 	bs.off += drop;
 	bs.win = ref Win(nd, bs.off);
+}
+
+# An array for the response.  With the memory nearly full, wait for the
+# collector, or for the reader to let go of its pictures (dropimages in
+# layout.b), before giving up on the page.
+bigarray(n: int, bs: ref ByteSource): array of byte
+{
+	for(i := 0; i < 30 && bs.refgo; i++) {
+		{
+			return array[n] of byte;
+		} exception {
+		"out of memory*" =>
+			;
+		}
+		sys->sleep(200);
+	}
+	return array[n] of byte;
 }
 
 ncgetdata(t: Transport, nc: ref Netconn, bs: ref ByteSource): int
@@ -1383,7 +1418,7 @@ memleft(): int
 	for((nil, l) = sys->tokenize(string buf[0:n], "\n"); l != nil; l = tl l) {
 		s := hd l;
 		if(len s > 7*12 && s[7*12:] == "heap")
-			left += max(int s[2*12:3*12] - int s[0:12], int s[6*12:7*12]) / 1024;	# hw, cursize, largest free
+			left += (int s[2*12:3*12] - int s[0:12]) / 1024;	# hw, cursize
 	}
 	return left;
 }
