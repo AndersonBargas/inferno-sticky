@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
 """Draw the sleep screen: the InfernoOS emblem and its words.
 
-Writes rootimg/icons/sleep-<k>.bit: an uncompressed k2 Inferno image of
-the whole screen (k=1: 400x240, k=2: 800x480).  It is a mask with the
-edges smoothed in the panel's 4 tones, paper at 3 and ink at 0: wm/power
-fills the window with the theme's ink and paints its paper through the
-mask (the light screen, the default), or the other way round (the dark
-one, sleepscreen=dark), so one file serves both and the colours come
-from the theme.  The sleep screen
-is drawn with a grey full refresh (epdctl "clean grey"), the mode that shows
-the 4 tones.
+Writes inferno-os/os/reterminal-sticky/sleeppic.c: the 800x480 of the
+panel in black and white, as the lengths of its runs (picrow() in epd.c
+reads them).  The kernel sends it to the panel itself, on the way to the
+sleep, whatever the scale of the screen, the theme or the memory left.
+sleepscreen=dark swaps the two colours.
 
 The emblem: a flame around a serif "I", in two rings with six nodes and
 three short arcs either side.  Below, INFERNO OS, DISTRIBUTED OPERATING
-SYSTEM and DIS VM . STYX PROTOCOL . SLEEPING; at 1x two footers in the
-corners.  No dithering: on e-ink it turns to noise.
+SYSTEM and SLEEPING.  No dithering: on e-ink it turns to noise.
 
 The fonts are subsets in scripts/fonts (SIL OFL, see the OFL-*.txt
 there): EB Garamond, Inter and JetBrains Mono, only the glyphs drawn.
@@ -98,57 +93,39 @@ def spaced(d, text, font, y, track, cx=None, x=None, right=None):
         d.text((X, y*S - top), c, font=font, fill=0)
         X += a
 
-def draw(k):
-    """The screen at scale k (1: 400x240, 2: 800x480), grey 0 ink .. 255 paper."""
-    W, H = 400*k, 240*k
-    u = k/2					# the design is at 800x480
-    im = Image.new('L', (W*S, H*S), 255)
+W, H = 800, 480				# the panel; the design is at 400x240
+
+def draw():
+    """The screen, 0 ink and 255 paper."""
+    im = Image.new('L', (W//2*S, H//2*S), 255)
     d = ImageDraw.Draw(im)
-    cx = W/2
-    if k == 2:
-        emblem(d, cx, 164, 74, 2.4)
-        spaced(d, 'INFERNO OS', ImageFont.truetype(SERIF, 40*S), 276, 0.14, cx=cx)
-        spaced(d, 'DISTRIBUTED OPERATING SYSTEM', ImageFont.truetype(SANS, 15*S), 331, 0.09, cx=cx)
-        mono = ImageFont.truetype(MONO, 12*S)
-        spaced(d, 'DIS VM  \u2022  STYX PROTOCOL  \u2022  SLEEPING', mono, 362, 0.06, cx=cx)
-        spaced(d, 'DIS VM // STYX 9P', mono, 446, 0.06, x=26)
-        spaced(d, '\u2022 STANDBY \u2022 [SLEEP]', mono, 446, 0.06, right=W-26)
-    else:
-        # at 2x every pixel is four on the glass: the small words would
-        # be a smudge, so the corners go and the rest is a bit larger
-        emblem(d, cx, 84, 40, 1.5)
-        spaced(d, 'INFERNO OS', ImageFont.truetype(SERIF, 22*S), 144, 0.14, cx=cx)
-        spaced(d, 'DISTRIBUTED OPERATING SYSTEM', ImageFont.truetype(SANS, 9*S), 175, 0.08, cx=cx)
-        spaced(d, 'SLEEPING', ImageFont.truetype(MONO, 9*S), 198, 0.3, cx=cx)
-    return im.resize((W, H), Image.LANCZOS)
+    cx = W/4
+    emblem(d, cx, 84, 40, 1.5)
+    spaced(d, 'INFERNO OS', ImageFont.truetype(SERIF, 22*S), 144, 0.14, cx=cx)
+    spaced(d, 'DISTRIBUTED OPERATING SYSTEM', ImageFont.truetype(SANS, 9*S), 175, 0.08, cx=cx)
+    spaced(d, 'SLEEPING', ImageFont.truetype(MONO, 9*S), 198, 0.3, cx=cx)
+    return im.resize((W, H), Image.LANCZOS).point(lambda v: 255 if v >= 128 else 0)
 
-def tones(im):
-    """Grey to the panel's 4 levels: 0 ink, 3 paper."""
-    return im.point(lambda v: min(3, (v*3 + 127)//255))
+def runs(px):
+    """The lengths of the runs, white first; 255 is 255 and it goes on."""
+    out, colour, n = bytearray(), 255, 0
+    for v in px + bytes([256 - 1 - px[-1]]):	# one more, to end the last run
+        if v != colour:
+            out += b'\xff'*(n//255) + bytes([n%255])
+            colour, n = v, 0
+        n += 1
+    return out
 
-def writebit(lv, path):
-    w, h = lv.size
-    bpl = (w*2 + 7)//8
-    px = lv.load()
-    out = bytearray(('%11s %11d %11d %11d %11d ' % ('k2', 0, 0, w, h)).encode())
-    for y in range(h):
-        row = bytearray(bpl)
-        for x in range(w):
-            row[x >> 2] |= px[x, y] << (6 - 2*(x & 3))
-        out += row
-    open(path, 'wb').write(out)
-
-prev = None
+im = draw()
 if len(sys.argv) == 3 and sys.argv[1] == '--preview':
-    prev = sys.argv[2]
-    os.makedirs(prev, exist_ok=True)
-PANEL = (0x22, 110, 176, 0xEE)		# the 4 tones roughly as the glass shows them
-for k in (1, 2):
-    lv = tones(draw(k))
-    if prev:
-        light = lv.point(lambda v: PANEL[min(v, 3)])
-        dark = lv.point(lambda v: PANEL[3 - min(v, 3)])
-        light.save('%s/sleep-light-%d.png' % (prev, k))
-        dark.save('%s/sleep-dark-%d.png' % (prev, k))
-    else:
-        writebit(lv, os.path.join(ROOT, 'rootimg/icons/sleep-%d.bit' % k))
+    os.makedirs(sys.argv[2], exist_ok=True)
+    im.save(os.path.join(sys.argv[2], 'sleep-light.png'))
+    im.point(lambda v: 255 - v).save(os.path.join(sys.argv[2], 'sleep-dark.png'))
+else:
+    b = runs(im.tobytes())
+    with open(os.path.join(ROOT, 'inferno-os/os/reterminal-sticky/sleeppic.c'), 'w') as f:
+        f.write('/* made by scripts/sleepscreen.py -- do not edit */\n#include "u.h"\n\n'
+                '__attribute__((section(".iromdata"))) uchar sleeppic[%d] = {\n' % len(b))
+        for i in range(0, len(b), 20):
+            f.write('\t' + ','.join(map(str, b[i:i+20])) + ',\n')
+        f.write('};\n')
