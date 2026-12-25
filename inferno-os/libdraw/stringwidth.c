@@ -43,12 +43,12 @@ _stringnwidth(Font *f, char *s, Rune *r, int len)
 				return twid;
 			}
 			if(subfontname){
-				if(_getsubfont(f->display, subfontname) == 0){
+				if(_fontsubfont(f, subfontname) == 0){
 					def = f->display->defaultfont;
 					if(def && f!=def)
 						f = def;
 					else
-						break;
+						return twid;	/* break went round for ever */
 				}
 			}
 		}

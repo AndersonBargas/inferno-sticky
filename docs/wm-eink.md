@@ -140,13 +140,13 @@ do not go further.  One test for each value, judged by eye.
 
 Every partial scans the whole glass, so the small ones,
 the clock's too, now count towards a clean: `cleanevery N`, 20.  More
-than that was not tried.  To compare, on a glass that a clean
-leaves solid, photograph after each line (`fadetest N` is one clean and
-then N partials of a small block; 0 is the clean alone):
+than that was not tried.
+
+`fadetest N` is one clean and then N partials of a small block, to
+photograph what they do to the rest; 0 is the clean alone:
 
 ```
-echo partial otp > /dev/epdctl; echo fadetest 20 > /dev/epdctl
-echo partial pulse > /dev/epdctl; echo fadetest 20 > /dev/epdctl
+echo fadetest 20 > /dev/epdctl
 ```
 
 `scripts/test-epd.sh` runs the driver on the host against a model of the
@@ -155,7 +155,7 @@ panel and causes each of these failures.
 ## Switching it at run time
 
 ```
-cat /dev/epdctl              # scale 2 / dither on / maxwait 500 / cleanidle 5000 / cleanevery 20 / full mono / partial pulse
+cat /dev/epdctl              # scale 2 / dither on / maxwait 500 / cleanidle 5000 / cleanevery 20
 echo dither off > /dev/epdctl   # true greys, grey full on every grey change
 echo dither on > /dev/epdctl
 echo maxwait 800 > /dev/epdctl  # wait longer for a client that keeps drawing

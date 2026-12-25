@@ -116,23 +116,32 @@ mousetrack(int b, int x, int y, int isdelta)
 static int
 ptrqnotempty(void*)
 {
-	return ptrq.full || ptrq.put != ptrq.get;
+	return ptrq.full || ptrq.rd != ptrq.wr || ptrq.put != ptrq.get;
 }
 
+/*
+ * One event: the oldest press or release that waits, or where the pointer
+ * is now.  All is read only when the last one given is where the pointer
+ * is.  With a whole tap in the queue the first read once counted for both,
+ * and the release waited for the next tap: from there on each tap gave the
+ * reader the one before it.
+ */
 static Pointer
 mouseconsume(void)
 {
 	Pointer e;
 
 	sleep(&ptrq.r, ptrqnotempty, 0);
-	ptrq.full = 0;
-	ptrq.get = ptrq.put;
-	if(ptrq.rd != ptrq.wr){
+	if(ptrq.full || ptrq.rd != ptrq.wr){
+		ptrq.full = 0;
 		e = ptrq.clicks[ptrq.rd];
 		if(++ptrq.rd >= Nevent)
 			ptrq.rd = 0;
+		if(ptrq.rd != ptrq.wr || e.x != mouse.x || e.y != mouse.y || e.b != mouse.b)
+			return e;
 	}else
 		e = mouse.Pointer;
+	ptrq.get = ptrq.put;
 	return e;
 }
 
