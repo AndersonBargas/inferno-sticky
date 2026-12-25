@@ -511,8 +511,9 @@ int
 killprog(Prog *p, char *cause)
 {
 	Osenv *env;
-	char msg[ERRMAX+2*KNAMELEN];
+	Prog *q;
 
+	USED(cause);
 	if(p == isched.runhd) {
 		p->kill = "";
 		p->flags |= Pkilled;
@@ -563,15 +564,26 @@ killprog(Prog *p, char *cause)
 		return 0;
 	}
 
-	propex(p, "killed");
-
-	snprint(msg, sizeof(msg), "%d \"%s\":%s", p->pid, p->R.M->m->name, cause);
-
-	p->state = Pexiting;
-	gclock();
-	destroystack(&p->R);
-	delprog(p, msg);
-	gcunlock();
+	/*
+	 * It ends by itself (xec, progexit), as one that runs or is in a
+	 * system call does.  What it has open is closed on the way out, and
+	 * the close of a remote file waits for a server that may not answer:
+	 * the killer, often the shell, must not be the one to wait.  It goes
+	 * first in the queue, to be gone by the time the killer goes on
+	 * unless something does make it wait.
+	 */
+	p->kill = "";
+	p->flags |= Pkilled;
+	p->state = Pready;
+	if((q = isched.runhd) == nil){
+		p->link = nil;
+		isched.runhd = p;
+	}else{
+		p->link = q->link;
+		q->link = p;
+	}
+	if(p->link == nil)
+		isched.runtl = p;
 
 	return 1;
 }

@@ -130,7 +130,22 @@ Server side (`port/exportfs.c`):
   could reach a fid with no channel yet.
 
 Killing a program blocked on a silent server sends a Tflush and waits for
-its answer, as in Plan 9: until TCP gives up on the connection.
+its answer, as in Plan 9: until the network is back, or TCP or the resilient
+link gives up on the connection. The program is `exiting` in `ps` meanwhile.
+
+Killing dozens of programs while the network is quiet
+(`scripts/netdrop/kill.py`):
+
+| Found | Effect | Now |
+|---|---|---|
+| whoever killed a program that waited on a channel closed its files too (`port/dis.c`, `killprog`) | with a remote file open, `kill` and the shell stopped until the network was back | the program ends by itself, as one that runs always did; if a close has to wait, only that program does |
+| a kill in the middle of a `Tclunk` flushed it, and the server could drop it (`port/devmnt.c`, `mntclunk`) | the server kept the fid, the client gave its number to another file, and opening that one failed with `fid in use` or `does not exist` | the `Tclunk` is sent again |
+| a Tflush of the last request in the server's queue left the end of the queue at freed memory (`port/exportfs.c`) | the next request was never answered | the end goes back with it |
+| with 3/4 of the process table in use a server got no more processes, and `styxlisten` needs two for each request, one in each of its two exports | 60 programs reading at once stopped the server for good | an export with nobody at work always gets one, and its requests go first |
+
+Left as it was: the garbage collector stands still while a program that is
+ending waits for a close (`gclock` in `progexit`). Memory without cycles is
+still freed at once by its reference count; cycles wait for the network.
 
 ## Out of memory (#149)
 
@@ -256,6 +271,7 @@ which QEMU does not have either.
 | `scripts/keytest-qemu.py` | the same image | 200 keys kept while no program reads them, 3000 with most dropped, 75 s with the watchdog of a release, a command of 900 letters |
 | `scripts/faultio-qemu.py` | the same image, and the Sticky's | I2C transactions and flash commands that fail while `/data` is written and compacted, in an update, and with the touch in use |
 | `scripts/netdrop/run.py` | QEMU, Sticky image of `scripts/netdrop/build.sh` | 9P mounts over a link that is cut, also with the kernel short of memory ([`9p-resilient.md`](9p-resilient.md#tested-in-qemu)) |
+| `scripts/netdrop/kill.py` | QEMU, the same Sticky image | 45 programs that read, open, close or have open a remote file, killed with the network quiet, three times over `mount -R` and over plain TCP: the shell and a local 9P server answer meanwhile, and then the programs are gone, and processes and memory are back |
 | `scripts/netdrop/hold.py` | QEMU, the same Sticky image | 10 TCP and 24 UDP connections that no program reads: a download beside them, then every byte of the TCP ones |
 | `scripts/test-mem.sh` | host | `memmove`, `memset` and `memcmp` against the byte loops they replaced: sizes, alignments, overlaps, the edge of a page. `memtest` (`esp32s3/memtest.c`) does a shorter one in the `FAULTTEST=1` image |
 | `scripts/test-bus.sh` | host | `i2c.c`, `touch.c` and `sd.c` against simulated slaves and a simulated card; the decision to power off (`batcrit.c`) |
