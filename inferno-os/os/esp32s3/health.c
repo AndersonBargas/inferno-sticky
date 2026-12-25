@@ -497,6 +497,36 @@ politeyield(void)
 		sched();
 }
 
+/*
+ * The same for libsec's curves (a P-384 signature check takes 0.8 s) and
+ * libmp's exponentiation (RSA, primes), which call this every few ms: one
+ * event may take several switches among the others, so they do not wait a
+ * tick for each.  But when they kept the CPU for a tick's time (a program
+ * that never sleeps, see yieldtick), the computation has the rest of this
+ * tick.  Not inside the radio's code, which computes WPA3's curves between
+ * two frames.
+ */
+static void
+politeshare(void)
+{
+#ifdef WIFI
+	extern int wifi_win_active(void);
+#endif
+	static ulong mine;	/* the tick a computation keeps */
+	uvlong t;
+
+#ifdef WIFI
+	if(wifi_win_active())
+		return;
+#endif
+	if(m->ticks == mine || !anyready())
+		return;
+	t = perfnowus();
+	politeyield();
+	if(perfnowus() - t >= 1000000/HZ)
+		mine = m->ticks;
+}
+
 /* first thing in main(): bounds the boot */
 void
 healthboot(void)
@@ -516,7 +546,7 @@ healthinit(void)
 	volatile Crash *c = CRASH;
 	extern void (*panichook)(char*, ulong);
 #ifdef KEYRING
-	extern void (*primeyield)(void);
+	extern void (*primeyield)(void), (*curveyield)(void), (*mpyield)(void);
 #endif
 	char buf[4*NMSG], ver[4*NVER], pver[4*NVER];
 	int cause, i, fresh;
@@ -525,6 +555,8 @@ healthinit(void)
 	panichook = panicrecord;
 #ifdef KEYRING
 	primeyield = politeyield;
+	curveyield = politeshare;
+	mpyield = politeshare;
 #endif
 	cause = resetcause();
 	putwords((ulong*)buf, kernversion(), NVER);

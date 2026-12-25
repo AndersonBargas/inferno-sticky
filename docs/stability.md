@@ -210,6 +210,11 @@ Now (`iallocshare` and `iallocleast` in `port/allocb.c`):
   a program that reads goes on, more slowly, whatever the others hold.
 - TCP says so in the window it offers, and opens it as the program reads. No
   data is lost: what does not fit is sent again. UDP drops the datagram.
+- A connection that holds little still takes what its last window offered. The
+  frames on their way count in the limit, so the window could shrink between
+  the offer and the segment. Refusing it cost the sender a timeout, each longer
+  than the last, and a download beside 10 unread connections sometimes never
+  ended (in QEMU, about 1 in 25; half of its segments were sent twice or more).
 - Short TCP segments are copied together (`qpassstream` in `port/qio.c`).
 
 The out-of-order queue of TCP counts in the share too.
