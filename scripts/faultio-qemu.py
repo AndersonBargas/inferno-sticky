@@ -48,6 +48,7 @@ pl = ct.pl
 CTL = "/dev/faultctl"
 SRC = ["/dis/ls.dis", "/dis/cat.dis", "/dis/sum.dis"]   # contents to write
 GT911 = 0x5D
+MAXPROG = 64                    # flashwr.c: the most one program command takes
 
 
 class Devkitc:
@@ -249,11 +250,23 @@ def slot1(img):
                 f.write(g.read())
 
 
+def progdata(at):
+    """the first program command from `at' on that has a bit to clear: to
+    lose one that is all 0xff changes nothing, and the image is then right"""
+    with open(os.path.join(os.path.dirname(ct.DEVKITC), "kernel.bin"), "rb") as f:
+        img = f.read()
+    while img[(at - 1) * MAXPROG:at * MAXPROG].count(0xff) == MAXPROG:
+        at += 1
+    return at
+
+
 def otaimage(c, faults):
     """the image is written with a failure in it (over itself, as in
     powerloss-qemu.py, which leaves a hole)"""
     c.write(SRC[0], "/data/keep")
     for kind, at, seen in faults:
+        if kind in ("writelost", "writebit"):
+            at = progdata(at)
         c.m.kill()
         slot1(c.img)
         c.start()
