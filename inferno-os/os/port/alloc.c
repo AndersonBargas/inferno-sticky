@@ -55,6 +55,7 @@ Pool*	heapmem = &table.pool[1];
 Pool*	imagmem = &table.pool[2];
 
 extern ulong pooltrimmed;
+static ulong poolreclaim(void);
 static void _auditmemloc(char *, void *);
 void (*auditmemloc)(char *, void *) = _auditmemloc;
 static void _poolfault(void *, char *, ulong);
@@ -424,6 +425,8 @@ poolalloc(Pool *p, ulong asize)
 		p->arenasize -= alloc;
 		p->nbrk--;
 		iunlock(&p->l);
+		if(poolreclaim() > 0)
+			return poolalloc(p, osize);
 		return nil;
 	}
 	/* Double alignment */
@@ -1161,14 +1164,13 @@ poolaudit(char*(*audit)(int, Bhdr *))
  * holds none.  At most once a second.
  */
 static ulong
-pooltrim1(Pool *p)
+pooltrim1(Pool *p, int keep)
 {
 	Bhdr *bc, *b, **l;
 	ulong got, total;
-	int keep, ldr;
+	int ldr;
 
 	got = 0;
-	keep = 1;
 	ldr = p->quanta+1;
 	ilock(&p->l);
 	l = &p->chain;
@@ -1215,7 +1217,33 @@ pooltrim(void)
 		return;
 	last = now;
 	for(i = 0; i < table.n; i++)
-		pooltrimmed += pooltrim1(&table.pool[i]);
+		pooltrimmed += pooltrim1(&table.pool[i], 1);
+}
+
+/*
+ * xalloc has run dry: give back every free arena, the one that pooltrim
+ * leaves with each pool included, without waiting for the collector.  With
+ * a few hundred KB a program could not start for lack of 8 KB that sat
+ * unused in another pool, unless the VM had been idle just before.
+ *
+ * Not heapmem: any process may be here, even one that took the CPU in the
+ * middle of rungc, which holds pointers into those arenas.
+ */
+static ulong
+poolreclaim(void)
+{
+	Pool *p;
+	ulong got;
+	int i;
+
+	got = 0;
+	for(i = 0; i < table.n; i++){
+		p = &table.pool[i];
+		if(p != heapmem)
+			got += pooltrim1(p, 0);
+	}
+	pooltrimmed += got;
+	return got;
 }
 
 void
@@ -1269,6 +1297,7 @@ poolfault1(Pool *p)
 	int i, nbrk, chunk, nhog, ok;
 	void *v;
 
+	poolreclaim();		/* a refusal does it: not in the middle of the count */
 	arena = p->arenasize;
 	nbrk = p->nbrk;
 	if(p->maxsize < arena + 2*Tsize){

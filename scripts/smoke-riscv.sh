@@ -45,8 +45,6 @@ prompt() {
 boot() {
 	rm -f "$SMOKE/$1.raw" "$SMOKE/$1.pid"
 	(
-		# the small machine needs the idle time: it collects garbage then
-		sleep 4
 		while read -r l; do
 			prompt "$1"
 			case $l in
@@ -103,7 +101,11 @@ sum /n/remote/dis/sh.dis
 sum /dis/sh.dis
 @1
 EOF
+# The first line leaves the small machine no idle time, when the collector
+# would give free memory back: with it, a kernel that needs the collector for
+# that passed most of the time (ls: "out of memory: heap").
 boot qemu-rv32-small 120 <<'EOF' &
+ps; date; ls /tmp; cat /dev/memory; ls /tmp; echo busy-ok
 echo smoke-ok
 ps
 date
@@ -143,6 +145,7 @@ fi
 
 L=qemu-rv32-small
 expect $L "the shell is the init"	'Initial Dis: "/dis/sh.dis"'
+expect $L "commands with no pause"	'^busy-ok$'
 expect $L "shell runs echo"		'^smoke-ok$'
 expect $L "ps"				' Ps\[\$Sys\]$'
 expect $L "the clock keeps time"	'10x sleep\(100\) -> 1[0-9]{3} ms'
