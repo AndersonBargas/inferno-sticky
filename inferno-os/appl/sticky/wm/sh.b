@@ -74,6 +74,8 @@ shwin_cfg := array[] of {
 	"pack .b -anchor w -fill x",
 	"pack .ft -fill both -expand 1",
 	"focus .ft.t",
+	# made shorter for the on-screen keyboard: the prompt stays in sight
+	"bind .ft.t <Configure> {.ft.t see insert}",
 	"bind .ft.t <Key> {send keys {%A}}",
 	"bind .ft.t <Control-d> {send keys {%A}}",
 	"bind .ft.t <Control-h> {send keys {%A}}",

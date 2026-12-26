@@ -368,7 +368,16 @@ bq27220init(void)
 	for(i = 0; i < NTRY; i++){
 		if((r = bq27220read(&b)) == 0)
 			break;
-		if(r == I2CERR || r == I2CTMO)
+		if(i == NTRY-1 || r != I2CERR && r != I2CTMO)
+			continue;
+		/*
+		 * With no gauge this runs at every read of /dev/battery, once
+		 * a minute: a delay() here kept the CPU, and a quick tap fell
+		 * between two reads of the touch.
+		 */
+		if(up != nil)
+			tsleep(&up->sleep, return0, nil, RETRYMS);
+		else
 			delay(RETRYMS);
 	}
 	if(i == NTRY){
