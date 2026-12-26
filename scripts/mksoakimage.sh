@@ -7,6 +7,11 @@
 #   ./scripts/mksoakimage.sh            # -> out/soak-image/flash.bin
 #   ./scripts/soak-qemu.py --img out/soak-image/flash.bin
 #
+# IDLEGC=1 in the environment builds the kernel with the release's collector
+# option, which the close test asks for (docs/closetest.md):
+#
+#   IDLEGC=1 ./scripts/mksoakimage.sh
+#
 # QEMU has no card and no network, and neither /tmp (1 MB) nor /data
 # (256 KB a file) takes Chess's weights, so the apps go in the root FS.
 # The kernel mounts only the root FS it was built with: this builds both,
@@ -53,7 +58,7 @@ restore() {
 trap restore EXIT
 make -C "$K" clean >/dev/null 2>&1 || true
 make -C "$K" rootfs ROOTDIR="$OUT/root"
-make -C "$K" image
+make -C "$K" image IDLEGC="${IDLEGC:-}"
 cp "$K/kernel.bin" "$K/kernel.elf" "$K/rootfs.img" "$OUT/"
 # the bootloader build-all.sh made (in the soak workflow, the one of ci's
 # `images' artifact); without it mkflash.sh looks where it always looks

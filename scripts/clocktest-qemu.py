@@ -110,7 +110,8 @@ def dis(c):
     c.m.run("timesync -e 5m 127.0.0.1 &")
     start = len(c.m.out)
     c.m.type("clocktest 60")
-    if not c.seen(rb"clocktest: (all ok|\d+ FAILED)\n", 150, start):
+    # up to the prompt: typed before it, the next command has it in its output
+    if not c.seen(rb"clocktest: (all ok|\d+ FAILED)\n(?:.*\n)*; ", 150, start):
         c.bad.append("clocktest never ended: the clock stopped waking processes")
         return
     c.bad += [x.decode() for x in re.findall(rb"clocktest: FAIL (.*)\n", c.m.out[start:])]

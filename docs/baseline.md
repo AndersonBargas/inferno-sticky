@@ -501,7 +501,8 @@ new WIP counter.
 nothing to do, even with an unchanged heap.  With the gate the round only
 runs when the pool activity changed (`poolactivity()` = nalloc+nfree) and
 at most once a minute (~the InferNode rule); the boot gets one round
-immediately.  The CPU-path gate (1/256 VM slices) is untouched, and so is
+immediately, and the end of a process group brings the next one forward to
+2 s after the last (what a closed program had may hold its window).  The CPU-path gate (1/256 VM slices) is untouched, and so is
 the explicit collector in `devbench`.
 
 ### Hot decode (P3, `HOTDEC=1`)

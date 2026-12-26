@@ -113,6 +113,10 @@ wmctl(top: ref Tk->Toplevel, req: string): string
 	case c {
 	"exit" =>
 		sys->fprint(sys->open("/prog/" + string sys->pctl(0, nil) + "/ctl", Sys->OWRITE), "killgrp");
+		# Hang up on the wm: a program whose modules refer to each other
+		# (Acme, Charon) keeps its data, this in it, till the collector runs.
+		if(top.ctxt != nil)
+			top.ctxt.connfd = nil;
 		exit;
 	# old-style requests: pass them back around in proper form.
 	"move" =>

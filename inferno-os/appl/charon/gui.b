@@ -525,6 +525,13 @@ exitcharon()
 	E->evchan <-= ref Event.Equit(0);
 }
 
+# the wm drops the window; nothing here can be used any more
+disconnect()
+{
+	if(tktop != nil && tktop.ctxt != nil)
+		tktop.ctxt.connfd = nil;
+}
+
 getpopup(r: Rect): ref Popup
 {
 	return nil;

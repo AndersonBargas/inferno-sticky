@@ -92,7 +92,9 @@ ALL = dict(SYSTEM, **CATALOG)
 
 # The guest side, Inferno sh in a group of its own: one reading after the
 # other on the console.  The Log window keeps the last 256 lines of the
-# console, so it is filled before the first one.
+# console, so it is filled before the first one.  It sleeps between two
+# readings: printing without a stop leaves the collector no idle moment, and
+# what a killed program had stays for half a minute.
 READER = """load std expr
 c='#c/cons'
 seq 1 300 > $c
@@ -106,7 +108,11 @@ while {~ 1 1} {
 	echo close: tags > $c
 	cat /dev/memtags > $c
 	echo close: end > $c
+	sleep 2
 }"""
+
+MEMSTEADY = 12      # seconds the memory in use has to stand still
+MEMMAX = 150        # and how long to wait for that
 
 PS = re.compile(r"^\s*(\d+)\s+(\d+)\s+\S+\s+\S+\s+\S+\s+\d+K\s+(\S+)\s*$")
 HOLD = re.compile(r"^/prog/(\d+)/fd:\d+:.*wmctl")
@@ -136,6 +142,9 @@ class Reading:
         mine = {g for g, mod in self.procs.values() if mod == "Ps"}
         self.procs = {p: v for p, v in self.procs.items() if v[0] not in mine}
         self.holds = {p: n for p, n in self.holds.items() if p in self.procs}
+
+    def used(self):
+        return sum(self.pools.values())
 
     def ok(self):
         return len(self.pools) == 3 and len(self.procs) > 0
@@ -247,12 +256,26 @@ class Session:
             self.tap(self.app.body)
 
     def settle(self, base):
-        """The first reading equal to base, or the last one after --settle."""
+        """The first reading equal to base, once its memory stopped falling,
+        or the last one after --settle."""
         limit = time.time() + self.a.settle
         while True:
             r = self.reading()
-            if r is None or not diff(base, r) or time.time() > limit:
+            if r is None or diff(base, r) and time.time() > limit:
                 return r
+            if not diff(base, r):
+                break
+        # The processes go first.  What the program had is freed by the
+        # collector, in rounds between other work: wait for the last of them.
+        low, since = r.used(), time.time()
+        limit = since + MEMMAX
+        while time.time() - since < MEMSTEADY and time.time() < limit:
+            r = self.reading()
+            if r is None or diff(base, r):
+                return r
+            if r.used() < low - 1024:
+                low, since = r.used(), time.time()
+        return r
 
     def pulled(self, base):
         """After pull: the program's window must go, the keyboard stays."""
@@ -328,7 +351,7 @@ def run(name, a):
     # the same line of the log, once
     bad = sorted(set(bad), key=bad.index)
     for how in a.how.split(","):
-        ys = [sum(r.pools.values()) for h, _, r in rows if h == how][a.warmup:]
+        ys = [r.used() for h, _, r in rows if h == how][a.warmup:]
         if len(ys) >= 3:
             up = soak.slope(ys) / 1024.0
             if up > a.max_slope:
@@ -349,7 +372,7 @@ def report(a, results):
                 mine = [b for b in bad if b.startswith(how) or "," not in b and ":" not in b]
                 if not rs and not mine:
                     continue
-                ys = [sum(r.pools.values()) / 1024.0 for r in rs]
+                ys = [r.used() / 1024.0 for r in rs]
                 sl = "%+.1f" % soak.slope(ys[a.warmup:]) if len(ys) - a.warmup >= 3 else ""
                 f.write("| %s | %s | %d | %s | %s | %s | %s |\n" % (
                     name, how, len(rs), "%.0f" % ys[0] if ys else "", "%.0f" % ys[-1] if ys else "",
@@ -366,9 +389,19 @@ def report(a, results):
     return 1 if fails else 0
 
 
+def idlegc(elf):
+    """Does this kernel collect the way the device's does?"""
+    try:
+        with open(elf, "rb") as f:
+            return b"\0idlegcdone\0" in f.read()
+    except OSError:
+        return False
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--img", default=os.path.join(ROOT, "out/reterminal-sticky/flash.bin"))
+    ap.add_argument("--img", default=os.path.join(ROOT, "out/soak-image/flash.bin"),
+                    help="built with IDLEGC=1 ./scripts/mksoakimage.sh")
     ap.add_argument("--elf", default="", help="kernel.elf, to name the malloc callers (default: next to the image)")
     ap.add_argument("--out", default=os.path.join(ROOT, "out/closetest"))
     ap.add_argument("--apps", default=",".join(SYSTEM),
@@ -379,6 +412,8 @@ def main():
     ap.add_argument("--max-slope", type=float, default=10, help="KB a round the memory in use may climb")
     ap.add_argument("--settle", type=int, default=20, help="seconds a program has to be gone")
     ap.add_argument("--nojit", action="store_true", help="modules loaded by the test are interpreted")
+    ap.add_argument("--anygc", action="store_true",
+                    help="take a kernel built without IDLEGC=1, which collects more often than the device")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="QEMUs at a time")
     ap.add_argument("--psram", default="8")
     a = ap.parse_args()
@@ -388,10 +423,15 @@ def main():
     if unknown:
         print("closetest: no app %s (there are: %s)" % (" ".join(unknown), " ".join(ALL)), file=sys.stderr)
         return 2
-    for path, hint in ((a.img, "scripts/build-all.sh"), (soak.QEMU, "./qemu/build.sh")):
+    for path, hint in ((a.img, "IDLEGC=1 ./scripts/mksoakimage.sh"), (soak.QEMU, "./qemu/build.sh")):
         if not os.path.isfile(path):
             print("closetest: no %s (%s)" % (path, hint), file=sys.stderr)
             return 2
+    elf = a.elf or os.path.join(os.path.dirname(a.img), "kernel.elf")
+    if not a.anygc and not idlegc(elf):
+        print("closetest: %s is missing or not built with IDLEGC=1, the option of the device's image "
+              "(IDLEGC=1 ./scripts/mksoakimage.sh, or --anygc)" % elf, file=sys.stderr)
+        return 2
     os.makedirs(a.out, exist_ok=True)
 
     results = {}

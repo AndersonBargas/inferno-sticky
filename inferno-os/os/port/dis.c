@@ -188,10 +188,12 @@ static int	gccounter;	/* passos da VM entre fatias de GC (ver vmachine) */
 #ifdef IDLEGC
 enum {
 	Idlegcgap	= 60000,	/* ms between two idle GC rounds */
+	Exitgcgap	= 2000,		/* and after a process group ended */
 };
 static uvlong	idleseen;	/* heap activity at the last idle round */
 static ulong	idlegclast;	/* m->ticks of the last idle round */
 static int	idlegcdone;	/* 1 after the first idle round (boot) */
+static int	grpended;	/* since the last idle round: a program's data may be garbage */
 
 static uvlong
 idleheap(void)
@@ -209,7 +211,7 @@ idlegcdue(void)
 	/* the first round after boot is not held back by the gap */
 	if(!idlegcdone)
 		return 1;
-	return (long)(MACHP(0)->ticks - idlegclast) >= MS2TK(Idlegcgap);
+	return (long)(MACHP(0)->ticks - idlegclast) >= MS2TK(grpended? Exitgcgap: Idlegcgap);
 }
 #endif
 
@@ -241,6 +243,11 @@ execatidle(void)
 	addrun(up->prog);
 
 	done = gccolor+3;
+#ifdef IDLEGC
+	/* the epoch under way may have marked what the group left */
+	if(grpended)
+		done++;
+#endif
 	while(gccolor < done && gcruns()) {
 		if(isched.vmq != nil || isched.runhd != isched.runtl) {
 			gcpartial++;
@@ -255,6 +262,8 @@ execatidle(void)
 	idleseen = idleheap();
 	idlegclast = MACHP(0)->ticks;
 	idlegcdone = 1;
+	if(gccolor >= done)
+		grpended = 0;
 #endif
 
 	up->type = Interp;
@@ -664,6 +673,10 @@ delgrp(Prog *p)
 	p->grpprev = p->grpnext = nil;
 	p->group = nil;
 
+#ifdef IDLEGC
+	if(g->head == nil)
+		grpended = 1;
+#endif
 	/* killgrp still uses g while it kills the group: it frees g itself */
 	if(g->head == nil && (g->flags & Pkilled) == 0)
 		g = freegrp(g);

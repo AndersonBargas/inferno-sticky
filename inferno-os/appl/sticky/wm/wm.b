@@ -321,6 +321,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		if(p.buttons && (ptrfocus == nil || buttons == 0)){
 			c := wmsrv->find(p.xy);
 			if(c != nil){
+				# the start menu stays up, under the window that
+				# now comes to the top, unless the bar is told
+				if(controller != nil && ptrfocus == controller && c != controller)
+					controlevent("tapout");
 				ptrfocus = c;
 				# a tap on the keyboard types into the window that
 				# has the focus: no raise, no focus change

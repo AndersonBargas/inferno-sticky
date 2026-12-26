@@ -177,6 +177,7 @@ initc(ctxt: ref Context)
 		if(int string buf[0:n] == pid){
 			if(CU != nil && gopgrp != 0)
 				CU->kill(gopgrp, 1);
+			hangup();
 			break;
 		}
 }
@@ -2227,6 +2228,16 @@ startcharon(url: string, c: chan of string)
 	}
 }
 
+# Our modules refer to each other, so their data stays till the collector
+# runs, a minute or more: let go of the wm and of the cookie server now.
+hangup()
+{
+	if(CU != nil)
+		CU->ckclient = nil;
+	if(G != nil)
+		G->disconnect();
+}
+
 # Kill all processes spawned by us, and exit
 finish()
 {
@@ -2238,6 +2249,7 @@ finish()
 	if(plumb != nil)
 		plumb->shutdown();
 	sendopener("E");
+	hangup();
 	exit;
 }
 

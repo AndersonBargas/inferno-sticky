@@ -324,6 +324,10 @@ wmctl(top: ref Tk->Toplevel, c: string)
 	"kill" =>
 		# kill 1|0: the wm waits for the tap of the menu's "kill"
 		killhint(top, n > 1 && int hd tl args);
+	"tapout" =>
+		# a tap on another client after one on the bar: a menu still up
+		# would take the next tap on the start button to close
+		cmd(tbtop, ".m unpost; update");
 	"rect" =>
 		tkclient->wmctl(top, c);
 		layout(top);
