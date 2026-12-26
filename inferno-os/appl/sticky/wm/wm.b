@@ -68,6 +68,15 @@ dockc: ref Client;
 wmwin: ref Wmclient->Window;
 dockh := 0;
 
+# Windows that made room for the keyboard without being maximised: where
+# they were, to go back there when it leaves (see makeroom).
+Fit: adt {
+	id:	int;
+	tag:	string;
+	old, new:	Rect;
+};
+fits: list of ref Fit;
+
 # Estado de maximizacao por (cliente, tag).  Fica aqui, e nao no Client
 # do wmsrv, para nao mudar o modulo (o .dis do wmsrv e' compartilhado) e
 # para o retangulo salvo sobreviver a raise/reshape.
@@ -789,6 +798,10 @@ setdock(c: ref Client, h: int)
 		}
 	}
 	sys->print("wm: dock %d\n", h);
+	if(c == nil)
+		giveback();
+	else
+		makeroom(kbdfocus);
 	mr := maxrect();
 	for(m := maxstates; m != nil; m = tl m){
 		ms := hd m;
@@ -802,6 +815,70 @@ setdock(c: ref Client, h: int)
 	}
 	if(c != nil)
 		c.top();
+}
+
+# The window being typed into, when it is not maximised, moves up clear of
+# the docked keyboard; what does not fit even so is cut from its height.
+makeroom(c: ref Client)
+{
+	if(dockc == nil || c == nil || c == dockc)
+		return;
+	w := c.window(".");
+	if(w == nil || maxof(c, w.tag) != nil || fitof(c, w.tag) != nil)
+		return;
+	mr := maxrect();
+	if(w.r.max.y <= mr.max.y || !w.r.Xrect(screen.image.r))
+		return;
+	up := w.r.max.y - mr.max.y;
+	if(up > w.r.min.y - mr.min.y)
+		up = w.r.min.y - mr.min.y;
+	r := w.r.subpt((0, up));
+	r.max.y = mr.max.y;
+	fits = ref Fit(c.id, w.tag, w.r, r) :: fits;
+	c.ctl <-= sys->sprint("!reshape %q -1 %s", w.tag, r2s(r));
+}
+
+# The keyboard left: the windows that made room go back, unless they were
+# moved since.  One minimised meanwhile goes back when it returns (reshape).
+giveback()
+{
+	l := fits;
+	fits = nil;
+	for(; l != nil; l = tl l){
+		f := hd l;
+		for(z := wmsrv->top(); z != nil; z = z.znext)
+			if(z.id == f.id)
+				break;
+		if(z == nil)
+			continue;
+		if((m := maxof(z, f.tag)) != nil){
+			if(m.r.eq(f.new))
+				m.r = f.old;
+			continue;
+		}
+		w := z.window(f.tag);
+		if(w == nil)
+			fits = f :: fits;
+		else if(w.r.eq(f.new) || w.r.eq(f.old))	# old: it has not moved yet
+			z.ctl <-= sys->sprint("!reshape %q -1 %s", f.tag, r2s(f.old));
+	}
+}
+
+fitof(c: ref Client, tag: string): ref Fit
+{
+	for(l := fits; l != nil; l = tl l)
+		if((hd l).id == c.id && (hd l).tag == tag)
+			return hd l;
+	return nil;
+}
+
+forgetfit(c: ref Client)
+{
+	nl: list of ref Fit;
+	for(l := fits; l != nil; l = tl l)
+		if((hd l).id != c.id)
+			nl = hd l :: nl;
+	fits = nl;
 }
 
 # Ask for the picture at path ("" or nil: the plain colour).
@@ -1015,6 +1092,7 @@ forgetclient(c: ref Client)
 		if((hd m).id != c.id)
 			nl = hd m :: nl;
 	maxstates = nl;
+	forgetfit(c);
 }
 
 # Coloca o tag no estado maximizado, guardando o rect atual.  Usado pelo
@@ -1112,6 +1190,12 @@ reshape(c: ref Client, tag: string, r: Rect): string
 		sys->print("wm: rect sanitizado %s -> %s (id=%d tag=%q)\n",
 			r2s(orig), r2s(r), c.id, tag);
 	w := c.window(tag);
+	if(w == nil && dockc == nil && (f := fitof(c, tag)) != nil){
+		# minimised while the keyboard was up, back now that it is not
+		if(r.eq(f.new))
+			r = f.old;
+		forgetfit(c);
+	}
 	# Um reshape para o MESMO retangulo nao muda o z-order.  Sem isto o
 	# `update' que o tkclient faz no haskbdfocus reenviava o !reshape do
 	# About quando o foco ia para a janela do Log, e o About subia na
@@ -1227,6 +1311,7 @@ setfocus(win: ref Wmclient->Window, new: ref Client)
 		new.ctl <-= "raise";
 		new.ctl <-= "haskbdfocus 1";
 		kbdfocus = new;
+		makeroom(new);
 	} else
 		kbdfocus = nil;
 }
